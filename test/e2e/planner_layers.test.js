@@ -424,8 +424,10 @@ test('a session you opened ending a turn: the Planner saying 无 leaves nothing 
     await expect(stream.locator('.event.user:visible')).toHaveCount(2);
     const shown = () => stream.evaluate((box) => [...box.children].filter((c) => c.offsetParent !== null)
       .map((c) => (c.matches('.event.user') ? 'you' : c.matches('.event.text') ? 'reply' : c.matches('.event-time-divider') ? 'time' : '')).filter(Boolean));
-    // A hidden turn's divider goes with it: no times pile up for nothing.
-    const whole = ['time', 'you', 'reply', 'you', 'reply', 'time', 'reply'];
+    // A hidden turn's divider goes with it, so no times pile up for
+    // nothing, but for the one your second message reads under: it came
+    // within five minutes of the first 无 and has none of its own.
+    const whole = ['time', 'you', 'reply', 'time', 'you', 'reply', 'time', 'reply'];
     expect(await shown()).toEqual(whole);
     // One arriving in this layer: nothing while it is under way, nothing
     // once it said 无; one with something to say shows whole.
@@ -440,9 +442,80 @@ test('a session you opened ending a turn: the Planner saying 无 leaves nothing 
     events.push({ type: 'user', source: 'watch', detail: watch('iso 第六轮。'), time: t1 + 10, uuid: 'wt-all-u2' },
       { type: 'text', detail: 'iso 第六轮和修复批次撞了。', time: t1 + 11, uuid: 'wt-all-t2' }, { type: 'result', time: t1 + 12, uuid: 'wt-all-r2' });
     await expect(stream.getByText('iso 第六轮和修复批次撞了。')).toBeVisible();
+    // It came within five minutes of the hidden ones, so without a divider
+    // of its own: the last one hidden before it tells its time.
+    expect(await shown()).toEqual([...whole, 'time', 'reply']);
     // Back in 对话 it is an entry of the row, the 无 ones still none.
     await page.locator('.pl-head > .pl-layer [data-layer="talk"]').click();
     await expect(rows.locator('.pl-dyn-h')).toContainText('2 条动态（hello world 2 条）');
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+    await new Promise((r) => mock.server.close(r));
+  }
+});
+
+test('what comes right after a hidden 无 turn keeps a time above it; a stream of nothing else reads as empty', async ({ browser }) => {
+  test.setTimeout(60000);
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const YOURS = 'dashboard:direct:2026-01-01-120000-1:myproject';
+  const nothing = (min, id) => [
+    { type: 'user', source: 'watch', detail: '<naozhi-watch>\n' + JSON.stringify({ key: YOURS, name: 'hello world', workspace: 'myproject', ended: hm(at(min)), last: 'iso 又一轮。' }) + '\n</naozhi-watch>', time: at(min), uuid: id + '-u' },
+    { type: 'text', detail: '无', time: at(min + 0.1), uuid: id + '-t' },
+    { type: 'result', time: at(min + 0.2), uuid: id + '-r' },
+  ];
+  // Only 无 turns so far: you never said a word to the Planner.
+  const events = [...nothing(0, 'kt-a'), ...nothing(10, 'kt-b')];
+  const mock = await startMockServer({ ws: true, plannerEvents: events, tasks: tasks(), planner });
+  try {
+    await openPlanner(page, mock);
+    const stream = page.locator('#pl-stream');
+    const empty = stream.locator('> .pl-empty');
+    const layer = (name) => page.locator('.pl-head > .pl-layer [data-layer="' + name + '"]').click();
+    // What shows, in order: the dividers by their time.
+    const shown = () => stream.evaluate((box) => [...box.children].filter((c) => c.offsetParent !== null)
+      .map((c) => (c.matches('.event-time-divider') ? 'time ' + c.textContent : c.matches('.pl-dyn') ? 'row' : c.matches('.event.user') ? 'you'
+        : c.matches('.event.system') ? 'line' : c.matches('.event.text') ? 'reply' : c.matches('.pl-empty') ? 'empty' : '')).filter(Boolean));
+    await expect(empty.locator('.pl-example')).toHaveCount(3);
+    expect(await shown()).toEqual(['empty']);
+    await layer('all');
+    await expect(empty.locator('.pl-example')).toHaveCount(3);
+    expect(await shown()).toEqual(['empty']);
+
+    // A report two minutes after the last 无 turn, a 无 turn again, and
+    // your message two minutes after that one: neither has a divider of its
+    // own (the one before each is under five minutes away).
+    events.push(
+      { type: 'user', detail: snap + 'iso 早', time: at(16), uuid: 'kt-u0' },
+      { type: 'text', detail: 'iso 早。', time: at(16.1), uuid: 'kt-t0' },
+      { type: 'result', time: at(16.2), uuid: 'kt-r0' },
+      ...nothing(25, 'kt-c'), ...nothing(35, 'kt-d'),
+      { type: 'system', summary: '📨 ' + FIX + ' 汇报：完成 · iso PR 已合并', time: at(37), uuid: 'kt-s1' },
+      { type: 'user', source: 'receipt', detail: receipt(FIX + '（iso 修复批次）汇报：完成 · iso PR 已合并'), time: at(37.1), uuid: 'kt-u1' },
+      { type: 'text', detail: 'iso 修复批次完成了。', time: at(37.3), uuid: 'kt-t1' },
+      { type: 'result', time: at(37.4), uuid: 'kt-r1' },
+      ...nothing(45, 'kt-e'),
+      { type: 'user', detail: snap + 'iso 接着呢', time: at(47), uuid: 'kt-u2' },
+      { type: 'text', detail: 'iso 没有别的了。', time: at(47.1), uuid: 'kt-t2' },
+      { type: 'result', time: at(47.2), uuid: 'kt-r2' },
+    );
+    await expect(stream.getByText('iso 没有别的了。')).toBeVisible();
+    await expect(empty).toHaveCount(0);
+    // 含动态: the report reads under the hidden turn's 35, not under 16; of
+    // the two hidden before it only the last stays.
+    expect(await shown()).toEqual([
+      'time ' + hm(at(16)), 'you', 'reply',
+      'time ' + hm(at(35)), 'line', 'reply',
+      'time ' + hm(at(45)), 'you', 'reply',
+    ]);
+    // 对话: the row tells the report's time itself; your message has the
+    // hidden turn's.
+    await layer('talk');
+    await expect(stream.locator('.pl-dyn-h')).toHaveText('▸ ' + hm(at(37)) + ' · 1 条动态（iso 修复批次）');
+    expect(await shown()).toEqual(['time ' + hm(at(16)), 'you', 'reply', 'row', 'time ' + hm(at(45)), 'you', 'reply']);
     expect(errors).toEqual([]);
   } finally {
     await ctx.close();

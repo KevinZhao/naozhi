@@ -304,16 +304,26 @@ export function layerStream(box) {
   }
   close();
   lay.busy = !!last && last.layer !== 'talk' && open && lay.running !== false;
-  // A watch turn the Planner had nothing to say on shows in neither layer:
-  // no entry under 对话 (a row of nothing else is no row), its bubbles
-  // hidden under 含动态.
+  // A watch turn the Planner had nothing to say on shows in neither layer
+  // (.pl-nothing): no entry under 对话 (a row of nothing else is no row),
+  // its bubbles hidden under 含动态.
   const under = (it) => it === last && open && lay.running !== false;
   const nothing = new Set();
+  // timeless are those of them whose time nothing in view tells: all under
+  // 含动态; under 对话 a row tells its entries' span, so the ones after a
+  // run's last entry.
+  const timeless = [];
   for (const r of runs) {
     if (r.type !== 'dyn') continue;
-    for (const it of r.items) if (saidNothing(it, under(it))) nothing.add(it);
+    let tail = [];
+    for (const it of r.items) {
+      if (!saidNothing(it, under(it))) { if (talk) tail = []; continue; }
+      nothing.add(it);
+      tail.push(it);
+    }
+    timeless.push(...tail);
   }
-  if (!talk) for (const it of nothing) for (const el of it.els) el.classList.add('pl-nothing');
+  for (const it of nothing) for (const el of it.els) el.classList.add('pl-nothing');
   const kept = new Set();
   if (talk) {
     for (const r of runs) {
@@ -329,8 +339,28 @@ export function layerStream(box) {
     }
   }
   for (const n of old.values()) if (!kept.has(n)) n.remove();
+  keepTime(box, talk, timeless);
   if (refocus) focusAgain(box, refocus);
   runPendingAsync();
+}
+
+// keepTime leaves in view the last time divider hidden with the turns
+// (items) before something that shows without one. The stream's dividers
+// are spaced by the bubbles rendered, shown or not (planner_view.js
+// renderPlanner): what comes within five minutes of a hidden turn has none
+// of its own, and would read under the time above the hidden turns, hours
+// old. A row and a brief tell their own time.
+function keepTime(box, talk, items) {
+  const dividers = new Set();
+  for (const it of items) for (const el of it.els) if (el.matches('.event-time-divider')) dividers.add(el);
+  if (!dividers.size) return;
+  let held = null;
+  for (const c of box.children) {
+    if (dividers.has(c)) { held = c; continue; }
+    if (c.hidden || c.matches('.pl-nothing, .pl-ev-empty, .pl-div-empty, .pl-empty') || (talk && c.matches('.pl-folded'))) continue;
+    if (held && !c.matches('.event-time-divider, .pl-dyn, .pl-shift, .pl-brief')) held.classList.remove('pl-nothing', 'pl-folded');
+    held = null;
+  }
 }
 
 // keep is a row as it was, its entries the ones read now: what it says

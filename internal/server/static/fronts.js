@@ -54,8 +54,9 @@ const MAX_DECISIONS = 3;
 // MAX_ITEMS is how many open items a line (or a workspace's loose ones)
 // lists before "另有 N 条".
 const MAX_ITEMS = 5;
-// FROM names where an item came from.
-const FROM = { report: '汇报', patrol: '巡查', planner: 'Planner', user: '你' };
+// FROM names where an item came from. The patrol's are told by their fold
+// (巡查), not one by one.
+const FROM = { report: '汇报', planner: 'Planner', user: '你' };
 // PATROL opens the source of an item that is a deep check's finding.
 const PATROL = 'patrol:';
 // CONFIDENCE and STATE word a finding's sureness and what became of it.
@@ -90,6 +91,9 @@ const moreKeys = new Set();
 const unfolded = new Set();
 const LOOSE = 'loose';
 const PATROL_FOLD = 'patrol';
+// drafts is what is typed in each "加一条" input and not yet sent, by its
+// list's key: a repaint, and a fold closed over the input, keep it.
+const drafts = new Map();
 let tmpSeq = 0;
 
 const str = (v) => (typeof v === 'string' ? v : '');
@@ -372,8 +376,10 @@ function paint() {
   // through a repaint, the input its focus.
   const typed = {};
   mount.querySelectorAll('.fr-edit textarea').forEach((t) => { typed[t.dataset.field] = t.value; });
-  const adding = {};
-  mount.querySelectorAll('.fr-add').forEach((f) => { adding[f.dataset.key] = f.querySelector('input').value; });
+  mount.querySelectorAll('.fr-add').forEach((f) => {
+    const v = f.querySelector('input').value;
+    if (v) drafts.set(f.dataset.key, v); else drafts.delete(f.dataset.key);
+  });
   const at = document.activeElement?.closest?.('.fr-add');
   const focused = at && mount.contains(at) ? at.dataset.key : null;
   mount._frHtml = html;
@@ -381,7 +387,7 @@ function paint() {
   mount.querySelectorAll('.fr-edit textarea').forEach((t) => { if (t.dataset.field in typed) t.value = typed[t.dataset.field]; });
   mount.querySelectorAll('.fr-add').forEach((f) => {
     const input = f.querySelector('input');
-    if (adding[f.dataset.key]) input.value = adding[f.dataset.key];
+    if (drafts.has(f.dataset.key)) input.value = drafts.get(f.dataset.key);
     if (f.dataset.key === focused) input.focus();
   });
 }
@@ -568,8 +574,9 @@ async function addItem(form) {
   } catch (e) {
     heldItems.delete(tmp.id);
     setItems((list) => list.filter((it) => it.id !== tmp.id));
+    // Into the input, or kept for it where a fold has closed over it since.
     const again = mount?.querySelector('.fr-add[data-key="' + CSS.escape(key) + '"] input');
-    if (again && !again.value) again.value = text;
+    if (again) { if (!again.value) again.value = text; } else if (!drafts.has(key)) drafts.set(key, text);
     showToast('没有记下：' + errorText(e), 'error');
     return;
   }

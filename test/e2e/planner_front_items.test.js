@@ -163,7 +163,8 @@ test('what the patrol filed is its own fold, whatever line it is under; a repain
     await expect(block).toHaveCount(1);
     await expect(block.locator('.fr-patrol-ws')).toHaveText('gateway');
     await expect(block.locator('.fr-item-t')).toHaveText('分支 feat/x 推上去 5 天没开 PR');
-    await expect(block.locator('.fr-from')).toHaveText('巡查');
+    // The fold says whose they are: no label on each.
+    await expect(block.locator('.fr-from')).toHaveCount(0);
     // Its choices are behind its "⋯", as they were; nothing is typed in here.
     await block.locator('[data-action="front-item-more"]').click();
     await expect(block.locator('[data-action="front-item-decide"]')).toHaveText(['这个工作区别巡查了']);
@@ -264,6 +265,29 @@ test('an item typed under a line or a workspace is added as yours', async ({ pag
     await expect(page.locator('#toast')).toContainText('没有记下：台账写不进去');
     await expect(card.locator('.fr-item')).toHaveCount(1);
     await expect(input).toHaveValue('写不进去的一条');
+
+    // Half typed among the loose ones, 未归线 folded over it and opened
+    // again: the words are still there.
+    await loose.locator('.fr-add input').fill('打了一半的');
+    await group.locator('.fr-loose-h button').click();
+    await expect(group.locator('.fr-loose')).toHaveCount(0);
+    await group.locator('.fr-loose-h button').click();
+    await expect(loose.locator('.fr-add input')).toHaveValue('打了一半的');
+    // Sent, and folded before the ledger refused: the words wait for the
+    // input.
+    await page.route(/\/api\/planner\/fronts(\?|$)/, async (route) => {
+      if (route.request().method() === 'POST') await new Promise((r) => setTimeout(r, 400));
+      await route.fallback();
+    });
+    const head = group.locator('.fr-loose-h');
+    const before = await head.innerText();
+    await loose.locator('.fr-add input').press('Enter');
+    await expect(head).not.toHaveText(before);
+    await head.locator('button').click();
+    await expect(group.locator('.fr-loose')).toHaveCount(0);
+    await expect(head).toHaveText(before);
+    await head.locator('button').click();
+    await expect(loose.locator('.fr-add input')).toHaveValue('打了一半的');
   } finally {
     mock.server.close();
   }

@@ -84,7 +84,8 @@ test('a finding opens with its evidence as links and the choices about it', asyn
     await expect(page.locator('#pl-front .fr-patrol .fr-item')).toHaveCount(7);
     await expect(page.locator('#pl-front .fr-loose .fr-item-t')).toHaveText(['手工记的一条']);
     const bug = itemOf(page, '重连时会话为空会崩');
-    await expect(bug.locator('.fr-from')).toHaveText('巡查');
+    await expect(bug.locator('.fr-from')).toHaveCount(0);
+    await expect(page.locator('#pl-front .fr-loose .fr-from')).toHaveText(['你']);
     // A finding is not struck: it is done, turned down, or left.
     await expect(bug.locator('[data-action="front-item-done"]')).toHaveCount(0);
     await expect(bug.locator('.fr-detail')).toHaveCount(0);

@@ -309,7 +309,9 @@ body:has(#abnav-settings-badge:not([hidden])) .settings-syslink-btn::after{conte
 .fr-fold[aria-expanded="true"]::before{content:"▾"}
 .fr-fold:hover{color:var(--nz-text)}
 .fr-fold:focus-visible{outline:2px solid var(--nz-focus);outline-offset:1px}
-.fr-left{flex-shrink:0;font-size:var(--nz-fs-xs);line-height:1.6;color:var(--nz-text-dim);white-space:nowrap}
+/* 未了 N sits in a card's title row: its hit-box is taller than its text
+   without growing the row. */
+.fr-left{flex-shrink:0;margin:-3px 0;padding:3px 0;font-size:var(--nz-fs-xs);line-height:1.6;color:var(--nz-text-dim);white-space:nowrap}
 .tk-act{min-height:26px}
 .tk-stop{color:var(--nz-red)}
 /* New result (§15.12 ④): a round dot before the title, apart from the left
@@ -582,7 +584,8 @@ div.pl-lookup{max-width:560px;margin:8px 0;padding:8px 12px;border:1px solid var
    the header; under 对话 the turns you did not start are folded (.pl-folded)
    into one 动态 row between two of yours, and a shift change is a separator
    line. The turn markers are never shown, nor in either layer a watch turn
-   the Planner had nothing to say on (.pl-nothing). */
+   the Planner had nothing to say on (.pl-nothing; planner_layers.js takes
+   the class off the time divider what follows needs). */
 .pl-layer{flex-shrink:0;display:inline-flex;border:1px solid var(--nz-border);border-radius:var(--nz-radius-pill);overflow:hidden}
 .pl-layer-b{padding:1px 9px;border:0;background:none;color:var(--nz-text-mute);font-family:inherit;font-size:var(--nz-fs-xs);white-space:nowrap;cursor:pointer}
 .pl-layer-b+.pl-layer-b{border-left:1px solid var(--nz-border)}
