@@ -442,8 +442,8 @@ func newWatchTurn(t *testing.T, outside string) *watchTurn {
 	if err := side.Put(sidecar.Meta{Key: "task:ab12", Purpose: sidecar.PurposeTask, Title: "iso 写 hello"}); err != nil {
 		t.Fatal(err)
 	}
-	r.cfg.WatchTurn = func() bool { return true }
-	r.cfg.Outside = func() string { return outside }
+	r.cfg.WatchTurn = func(string) bool { return true }
+	r.cfg.Outside = func(string) string { return outside }
 	r.cfg.SideNote = func(key, text, why string) error {
 		w.notes = append(w.notes, sideNoted{key, text, why})
 		return nil
@@ -590,7 +590,7 @@ func TestWatchTurnBlocks(t *testing.T) {
 	// watch turn, an outside one and a receipt's own.
 	t.Run("the receipt's own turn runs none of them either", func(t *testing.T) {
 		w := newWatchTurn(t, "被拒动作的回执")
-		w.r.cfg.UnrunTurn = func() bool { return true }
+		w.r.cfg.UnrunTurn = func(string) bool { return true }
 		var reply []string
 		for _, b := range append(slices.Clone(refused), watchFront) {
 			reply = append(reply, block(b))

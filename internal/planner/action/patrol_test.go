@@ -143,9 +143,9 @@ func newPatrolTurn(t *testing.T) *patrolTurn {
 		p: &fakePatrol{ws: w.ID, known: map[string]bool{refA: true, refB: true}}}
 	userTurn(r) // no words: the turn is not the user's
 	r.cfg.Patrol = pt.p
-	r.cfg.PatrolTurn = func() bool { return pt.patrol }
-	r.cfg.UnrunTurn = func() bool { return pt.unrun }
-	r.cfg.TellPatrolRefused = func(text string) error { pt.refusals = append(pt.refusals, text); return nil }
+	r.cfg.PatrolTurn = func(string) bool { return pt.patrol }
+	r.cfg.UnrunTurn = func(string) bool { return pt.unrun }
+	r.cfg.TellPatrolRefused = func(_, text string) error { pt.refusals = append(pt.refusals, text); return nil }
 	r.cfg.Promises = promise.New(promise.Config{})
 	r.cfg.Tasks = task.New(task.Config{Sessions: side, Promises: r.cfg.Promises})
 	r.cfg.SideNote = func(string, string, string) error { return nil }
@@ -515,7 +515,7 @@ func TestPatrolAnswer(t *testing.T) {
 			pt := newPatrolTurn(t)
 			var answers []Words
 			var told []string
-			pt.r.cfg.TellAnswer = func(text string, w Words) error {
+			pt.r.cfg.TellAnswer = func(_, text string, w Words) error {
 				told, answers = append(told, text), append(answers, w)
 				return nil
 			}
@@ -545,7 +545,7 @@ func TestPatrolAnswer(t *testing.T) {
 	// stays.
 	pt := newPatrolTurn(t)
 	told := 0
-	pt.r.cfg.TellAnswer = func(string, Words) error { told++; return nil }
+	pt.r.cfg.TellAnswer = func(_, _ string, _ Words) error { told++; return nil }
 	pt.run(block(ask))
 	card := openDecision(t, pt.inbox, HandlerAsk)
 	pt.p.decideErr = errors.New("被否清单 declined.json 读不了")
@@ -558,14 +558,14 @@ func TestPatrolAnswer(t *testing.T) {
 	// Turned down with the Planner out of reach: the finding is turned
 	// down all the same, so the question closes.
 	pt.p.decideErr, pt.p.left = nil, "网关已把这条发现记进被否清单并关掉了它的未了事项，不用再处理它。"
-	pt.r.cfg.TellAnswer = func(string, Words) error { return errors.New("planner is stopped") }
+	pt.r.cfg.TellAnswer = func(_, _ string, _ Words) error { return errors.New("planner is stopped") }
 	if err := pt.inbox.Decide(card.ID, "不做"); err != nil {
 		t.Errorf("turned down with the Planner stopped: %v", err)
 	}
 	// One of the Planner's own with it out of reach stays open, as any
 	// answer does.
 	pt = newPatrolTurn(t)
-	pt.r.cfg.TellAnswer = func(string, Words) error { return errors.New("planner is stopped") }
+	pt.r.cfg.TellAnswer = func(_, _ string, _ Words) error { return errors.New("planner is stopped") }
 	pt.run(block(ask))
 	card = openDecision(t, pt.inbox, HandlerAsk)
 	if err := pt.inbox.Decide(card.ID, "统一"); err == nil {
@@ -576,7 +576,7 @@ func TestPatrolAnswer(t *testing.T) {
 	pt = newPatrolTurn(t)
 	pt.patrol = false
 	userTurn(pt.r, said)
-	pt.r.cfg.TellAnswer = func(string, Words) error { return nil }
+	pt.r.cfg.TellAnswer = func(_, _ string, _ Words) error { return nil }
 	pt.run(block(`{"type":"ask","question":"要不要统一退避？","options":["要","不做"]}`))
 	if err := pt.inbox.Decide(openDecision(t, pt.inbox, HandlerAsk).ID, "不做"); err != nil || len(pt.p.did("decided ")) != 0 {
 		t.Errorf("a question naming no finding: %v, patrol calls %q", err, pt.p.calls)
@@ -898,7 +898,7 @@ func TestPatrolTaskReceiptsSource(t *testing.T) {
 func TestPatrolTaskTurn(t *testing.T) {
 	pt := newPatrolTurn(t)
 	pt.patrol = false
-	pt.r.cfg.PatrolTaskTurn = func() bool { return true }
+	pt.r.cfg.PatrolTaskTurn = func(string) bool { return true }
 	fronts := fronter(pt.r, nil)
 	if err := pt.side.Put(sidecar.Meta{Key: "task:ab12", Purpose: sidecar.PurposeTask, Title: "修重连", Finding: refA}); err != nil {
 		t.Fatal(err)

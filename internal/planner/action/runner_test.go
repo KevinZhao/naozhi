@@ -64,10 +64,10 @@ func newRunner(t *testing.T) (*Runner, *fakeGateway, *notify.Notifier, *sidecar.
 			return nil
 		},
 		Note:        func(text string) { g.notes = append(g.notes, text) },
-		Tell:        func(text string) error { g.told = append(g.told, text); return nil },
-		TellRefused: func(text string) error { g.refused = append(g.refused, text); return nil },
-		TellUnrun:   func(text string) error { g.unrun = append(g.unrun, text); return nil },
-		TellWatchRefused: func(text string) error {
+		Tell:        func(_, text string) error { g.told = append(g.told, text); return nil },
+		TellRefused: func(_, text string) error { g.refused = append(g.refused, text); return nil },
+		TellUnrun:   func(_, text string) error { g.unrun = append(g.unrun, text); return nil },
+		TellWatchRefused: func(_, text string) error {
 			g.watchRefused = append(g.watchRefused, text)
 			return nil
 		},
@@ -358,7 +358,7 @@ func TestUnrunReceipt(t *testing.T) {
 	r.cfg.Tasks = task.New(task.Config{})
 	for i, st := range steps {
 		g.unrun, g.notes = nil, nil
-		r.cfg.UnrunTurn = func() bool { return st.unrunTurn }
+		r.cfg.UnrunTurn = func(string) bool { return st.unrunTurn }
 		r.Result(r.cfg.Planner, st.reply)
 		r.handle(<-r.ch)
 		if st.want == nil {
@@ -428,7 +428,7 @@ func TestStatus(t *testing.T) {
 func TestStatusOfYours(t *testing.T) {
 	const chat, other = "dashboard:direct:u:general", "dashboard:direct:u:other"
 	r, g, _, side, _ := newRunner(t)
-	now := r.last
+	now := r.last[r.cfg.Planner]
 	r.cfg.Now = func() time.Time { return now }
 	var states []string
 	r.cfg.Tasks = task.New(task.Config{
@@ -522,7 +522,7 @@ func TestReportWithoutStatusGetsReceipt(t *testing.T) {
 				t.Fatal(err)
 			}
 			r.cfg.Promises, r.cfg.Tasks = proms, task.New(task.Config{Sessions: side, Promises: proms})
-			now := r.last
+			now := r.last[r.cfg.Planner]
 			r.cfg.Now = func() time.Time { return now }
 			reportAt := now.Add(time.Second)
 			r.cfg.Reports = func(from, to time.Time) []string {
@@ -557,7 +557,7 @@ func TestYoursReportGetsNoReceipt(t *testing.T) {
 	if _, err := proms.Add(promise.Promise{Text: chat + " 聊完后提醒我"}); err != nil {
 		t.Fatal(err)
 	}
-	now := r.last
+	now := r.last[r.cfg.Planner]
 	r.cfg.Now = func() time.Time { return now }
 	r.cfg.Promises = proms
 	r.cfg.Tasks = task.New(task.Config{
@@ -1098,8 +1098,8 @@ func TestOutsideTurnRefuses(t *testing.T) {
 	}
 	for i, st := range steps {
 		g.spawned, g.notes, g.refused = nil, nil, nil
-		r.cfg.Outside = func() string { return st.outside }
-		r.cfg.UnrunTurn = func() bool { return st.outside == "被拒动作的回执" }
+		r.cfg.Outside = func(string) string { return st.outside }
+		r.cfg.UnrunTurn = func(string) bool { return st.outside == "被拒动作的回执" }
 		r.Result(r.cfg.Planner, st.reply)
 		r.handle(<-r.ch)
 		if got := len(g.spawned) == 1; got != st.spawned {
@@ -1753,8 +1753,8 @@ func TestReminderTurnRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	ws := filepath.Base(dir)
-	r.cfg.Outside = func() string { return "" }
-	r.cfg.Words = func() []Words { return nil }
+	r.cfg.Outside = func(string) string { return "" }
+	r.cfg.Words = func(string) []Words { return nil }
 	r.Result(r.cfg.Planner, "到点了，派出补拍。\n"+
 		block(`{"type":"dispatch","workspace":"`+ws+`","title":"CPU 快照补拍","model":"","message":"补拍 CPU 容量快照"}`)+"\n"+
 		block(`{"type":"status","task":"`+p.ID+`","state":"done","why":"补拍会话已派出"}`)+"\n"+

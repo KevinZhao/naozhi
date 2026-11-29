@@ -55,6 +55,7 @@ func TestExemptInfo(t *testing.T) {
 		{"project:my-proj:planner", true, "project"},
 		{"sys:auto-titler", true, "sys"},
 		{"planner:main", true, "planner"},
+		{"planner:bg", true, "planner"},
 		{"scout:run1", true, "scout"},
 		{"reader:run1", true, "reader"},
 		{"meeting:m1", true, "meeting"},
@@ -99,6 +100,10 @@ func TestExemptCapFor(t *testing.T) {
 	if got := exemptCapFor("sys"); got != maxSysExempt {
 		t.Errorf("exemptCapFor(sys) = %d, want %d", got, maxSysExempt)
 	}
+	// The Planner is two sessions, the front's and the back's.
+	if got := exemptCapFor("planner"); got != 2 {
+		t.Errorf("exemptCapFor(planner) = %d, want 2: planner:main and planner:bg", got)
+	}
 	if got := exemptCapFor("patrol"); got != 1 {
 		t.Errorf("exemptCapFor(patrol) = %d, want 1: one deep check at a time", got)
 	}
@@ -134,4 +139,21 @@ func TestExemptSubQuotasFitGlobalCeiling(t *testing.T) {
 	if sum > maxExemptSessions {
 		t.Fatalf("sum of sub-quotas %d exceeds maxExemptSessions %d", sum, maxExemptSessions)
 	}
+}
+
+// Both of the Planner's sessions fit its sub-quota, and nothing else of the
+// namespace does: planner:bg starts beside planner:main (a restart reattaches
+// both at once), a third does not.
+func TestPlannerNamespaceHoldsTwo(t *testing.T) {
+	exempt := AgentOpts{Exempt: true}
+	r := newTakeoverTestRouter(3)
+	injectExempt(r, "planner:main", newIdleProc())
+	checkReserveAgainstSpawn(t, r, "planner:bg", exempt, nil, true)
+
+	r = newTakeoverTestRouter(3)
+	injectExempt(r, "planner:main", newIdleProc())
+	injectExempt(r, "planner:bg", newIdleProc())
+	checkReserveAgainstSpawn(t, r, "planner:extra", exempt, ErrMaxExemptSessions, true)
+	// A session of its own keeps its slot through a restart.
+	checkReserveAgainstSpawn(t, r, "planner:bg", exempt, nil, true)
 }

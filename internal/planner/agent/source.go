@@ -181,7 +181,7 @@ func (a *Agent) TurnSources() []Source {
 	if turns == nil {
 		return nil
 	}
-	return turns.PlannerTurnSources(Key)
+	return turns.PlannerTurnSources(a.key)
 }
 
 // Tidying reports whether the morning tidy's turn is in flight: the brief
@@ -198,7 +198,7 @@ func (a *Agent) TurnWords() []Words {
 	if turns == nil {
 		return nil
 	}
-	return turns.PlannerTurnWords(Key)
+	return turns.PlannerTurnWords(a.key)
 }
 
 // OutsideTurn names what brought outside content into the turn in flight
@@ -286,8 +286,9 @@ func (a *Agent) WakeEnded(src Source, sent, ended func(block int, err error), bl
 	if !a.cfg.Enabled {
 		return ErrOff
 	}
+	stopped := a.stopped()
 	a.mu.Lock()
-	turns, stopped := a.turns, a.state.Stopped
+	turns := a.turns
 	a.mu.Unlock()
 	switch {
 	case stopped:
@@ -313,8 +314,9 @@ func (a *Agent) WakeEnded(src Source, sent, ended func(block int, err error), bl
 
 // wakeChain submits blocks[i] and chains the rest on its turn's end.
 func (a *Agent) wakeChain(src Source, sent, ended func(int, error), blocks []string, i int) error {
+	stopped := a.stopped()
 	a.mu.Lock()
-	turns, stopped, opts := a.turns, a.state.Stopped, a.opts
+	turns, opts := a.turns, a.opts
 	a.mu.Unlock()
 	if stopped {
 		return ErrStopped
@@ -360,7 +362,7 @@ func (a *Agent) wakeChain(src Source, sent, ended func(int, error), blocks []str
 			done = ran
 		}
 	}
-	_, err := turns.SubmitPlanner(Key, src, nil, blocks[i]+"\n\n"+snap, nil, opts, done)
+	_, err := turns.SubmitPlanner(a.key, src, nil, blocks[i]+"\n\n"+snap, nil, opts, done)
 	if err == nil && i > 0 {
 		sent(i, nil)
 	}

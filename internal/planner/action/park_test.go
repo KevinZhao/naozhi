@@ -55,7 +55,7 @@ func TestParkRefused(t *testing.T) {
 				userTurn(r, said)
 			}
 			if c.outside != "" {
-				r.cfg.Outside = func() string { return c.outside }
+				r.cfg.Outside = func(string) string { return c.outside }
 			}
 			out := parker(r, c.err)
 			r.Result(r.cfg.Planner, block(`{"type":"park","text":"t","source":"#1"}`))

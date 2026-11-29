@@ -22,7 +22,7 @@ type relayed struct{ key, text string }
 // is relayed.
 func userTurn(r *Runner, words ...Words) *[]relayed {
 	var out []relayed
-	r.cfg.Words = func() []Words { return words }
+	r.cfg.Words = func(string) []Words { return words }
 	r.cfg.Relay = func(key, text string) error {
 		out = append(out, relayed{key, text})
 		return nil
@@ -71,8 +71,8 @@ func TestRelayRefusedByTurnSource(t *testing.T) {
 			r, g, _, _, _ := newRunner(t)
 			out := userTurn(r)
 			if c.outside != "" {
-				r.cfg.Words = func() []Words { return []Words{said} }
-				r.cfg.Outside = func() string { return c.outside }
+				r.cfg.Words = func(string) []Words { return []Words{said} }
+				r.cfg.Outside = func(string) string { return c.outside }
 			}
 			r.Result(r.cfg.Planner, block(c.block))
 			r.handle(<-r.ch)
@@ -162,7 +162,7 @@ func TestAskWithTask(t *testing.T) {
 	r, g, inbox, _, _ := newRunner(t)
 	out := userTurn(r)
 	var answers []Words
-	r.cfg.TellAnswer = func(text string, w Words) error {
+	r.cfg.TellAnswer = func(_, text string, w Words) error {
 		g.told = append(g.told, text)
 		answers = append(answers, w)
 		return nil

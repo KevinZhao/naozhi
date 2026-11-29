@@ -24,6 +24,7 @@ import (
 	"github.com/naozhi/naozhi/internal/planner/task"
 	"github.com/naozhi/naozhi/internal/planner/workspace"
 	"github.com/naozhi/naozhi/internal/session"
+	"github.com/naozhi/naozhi/internal/sessionkey"
 )
 
 // PatrolActive is patrol.Config.Active: when each workspace's last turn of
@@ -183,7 +184,7 @@ func PatrolSelf(j *journal.Journal) func(since, until time.Time) patrol.Self {
 				if d.State == scout.StateFailed {
 					s.ScoutFailed++
 				}
-			case e.Kind == journal.KindDialog && e.Unit == agent.Key && action.UnrunNote(d.Text):
+			case e.Kind == journal.KindDialog && e.Unit == sessionkey.PlannerMainKey && action.UnrunNote(d.Text):
 				s.Unrun++
 			case e.Kind == journal.KindCustody && d.Event == note.CustodyStopped:
 				s.CustodyStopped++
@@ -222,7 +223,9 @@ func PatrolSession(router *session.Router) patrol.Session {
 // workspace's new findings as a turn from agent.SourcePatrol, the patrol
 // told how each turn ended. Whatever keeps the Planner from taking them,
 // the patrol keeps them for its next round.
-func PatrolWake(a *agent.Agent) func(sent, ended func(batch int, err error), blocks ...string) error {
+func PatrolWake(a interface {
+	WakeEnded(src agent.Source, sent, ended func(block int, err error), blocks ...string) error
+}) func(sent, ended func(batch int, err error), blocks ...string) error {
 	return func(sent, ended func(int, error), blocks ...string) error {
 		return a.WakeEnded(agent.SourcePatrol, sent, ended, blocks...)
 	}
@@ -262,13 +265,16 @@ func PatrolAlarm(n *notify.Notifier) func(source, title, why string) {
 
 // PatrolAnswer is patrol.Config.Answer over the Planner: what the user
 // chose about a finding, as a turn they started whose words are the choice
-// (agent.Agent.TellAnswer), so a dispatch that follows is theirs.
-func PatrolAnswer(a *agent.Agent, now func() time.Time) func(text, question, words string) error {
+// (agent.Pair.TellAnswerTo), so a dispatch that follows is theirs. It goes to
+// the back session, where the patrol's findings are.
+func PatrolAnswer(a interface {
+	TellAnswerTo(key, text string, w agent.Words) error
+}, now func() time.Time) func(text, question, words string) error {
 	if now == nil {
 		now = time.Now
 	}
 	return func(text, question, words string) error {
-		return a.TellAnswer(text, agent.Words{Text: words, Question: question, At: now()})
+		return a.TellAnswerTo(sessionkey.PlannerBgKey, text, agent.Words{Text: words, Question: question, At: now()})
 	}
 }
 

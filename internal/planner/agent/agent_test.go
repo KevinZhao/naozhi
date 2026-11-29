@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"github.com/naozhi/naozhi/internal/planner/workspace"
 	"github.com/naozhi/naozhi/internal/session"
 	"github.com/naozhi/naozhi/internal/session/sessionview"
+	"github.com/naozhi/naozhi/internal/sessionkey"
 	"github.com/naozhi/naozhi/internal/textutil"
 )
 
@@ -37,6 +39,8 @@ type fakeSessions struct {
 	names []string
 	// compacted is CompactedSince's answer.
 	compacted bool
+	// key is the session it answers for, planner:main when empty.
+	key string
 }
 
 func (f *fakeSessions) CompactedSince(string, time.Time) bool {
@@ -48,7 +52,7 @@ func (f *fakeSessions) CompactedSince(string, time.Time) bool {
 func (f *fakeSessions) State(key string) SessionState {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if key != Key {
+	if key != cmp.Or(f.key, sessionkey.PlannerMainKey) {
 		return SessionState{Exists: key == refKey}
 	}
 	return f.st
@@ -113,6 +117,8 @@ type fakeTurns struct {
 	notes   []string
 	sources []Source
 	words   []Words
+	// pending is PlannerPending's answer.
+	pending int
 }
 
 func (f *fakeTurns) SubmitPlanner(_ string, src Source, said *Words, text string, images []clievent.Attachment, _ sessionview.AgentOpts, done func(string, error)) (bool, error) {
@@ -131,6 +137,7 @@ func (f *fakeTurns) PlannerTurnWords(string) []Words    { return f.words }
 func (*fakeTurns) PlannerReceipt(string, string)        {}
 func (f *fakeTurns) PlannerNote(_, text string)         { f.notes = append(f.notes, text) }
 func (*fakeTurns) DropPlannerQueue(string)              {}
+func (f *fakeTurns) PlannerPending(string) int          { return f.pending }
 
 func newTestAgent(t *testing.T, sess *fakeSessions, now *time.Time) (*Agent, datadir.Layout) {
 	t.Helper()
@@ -148,11 +155,20 @@ func newTestAgent(t *testing.T, sess *fakeSessions, now *time.Time) (*Agent, dat
 	return a, lay
 }
 
-// oldPrompt makes the current conversation one started on the previous
-// prompt version: the one thing, besides its size, that changes the shift.
-func oldPrompt(a *Agent) {
+// bigConversation makes the front's current conversation one due a change of
+// shift by size: its last call past the limit, its transcript quiet, its
+// shift old enough. The conversation has the session ID sess holds.
+func bigConversation(t *testing.T, a *Agent, sess *fakeSessions, now time.Time) {
+	t.Helper()
+	if a.cfg.ClaudeDir == "" {
+		a.cfg.ClaudeDir = t.TempDir()
+	}
+	sess.mu.Lock()
+	sid := sess.st.SessionID
+	sess.mu.Unlock()
+	writeTranscript(t, a, a.cfg.ClaudeDir, sid, 300_000, now.Add(-10*time.Minute))
 	a.mu.Lock()
-	a.state.Prompt = PromptVersion - 1
+	a.state.ShiftAt = now.Add(-3 * time.Hour)
 	a.mu.Unlock()
 }
 
@@ -188,7 +204,7 @@ func TestLaunchArgv(t *testing.T) {
 			t.Errorf("argv has %q: %s", bad, got)
 		}
 	}
-	if o.Workspace != lay.PlannerWorkDir() || !o.Exempt || o.Backend != "claude" || o.CrossSessionInbound != "accept" || o.PromptCacheTTL != "1h" {
+	if o.Workspace != lay.PlannerWorkDir() || !o.Exempt || o.Backend != "claude" || o.CrossSessionInbound != "hold" || o.PromptCacheTTL != "1h" {
 		t.Errorf("opts = %+v", o)
 	}
 	for _, rule := range []string{"Read(~/.aws/**)", "Read(~/.ssh/**)", "Read(~/.naozhi/*.yaml)", "Read(~/.naozhi/**/*.yaml)"} {
@@ -228,7 +244,7 @@ func TestName(t *testing.T) {
 	a.reconcile(context.Background()) // spawn
 	sess.st.SessionID = "s1"
 	now = time.Date(2026, 11, 4, 8, 30, 0, 0, loc)
-	oldPrompt(a)
+	bigConversation(t, a, sess, now)
 	a.reconcile(context.Background()) // shift change
 	if len(sess.names) != 2 || sess.names[0] != want || sess.names[1] != want || a.Name() != want {
 		t.Errorf("names = %q, Name() = %s, want %s", sess.names, a.Name(), want)
@@ -346,7 +362,7 @@ func TestHandoffFailureKeepsConversation(t *testing.T) {
 		turns := &fakeTurns{reply: reply, turnErr: err}
 		a.turns = turns
 		a.reconcile(context.Background())
-		oldPrompt(a)
+		bigConversation(t, a, sess, now)
 		return a, sess, turns, &now, lay
 	}
 	stored := func(lay datadir.Layout) int {
@@ -380,7 +396,7 @@ func TestHandoffFailureKeepsConversation(t *testing.T) {
 			*now = now.Add(time.Minute)
 			turns.reply, turns.turnErr = "## 进行中\n统计任务", nil
 			a.reconcile(ctx)
-			name := fmt.Sprintf("%s-v%d.md", shiftDay(*now), PromptVersion)
+			name := fmt.Sprintf("%s-c1.md", shiftDay(*now))
 			saved, err := os.ReadFile(filepath.Join(lay.PlannerHandoffRoot(), name))
 			if sess.recreated != 1 || err != nil || string(saved) != turns.reply {
 				t.Fatalf("after the retry: recreated %d, handoff %q, %v", sess.recreated, saved, err)
@@ -441,7 +457,7 @@ func TestShiftChangeRestartFails(t *testing.T) {
 
 	sess.recreateErr = errors.New("spawn failed")
 	now = time.Date(2026, 11, 4, 8, 30, 0, 0, loc)
-	oldPrompt(a)
+	bigConversation(t, a, sess, now)
 	a.reconcile(ctx)
 	sess.recreateErr = nil
 	if st := a.Status(); st.Alive || st.Shift != "2026-11-03" || len(turns.sent) != 1 {
@@ -727,7 +743,7 @@ func TestSendRef(t *testing.T) {
 		{text: " 帮我盯着 ", ref: refKey, head: ref + "\n<naozhi-snapshot", tail: "</naozhi-snapshot>\n\n帮我盯着"},
 		{ref: refKey, head: ref + "\n<naozhi-snapshot", tail: "</naozhi-snapshot>"},
 		{text: "x", ref: "dashboard:direct:gone:general", err: ErrNoRef},
-		{text: "x", ref: Key, err: ErrNoRef},
+		{text: "x", ref: sessionkey.PlannerMainKey, err: ErrNoRef},
 		{text: "  ", err: ErrEmpty},
 	} {
 		a, _ := newTestAgent(t, &fakeSessions{}, &now)
@@ -962,7 +978,7 @@ func TestNotesAcrossRestart(t *testing.T) {
 	turns := &fakeTurns{}
 	a.turns = turns
 	a.Note("已派出：修登录（task:abc）")
-	if err := j.Append(journal.Entry{TS: now, Kind: journal.KindHealth, Unit: Key}); err != nil {
+	if err := j.Append(journal.Entry{TS: now, Kind: journal.KindHealth, Unit: sessionkey.PlannerMainKey}); err != nil {
 		t.Fatal(err)
 	}
 	now = now.Add(time.Minute)
@@ -982,11 +998,11 @@ func TestNotesAcrossRestart(t *testing.T) {
 	}
 }
 
-// TestPromptUpgradeChangesShift: a conversation started on an older system
-// prompt changes shift at once (a resumed one keeps its first prompt), under
-// its own handoff name, and only once; a dead Planner just records the new
-// version when its fresh conversation starts.
-func TestPromptUpgradeChangesShift(t *testing.T) {
+// TestFrontPromptUpgradeKeepsConversation: a front conversation whose live
+// process runs on an older prompt is restarted on the conversation, once idle
+// and with no handoff (D148): not a change of shift. The restart records the
+// new version, and the shift changes only by size.
+func TestFrontPromptUpgradeKeepsConversation(t *testing.T) {
 	loc := time.FixedZone("CST", 8*3600)
 	now := time.Date(2026, 11, 4, 21, 0, 0, 0, loc)
 	sess := &fakeSessions{st: SessionState{Exists: true, Alive: true, SessionID: "s1", Running: true}}
@@ -994,52 +1010,55 @@ func TestPromptUpgradeChangesShift(t *testing.T) {
 	turns := &fakeTurns{reply: "## 进行中\n统计任务"}
 	a.turns = turns
 	a.mu.Lock()
-	a.state.Shift, a.state.Prompt = shiftDay(now), PromptVersion-1
+	a.state.Shift, a.state.Prompt = shiftDay(now), PromptVersionFront-1
 	a.mu.Unlock()
 	ctx := context.Background()
 
 	a.reconcile(ctx) // waits out a running turn
-	if sess.recreated != 0 {
-		t.Fatalf("changed shift during a turn")
+	if sess.st.Alive != true {
+		t.Fatalf("restarted during a turn")
 	}
 	sess.mu.Lock()
 	sess.st.Running = false
 	sess.mu.Unlock()
-	a.reconcile(ctx)
-	if sess.recreated != 1 {
-		t.Fatalf("recreated %d, want 1", sess.recreated)
+	a.reconcile(ctx) // idle: the process goes
+	if sess.st.Alive {
+		t.Fatalf("the process on the old prompt still runs")
 	}
-	name := fmt.Sprintf("%s-v%d.md", shiftDay(now), PromptVersion)
-	if saved, err := os.ReadFile(filepath.Join(lay.PlannerHandoffRoot(), name)); err != nil || string(saved) != turns.reply {
-		t.Fatalf("handoff %s = %q, %v", name, saved, err)
+	a.reconcile(ctx) // revived on the same conversation
+	if !sess.st.Alive || sess.st.SessionID != "s1" || sess.recreated != 0 || len(turns.sent) != 0 {
+		t.Fatalf("after the restart: %+v, recreated %d, turns %q", sess.st, sess.recreated, turns.sent)
 	}
-	a.reconcile(ctx)
-	if sess.recreated != 1 {
-		t.Fatalf("changed shift again: recreated %d", sess.recreated)
+	if files, _ := os.ReadDir(lay.PlannerHandoffRoot()); len(files) != 0 {
+		t.Errorf("a handoff was stored: %v", files)
 	}
 	a.mu.Lock()
-	got := a.state.Prompt
+	got, shift := a.state.Prompt, a.state.Shift
 	a.mu.Unlock()
-	if got != PromptVersion {
-		t.Errorf("prompt = %d, want %d", got, PromptVersion)
+	if got != PromptVersionFront || shift != shiftDay(now) {
+		t.Errorf("prompt = %d (want %d), shift = %s (want %s)", got, PromptVersionFront, shift, shiftDay(now))
+	}
+	a.reconcile(ctx)
+	if sess.recreated != 0 || !sess.st.Alive {
+		t.Errorf("restarted again: recreated %d, %+v", sess.recreated, sess.st)
 	}
 }
 
-// TestPromptUpgradeChangesShiftWithUnknownSessionID: a live Planner adopted
-// from a shim before its first turn has no session ID yet but still runs on
-// the old prompt, so it changes shift too.
-func TestPromptUpgradeChangesShiftWithUnknownSessionID(t *testing.T) {
+// TestFrontPromptUpgradeWithUnknownSessionID: a live Planner adopted from a
+// shim before its first turn has no session ID yet but still runs on the old
+// prompt, so it restarts too.
+func TestFrontPromptUpgradeWithUnknownSessionID(t *testing.T) {
 	loc := time.FixedZone("CST", 8*3600)
 	now := time.Date(2026, 11, 5, 19, 22, 0, 0, loc)
 	sess := &fakeSessions{st: SessionState{Exists: true, Alive: true}}
 	a, _ := newTestAgent(t, sess, &now)
 	a.turns = &fakeTurns{reply: "## 进行中\n无"}
 	a.mu.Lock()
-	a.state.Shift, a.state.Prompt = shiftDay(now), PromptVersion-1
+	a.state.Shift, a.state.Prompt = shiftDay(now), PromptVersionFront-1
 	a.mu.Unlock()
 	a.reconcile(context.Background())
-	if sess.recreated != 1 {
-		t.Fatalf("recreated %d, want 1", sess.recreated)
+	if sess.st.Alive || sess.recreated != 0 {
+		t.Fatalf("alive %v, recreated %d: want the process released, the conversation kept", sess.st.Alive, sess.recreated)
 	}
 }
 
@@ -1157,7 +1176,10 @@ func TestSnapshotUnchanged(t *testing.T) {
 		t.Fatalf("unnamed conversation: %q", got)
 	}
 	now = at("2026-11-04 08:30")
-	oldPrompt(a)
+	sess.mu.Lock()
+	sess.st.SessionID = "s1" // it said something, then grew past the limit
+	sess.mu.Unlock()
+	bigConversation(t, a, sess, now)
 	a.reconcile(context.Background())
 	if sess.recreated != 1 || sess.st.SessionID != "" {
 		t.Fatalf("recreated %d, state %+v", sess.recreated, sess.st)

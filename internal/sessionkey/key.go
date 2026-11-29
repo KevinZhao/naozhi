@@ -39,8 +39,14 @@ const (
 	PatrolKeyPrefix = "patrol:"
 )
 
-// PlannerMainKey is the global Planner's session key.
+// PlannerMainKey is the front Planner's session key: the one the user talks
+// to (docs/rfc/planner.md §15.24, D148).
 const PlannerMainKey = PlannerNSPrefix + "main"
+
+// PlannerBgKey is the back Planner's session key: it takes everything the
+// gateway or a session brings in, so the user's conversation does not queue
+// behind machine turns.
+const PlannerBgKey = PlannerNSPrefix + "bg"
 
 // DashboardPlatform is the platform segment (parts[0]) of dashboard-
 // originated session keys.
@@ -67,7 +73,8 @@ func IsCronKey(s string) bool { return strings.HasPrefix(s, CronKeyPrefix) }
 // IsSysKey reports whether s belongs to the system-session namespace.
 func IsSysKey(s string) bool { return strings.HasPrefix(s, SysKeyPrefix) }
 
-// IsPlannerNSKey reports whether s belongs to the global Planner's namespace.
+// IsPlannerNSKey reports whether s belongs to the Planner's namespace: its
+// front and back sessions.
 func IsPlannerNSKey(s string) bool { return strings.HasPrefix(s, PlannerNSPrefix) }
 
 // IsTaskKey reports whether s belongs to the Planner's dispatched sessions.

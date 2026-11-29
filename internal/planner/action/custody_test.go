@@ -131,7 +131,7 @@ func TestCustodyBlock(t *testing.T) {
 			if !c.nilCustody {
 				r.cfg.Custody = fc
 			}
-			r.cfg.Outside = func() string { return c.outside }
+			r.cfg.Outside = func(string) string { return c.outside }
 			r.Result(r.cfg.Planner, "好的。\n"+c.reply)
 			r.handle(<-r.ch)
 			if strings.Join(fc.sets, ",") != strings.Join(c.sets, ",") || strings.Join(fc.delivered, ",") != strings.Join(c.delivered, ",") {
@@ -177,8 +177,8 @@ func TestCustodyWatchOff(t *testing.T) {
 			r, g, _, _, _ := newRunner(t)
 			fc := &fakeCustody{on: map[string]bool{dashKey: true}, watchErr: c.watchErr}
 			r.cfg.Custody = fc
-			r.cfg.Outside = func() string { return c.outside }
-			r.cfg.Words = func() []Words { return c.words }
+			r.cfg.Outside = func(string) string { return c.outside }
+			r.cfg.Words = func(string) []Words { return c.words }
 			r.Result(r.cfg.Planner, "好的，不再看它。\n"+off)
 			r.handle(<-r.ch)
 			if strings.Join(fc.watches, ",") != strings.Join(c.watches, ",") || len(fc.sets) != 0 || !fc.on[dashKey] {
@@ -386,7 +386,7 @@ func TestCustodyTaskReceiptAndHandOff(t *testing.T) {
 	// A receipt the Planner never got (it is stopped) is not handed over:
 	// the caller leaves the choice to the user.
 	stopped := errors.New("planner stopped")
-	r.cfg.Tell = func(string) error { return stopped }
+	r.cfg.Tell = func(_, _ string) error { return stopped }
 	if err := r.HandOff(key, "在问用户：先修哪个？选项：A / B"); !errors.Is(err, stopped) {
 		t.Errorf("HandOff to a stopped Planner = %v, want its error", err)
 	}

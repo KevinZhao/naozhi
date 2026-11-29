@@ -90,7 +90,7 @@ func settingSourcesIndex(t *testing.T, argv []string) int {
 	return i + 1
 }
 
-// TestSettingSources: every session but planner:main loads its workspace's
+// TestSettingSources: every session but the Planner's two loads its workspace's
 // project sources on top of the base the settings mode picks.
 func TestSettingSources(t *testing.T) {
 	cases := []struct {
@@ -100,8 +100,10 @@ func TestSettingSources(t *testing.T) {
 		{"cron:job1", "/data/naozhi-settings.json", "project,local"},
 		{"task:abc", "/data/naozhi-settings.json", "project,local"},
 		{"planner:main", "/data/naozhi-settings.json", ""},
+		{"planner:bg", "/data/naozhi-settings.json", ""},
 		{"dashboard:direct:ss:general", "", "user,project,local"},
 		{"planner:main", "", "user"},
+		{"planner:bg", "", "user"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.key+"/"+tc.settingsFile, func(t *testing.T) {
@@ -406,6 +408,7 @@ func TestTakeoverKeepsTranscriptName(t *testing.T) {
 func TestLaunchSpecProjectSettings(t *testing.T) {
 	for key, want := range map[string]bool{
 		"planner:main":               false,
+		"planner:bg":                 false,
 		"scout:20261105T100000-ab12": false,
 		// A deep check's rules are its spec alone: the repository it reads
 		// does not get to add its own settings, hooks or MCP servers.

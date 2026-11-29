@@ -6,6 +6,7 @@ import (
 
 	"github.com/naozhi/naozhi/internal/planner/agent"
 	"github.com/naozhi/naozhi/internal/session"
+	"github.com/naozhi/naozhi/internal/sessionkey"
 )
 
 // A scout wake queued behind a running Planner turn is not merged with the
@@ -13,14 +14,19 @@ import (
 // own source, so the user's dispatch is not refused as the scout turn's
 // (Q21). In passthrough too: the Planner's requests never share the CLI.
 func TestPlannerScoutWakeRunsAlone(t *testing.T) {
-	for _, mode := range []string{"collect", "passthrough"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, tc := range []struct{ mode, key string }{
+		{"collect", sessionkey.PlannerMainKey}, {"passthrough", sessionkey.PlannerMainKey},
+		// The back's requests never share the CLI either.
+		{"collect", sessionkey.PlannerBgKey}, {"passthrough", sessionkey.PlannerBgKey},
+	} {
+		mode, key := tc.mode, tc.key
+		t.Run(mode+" "+key, func(t *testing.T) {
 			h := newParityHarness(t, parityOpts{mode: mode})
-			turns := h.session(agent.Key, mode == "passthrough")
+			turns := h.session(key, mode == "passthrough")
 			e := h.engine()
 			submit := func(src agent.Source, text string) {
 				t.Helper()
-				if _, err := e.submitPlanner(agent.Key, src, nil, text, nil, session.AgentOpts{}, nil); err != nil {
+				if _, err := e.submitPlanner(key, src, nil, text, nil, session.AgentOpts{}, nil); err != nil {
 					t.Fatalf("submit %s: %v", src, err)
 				}
 			}
@@ -37,7 +43,7 @@ func TestPlannerScoutWakeRunsAlone(t *testing.T) {
 				if c.Text != want.text {
 					t.Errorf("turn text = %q, want %q alone", c.Text, want.text)
 				}
-				if got := e.plannerTurns.sources(agent.Key); !slices.Equal(got, []agent.Source{want.src}) {
+				if got := e.plannerTurns.sources(key); !slices.Equal(got, []agent.Source{want.src}) {
 					t.Errorf("%q judged by %q, want [%s]", want.text, got, want.src)
 				}
 				turns.answer(okTurn("R"))
@@ -55,11 +61,11 @@ func TestPlannerWatchWakeRunsAlone(t *testing.T) {
 	for _, src := range []agent.Source{agent.SourceWatch, agent.SourceWatchOutside} {
 		t.Run(string(src), func(t *testing.T) {
 			h := newParityHarness(t, parityOpts{mode: "collect"})
-			turns := h.session(agent.Key, false)
+			turns := h.session(sessionkey.PlannerMainKey, false)
 			e := h.engine()
 			submit := func(src agent.Source, text string) {
 				t.Helper()
-				if _, err := e.submitPlanner(agent.Key, src, nil, text, nil, session.AgentOpts{}, nil); err != nil {
+				if _, err := e.submitPlanner(sessionkey.PlannerMainKey, src, nil, text, nil, session.AgentOpts{}, nil); err != nil {
 					t.Fatalf("submit %s: %v", src, err)
 				}
 			}
@@ -77,7 +83,7 @@ func TestPlannerWatchWakeRunsAlone(t *testing.T) {
 				if c.Text != want.text || c.Source != want.entry {
 					t.Errorf("turn = %q with entry source %q, want %q alone with %q", c.Text, c.Source, want.text, want.entry)
 				}
-				if got := e.plannerTurns.sources(agent.Key); !slices.Equal(got, []agent.Source{want.src}) {
+				if got := e.plannerTurns.sources(sessionkey.PlannerMainKey); !slices.Equal(got, []agent.Source{want.src}) {
 					t.Errorf("%q judged by %q, want [%s]", want.text, got, want.src)
 				}
 				turns.answer(okTurn("R"))
@@ -94,7 +100,7 @@ func TestPlannerWatchWakeRunsAlone(t *testing.T) {
 // and a dispatch's first message is the Planner's.
 func TestPlannerTurnEntrySource(t *testing.T) {
 	h := newParityHarness(t, parityOpts{mode: "collect"})
-	turns := h.session(agent.Key, false)
+	turns := h.session(sessionkey.PlannerMainKey, false)
 	e := h.engine()
 	for _, tc := range []struct {
 		src  agent.Source
@@ -114,7 +120,7 @@ func TestPlannerTurnEntrySource(t *testing.T) {
 		{agent.SourceWatchRefusal, "refusal"},
 		{agent.SourceShift, "shift"},
 	} {
-		if _, err := e.submitPlanner(agent.Key, tc.src, nil, "m-"+string(tc.src), nil, session.AgentOpts{}, nil); err != nil {
+		if _, err := e.submitPlanner(sessionkey.PlannerMainKey, tc.src, nil, "m-"+string(tc.src), nil, session.AgentOpts{}, nil); err != nil {
 			t.Fatalf("submit %s: %v", tc.src, err)
 		}
 		c := turns.next(t, string(tc.src)+" turn")

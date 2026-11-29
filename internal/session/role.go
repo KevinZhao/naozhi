@@ -28,7 +28,8 @@ const (
 	// RoleSys is a naozhi-internal background daemon session
 	// (AutoTitler etc.). Key shape "sys:{daemon-name}".
 	RoleSys
-	// RolePlanner is the global Planner. Key shape "planner:main".
+	// RolePlanner is the global Planner. Key shape "planner:main" (front) or
+	// "planner:bg" (back).
 	RolePlanner
 	// RoleTask is a session the Planner dispatched. Key shape "task:<id>".
 	RoleTask

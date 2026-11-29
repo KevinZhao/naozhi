@@ -54,7 +54,7 @@ func TestRememberRefused(t *testing.T) {
 				userTurn(r, said)
 			}
 			if c.outside != "" {
-				r.cfg.Outside = func() string { return c.outside }
+				r.cfg.Outside = func(string) string { return c.outside }
 			}
 			out := rememberer(r, c.err)
 			r.Result(r.cfg.Planner, block(`{"type":"remember","workspace":"w","name":"n","text":"t"}`))

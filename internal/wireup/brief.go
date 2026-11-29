@@ -33,7 +33,10 @@ func RoutineResults(sched *cron.Scheduler) func(since, until time.Time) []brief.
 // snapshot with the lines of work. false when the Planner cannot take it
 // (off, stopped, starting), and the brief goes out without waiting. nil
 // without a Planner.
-func BriefTidy(a *agent.Agent) func(text string) bool {
+func BriefTidy(a interface {
+	Waker
+	Enabled() bool
+}) func(text string) bool {
 	if !a.Enabled() {
 		return nil
 	}

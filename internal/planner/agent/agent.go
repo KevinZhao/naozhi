@@ -1,9 +1,10 @@
-// Package agent runs the global Planner session, planner:main
-// (docs/rfc/planner.md §15.1 P3a, §4.1): its launch spec, keeping it alive,
-// the daily shift change with a handoff summary, and the entry user messages
-// take to it — a deterministic snapshot before each message and a receipt
-// within a second. The Planner itself is a Claude CLI session; nothing here
-// calls a model directly.
+// Package agent runs the Planner's two sessions (docs/rfc/planner.md §15.1
+// P3a, §4.1, §15.24 D148): its launch spec, keeping each alive, the change of
+// shift, and the entry messages take to them. The front, planner:main, takes
+// the user's messages with a deterministic snapshot before each and a receipt
+// within a second; the back, planner:bg, everything else the gateway and the
+// sessions bring in (Pair routes by source). Each is a Claude CLI session;
+// nothing here calls a model directly.
 package agent
 
 import (
@@ -40,7 +41,6 @@ import (
 
 // Launch spec (§15.1, §4.1).
 const (
-	Key    = sessionkey.PlannerMainKey
 	Model  = "claude-opus-5-5[1m]"
 	Effort = "medium"
 	// PromptCacheTTL keeps the Planner's prompt cache an hour (§5.2): its
@@ -49,17 +49,25 @@ const (
 	PromptCacheTTL = "1h"
 )
 
-// NameFor is the Planner's --name for the state root root: "planner-" and a
-// short hash of the root's absolute path. Every naozhi on a machine shares
-// CC's cross-session channel, so a fixed name would take another instance's
-// reports; the hash keeps the name the same across restarts and shift
-// changes, which is what the sessions it dispatched were told (D92).
-func NameFor(root string) string {
+// NameFor is the front Planner's --name for the state root root: "planner-"
+// and a short hash of the root's absolute path. Every naozhi on a machine
+// shares CC's cross-session channel, so a fixed name would take another
+// instance's reports; the hash keeps the name the same across restarts and
+// shift changes (D92).
+func NameFor(root string) string { return "planner-" + rootHash(root) }
+
+// BackNameFor is the back Planner's: the name the sessions it dispatched are
+// told to report to. It differs from the front's, so a cross-session message
+// finds the one session meant (Router.SessionKeyForCLIName takes the smallest
+// key on a name two sessions share).
+func BackNameFor(root string) string { return "planner-bg-" + rootHash(root) }
+
+func rootHash(root string) string {
 	if abs, err := filepath.Abs(root); err == nil {
 		root = abs
 	}
 	sum := sha256.Sum256([]byte(root))
-	return "planner-" + hex.EncodeToString(sum[:3])
+	return hex.EncodeToString(sum[:3])
 }
 
 // ReceiptText is the gateway's receipt for a user message (§4.1 先回执再干活).
@@ -87,19 +95,49 @@ const (
 	// handoffMaxRunes caps a stored summary. The prompt asks for 2,000 字
 	// (§15.12 ⑧); a little over it is kept whole rather than cut mid-line.
 	handoffMaxRunes = 3000
-	// A conversation whose last call was sent more than sizeShiftTokens
-	// (input + cache_read + cache_creation) changes shift once the Planner
-	// has been idle sizeShiftIdle, at most once per sizeShiftGap since the
-	// conversation started (§15.12 ⑧, D106).
+	// The front's conversation whose last call was sent more than
+	// sizeShiftTokens (input + cache_read + cache_creation) changes shift
+	// once the Planner has been idle sizeShiftIdle, at most once per
+	// sizeShiftGap since the conversation started (§15.12 ⑧, D106).
 	sizeShiftTokens = 250_000
 	sizeShiftIdle   = 5 * time.Minute
 	sizeShiftGap    = 2 * time.Hour
+	// The back's holds nothing that is not in a file (ledger, digests, logs,
+	// sidecars), so it starts over, with no summary, past backSizeTokens or a
+	// day old, once nothing runs or waits (§15.24, D148).
+	backSizeTokens = 60_000
+	backSizeIdle   = time.Minute
+	backSizeGap    = 15 * time.Minute
+	backMaxAge     = 24 * time.Hour
 	// reviveBackoff doubles from its base after each failed revival, up to
 	// its cap.
 	reviveBackoffBase = time.Minute
 	reviveBackoffMax  = 30 * time.Minute
 	// maxMessageBytes caps a user message, the dashboard send's cap.
 	maxMessageBytes = 1 << 20
+)
+
+// policy is how a session's conversation is kept: the front's is long, with a
+// handoff summary when it is replaced; the back's is short and starts over
+// with none (§15.24, D148).
+type policy struct {
+	// handoff: a change of shift asks the outgoing session for a summary.
+	handoff bool
+	// A conversation whose last call was sent more than sizeTokens changes
+	// shift once its transcript has been quiet sizeIdle, at most once per
+	// sizeGap since it started; maxAge (0 for none) is how old one may get.
+	sizeTokens int64
+	sizeIdle   time.Duration
+	sizeGap    time.Duration
+	maxAge     time.Duration
+	// inbound is the session's crossSessionInbound: the front only notes a
+	// cross-session message ("hold"), the back runs it as a turn.
+	inbound string
+}
+
+var (
+	frontPolicy = policy{handoff: true, sizeTokens: sizeShiftTokens, sizeIdle: sizeShiftIdle, sizeGap: sizeShiftGap, inbound: "hold"}
+	backPolicy  = policy{sizeTokens: backSizeTokens, sizeIdle: backSizeIdle, sizeGap: backSizeGap, maxAge: backMaxAge, inbound: "accept"}
 )
 
 // Errors Send and SetStopped report; the HTTP layer maps them to statuses.
@@ -112,7 +150,7 @@ var (
 	ErrNoRef    = errors.New("没有这个会话")
 )
 
-// SessionState is what the router knows of planner:main.
+// SessionState is what the router knows of one Planner session.
 type SessionState struct {
 	Exists bool
 	// Alive is a running process; a suspended session only has an ID.
@@ -156,6 +194,10 @@ type Turns interface {
 	// PlannerTurnWords is the user's words of key's requests in flight,
 	// oldest first (TurnWords); none between turns.
 	PlannerTurnWords(key string) []Words
+	// PlannerPending is how many requests on key were submitted and have
+	// neither finished nor been dropped, running or queued; a request not
+	// begun is in no PlannerTurnSources.
+	PlannerPending(key string) int
 	// PlannerReceipt shows text in key's conversation as a system event,
 	// never sent to the CLI.
 	PlannerReceipt(key, text string)
@@ -168,6 +210,15 @@ type Turns interface {
 
 // Config wires an Agent.
 type Config struct {
+	// Key is the session this Agent keeps: sessionkey.PlannerMainKey, or with
+	// Back sessionkey.PlannerBgKey; "" is the role's own.
+	Key string
+	// Back makes the Agent the back Planner: it keeps no handoff (a change of
+	// shift starts over with no summary, by size or age), takes no stop
+	// switch of its own (Leader's) and its state is Layout.PlannerBgAgentPath.
+	Back bool
+	// Leader is the front Agent whose stop switch governs a back one.
+	Leader *Agent
 	// Enabled is planner.enabled.
 	Enabled bool
 	// Layout is the session store's data layout; the state root, the
@@ -230,14 +281,13 @@ type Status struct {
 	Workspaces map[string]string `json:"workspaces,omitempty"`
 }
 
-// persisted is agent.json.
+// persisted is agent.json, and the back's agent-bg.json.
 type persisted struct {
 	V       int    `json:"v"`
 	Stopped bool   `json:"stopped"`
 	Shift   string `json:"shift,omitempty"`
-	// Prompt is the PromptVersion the current conversation started with. A
-	// resumed conversation keeps its first system prompt, so after an
-	// upgrade the shift changes at once.
+	// Prompt is the prompt version the live process started with: a newer
+	// one restarts the front on its conversation, the back on a fresh one.
 	Prompt int `json:"prompt,omitempty"`
 	// Handoff names a stored summary not yet handed to a new conversation
 	// (its restart failed, or the send did): the shift day, or the day and
@@ -254,14 +304,24 @@ type persisted struct {
 	// Held is the receipts and the watched sessions' turn ends waiting
 	// (held.go), kept so a restart loses none.
 	Held []heldReceipt `json:"held,omitempty"`
+	// Dispatched are the sessions the front dispatched that no snapshot it
+	// ran with listed yet (RecordDispatched).
+	Dispatched []Dispatched `json:"dispatched,omitempty"`
 }
 
-// Agent keeps planner:main running and takes the user's messages to it.
+// Agent keeps one Planner session running: planner:main for the user, or
+// with Config.Back planner:bg for everything else.
 type Agent struct {
 	cfg  Config
 	wake chan struct{}
-	// name is the Planner's --name (NameFor).
-	name string
+	// key is the session kept, name its --name (NameFor, BackNameFor).
+	key, name string
+	// promptVersion is the version of the system prompt it spawns with, and
+	// pol how its conversation is kept (frontPolicy, backPolicy).
+	promptVersion int
+	pol           policy
+	// followers are the back Agents this front's stop switch governs.
+	followers []*Agent
 
 	mu     sync.Mutex
 	state  persisted
@@ -345,14 +405,58 @@ func New(cfg Config) *Agent {
 		slog.Warn("planner: no state root (session.store_path); planner.enabled ignored")
 		cfg.Enabled = false
 	}
-	a := &Agent{cfg: cfg, wake: make(chan struct{}, 1), name: NameFor(cfg.Layout.PlannerRoot()),
+	if cfg.Key == "" {
+		cfg.Key = sessionkey.PlannerMainKey
+		if cfg.Back {
+			cfg.Key = sessionkey.PlannerBgKey
+		}
+	}
+	a := &Agent{cfg: cfg, wake: make(chan struct{}, 1), key: cfg.Key, name: NameFor(cfg.Layout.PlannerRoot()),
+		promptVersion: PromptVersionFront, pol: frontPolicy,
 		parked: parked.New(cfg.Layout.PlannerParkedPath(), cfg.Layout.PlannerDecidePath(), cfg.Now)}
-	a.state = loadState(cfg.Layout.PlannerAgentPath())
+	if cfg.Back {
+		a.name, a.promptVersion, a.pol = BackNameFor(cfg.Layout.PlannerRoot()), PromptVersionBack, backPolicy
+		if cfg.Leader != nil {
+			cfg.Leader.mu.Lock()
+			cfg.Leader.followers = append(cfg.Leader.followers, a)
+			cfg.Leader.mu.Unlock()
+		}
+	}
+	a.state = loadState(a.statePath(), cfg.Back)
 	a.opts = a.buildOpts()
 	return a
 }
 
-func loadState(path string) persisted {
+// statePath is where this session's state is kept.
+func (a *Agent) statePath() string {
+	if a.cfg.Back {
+		return a.cfg.Layout.PlannerBgAgentPath()
+	}
+	return a.cfg.Layout.PlannerAgentPath()
+}
+
+// workDir is this session's working directory.
+func (a *Agent) workDir() string {
+	if a.cfg.Back {
+		return a.cfg.Layout.PlannerBgWorkDir()
+	}
+	return a.cfg.Layout.PlannerWorkDir()
+}
+
+// Key is the session this Agent keeps.
+func (a *Agent) Key() string { return a.key }
+
+// stopped reports the runtime switch: the front's own, which the back reads.
+func (a *Agent) stopped() bool {
+	if l := a.cfg.Leader; l != nil {
+		return l.stopped()
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.state.Stopped
+}
+
+func loadState(path string, back bool) persisted {
 	st := persisted{V: 1}
 	data, err := os.ReadFile(path)
 	switch {
@@ -363,6 +467,12 @@ func loadState(path string) persisted {
 			return st
 		}
 	}
+	if back {
+		// The stop switch is the front's: what an unreadable file loses here
+		// is the lines waiting, which the sessions' next turn ends tell again.
+		slog.Warn("planner: back state unreadable; starting afresh", "path", path, "err", err)
+		return st
+	}
 	// An unreadable file may hold a stop: fail closed, the switch turns it
 	// back on.
 	slog.Warn("planner: state unreadable; starting stopped", "path", path, "err", err)
@@ -370,7 +480,7 @@ func loadState(path string) persisted {
 }
 
 func (a *Agent) saveLocked() {
-	path := a.cfg.Layout.PlannerAgentPath()
+	path := a.statePath()
 	data, err := json.MarshalIndent(a.state, "", "  ")
 	if err == nil {
 		if err = datadir.EnsureDir(filepath.Dir(path)); err == nil {
@@ -382,14 +492,14 @@ func (a *Agent) saveLocked() {
 	}
 }
 
-// Name is the Planner's cross-session name, the one the sessions it
-// dispatches report to.
+// Name is the session's cross-session name. The back's is the one the
+// sessions the Planner dispatches report to.
 func (a *Agent) Name() string { return a.name }
 
-// Busy reports whether a Planner turn is running.
-func (a *Agent) Busy() bool { return a.cfg.Sessions.State(Key).Running }
+// Busy reports whether a turn of this session is running.
+func (a *Agent) Busy() bool { return a.cfg.Sessions.State(a.key).Running }
 
-// Opts is planner:main's spawn options. Every argv-bearing field rides in
+// Opts is the session's spawn options. Every argv-bearing field rides in
 // the shim's SpawnOverlay, so a restart rebuilds the same argv.
 func (a *Agent) Opts() sessionview.AgentOpts {
 	a.mu.Lock()
@@ -405,16 +515,16 @@ func (a *Agent) buildOpts() sessionview.AgentOpts {
 		Model:     Model,
 		Effort:    Effort,
 		Backend:   "claude",
-		Workspace: a.cfg.Layout.PlannerWorkDir(),
+		Workspace: a.workDir(),
 		Exempt:    true,
 		// Rendered as --append-system-prompt.
-		SystemPrompt:   systemPrompt(root, a.name, memoryIndexes(a.cfg.Home)),
+		SystemPrompt:   systemPrompt(a.promptVersion, root, a.name, memoryIndexes(a.cfg.Home)),
 		PermissionMode: "dontAsk",
 		Name:           a.name,
 		// Only the servers of the scope's own --mcp-config, never the
 		// router-wide cli.mcp_config with its write tools' servers whole.
 		StrictMCPConfig:     true,
-		CrossSessionInbound: "accept",
+		CrossSessionInbound: a.pol.inbound,
 		PromptCacheTTL:      PromptCacheTTL,
 	}
 	a.cur = a.scope()
@@ -701,18 +811,19 @@ func memoryIndexes(home string) []string {
 	return out
 }
 
-// Start runs the lifecycle until ctx ends: it keeps planner:main alive and
-// changes its shift when the conversation grew too large or an upgrade
-// changed its prompt. With planner.enabled off it only stops a
-// Planner an earlier run left alive.
+// Start runs the lifecycle until ctx ends: it keeps the session alive and
+// changes its shift when the conversation grew too large (the back's also
+// when it got old or its prompt changed; the front takes a new prompt on its
+// conversation). With planner.enabled off it only stops a Planner an earlier
+// run left alive.
 func (a *Agent) Start(ctx context.Context, turns Turns, snapshot func() health.Snapshot) {
 	if !a.cfg.Enabled {
-		if st := a.cfg.Sessions.State(Key); st.Alive && a.cfg.Sessions.Release(Key) {
+		if st := a.cfg.Sessions.State(a.key); st.Alive && a.cfg.Sessions.Release(a.key) {
 			slog.Info("planner: disabled; stopped the running Planner")
 		}
 		return
 	}
-	if err := datadir.EnsureDir(a.cfg.Layout.PlannerWorkDir()); err != nil {
+	if err := datadir.EnsureDir(a.workDir()); err != nil {
 		slog.Warn("planner: working directory unusable; not starting", "err", err)
 		return
 	}
@@ -752,16 +863,22 @@ func (a *Agent) reconcile(ctx context.Context) {
 		}
 	}()
 	now := a.cfg.Now()
+	stopped := a.stopped()
 	a.mu.Lock()
-	stopped, opts := a.state.Stopped, a.opts
+	opts := a.opts
+	if stopped && a.cfg.Back {
+		// The front drops its stopped Planner's lines at the switch; the back
+		// was not there to.
+		a.dropWatchLocked()
+	}
 	a.mu.Unlock()
 	if stopped {
-		if a.cfg.Sessions.State(Key).Alive {
-			a.cfg.Sessions.Release(Key)
+		if a.cfg.Sessions.State(a.key).Alive {
+			a.cfg.Sessions.Release(a.key)
 		}
 		return
 	}
-	st := a.cfg.Sessions.State(Key)
+	st := a.cfg.Sessions.State(a.key)
 	if !st.Alive {
 		// A revival may not resume the conversation (its resume target
 		// lost): the next message carries a full snapshot.
@@ -781,31 +898,69 @@ func (a *Agent) reconcile(ctx context.Context) {
 	// failed waits out its retry.
 	due := !st.Running && !now.Before(a.shiftRetryAt)
 	a.mu.Unlock()
-	// The conversation is kept from day to day (D130): a new one starts only
-	// on a new prompt or past the size limit.
 	switch {
 	case shift == "":
 		a.markShift(now)
-	case prompt != PromptVersion && due:
-		// An upgrade changed the system prompt, which the resumed
-		// conversation would keep. A fresh conversation was marked above, so
-		// this is one started on the old prompt, even when its session ID is
-		// unknown (a shim adopted before its first turn).
-		a.changeShift(ctx, now, fmt.Sprintf("%s-v%d", shiftDay(now), PromptVersion))
-	case prompt != PromptVersion:
+	case a.cfg.Back:
+		// Its conversation is the gateway's working memory and nothing more:
+		// replaced, with no summary, once idle and past a limit.
+		if due && a.idle(st) && a.backStale(now, st.SessionID, prompt) {
+			a.changeShift(ctx, now, "")
+			return
+		}
+		a.refreshScope(st)
+		a.flushHeld(now)
 	case pending != "":
 		a.sendHandoff(pending, nil, opts)
 	case due && a.oversized(now, st.SessionID):
 		a.changeShift(ctx, now, a.sizeShiftName(now))
 	default:
+		// A new prompt is taken on the conversation (D148): the process
+		// restarts with it, a shift change only by size.
 		a.refreshScope(st)
 		a.flushHeld(now)
 	}
 }
 
+// idle reports whether the session has nothing in flight or queued: no turn
+// running, no request submitted and unfinished (a queued one would run on the
+// new conversation without the one it was meant for), no turn the last run
+// carried over.
+func (a *Agent) idle(st SessionState) bool {
+	a.mu.Lock()
+	turns := a.turns
+	a.mu.Unlock()
+	if st.Running || turns == nil {
+		return false
+	}
+	return turns.PlannerPending(a.key) == 0 && len(turns.PlannerTurnSources(a.key)) == 0
+}
+
+// backStale reports whether the back's conversation is due to start over: its
+// prompt version is not the current one, it is a day old, or its last call's
+// context is past backSizeTokens. One that has said nothing yet (no session
+// ID) has nothing to start over from.
+func (a *Agent) backStale(now time.Time, sessionID string, prompt int) bool {
+	if sessionID == "" {
+		return false
+	}
+	a.mu.Lock()
+	since := a.state.ShiftAt
+	a.mu.Unlock()
+	switch {
+	case prompt != a.promptVersion:
+		slog.Info("planner: back prompt changed; starting a new conversation", "from", prompt, "to", a.promptVersion)
+		return true
+	case a.pol.maxAge > 0 && !since.IsZero() && now.Sub(since) >= a.pol.maxAge:
+		slog.Info("planner: back conversation a day old; starting a new one")
+		return true
+	}
+	return a.oversized(now, sessionID)
+}
+
 // oversized reports whether the conversation sessionID is due a change of
-// shift by size: its last call's context past sizeShiftTokens, its
-// transcript untouched for sizeShiftIdle and its shift sizeShiftGap old.
+// shift by size: its last call's context past the policy's sizeTokens, its
+// transcript untouched for sizeIdle and its shift sizeGap old.
 func (a *Agent) oversized(now time.Time, sessionID string) bool {
 	if sessionID == "" || a.cfg.ClaudeDir == "" {
 		return false
@@ -813,12 +968,12 @@ func (a *Agent) oversized(now time.Time, sessionID string) bool {
 	a.mu.Lock()
 	since := a.state.ShiftAt
 	a.mu.Unlock()
-	if !since.IsZero() && now.Sub(since) < sizeShiftGap {
+	if !since.IsZero() && now.Sub(since) < a.pol.sizeGap {
 		return false
 	}
-	path := claudefs.LocateSessionJSONL(a.cfg.ClaudeDir, a.cfg.Layout.PlannerWorkDir(), sessionID)
+	path := claudefs.LocateSessionJSONL(a.cfg.ClaudeDir, a.workDir(), sessionID)
 	fi, err := os.Stat(path)
-	if err != nil || now.Sub(fi.ModTime()) < sizeShiftIdle {
+	if err != nil || now.Sub(fi.ModTime()) < a.pol.sizeIdle {
 		return false
 	}
 	a.mu.Lock()
@@ -835,8 +990,8 @@ func (a *Agent) oversized(now time.Time, sessionID string) bool {
 		a.ctxSeen = seen
 		a.mu.Unlock()
 	}
-	if seen.present && seen.tokens > sizeShiftTokens {
-		slog.Info("planner: context past the size limit; changing shift", "tokens", seen.tokens)
+	if seen.present && seen.tokens > a.pol.sizeTokens {
+		slog.Info("planner: context past the size limit; changing shift", "key", a.key, "tokens", seen.tokens)
 		return true
 	}
 	return false
@@ -854,37 +1009,40 @@ func (a *Agent) sizeShiftName(now time.Time) string {
 	}
 }
 
-// refreshScope keeps the Planner's scope in step with the workspace
-// registry and cli.mcp_config: a new one goes into the spawn options at
-// once, and a live process started on another is released while idle, to be
-// resumed on its conversation with it at the next reconcile.
+// refreshScope keeps the Planner's scope and prompt in step with what is
+// configured: a new scope goes into the spawn options at once, and a live
+// process started on another scope, or on an older prompt (the front's:
+// the back changes its shift instead), is released while idle, to be
+// resumed on its conversation with the new ones at the next reconcile.
 func (a *Agent) refreshScope(st SessionState) {
 	want := a.scope()
 	a.mu.Lock()
 	a.cur = want
 	want.apply(&a.opts)
-	stale := a.state.Scope != want.sum()
+	stale := a.state.Scope != want.sum() || !a.cfg.Back && a.state.Prompt != a.promptVersion
 	shifting := a.shifting
 	a.mu.Unlock()
 	if !stale || !st.Alive || st.Running || shifting {
 		return
 	}
-	if a.cfg.Sessions.Release(Key) {
-		slog.Info("planner: scope changed; restarting on the conversation with the new one",
+	if a.cfg.Sessions.Release(a.key) {
+		slog.Info("planner: scope or prompt changed; restarting on the conversation with the new one", "key", a.key,
 			"tools", len(want.tools), "allow", len(want.allow), "deny", len(want.deny))
 		a.poke()
 	}
 }
 
-// markScopeLocked records that the process just started runs on a.cur.
+// markScopeLocked records that the process just started runs on a.cur and
+// on the current prompt.
 func (a *Agent) markScopeLocked() {
-	if sum := a.cur.sum(); a.state.Scope != sum {
-		a.state.Scope = sum
+	sum := a.cur.sum()
+	if a.state.Scope != sum || a.state.Prompt != a.promptVersion {
+		a.state.Scope, a.state.Prompt = sum, a.promptVersion
 		a.saveLocked()
 	}
 }
 
-// revive spawns or resumes planner:main, pacing retries after failures.
+// revive spawns or resumes the session, pacing retries after failures.
 func (a *Agent) revive(ctx context.Context, now time.Time, opts sessionview.AgentOpts) bool {
 	a.mu.Lock()
 	wait := now.Before(a.retryAt)
@@ -892,7 +1050,7 @@ func (a *Agent) revive(ctx context.Context, now time.Time, opts sessionview.Agen
 	if wait {
 		return false
 	}
-	if err := a.cfg.Sessions.Ensure(ctx, Key, opts); err != nil {
+	if err := a.cfg.Sessions.Ensure(ctx, a.key, opts); err != nil {
 		a.failed(now, "planner: start failed", err)
 		return false
 	}
@@ -932,7 +1090,7 @@ func (a *Agent) markShift(now time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.state.Shift = shiftDay(now)
-	a.state.Prompt = PromptVersion
+	a.state.Prompt = a.promptVersion
 	a.state.ShiftAt = now
 	a.saveLocked()
 }
@@ -967,27 +1125,15 @@ func (a *Agent) changeShift(ctx context.Context, now time.Time, day string) {
 		a.shifting = false
 		a.mu.Unlock()
 	}()
-	path := a.handoffPath(day)
-	summary, err := os.ReadFile(path)
-	if err != nil {
-		text, res := a.askHandoff(ctx)
-		if ctx.Err() != nil {
-			return // shutting down: the next start changes the shift
-		}
-		if a.deferShift(now, res) {
-			return
-		}
-		if text != "" {
-			// Checked once, before it is stored: a stored summary handed
-			// over again after a failed restart is not swept twice.
-			text = a.checkHandoff(day, text)
-		}
-		summary = []byte(text)
-		if text != "" {
-			if err := datadir.EnsureDir(filepath.Dir(path)); err != nil {
-				slog.Warn("planner: handoff directory", "err", err)
-			} else if err := osutil.WriteFileAtomic(path, summary, 0o600); err != nil {
-				slog.Warn("planner: save handoff", "path", path, "err", err)
+	var summary []byte
+	// The back keeps no summary: what it held is in the files it reads.
+	if a.pol.handoff {
+		path := a.handoffPath(day)
+		var err error
+		if summary, err = os.ReadFile(path); err != nil {
+			var ok bool
+			if summary, ok = a.writeHandoff(ctx, now, day, path); !ok {
+				return
 			}
 		}
 	}
@@ -1002,7 +1148,7 @@ func (a *Agent) changeShift(ctx context.Context, now time.Time, day string) {
 	}
 	a.saveLocked()
 	a.mu.Unlock()
-	if err := a.cfg.Sessions.Recreate(ctx, Key, opts); err != nil {
+	if err := a.cfg.Sessions.Recreate(ctx, a.key, opts); err != nil {
 		// The old session is gone: revival starts the new one, and the
 		// pending summary follows it.
 		a.failed(now, "planner: shift change: start new session failed", err)
@@ -1012,10 +1158,37 @@ func (a *Agent) changeShift(ctx context.Context, now time.Time, day string) {
 	a.markScopeLocked()
 	a.mu.Unlock()
 	a.markShift(now)
-	slog.Info("planner: shift changed", "day", day, "handoff_bytes", len(summary))
+	slog.Info("planner: shift changed", "key", a.key, "day", day, "handoff_bytes", len(summary))
 	if len(summary) > 0 {
 		a.sendHandoff(day, summary, opts)
 	}
+}
+
+// writeHandoff asks the outgoing session for its summary and stores it at
+// path. ok is false when the change of shift is put off or the run is ending;
+// a summary that is empty with ok true changes the shift with none.
+func (a *Agent) writeHandoff(ctx context.Context, now time.Time, day, path string) (summary []byte, ok bool) {
+	text, res := a.askHandoff(ctx)
+	if ctx.Err() != nil {
+		return nil, false // shutting down: the next start changes the shift
+	}
+	if a.deferShift(now, res) {
+		return nil, false
+	}
+	if text != "" {
+		// Checked once, before it is stored: a stored summary handed over
+		// again after a failed restart is not swept twice.
+		text = a.checkHandoff(day, text)
+	}
+	summary = []byte(text)
+	if text != "" {
+		if err := datadir.EnsureDir(filepath.Dir(path)); err != nil {
+			slog.Warn("planner: handoff directory", "err", err)
+		} else if err := osutil.WriteFileAtomic(path, summary, 0o600); err != nil {
+			slog.Warn("planner: save handoff", "path", path, "err", err)
+		}
+	}
+	return summary, true
 }
 
 // sendHandoff hands day's summary to the current conversation, reading it
@@ -1032,7 +1205,7 @@ func (a *Agent) sendHandoff(day string, summary []byte, opts sessionview.AgentOp
 		a.mu.Lock()
 		turns := a.turns
 		a.mu.Unlock()
-		if _, err := turns.SubmitPlanner(Key, SourceShift, nil, handoffMessage(day, string(summary), a.taskIndex()), nil, opts, nil); err != nil {
+		if _, err := turns.SubmitPlanner(a.key, SourceShift, nil, handoffMessage(day, string(summary), a.taskIndex()), nil, opts, nil); err != nil {
 			slog.Warn("planner: send handoff to new session", "err", err)
 			return
 		}
@@ -1095,7 +1268,7 @@ func (a *Agent) deferShift(now time.Time, res handoffResult) bool {
 // askHandoff asks the outgoing session for its summary and waits up to
 // handoffWait; text is the summary when res is handoffWritten.
 func (a *Agent) askHandoff(ctx context.Context) (text string, res handoffResult) {
-	if a.cfg.Sessions.State(Key).SessionID == "" {
+	if a.cfg.Sessions.State(a.key).SessionID == "" {
 		return "", handoffNothing
 	}
 	a.mu.Lock()
@@ -1106,7 +1279,7 @@ func (a *Agent) askHandoff(ctx context.Context) (text string, res handoffResult)
 		err  error
 	}
 	ch := make(chan reply, 1)
-	queued, err := turns.SubmitPlanner(Key, SourceShift, nil, handoffPrompt, nil, opts, func(text string, err error) {
+	queued, err := turns.SubmitPlanner(a.key, SourceShift, nil, handoffPrompt, nil, opts, func(text string, err error) {
 		ch <- reply{text, err}
 	})
 	if err != nil {
@@ -1139,7 +1312,7 @@ func (a *Agent) askHandoff(ctx context.Context) (text string, res handoffResult)
 	// A request that never started would otherwise run first on the new
 	// conversation once the restart frees the queue.
 	if queued {
-		turns.DropPlannerQueue(Key)
+		turns.DropPlannerQueue(a.key)
 	}
 	return "", handoffFailed
 }
@@ -1155,7 +1328,7 @@ func (a *Agent) Send(text, ref string, images []clievent.Attachment) error {
 		if ref == "" {
 			return "", SourceUser, nil
 		}
-		if ref == Key || !a.cfg.Sessions.State(ref).Exists {
+		if ref == a.key || !a.cfg.Sessions.State(ref).Exists {
 			return "", "", ErrNoRef
 		}
 		return sessionRef(ref, a.cfg.Sessions.Name(ref), a.cfg.Sessions.Label(ref)), SourceHandover, nil
@@ -1187,8 +1360,9 @@ func (a *Agent) send(text string, images []clievent.Attachment, lead func() (blo
 	if !a.cfg.Enabled {
 		return ErrOff
 	}
+	stopped := a.stopped()
 	a.mu.Lock()
-	turns, stopped, opts := a.turns, a.state.Stopped, a.opts
+	turns, opts := a.turns, a.opts
 	a.mu.Unlock()
 	text = strings.TrimSpace(text)
 	switch {
@@ -1219,10 +1393,10 @@ func (a *Agent) send(text string, images []clievent.Attachment, lead func() (blo
 		said = &Words{Text: text, At: time.Now()}
 	}
 	snap, ran := a.nextSnapshot()
-	if _, err := turns.SubmitPlanner(Key, src, said, strings.TrimSpace(head+snap+"\n\n"+text), images, opts, ran); err != nil {
+	if _, err := turns.SubmitPlanner(a.key, src, said, strings.TrimSpace(head+snap+"\n\n"+text), images, opts, ran); err != nil {
 		return err
 	}
-	turns.PlannerReceipt(Key, ReceiptText)
+	turns.PlannerReceipt(a.key, ReceiptText)
 	a.mu.Lock()
 	a.userAt = a.cfg.Now()
 	a.mu.Unlock()
@@ -1297,8 +1471,9 @@ func (a *Agent) submit(src Source, said *Words, block string) error {
 	if !a.cfg.Enabled {
 		return ErrOff
 	}
+	stopped := a.stopped()
 	a.mu.Lock()
-	turns, stopped, opts := a.turns, a.state.Stopped, a.opts
+	turns, opts := a.turns, a.opts
 	a.mu.Unlock()
 	switch {
 	case stopped:
@@ -1306,7 +1481,7 @@ func (a *Agent) submit(src Source, said *Words, block string) error {
 	case turns == nil:
 		return ErrNotReady
 	}
-	_, err := turns.SubmitPlanner(Key, src, said, block, nil, opts, nil)
+	_, err := turns.SubmitPlanner(a.key, src, said, block, nil, opts, nil)
 	return err
 }
 
@@ -1318,7 +1493,7 @@ func (a *Agent) submit(src Source, said *Words, block string) error {
 func (a *Agent) nextSnapshot() (text string, ran func(string, error)) {
 	in := a.snapshotInput()
 	full, body := renderSnapshotKey(in)
-	st := a.cfg.Sessions.State(Key)
+	st := a.cfg.Sessions.State(a.key)
 	now := in.Now
 	a.mu.Lock()
 	prev, gen, shifting := a.lastSnap, a.snapGen, a.shifting
@@ -1330,14 +1505,15 @@ func (a *Agent) nextSnapshot() (text string, ran func(string, error)) {
 	// conversation cannot be told from another; a compaction may have
 	// summarised the last one away.
 	if !shifting && st.Alive && !st.Running && prev.body == body && prev.sid != "" && prev.sid == st.SessionID &&
-		!a.cfg.Sessions.CompactedSince(Key, prev.at) {
+		!a.cfg.Sessions.CompactedSince(a.key, prev.at) {
 		return unchangedSnapshot(prev.at.In(now.Location()), now), nil
 	}
 	return full, func(_ string, err error) {
 		if err != nil {
 			return
 		}
-		sid := a.cfg.Sessions.State(Key).SessionID
+		a.takeDispatched(in.Dispatched)
+		sid := a.cfg.Sessions.State(a.key).SessionID
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.snapGen == gen {
@@ -1381,6 +1557,7 @@ func (a *Agent) snapshotInput() snapshotInput {
 	if routines != nil {
 		in.Routines = orEmpty(routines())
 	}
+	in.Dispatched = a.pendingDispatched()
 	if names := a.workspaceNames(); names != nil {
 		in.Workspace = func(id string) string { return names[id] }
 	}
@@ -1415,10 +1592,11 @@ func (a *Agent) Enabled() bool { return a != nil && a.cfg.Enabled }
 
 // Status reports the switch and the session.
 func (a *Agent) Status() Status {
+	st := Status{Enabled: a.cfg.Enabled, Stopped: a.stopped(), Key: a.key}
 	a.mu.Lock()
-	st := Status{Enabled: a.cfg.Enabled, Stopped: a.state.Stopped, Key: Key, Shift: a.state.Shift}
+	st.Shift = a.state.Shift
 	a.mu.Unlock()
-	ss := a.cfg.Sessions.State(Key)
+	ss := a.cfg.Sessions.State(a.key)
 	st.Alive, st.Running = ss.Alive, ss.Running
 	st.Workspaces = a.workspaceNames()
 	return st
@@ -1435,6 +1613,8 @@ func (a *Agent) ShiftName() string {
 // SetStopped is the runtime switch, persisted in the state root. Stopping
 // ends an idle process at once, a busy one once its turn is over, and keeps
 // the conversation; resuming revives it at once.
+//
+// There is one switch for both sessions: the front's, which the back reads.
 func (a *Agent) SetStopped(stopped bool) error {
 	if !a.cfg.Enabled {
 		return ErrOff
@@ -1446,14 +1626,34 @@ func (a *Agent) SetStopped(stopped bool) error {
 		a.dropWatchLocked()
 	}
 	a.saveLocked()
+	followers := slices.Clone(a.followers)
 	a.mu.Unlock()
-	slog.Info("planner: switched", "stopped", stopped)
+	slog.Info("planner: switched", "key", a.key, "stopped", stopped)
 	// Released here so the Status the switch answers with is its outcome.
-	if stopped && a.cfg.Sessions.State(Key).Alive {
-		a.cfg.Sessions.Release(Key)
+	if stopped && a.cfg.Sessions.State(a.key).Alive {
+		a.cfg.Sessions.Release(a.key)
 	}
 	a.poke()
+	for _, f := range followers {
+		f.followStop(stopped)
+	}
 	return nil
+}
+
+// followStop is the front's switch turning: the back drops what it held for
+// a stopped Planner, and stops or starts its process with it.
+func (f *Agent) followStop(stopped bool) {
+	f.mu.Lock()
+	f.failures, f.retryAt = 0, time.Time{}
+	if stopped {
+		f.dropWatchLocked()
+		f.saveLocked()
+	}
+	f.mu.Unlock()
+	if stopped && f.cfg.Sessions.State(f.key).Alive {
+		f.cfg.Sessions.Release(f.key)
+	}
+	f.poke()
 }
 
 // Note sizes: a note's cap (a promise's text is at most 500 runes), and how
@@ -1486,7 +1686,7 @@ func (a *Agent) Note(text string) {
 	if j := a.cfg.Journal; j != nil {
 		data, err := json.Marshal(noteData{Text: text})
 		if err == nil {
-			err = j.Append(journal.Entry{TS: a.cfg.Now(), Kind: journal.KindDialog, Unit: Key, Data: data})
+			err = j.Append(journal.Entry{TS: a.cfg.Now(), Kind: journal.KindDialog, Unit: a.key, Data: data})
 		}
 		if err != nil {
 			slog.Warn("planner: journal a note", "err", err)
@@ -1496,7 +1696,7 @@ func (a *Agent) Note(text string) {
 	turns := a.turns
 	a.mu.Unlock()
 	if turns != nil {
-		turns.PlannerNote(Key, text)
+		turns.PlannerNote(a.key, text)
 	}
 }
 
@@ -1511,7 +1711,7 @@ func (a *Agent) Notes() ([]Note, error) {
 	entries, err := a.cfg.Journal.Read(now.Add(-notesLookback), now.Add(time.Minute))
 	for _, e := range entries {
 		var d noteData
-		if e.Kind != journal.KindDialog || e.Unit != Key || json.Unmarshal(e.Data, &d) != nil || d.Text == "" {
+		if e.Kind != journal.KindDialog || e.Unit != a.key || json.Unmarshal(e.Data, &d) != nil || d.Text == "" {
 			continue
 		}
 		out = append(out, Note{Time: e.TS, Text: d.Text})

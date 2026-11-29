@@ -115,7 +115,7 @@ function stripLeakedToolCalls(text) {
 // manage.
 function peerSourceHtml(e, node) {
   const name = e.peer || '';
-  if (e.peer_key === 'planner:main') return '来自 Planner';
+  if (e.peer_key && e.peer_key.startsWith('planner:')) return '来自 Planner';
   if (e.peer_key) {
     node = node || 'local';
     const s = sessionList.sessionsData[sid(e.peer_key, node)] || {};

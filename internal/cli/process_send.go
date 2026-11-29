@@ -29,7 +29,7 @@ import (
 // snapshot in it included. history/merged pairs the transcript's copy of the
 // message with the entry by the same rule.
 func loggedText(ctx context.Context, text string) string {
-	if ctxutil.SessionKey(ctx) != sessionkey.PlannerMainKey {
+	if !sessionkey.IsPlannerNSKey(ctxutil.SessionKey(ctx)) {
 		return text
 	}
 	return textutil.ElideSnapshots(text)

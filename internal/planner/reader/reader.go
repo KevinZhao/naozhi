@@ -82,9 +82,10 @@ type Config struct {
 	MCPConfig string
 	// Session runs one reader session (wireup.ScoutSession).
 	Session scout.Session
-	// Deliver hands a lookup's <naozhi-lookup> block to the Planner, a turn
-	// of its own (agent.Agent.Wake from agent.SourceLookup).
-	Deliver func(block string) error
+	// Deliver hands a lookup's <naozhi-lookup> block to the Planner session
+	// that asked (by, its key), a turn of its own (agent.Pair.WakeFor from
+	// agent.SourceLookup).
+	Deliver func(by, block string) error
 	// Shift names the Planner's current shift: the limit counts per shift.
 	Shift   func() string
 	Journal *journal.Journal
@@ -142,7 +143,10 @@ type Reader struct {
 
 	mu       sync.Mutex
 	inflight map[string]string // normalized question → run ID
-	queued   int
+	// askers are the sessions that asked each question running, in order: its
+	// answer goes to every one.
+	askers map[string][]string
+	queued int
 }
 
 // New returns a Reader; nothing runs until a lookup.
@@ -155,7 +159,7 @@ func New(cfg Config) *Reader {
 	}
 	ctx, cancel := context.WithCancel(cfg.Ctx)
 	return &Reader{cfg: cfg, dir: cfg.Layout.PlannerReaderRoot(), ctx: ctx, cancel: cancel,
-		sem: make(chan struct{}, 1), inflight: map[string]string{}}
+		sem: make(chan struct{}, 1), inflight: map[string]string{}, askers: map[string][]string{}}
 }
 
 // Enabled reports whether there is a state root, a session runner and at
@@ -195,11 +199,12 @@ func normalize(q string) string {
 	return strings.ToLower(spaces.ReplaceAllString(strings.TrimFunc(q, unicode.IsSpace), " "))
 }
 
-// Lookup asks q (why: what the Planner wants it for). The same question
-// asked today is answered from the cache at once, one running is not run
-// twice; else a reader session runs it, counted against the shift's
-// MaxPerShift, and its answer reaches the Planner when it ends.
-func (r *Reader) Lookup(q, why string) (Ticket, error) {
+// Lookup asks q (why: what the Planner wants it for) for the Planner session
+// by. The same question asked today is answered from the cache at once, one
+// running is not run twice (its answer reaches each session that asked it);
+// else a reader session runs it, counted against the shift's MaxPerShift, and
+// its answer reaches the session when it ends.
+func (r *Reader) Lookup(q, why, by string) (Ticket, error) {
 	if !r.Enabled() {
 		return Ticket{}, ErrOff
 	}
@@ -211,6 +216,9 @@ func (r *Reader) Lookup(q, why string) (Ticket, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if id, ok := r.inflight[key]; ok {
+		if !slices.Contains(r.askers[key], by) {
+			r.askers[key] = append(r.askers[key], by)
+		}
 		return Ticket{Run: id, Pending: true}, nil
 	}
 	st := r.loadState()
@@ -222,7 +230,7 @@ func (r *Reader) Lookup(q, why string) (Ticket, error) {
 			r.runs.Add(1)
 			go func() {
 				defer r.runs.Done()
-				r.deliver(run, true)
+				r.deliver(run, true, []string{by})
 			}()
 			return Ticket{Run: run.ID, Cached: true}, nil
 		}
@@ -249,6 +257,7 @@ func (r *Reader) Lookup(q, why string) (Ticket, error) {
 		return Ticket{}, fmt.Errorf("记录查询：%w", err)
 	}
 	r.inflight[key] = run.ID
+	r.askers[key] = []string{by}
 	r.queued++
 	r.runs.Add(1)
 	go func() {
@@ -274,6 +283,7 @@ func (r *Reader) run(run Run, key, day string) {
 	release := sync.OnceFunc(func() {
 		r.mu.Lock()
 		delete(r.inflight, key)
+		delete(r.askers, key)
 		r.queued--
 		r.mu.Unlock()
 	})
@@ -354,11 +364,14 @@ func (r *Reader) finish(run Run, err error, day, key string, release func()) {
 	r.pruneRuns(run.Ended)
 	slog.Info("reader: lookup ended", "run", run.ID, "state", run.State, "tools", len(run.Tools), "err", run.Error)
 	r.journal(run)
+	r.mu.Lock()
+	by := slices.Clone(r.askers[key])
+	r.mu.Unlock()
 	release()
 	if r.ctx.Err() != nil {
 		return // shutting down: no Planner turn to take it
 	}
-	r.deliver(run, false)
+	r.deliver(run, false, by)
 }
 
 func (r *Reader) journal(run Run) {
@@ -393,12 +406,14 @@ type activity struct {
 	Facts      int    `json:"facts"`
 }
 
-func (r *Reader) deliver(run Run, cached bool) {
+func (r *Reader) deliver(run Run, cached bool, by []string) {
 	if r.cfg.Deliver == nil {
 		return
 	}
-	if err := r.cfg.Deliver(Block(run, cached)); err != nil {
-		slog.Warn("reader: lookup not handed to the Planner", "run", run.ID, "err", err)
+	for _, b := range by {
+		if err := r.cfg.Deliver(b, Block(run, cached)); err != nil {
+			slog.Warn("reader: lookup not handed to the Planner", "run", run.ID, "by", b, "err", err)
+		}
 	}
 }
 

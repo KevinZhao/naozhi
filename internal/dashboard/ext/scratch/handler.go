@@ -116,7 +116,7 @@ func (h *Handler) HandleOpen(w http.ResponseWriter, r *http.Request) {
 	// spawned) is resolved by pool.Open to the CLI the source resumes on, never
 	// to the access profile's default_backend.
 	workspace, backend := snap.Workspace, snap.Backend
-	if req.SourceKey == sessionkey.PlannerMainKey {
+	if sessionkey.IsPlannerNSKey(req.SourceKey) {
 		// An aside on a Planner reply is an ordinary chat, as the session
 		// saving it makes of it: the default agent with its own account,
 		// backend and model on the default workspace, as a sidebar new
@@ -305,7 +305,7 @@ func (h *Handler) HandlePromote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var newKey string
-	if sc.SourceKey == sessionkey.PlannerMainKey {
+	if sessionkey.IsPlannerNSKey(sc.SourceKey) {
 		// An aside on a Planner reply becomes an ordinary dashboard session
 		// on the default agent, which a respawn under the new key resolves
 		// to again.

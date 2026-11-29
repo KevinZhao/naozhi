@@ -19,7 +19,7 @@ import (
 // claudeDir with its last call sent with tokens of context, modified at mod.
 func writeTranscript(t *testing.T, a *Agent, claudeDir, sid string, tokens int64, mod time.Time) string {
 	t.Helper()
-	path := claudefs.SessionJSONL(claudeDir, a.cfg.Layout.PlannerWorkDir(), sid)
+	path := claudefs.SessionJSONL(claudeDir, a.workDir(), sid)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}

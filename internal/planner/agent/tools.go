@@ -71,6 +71,9 @@ func mcpRead(servers []string) (read, write []string) {
 // conversation once idle (refreshScope).
 type scope struct {
 	tools, allow, deny []string
+	// inbound is the session's crossSessionInbound: a live process started
+	// on another is restarted, so the front takes "hold" at the upgrade.
+	inbound string
 	// mcpPath is the --mcp-config written for it, "" with no server; mcpSum
 	// is that file's content hash, so a rotated key restarts the process too.
 	mcpPath, mcpSum string
@@ -79,7 +82,7 @@ type scope struct {
 // sum fingerprints s for agent.json (persisted.Scope).
 func (s scope) sum() string {
 	h := sha256.New()
-	for _, part := range [][]string{s.tools, s.allow, s.deny, {s.mcpPath, s.mcpSum}} {
+	for _, part := range [][]string{s.tools, s.allow, s.deny, {s.mcpPath, s.mcpSum, s.inbound}} {
 		for _, v := range part {
 			h.Write([]byte(v))
 			h.Write([]byte{0})
@@ -102,7 +105,7 @@ func (s scope) apply(opts *sessionview.AgentOpts) {
 // (Config.OwnSettings).
 func (a *Agent) scope() scope {
 	allow, deny := a.readRules()
-	s := scope{tools: slices.Clone(Tools), allow: allow, deny: deny}
+	s := scope{tools: slices.Clone(Tools), allow: allow, deny: deny, inbound: a.pol.inbound}
 	if a.cfg.OwnSettings {
 		s.tools = append(s.tools, "Bash")
 		s.allow = append(s.allow, ghRead...)

@@ -16,9 +16,10 @@ import (
 // IM or dashboard session, keyed {platform}:{chatType}:{chatID}:{agentId}),
 // so another session's message is only noted there, never acted on; "" (the
 // CLI default) for every other namespace (cron, sys, scratch, project
-// planners); "accept" for the global Planner (planner:main), which also sets
-// it explicitly, and for the sessions it dispatches (task:), so one resumed
-// from the dashboard still takes the Planner's messages.
+// planners); "accept" for the Planner's namespace (the front, planner:main,
+// sets "hold" explicitly: it only notes another session's message, D148) and
+// for the sessions it dispatches (task:), so one resumed from the dashboard
+// still takes the Planner's messages.
 //
 // Only fresh spawns read it: a surviving shim's drift check rebuilds its argv
 // from the overlay it recorded, so a session spawned before the policy keeps

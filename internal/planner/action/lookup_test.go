@@ -30,9 +30,9 @@ func TestLookupTurns(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r, g, _, _, dir := newRunner(t)
 			var asked []string
-			r.cfg.Lookup = func(q, _ string) error { asked = append(asked, q); return nil }
+			r.cfg.Lookup = func(q, _, _ string) error { asked = append(asked, q); return nil }
 			if c.outside != "" {
-				r.cfg.Outside = func() string { return c.outside }
+				r.cfg.Outside = func(string) string { return c.outside }
 			}
 			r.Result(r.cfg.Planner, block(`{"type":"lookup","q":"规格","why":"w"}`)+"\n"+
 				block(`{"type":"dispatch","workspace":"`+dir+`","title":"t","message":"m"}`)+"\n"+

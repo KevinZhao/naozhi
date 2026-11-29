@@ -12,9 +12,9 @@ import (
 // The system prompt renders whole, and every block format it spells out is
 // one the gateway parses once its placeholders are filled in.
 func TestSystemPrompt(t *testing.T) {
-	p := systemPrompt("/state/planner", "planner-abc123", []string{"~/.claude/projects/x/memory/MEMORY.md"})
+	p := systemPrompt(PromptVersionFront, "/state/planner", "planner-abc123", []string{"~/.claude/projects/x/memory/MEMORY.md"})
 	for _, want := range []string{
-		fmt.Sprintf("提示词版本 %d", PromptVersion),
+		fmt.Sprintf("提示词版本 %d", PromptVersionFront),
 		"/state/planner/index.json",
 		"  - ~/.claude/projects/x/memory/MEMORY.md\n",
 		"<naozhi-scout>",

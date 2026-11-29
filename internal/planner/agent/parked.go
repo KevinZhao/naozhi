@@ -249,7 +249,7 @@ func (a *Agent) journalHandoff(ck handoffCheck) {
 	}
 	data, err := json.Marshal(ck)
 	if err == nil {
-		err = j.Append(journal.Entry{TS: a.cfg.Now(), Kind: journal.KindHandoff, Unit: Key, Data: data})
+		err = j.Append(journal.Entry{TS: a.cfg.Now(), Kind: journal.KindHandoff, Unit: a.key, Data: data})
 	}
 	if err != nil {
 		slog.Warn("planner: journal the handoff check", "err", err)

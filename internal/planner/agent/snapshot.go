@@ -82,6 +82,9 @@ type snapshotInput struct {
 	// line has, and how many are under none.
 	Items []front.Item
 	Units []health.Unit
+	// Dispatched are the sessions the front dispatched that no snapshot
+	// listed yet.
+	Dispatched []Dispatched
 	// Label is a unit's title, Name its cross-session name, Workspace a
 	// workspace ID's name; any may return "".
 	Label     func(id string) string
@@ -187,6 +190,13 @@ func renderSnapshotKey(in snapshotInput) (full, key string) {
 				break
 			}
 			lines = append(lines, routineLine(r))
+		}
+	}
+
+	if len(in.Dispatched) > 0 {
+		lines = append(lines, fmt.Sprintf("刚派出的会话（%d，派活不另起回合，这里是它们的 key 与所在的工作线）：", len(in.Dispatched)))
+		for _, d := range in.Dispatched {
+			lines = append(lines, dispatchedLine(d))
 		}
 	}
 
@@ -306,6 +316,21 @@ func frontLine(f front.Front, left int) string {
 	// The Planner often writes the verb itself ("等客户确认").
 	if w := strings.TrimSpace(strings.TrimPrefix(f.Waiting, "等")); w != "" {
 		line += "（等 " + w + "）"
+	}
+	return line
+}
+
+// dispatchedLine is a session just dispatched as the snapshot lists it: its
+// title and key, and the line of work it went on.
+func dispatchedLine(d Dispatched) string {
+	line := "- " + d.Title + "（" + d.Key + "）"
+	switch {
+	case d.Front != "" && d.FrontName != "":
+		line += " · 工作线 [" + d.Front + "] " + d.FrontName
+	case d.Front != "":
+		line += " · 工作线 [" + d.Front + "]"
+	default:
+		line += " · 没有挂工作线"
 	}
 	return line
 }

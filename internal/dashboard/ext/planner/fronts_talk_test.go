@@ -27,6 +27,7 @@ import (
 	"github.com/naozhi/naozhi/internal/planner/sidecar"
 	"github.com/naozhi/naozhi/internal/planner/task"
 	"github.com/naozhi/naozhi/internal/session/sessionview"
+	"github.com/naozhi/naozhi/internal/sessionkey"
 )
 
 // routerFake is Sessions over records and a set of keys in the router.
@@ -86,7 +87,7 @@ func (f *routerFake) Deliver(w http.ResponseWriter, _ *http.Request, key, text s
 type plannerSessions struct{}
 
 func (plannerSessions) State(key string) agent.SessionState {
-	return agent.SessionState{Exists: key == agent.Key, Alive: key == agent.Key, SessionID: "sid"}
+	return agent.SessionState{Exists: key == sessionkey.PlannerMainKey, Alive: key == sessionkey.PlannerMainKey, SessionID: "sid"}
 }
 func (plannerSessions) Ensure(context.Context, string, sessionview.AgentOpts) error   { return nil }
 func (plannerSessions) Recreate(context.Context, string, sessionview.AgentOpts) error { return nil }
@@ -117,6 +118,7 @@ func (*plannerTurns) PlannerTurnWords(string) []agent.Words    { return nil }
 func (*plannerTurns) PlannerReceipt(string, string)            {}
 func (*plannerTurns) PlannerNote(string, string)               {}
 func (*plannerTurns) DropPlannerQueue(string)                  {}
+func (*plannerTurns) PlannerPending(string) int                { return 0 }
 
 func (f *plannerTurns) sent() ([]string, []agent.Source, []string) {
 	f.mu.Lock()

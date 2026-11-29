@@ -128,7 +128,7 @@ func (h *Handler) HandleNotes(w http.ResponseWriter, _ *http.Request) {
 // HandleStatus reports the Planner's switch and session.
 func (h *Handler) HandleStatus(w http.ResponseWriter, _ *http.Request) {
 	if h.agent == nil {
-		httputil.WriteJSON(w, agent.Status{Key: agent.Key})
+		httputil.WriteJSON(w, agent.Status{Key: sessionkey.PlannerMainKey})
 		return
 	}
 	httputil.WriteJSON(w, h.agent.Status())
@@ -189,7 +189,7 @@ func (h *Handler) HandleSend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err, consumed)
 		return
 	}
-	httputil.WriteJSONStatus(w, http.StatusAccepted, map[string]string{"status": "accepted", "key": agent.Key})
+	httputil.WriteJSONStatus(w, http.StatusAccepted, map[string]string{"status": "accepted", "key": sessionkey.PlannerMainKey})
 }
 
 // HandleForget takes back a memory the Planner's remember block kept: 200

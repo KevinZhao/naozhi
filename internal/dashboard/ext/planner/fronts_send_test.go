@@ -15,6 +15,7 @@ import (
 	"github.com/naozhi/naozhi/internal/planner/front"
 	"github.com/naozhi/naozhi/internal/planner/sidecar"
 	"github.com/naozhi/naozhi/internal/planner/task"
+	"github.com/naozhi/naozhi/internal/sessionkey"
 )
 
 // sendAnswer is what POST /api/planner/fronts/send answers.
@@ -225,7 +226,7 @@ func TestFrontSendHandsToPlanner(t *testing.T) {
 	delete(r.router.live, kYours)
 	r.restoreErr = errors.New("这个会话已在别的 key 下打开")
 	a, code := r.say(t, local, nil, map[string]any{"id": "cost", "text": "/clear 这件事接着做，先出十一月的"})
-	if code != http.StatusAccepted || a.Route != routeHanded || a.Key != agent.Key || a.Status != "accepted" {
+	if code != http.StatusAccepted || a.Route != routeHanded || a.Key != sessionkey.PlannerMainKey || a.Status != "accepted" {
 		t.Fatalf("answer %d %+v, want it handed to the Planner", code, a)
 	}
 	if rp := r.reap(t, kAway); rp == nil || rp.SessionID == "" {
@@ -310,7 +311,7 @@ func TestFrontSendToKey(t *testing.T) {
 		"gone, no record":       {kGone, http.StatusConflict},
 		"not observed":          {kOther, http.StatusNotFound},
 		"never dispatched":      {"task:000000000000", http.StatusNotFound},
-		"the Planner's own":     {agent.Key, http.StatusNotFound},
+		"the Planner's own":     {sessionkey.PlannerMainKey, http.StatusNotFound},
 		"a cron run":            {"cron:nightly", http.StatusNotFound},
 		"no session key at all": {"bad\x00key", http.StatusBadRequest},
 	} {

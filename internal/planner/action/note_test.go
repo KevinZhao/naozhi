@@ -68,9 +68,9 @@ func TestNoteWritten(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rig := newNoteRig(t)
-			rig.r.cfg.Words = func() []Words { return c.words }
+			rig.r.cfg.Words = func(string) []Words { return c.words }
 			if c.outside != "" {
-				rig.r.cfg.Outside = func() string { return c.outside }
+				rig.r.cfg.Outside = func(string) string { return c.outside }
 			}
 			rig.run(t, "它和另一个会话的结论冲突。\n"+block(noteBlock))
 			want := sideNoted{"dashboard:direct:u:general", "这和 task:ab12 的结论冲突", "task:ab12 的摘要： 已改成方案 B"}
@@ -88,7 +88,7 @@ func TestNoteWritten(t *testing.T) {
 // receipt names note among what such a turn runs.
 func TestNoteBesideRefusedOutside(t *testing.T) {
 	rig := newNoteRig(t)
-	rig.r.cfg.Outside = func() string { return "巡检" }
+	rig.r.cfg.Outside = func(string) string { return "巡检" }
 	rig.run(t, block(noteBlock)+"\n"+block(`{"type":"relay","key":"task:ab12","text":"合并"}`))
 	if len(rig.written) != 1 {
 		t.Fatalf("written = %+v, want the note", rig.written)
@@ -119,7 +119,7 @@ func TestNoteNotWritten(t *testing.T) {
 			rig := newNoteRig(t)
 			rig.err = c.err
 			if c.outside != "" {
-				rig.r.cfg.Outside = func() string { return c.outside }
+				rig.r.cfg.Outside = func(string) string { return c.outside }
 			}
 			rig.run(t, block(noteBlock))
 			if len(rig.g.notes) != 1 || !strings.HasPrefix(rig.g.notes[0], "动作块没有执行：给「名字 dashboard:direct:u:general」的旁注没有写：") || !strings.Contains(rig.g.notes[0], c.want) {
@@ -213,6 +213,7 @@ func TestNoteParse(t *testing.T) {
 		{`{"type":"note","text":"t","why":"w"}`, "note 缺少 key"},
 		{`{"type":"note","key":"a\nb","text":"t","why":"w"}`, "会话 key"},
 		{`{"type":"note","key":"planner:main","text":"t","why":"w"}`, "不能是 planner:main 或一次性会话"},
+		{`{"type":"note","key":"planner:bg","text":"t","why":"w"}`, "不能是 planner:main 或一次性会话"},
 		{`{"type":"note","key":"scout:r1","text":"t","why":"w"}`, "不能是 planner:main 或一次性会话"},
 		{`{"type":"note","key":"reader:r1","text":"t","why":"w"}`, "不能是 planner:main 或一次性会话"},
 		{`{"type":"note","key":"k","text":"t","why":"w","level":"timely"}`, "字段不对"},

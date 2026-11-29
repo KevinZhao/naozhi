@@ -29,6 +29,7 @@ import (
 	"github.com/naozhi/naozhi/internal/planner/task"
 	"github.com/naozhi/naozhi/internal/planner/workspace"
 	"github.com/naozhi/naozhi/internal/session"
+	"github.com/naozhi/naozhi/internal/sessionkey"
 	"github.com/naozhi/naozhi/internal/testhelper"
 )
 
@@ -158,9 +159,9 @@ func TestPatrolSelf(t *testing.T) {
 	appendEntry(t, j, with(journal.KindActivity, "task:aaaaaaaaaaaa"), run{Type: "pr_create", State: scout.StateFailed})
 	appendEntry(t, j, journal.Entry{TS: since.Add(-time.Minute), Kind: journal.KindActivity, Unit: scout.UnitID}, run{Type: scout.ActivityType, State: scout.StateFailed})
 
-	appendEntry(t, j, with(journal.KindDialog, agent.Key), text("动作块格式不对，没有执行：未知类型。原文：{}"))
-	appendEntry(t, j, with(journal.KindDialog, agent.Key), text("动作块没有执行：一次回复最多 10 个动作块。原文：{}"))
-	appendEntry(t, j, with(journal.KindDialog, agent.Key), text("巡检触发的回合不能派活：「x」没有派出"))
+	appendEntry(t, j, with(journal.KindDialog, sessionkey.PlannerMainKey), text("动作块格式不对，没有执行：未知类型。原文：{}"))
+	appendEntry(t, j, with(journal.KindDialog, sessionkey.PlannerMainKey), text("动作块没有执行：一次回复最多 10 个动作块。原文：{}"))
+	appendEntry(t, j, with(journal.KindDialog, sessionkey.PlannerMainKey), text("巡检触发的回合不能派活：「x」没有派出"))
 	appendEntry(t, j, with(journal.KindDialog, "task:aaaaaaaaaaaa"), text("动作块没有执行：不是 Planner 的对话"))
 
 	appendEntry(t, j, with(journal.KindCustody, "task:aaaaaaaaaaaa"), note.CustodyData{Event: note.CustodyStopped, Reason: "连续 3 次没有进展"})
@@ -533,7 +534,7 @@ func TestPatrolCards(t *testing.T) {
 // theirs; a Planner that is off says so, for the patrol to keep the choice
 // and go no further.
 func TestPatrolAnswer(t *testing.T) {
-	a := agent.New(agent.Config{})
+	a := agent.NewPair(agent.Config{})
 	if err := PatrolAnswer(a, nil)("用户选了：做", "怎么处置", "做"); !errors.Is(err, agent.ErrOff) {
 		t.Errorf("with the Planner off: %v, want ErrOff", err)
 	}

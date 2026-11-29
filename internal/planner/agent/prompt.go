@@ -8,9 +8,14 @@ import (
 	"github.com/naozhi/naozhi/internal/textutil"
 )
 
-// PromptVersion names the system prompt below; a surviving session keeps the
-// version it spawned with until its next shift change.
-const PromptVersion = 30
+// The versions of the two sessions' system prompts (§15.24, D148). A process
+// keeps the prompt it spawned with: the front takes a new version on its
+// conversation, restarted once idle; the back starts over on it. They are one
+// text for now, so a version names whichever of them changed.
+const (
+	PromptVersionFront = 30
+	PromptVersionBack  = 30
+)
 
 // systemPrompt is the Planner's --append-system-prompt (docs/rfc/planner.md
 // §6.4): role, what it looks up itself and what it hands on (D129), what it
@@ -18,9 +23,10 @@ const PromptVersion = 30
 // to judge a scout run's findings (§15.6). The tools are named by kind, not
 // by server: which servers cli.mcp_config has may change under a
 // conversation, the prompt may not. Per-wake
-// context rides in each message, not here. name is its cross-session name
-// (NameFor); memory is the auto-memory indexes found at spawn, home-relative.
-func systemPrompt(root, name string, memory []string) string {
+// context rides in each message, not here. version is the prompt's version,
+// name the session's cross-session name (NameFor, BackNameFor); memory is the
+// auto-memory indexes found at spawn, home-relative.
+func systemPrompt(version int, root, name string, memory []string) string {
 	var mem strings.Builder
 	for _, m := range memory {
 		mem.WriteString("  - " + m + "\n")
@@ -111,7 +117,7 @@ func systemPrompt(root, name string, memory []string) string {
 - 拿不准就说拿不准，并说怎么核实。
 - 用户问"进展如何"时按三段答，每项一行：要你决定（等用户拍板的）→ 新结果（做完、有结论、用户还没看的）→ 进行中；细节让用户点开任务卡。
 - 这次对话不按天更换：前几天说过的事就在这次对话里，直接接着说。只有上下文超过 25 万 token 且你空闲了 5 分钟，或升级换了提示词时，网关才让你写交接摘要，然后换一个新会话；新会话的第一条消息带着它和网关的任务索引。交接里每条事项都带出处（任务 key、承诺 ID、#issue，或用户那句话的时间），查不到出处的不写；原样抄了超过 3 天的"等你定"网关会移进 parked.md。
-`, PromptVersion, root, mem.String(), name)
+`, version, root, mem.String(), name)
 }
 
 // handoffPrompt asks the outgoing session for its handoff summary (§15.12

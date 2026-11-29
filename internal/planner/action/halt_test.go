@@ -72,8 +72,8 @@ func newHaltRig(t *testing.T) *haltRig {
 // run has the Planner reply text in a turn of words (none: not the
 // user's) and outside ("" for none).
 func (h *haltRig) run(text string, outside string, words ...Words) {
-	h.r.cfg.Words = func() []Words { return words }
-	h.r.cfg.Outside = func() string { return outside }
+	h.r.cfg.Words = func(string) []Words { return words }
+	h.r.cfg.Outside = func(string) string { return outside }
 	h.r.Result(h.r.cfg.Planner, text)
 	h.r.handle(<-h.r.ch)
 }
@@ -106,7 +106,7 @@ func TestHaltCancelTurnSources(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHaltRig(t)
-			h.r.cfg.UnrunTurn = func() bool { return c.unrun }
+			h.r.cfg.UnrunTurn = func(string) bool { return c.unrun }
 			h.run("好的。\n"+block(`{"type":"halt","task":"`+h.key+`","why":"用户说先停"}`)+"\n"+
 				block(`{"type":"cancel","task":"`+h.key+`","why":"用户说不用做了"}`), c.outside, c.words...)
 			m, _ := h.side.Get(h.key)
@@ -308,7 +308,7 @@ func TestNoUnreportedReceiptWhenStopped(t *testing.T) {
 		t.Fatalf("before the halt: told = %q, want the receipt", h.g.told)
 	}
 	h.g.told = nil
-	h.r.cfg.Words = func() []Words { return []Words{said} }
+	h.r.cfg.Words = func(string) []Words { return []Words{said} }
 	h.run(block(`{"type":"status","task":"`+h.key+`","state":"doing","why":"还在跑"}`)+"\n"+
 		block(`{"type":"halt","task":"`+h.key+`","why":"用户说先停下"}`), "", said)
 	h.g.told = nil

@@ -95,7 +95,7 @@ func TestRoutineRefused(t *testing.T) {
 				userTurn(r, said)
 			}
 			if c.outside != "" {
-				r.cfg.Outside = func() string { return c.outside }
+				r.cfg.Outside = func(string) string { return c.outside }
 			}
 			rt := &fakeRoutines{err: c.err}
 			r.cfg.Routines = rt
@@ -192,7 +192,7 @@ func TestFrontRefused(t *testing.T) {
 			r, g, _, _, _ := newRunner(t)
 			userTurn(r, said)
 			if c.outside != "" {
-				r.cfg.Outside = func() string { return c.outside }
+				r.cfg.Outside = func(string) string { return c.outside }
 			}
 			out := fronter(r, c.err)
 			r.Result(r.cfg.Planner, block(`{"type":"front","id":"x","state":"s"}`))

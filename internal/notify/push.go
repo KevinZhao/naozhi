@@ -136,7 +136,7 @@ func linkFor(base string, p Push) string {
 	if p.ID != "" {
 		item = "&item=" + url.QueryEscape(p.ID)
 	}
-	if p.Unit != "" && p.Unit != sessionkey.PlannerMainKey {
+	if p.Unit != "" && !sessionkey.IsPlannerNSKey(p.Unit) {
 		// ':' stays as is: a fragment may hold it, URLSearchParams reads it,
 		// and session keys are full of them.
 		key := strings.ReplaceAll(url.QueryEscape(p.Unit), "%3A", ":")

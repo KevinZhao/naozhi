@@ -1,7 +1,7 @@
-// planner_send.go — the turn entry of the global Planner (internal/planner/agent).
-// Its messages skip prepareSend, which refuses the planner: namespace, so
-// planner:main only ever spawns with the launch spec the agent hands in,
-// never as an ordinary dashboard session.
+// planner_send.go — the turn entry of the Planner's two sessions
+// (internal/planner/agent). Their messages skip prepareSend, which refuses the
+// planner: namespace, so planner:main and planner:bg only ever spawn with the
+// launch spec the agent hands in, never as an ordinary dashboard session.
 package server
 
 import (
@@ -25,6 +25,7 @@ import (
 	"github.com/naozhi/naozhi/internal/osutil"
 	"github.com/naozhi/naozhi/internal/planner/agent"
 	"github.com/naozhi/naozhi/internal/session"
+	"github.com/naozhi/naozhi/internal/sessionkey"
 	"github.com/naozhi/naozhi/internal/turn"
 )
 
@@ -78,6 +79,17 @@ func (s *Server) PlannerTurnSources(key string) []agent.Source {
 	return s.hub.engine.plannerTurns.sources(key)
 }
 
+// PlannerPending is how many requests on key were submitted and have neither
+// finished nor been dropped: the ones running and the ones queued behind
+// them, which the ledger of requests in flight does not hold until their
+// Begin. It is the agent's Turns.PlannerPending.
+func (s *Server) PlannerPending(key string) int {
+	if s.hub == nil || s.hub.engine == nil {
+		return 0
+	}
+	return s.hub.engine.plannerTurns.pendingN(key)
+}
+
 // PlannerResult tells the turn ledger a result of key's arrived and was
 // judged: it answers the requests carried over from the last run, if any.
 // The router's result sink calls it after the action runner.
@@ -124,6 +136,51 @@ type plannerTurns struct {
 	next     uint64
 	live     map[uint64]plannerTurn
 	restored []plannerTurn
+	// pending is the submitted requests not yet finished or dropped, by key
+	// and under an ID of their own: the back Planner changes its conversation
+	// only with none (agent.Turns.PlannerPending). Memory only: a restart
+	// drops the queue anyway.
+	pending map[uint64]pendingTurn
+}
+
+type pendingTurn struct {
+	key string
+	at  time.Time
+}
+
+// pend counts a request submitted on key and returns what unpend takes it
+// off by.
+func (t *plannerTurns) pend(key string) uint64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.next++
+	if t.pending == nil {
+		t.pending = map[uint64]pendingTurn{}
+	}
+	t.pending[t.next] = pendingTurn{key: key, at: time.Now()}
+	return t.next
+}
+
+func (t *plannerTurns) unpend(id uint64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.pending, id)
+}
+
+// pendingN is how many of key's requests are pending. One older than any
+// turn runs (plannerTurnMaxAge) is a request nothing finished, not a queue:
+// it does not count, so a lost one cannot hold the back Planner's
+// conversation forever.
+func (t *plannerTurns) pendingN(key string) int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	n := 0
+	for _, p := range t.pending {
+		if p.key == key && time.Since(p.at) < plannerTurnMaxAge {
+			n++
+		}
+	}
+	return n
 }
 
 type plannerTurn struct {
@@ -347,13 +404,14 @@ const plannerNoteBytes = 2048
 
 func (e *sendEngine) submitPlanner(key string, src agent.Source, said *agent.Words, text string, images []clievent.Attachment, opts session.AgentOpts, done func(string, error)) (bool, error) {
 	o := &plannerOrigin{key: key, src: src, said: said, turns: &e.plannerTurns, opts: opts, notify: e.notify, done: done, mark: e.turnWatermark}
+	o.pend = e.plannerTurns.pend(key)
 	// A turn bringing outside content in may only promise and ask (§15.6),
 	// one a watched session's turn end started only note, notify and front
 	// (D138): merged with the user's message it would refuse what they
 	// asked, so it runs by itself; and the Planner's turns are judged by the sources
 	// of the requests in flight, so none runs beside another (passthrough
 	// would hand the CLI both at once).
-	r := turn.Request{Key: key, Text: text, Images: images, Origin: o, Alone: src.Alone(), Serial: key == agent.Key}
+	r := turn.Request{Key: key, Text: text, Images: images, Origin: o, Alone: src.Alone(), Serial: sessionkey.IsPlannerNSKey(key)}
 	if src == "" {
 		// A dispatch's first message is the Planner's, not the user's.
 		r.Source = clievent.SourcePlanner
@@ -367,8 +425,10 @@ func (e *sendEngine) submitPlanner(key string, src agent.Source, said *agent.Wor
 	case turn.AckQueued:
 		return true, nil
 	case turn.AckDropped:
+		o.unpend()
 		return false, errPlannerBusy
 	default:
+		o.unpend()
 		return false, errPlannerClosing
 	}
 }
@@ -386,8 +446,11 @@ type plannerOrigin struct {
 	// to its Finish under id.
 	src agent.Source
 	// said is the user's own words in the request, recorded with src.
-	said   *agent.Words
-	id     uint64
+	said *agent.Words
+	id   uint64
+	// pend is the request's place among the pending ones (plannerTurns.pend),
+	// taken off once it finished or was dropped.
+	pend   uint64
 	turns  *plannerTurns
 	opts   session.AgentOpts
 	notify sendNotifier
@@ -419,7 +482,17 @@ func (o *plannerOrigin) Begin(_ context.Context, t turn.TurnInfo) turn.Delivery 
 	return o
 }
 
+func (o *plannerOrigin) unpend() {
+	if o.pend != 0 {
+		o.turns.unpend(o.pend)
+		o.pend = 0
+	}
+}
+
 func (o *plannerOrigin) Finish(_ context.Context, out turn.Outcome) {
+	// After done: a wake chain submits its next block from there, and the
+	// conversation must not look idle between the two.
+	defer o.unpend()
 	o.turns.finish(o.id)
 	o.id = 0
 	msg, failed, err := dashOrigin{key: o.key}.failure(out)
@@ -440,6 +513,7 @@ func (o *plannerOrigin) Finish(_ context.Context, out turn.Outcome) {
 }
 
 func (o *plannerOrigin) Dropped(context.Context, turn.DropReason) {
+	defer o.unpend()
 	if o.done != nil {
 		o.done("", errPlannerDropped)
 	}
