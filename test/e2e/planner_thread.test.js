@@ -1006,10 +1006,23 @@ test('a line that ended under an opened session: its name in the breadcrumb says
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  // The ticks the page keeps, by their period: a line's news is asked by one.
+  await page.addInitScript(() => {
+    const live = new Map();
+    const set = window.setInterval;
+    const clear = window.clearInterval;
+    window.setInterval = (fn, ms, ...rest) => { const id = set(fn, ms, ...rest); live.set(id, ms); return id; };
+    window.clearInterval = (id) => { live.delete(id); clear(id); };
+    window.__ticks = (ms) => [...live.values()].filter((x) => x === ms).length;
+  });
+  const ticks = () => page.evaluate(() => window.__ticks(3000));
   const fronts = ledger();
   const mock = await open(page, { fronts });
   try {
+    const idle = await ticks();
     await pick(page, 'cost');
+    await expect(stream(page).locator('.tt-e')).toHaveCount(9);
+    expect(await ticks()).toBe(idle + 1);
     await stream(page).locator('.tt-sep button').first().click();
     await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', A);
     // The line ends (the Planner closed it); the session stays open.
@@ -1027,14 +1040,12 @@ test('a line that ended under an opened session: its name in the breadcrumb says
     await page.waitForTimeout(500);
     expect(mock.frontTalkCalls.length).toBe(calls);
     expect(mock.frontTalkCalls.filter((c) => !c.id)).toEqual([]);
-    // Another line after it is asked for news by one tick, not two.
+    // No tick is left behind for a line that was not shown, and the next
+    // line is asked for news by one.
+    expect(await ticks()).toBe(idle);
     await pick(page, 'dev');
     await expect(page.locator('#pl-thing-name')).toHaveText('某项开发');
-    const at = mock.frontTalkCalls.length;
-    await page.waitForTimeout(6500);
-    const news = mock.frontTalkCalls.slice(at).filter((c) => c.after !== null);
-    expect(news.length).toBeGreaterThanOrEqual(1);
-    expect(news.length).toBeLessThanOrEqual(3);
+    expect(await ticks()).toBe(idle + 1);
     expect(errors).toEqual([]);
   } finally {
     await ctx.close();
