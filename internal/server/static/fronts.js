@@ -653,10 +653,15 @@ export function refreshFronts() {
   return p;
 }
 
-// frontsRead resolves once the read of the ledger in flight, if any, is
-// painted: what asks which line a session is of right after the page opened
-// (thingOf) waits for it, or it would be told "none" by a ledger not read.
-export const frontsRead = () => reading || Promise.resolve();
+// frontsRead resolves once no read of the ledger is in flight, the last
+// one painted: what asks which line a session is of right after the page
+// opened (thingOf) waits for it, or it would be told "none" by a ledger not
+// read. A read another replaced answers nothing (the tasks, read as the
+// page opens, start a second when a session moved on), so the wait goes on
+// to the one that replaced it.
+export async function frontsRead() {
+  while (reading) await reading;
+}
 
 async function readFronts() {
   if (!mount) return;

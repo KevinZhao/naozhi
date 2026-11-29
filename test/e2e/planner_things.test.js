@@ -754,6 +754,40 @@ for (const from of ['header', 'drawer']) {
   });
 }
 
+test('with the page never opened before, a session that moved on since its header read it still opens as its line', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const data = tasks();
+  const mock = await startMockServer({
+    ws: true, planner, inbox: noInbox(), tasks: data, fronts: ledger(), keyEvents: keyEvents(), sessions: sessionsOf(listed(DEV_B, '跑测试')),
+  });
+  // The ledger answers slower than the tasks do (it asks every session what
+  // it is doing).
+  await page.route('**/api/planner/fronts', async (route) => {
+    await new Promise((r) => setTimeout(r, 400));
+    route.continue().catch(() => {});
+  });
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await waitForWs(page, 'CONNECTED');
+    await openSessionCard(page, page.locator('.session-card[data-key="' + DEV_B + '"]'));
+    await expect(page.locator('#header-task .tk-badge')).toHaveText('在跑');
+    // Its turn ended since: the page's opening reads the tasks changed,
+    // which reads the ledger a second time while the first is on its way.
+    const t = data.tasks.find((x) => x.id === DEV_B);
+    t.health = 'idle';
+    t.live.running = false;
+    await page.locator('#header-task .tk-reveal').click();
+    await expect(page.locator('body')).toHaveClass(/nz-view-planner/);
+    await expect(page.locator('#pl-sess')).toBeVisible();
+    await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', DEV_B);
+    await expect(page.locator('#pl-front .th-row.sel')).toHaveAttribute('data-id', 'dev');
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
 test('the session fixing a patrol finding is under its finding, not among 其他\'s sessions', async ({ page }) => {
   const FIX = key('fix1');
   const fronts = ledger();
