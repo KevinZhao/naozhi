@@ -12,10 +12,13 @@
 // "▸ HH:MM–HH:MM · N 条动态（…）", which unfolds to one line each (time, task
 // or source, the Planner's first sentence, "→ 等你" when the turn asked you
 // or notified you), a line to the turn's whole reply. A shift change is one
-// separator line whose fold holds the handoff, never your bubble. 全部 is
-// the timeline as it was, everything unfolded, for looking into things; the
-// choice is this device's (localStorage). The page, the Alt+P drawer and a
-// phone share the one stream (#pl-center), so all three have both.
+// separator line whose fold holds the handoff, never your bubble. 含动态 is
+// the timeline with those turns unfolded too, for looking into things (not
+// called 原始记录: that is a session's tool calls): all but a watch turn the
+// Planner had nothing to say on, which shows in neither layer (§15.24
+// 第 0 期: one comes every ten minutes). The choice is this device's
+// (localStorage). The page, the Alt+P drawer and a phone share the one
+// stream (#pl-center), so all three have both.
 //
 // A turn is told by what started it, never by the model: its user entry's
 // source (planner/agent Source.Entry, contract.js PLANNER_TURN_*), a
@@ -257,6 +260,7 @@ export function layerStream(box) {
   const rowKey = (n) => (n.matches('.pl-dyn') ? 'dyn ' : 'shift ') + n.dataset.id;
   box.querySelectorAll(':scope > .pl-dyn, :scope > .pl-shift').forEach((n) => old.set(rowKey(n), n));
   box.querySelectorAll(':scope > .pl-folded').forEach((n) => n.classList.remove('pl-folded'));
+  box.querySelectorAll(':scope > .pl-nothing').forEach((n) => n.classList.remove('pl-nothing'));
   const talk = lay.mode === 'talk';
   box.classList.toggle('pl-talk', talk);
   const runs = [];
@@ -300,13 +304,20 @@ export function layerStream(box) {
   }
   close();
   lay.busy = !!last && last.layer !== 'talk' && open && lay.running !== false;
+  // A watch turn the Planner had nothing to say on shows in neither layer:
+  // no entry under 对话 (a row of nothing else is no row), its bubbles
+  // hidden under 含动态.
+  const under = (it) => it === last && open && lay.running !== false;
+  const nothing = new Set();
+  for (const r of runs) {
+    if (r.type !== 'dyn') continue;
+    for (const it of r.items) if (saidNothing(it, under(it))) nothing.add(it);
+  }
+  if (!talk) for (const it of nothing) for (const el of it.els) el.classList.add('pl-nothing');
   const kept = new Set();
   if (talk) {
     for (const r of runs) {
-      // A watch turn the Planner had nothing to say on is no entry; a row
-      // of nothing else is no row.
-      const under = (it) => it === last && open && lay.running !== false;
-      const items = r.type === 'dyn' ? mergeReports(r.items).filter((it) => !saidNothing(it, under(it))) : r.items;
+      const items = r.type === 'dyn' ? mergeReports(r.items.filter((it) => !nothing.has(it))) : r.items;
       if (!items.length) continue;
       const fresh = r.type === 'dyn' ? rowEl(items, last) : shiftEl(items);
       const prev = old.get(rowKey(fresh));
@@ -480,7 +491,7 @@ function lineHtml(it, name, last) {
       (it.kind === 'aside' ? '<span class="pl-dyn-go" aria-hidden="true">▸</span>' : '') + '</button></div>';
 }
 
-// fillLine unfolds an entry to its whole reply: its bubbles as the 全部
+// fillLine unfolds an entry to its whole reply: its bubbles as the 含动态
 // view shows them, copied, cards and all (their buttons act by data-action).
 function fillLine(box, it) {
   if (!box || box.querySelector('.pl-dyn-full')) return;
@@ -541,7 +552,7 @@ function fillShift(el) {
   runPendingAsync();
 }
 
-// paintLayerSwitch writes 对话 | 全部 as the mode is.
+// paintLayerSwitch writes 对话 | 含动态 as the mode is.
 export function paintLayerSwitch() {
   document.querySelectorAll('.pl-layer [data-layer]').forEach((b) => {
     b.setAttribute('aria-pressed', String(b.dataset.layer === lay.mode));

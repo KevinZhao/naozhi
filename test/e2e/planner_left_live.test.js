@@ -133,8 +133,10 @@ test('task cards are one width, their status lines say what each session does, e
   const mock = await server(tasks());
   try {
     await openPlanner(page, mock);
-    const cards = page.locator('#pl-task .tk-sec-doing .tk-card');
+    // The five sessions under 进行中 and the promise under 你的待办与提醒.
+    const cards = page.locator('#pl-task :is(.tk-sec-doing, .tk-sec-promise) .tk-card');
     await expect(cards).toHaveCount(6);
+    await expect(page.locator('#pl-task .tk-sec-promise .tk-card')).toHaveCount(1);
     // One width, the column's, however long or unbroken a title is; the
     // title stops at two lines and keeps the whole in its tooltip.
     const rects = await cards.evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height) }; }));

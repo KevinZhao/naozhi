@@ -111,7 +111,7 @@ const red = (page) => page.evaluate(() => {
   return c;
 });
 
-// openPlanner opens the page on the whole timeline (全部): the lines and
+// openPlanner opens the page on the whole timeline (含动态): the lines and
 // cards here are how it shows every turn, and how a 动态 entry unfolds
 // (planner_layers.test.js: 对话 folds the reports and messages).
 async function openPlanner(page, mock) {

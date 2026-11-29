@@ -701,12 +701,12 @@ function paintTools() {
     '<div class="pl-tool"><button type="button" class="pl-link" data-action="memory-open" data-node="' + escAttr(plannerHost.node) + '" title="这台机器的 Planner 和各项目会话记住的事">懂你（记忆）›</button></div>';
 }
 
-// layerToolHtml is 对话 | 全部 in the "⋯" menu, where a phone has it: its
+// layerToolHtml is 对话 | 含动态 in the "⋯" menu, where a phone has it: its
 // header has no room (responsive.css).
 function layerToolHtml() {
   const mode = layerMode();
   const b = (m, label) => '<button type="button" class="pl-layer-b" data-action="planner-layer" data-layer="' + m + '" aria-pressed="' + (mode === m) + '">' + label + '</button>';
-  return '<div class="pl-tool pl-layer-tool"><span class="pl-tool-l">时间线</span><span class="pl-layer" role="group" aria-label="时间线">' + b('talk', '对话') + b('all', '全部') + '</span></div>';
+  return '<div class="pl-tool pl-layer-tool"><span class="pl-tool-l">时间线</span><span class="pl-layer" role="group" aria-label="时间线">' + b('talk', '对话') + b('all', '含动态') + '</span></div>';
 }
 
 // pauseEnd is when a pause asked for as forVal ends, as the gateway reads
@@ -1093,7 +1093,7 @@ function renderPlanner(events, prevTime) {
   return html;
 }
 
-// relayer folds the stream as the 对话 | 全部 switch says, and repaints the
+// relayer folds the stream as the 对话 | 含动态 switch says, and repaints the
 // status, which says 处理汇报中 while a turn you did not start runs.
 function relayer() {
   layerStream($('pl-stream'));
@@ -1539,7 +1539,7 @@ wsm.on(NZ_CONTRACT.WS.session_state, (msg) => {
   else if (pl.sub && (msg.state === 'dead' || msg.reason === 'subscription_timeout')) pl.sub = '';
 }, ours);
 
-// 对话 | 全部 changed: the reader goes on at the end of the conversation,
+// 对话 | 含动态 changed: the reader goes on at the end of the conversation,
 // where what changed under them is newest.
 setOnLayerChange(() => {
   if (!pl.host) return;

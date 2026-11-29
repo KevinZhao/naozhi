@@ -1,6 +1,6 @@
 // E2E: the project patrol's weekly deep check (planner RFC §15.23 ②③, D142).
 // A turn its findings started is not your bubble: in 对话 it folds into 动态
-// as 项目巡查, in 全部 it is the line 来自项目巡查 · 工作区名, and the findings'
+// as 项目巡查, in 含动态 it is the line 来自项目巡查 · 工作区名, and the findings'
 // JSON is never shown. The blocks that name a finding (dispatch, ask,
 // notify) carry the 巡查 tag. Desktop and phone width.
 const { test, expect } = require('@playwright/test');
@@ -71,7 +71,7 @@ for (const vp of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phone'
       await expect(line.locator('.pl-dyn-src')).toHaveText('项目巡查');
       await expect(line.locator('.pl-dyn-wait')).toHaveText('→ 等你');
 
-      // 全部: the turn is marked by its source and workspace, never your
+      // 含动态: the turn is marked by its source and workspace, never your
       // bubble, and the findings' data is not shown.
       if (phone) await page.click('#pl-more > summary');
       await sw.locator('[data-layer="all"]').click();

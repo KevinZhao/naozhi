@@ -1,7 +1,9 @@
 // E2E: the user's say on what the project patrol found (planner RFC §15.23
-// ④, D142). An open item the patrol filed opens with "⋯": a deep check's
-// finding shows its evidence as links, what it costs and how to fix it,
-// with 做 / 不做 / 这类别再提; every patrol item has 这个工作区别巡查了.
+// ④, D142). What the patrol filed is under the 工作线 group's 巡查 fold
+// (§15.24 第 0 期), apart from the items of yours. One opens with "⋯": a
+// deep check's finding shows its evidence as links, what it costs and how
+// to fix it, with 做 / 不做 / 这类别再提; every patrol item has
+// 这个工作区别巡查了.
 // A choice shows at once and goes to POST /api/planner/patrol/decide; a
 // failure puts the list back. A read from another machine sees the finding
 // and no choice. A notice's card keeps the last choice behind its own "⋯",
@@ -60,7 +62,10 @@ async function open(page, extra) {
   await waitForWs(page, 'CONNECTED');
   await page.click('#abnav-planner');
   if (extra.fronts) {
-    // The workspace's items are past the five a list shows folded.
+    // 未归线 and 巡查 start folded; the workspace's patrol items are past
+    // the five a list shows.
+    await page.locator('#pl-front .fr-loose-h button').click();
+    await page.locator('#pl-front .fr-patrol-h button').click();
     await page.locator('#pl-front [data-action="front-items-more"]').click();
     await expect(page.locator('#pl-front .fr-item')).toHaveCount(extra.fronts.items.length);
   }
@@ -73,6 +78,11 @@ const texts = (page) => page.locator('#pl-front .fr-item-t').allTextContents();
 test('a finding opens with its evidence as links and the choices about it', async ({ page }) => {
   const mock = await open(page, { fronts: ledger(true) });
   try {
+    // The patrol's seven are its fold's, by workspace; yours is not there.
+    await expect(page.locator('#pl-front .fr-patrol-h')).toHaveText('巡查 7');
+    await expect(page.locator('#pl-front .fr-patrol .fr-patrol-ws')).toHaveText(['gateway', 'docs']);
+    await expect(page.locator('#pl-front .fr-patrol .fr-item')).toHaveCount(7);
+    await expect(page.locator('#pl-front .fr-loose .fr-item-t')).toHaveText(['手工记的一条']);
     const bug = itemOf(page, '重连时会话为空会崩');
     await expect(bug.locator('.fr-from')).toHaveText('巡查');
     // A finding is not struck: it is done, turned down, or left.
@@ -152,8 +162,8 @@ test('这类别再提 takes the kind\'s other findings in that workspace along, 
     const debt = itemOf(page, '退避有两份实现');
     await debt.locator('[data-action="front-item-more"]').click();
     await debt.locator('[data-choice="mute_kind"]').click();
-    await expect.poll(() => texts(page)).toEqual(['重连时会话为空会崩', '已备好 PR #31：去掉重复的超时常量', '2 处改动没提交，最早的在 9 天前',
-      '例行任务「夜间构建」连续失败 3 次', '手工记的一条', '文档里的 debt']);
+    await expect.poll(() => texts(page)).toEqual(['手工记的一条', '重连时会话为空会崩', '已备好 PR #31：去掉重复的超时常量', '2 处改动没提交，最早的在 9 天前',
+      '例行任务「夜间构建」连续失败 3 次', '文档里的 debt']);
     await expect.poll(() => mock.patrolCalls).toEqual([{ ref: ref('debt-dup-backoff'), choice: 'mute_kind' }]);
     await expect(page.locator('#toast')).toContainText('「gateway」的 debt 类不再报');
     await expect(page.locator('#toast')).toContainText('planner/patrol/declined.json');
@@ -169,7 +179,7 @@ test('这个工作区别巡查了 takes the patrol\'s items of that workspace of
     await dirty.locator('[data-action="front-item-more"]').click();
     await dirty.locator('[data-choice="mute_ws"]').click();
     // A standing task's failures, the other workspace's and the user's stay.
-    await expect.poll(() => texts(page)).toEqual(['例行任务「夜间构建」连续失败 3 次', '手工记的一条', '文档里的 debt']);
+    await expect.poll(() => texts(page)).toEqual(['手工记的一条', '例行任务「夜间构建」连续失败 3 次', '文档里的 debt']);
     await expect.poll(() => mock.patrolCalls).toEqual([{ workspace: WS, choice: 'mute_ws' }]);
     await expect(page.locator('#toast')).toContainText('不再巡查「gateway」');
   } finally {

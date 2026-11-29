@@ -188,7 +188,7 @@ for (const [name, vp] of VIEWPORTS) {
           await expect(page.locator('#pl-wait .pl-card')).toHaveCount(6);
           // 任务 says the folded block's number: what is in progress.
           await expect(tkHead).toHaveText('任务 11');
-          await expect(page.locator('#pl-task .tk-sec > .tk-sec-h')).toHaveText(['进行中 11', '待提醒 3', '已完成 6']);
+          await expect(page.locator('#pl-task .tk-sec > .tk-sec-h')).toHaveText(['进行中 11', '你的待办与提醒 3', '已完成 6']);
         } else {
           // An empty group says so; its heading has no 0.
           await expect(head).toHaveText('等你');
