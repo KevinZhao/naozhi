@@ -69,7 +69,7 @@ func TestBounds(t *testing.T) {
 		}
 	}
 	f := s.Open()[0]
-	if len(f.Sessions) != MaxSessions || f.Sessions[0] != fmt.Sprintf("k%d", MaxSessions+2) || len(f.Decisions) != MaxSessions+3 {
+	if len(f.Sessions) != MaxSessions || f.Sessions[0] != fmt.Sprintf("k%d", MaxSessions+2) || len(f.Decisions) != MaxDecisions {
 		t.Fatalf("sessions %q, %d decisions", f.Sessions, len(f.Decisions))
 	}
 	for i := 1; i < MaxOpen; i++ {
@@ -124,5 +124,193 @@ func TestValidate(t *testing.T) {
 		if tc.name == "plain" && (tc.u.ID != "jd-tgw" || tc.u.Name != "JD" || *tc.u.State != "x") {
 			t.Errorf("not trimmed: %+v", tc.u)
 		}
+	}
+}
+
+// Get reads a line open or closed; ByKey finds the line a session is on, an
+// open one before one that is over and of those the one updated last.
+func TestGetAndByKey(t *testing.T) {
+	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	s := New("", func() time.Time { return now })
+	for _, u := range []Update{
+		{ID: "cost", Name: "费用跟踪", Sessions: []string{"task:a", "task:shared"}},
+		{ID: "dev", Name: "某项开发", Sessions: []string{"task:b", "task:shared"}},
+	} {
+		now = now.Add(time.Minute)
+		if _, err := s.Apply(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f, ok := s.Get("cost"); !ok || f.Name != "费用跟踪" || !f.Open() {
+		t.Errorf("Get(cost) = %+v, %v", f, ok)
+	}
+	if _, ok := s.Get("nope"); ok {
+		t.Error("Get of an ID no line has")
+	}
+	if f, ok := s.ByKey("task:a"); !ok || f.ID != "cost" {
+		t.Errorf("ByKey(task:a) = %+v, %v", f, ok)
+	}
+	if f, ok := s.ByKey("task:shared"); !ok || f.ID != "dev" {
+		t.Errorf("a session on two lines: %+v, %v, want the one updated last", f, ok)
+	}
+	if _, ok := s.ByKey("task:none"); ok {
+		t.Error("ByKey of a session on no line")
+	}
+	now = now.Add(time.Minute)
+	if _, err := s.Apply(Update{ID: "dev", Close: true}); err != nil {
+		t.Fatal(err)
+	}
+	if f, ok := s.Get("dev"); !ok || f.Open() {
+		t.Errorf("Get of a closed line = %+v, %v", f, ok)
+	}
+	if f, ok := s.ByKey("task:shared"); !ok || f.ID != "cost" {
+		t.Errorf("a session on an open line and a closed one: %+v, %v, want the open one", f, ok)
+	}
+	if f, ok := s.ByKey("task:b"); !ok || f.ID != "dev" || f.Open() {
+		t.Errorf("a session on a closed line only: %+v, %v", f, ok)
+	}
+}
+
+// Attach is the gateway putting a session on a line: first in its sessions,
+// once, and only while the line is open. A line that is over stays over,
+// where Apply would have reopened it.
+func TestAttach(t *testing.T) {
+	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "fronts.json")
+	s := New(path, func() time.Time { return now })
+	if _, err := s.Apply(Update{ID: "cost", Name: "费用跟踪", Sessions: []string{"dashboard:direct:a:general"}}); err != nil {
+		t.Fatal(err)
+	}
+	made := now
+
+	now = now.Add(time.Hour)
+	f, err := s.Attach("cost", "task:1")
+	if err != nil || !slices.Equal(f.Sessions, []string{"task:1", "dashboard:direct:a:general"}) || !f.Updated.Equal(now) {
+		t.Fatalf("attached %+v, %v", f, err)
+	}
+	// Again: it stays where it is, and the line is not touched.
+	now = now.Add(time.Hour)
+	if _, err := s.Attach("cost", "dashboard:direct:a:general"); err != nil {
+		t.Fatal(err)
+	}
+	if f, _ := New(path, nil).Get("cost"); !slices.Equal(f.Sessions, []string{"task:1", "dashboard:direct:a:general"}) || !f.Updated.Equal(made.Add(time.Hour)) {
+		t.Fatalf("after attaching a session it holds: %+v", f)
+	}
+
+	if _, err := s.Attach("nope", "task:2"); !errors.Is(err, ErrNoFront) {
+		t.Errorf("a line the ledger lacks: %v", err)
+	}
+	if _, err := s.Attach("cost", " "); err == nil {
+		t.Error("an empty key attached")
+	}
+
+	// The user ends the line; a session attached after that does not bring
+	// it back.
+	closed, err := s.Apply(Update{ID: "cost", Close: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Hour)
+	if _, err := s.Attach("cost", "task:late"); !errors.Is(err, ErrClosed) {
+		t.Fatalf("a closed line: %v, want ErrClosed", err)
+	}
+	for _, st := range []*Store{s, New(path, nil)} {
+		f, _ := st.Get("cost")
+		if f.Open() || !f.Closed.Equal(closed.Closed) || slices.Contains(f.Sessions, "task:late") || len(st.Open()) != 0 {
+			t.Fatalf("after attaching to a closed line: %+v", f)
+		}
+	}
+}
+
+// A line keeps 30 sessions (§15.24 ①); the one past that pushes the oldest
+// out, and what the oldest left stays under the line.
+func TestAttachPastTheCap(t *testing.T) {
+	if MaxSessions != 30 {
+		t.Fatalf("MaxSessions = %d, want 30", MaxSessions)
+	}
+	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	s := New("", func() time.Time { return now })
+	if _, err := s.Apply(Update{ID: "cost", Name: "费用跟踪"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 30 {
+		now = now.Add(time.Minute)
+		if _, err := s.Attach("cost", fmt.Sprintf("task:%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f, _ := s.Get("cost"); len(f.Sessions) != 30 || f.Sessions[0] != "task:29" || f.Sessions[29] != "task:0" {
+		t.Fatalf("30 sessions attached: %q", f.Sessions)
+	}
+	left, _, err := s.AddItem(Item{Text: "最早那个会话留下的", Source: "task:0", From: FromReport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	f, err := s.Attach("cost", "task:30")
+	if err != nil || len(f.Sessions) != 30 || f.Sessions[0] != "task:30" || f.Sessions[29] != "task:1" || slices.Contains(f.Sessions, "task:0") {
+		t.Fatalf("the 31st: %q, %v, want the oldest dropped", f.Sessions, err)
+	}
+	if _, ok := s.ByKey("task:0"); ok {
+		t.Error("the session dropped is still found on the line")
+	}
+	if got := s.Items(); len(got) != 1 || got[0].ID != left.ID || got[0].Front != "cost" {
+		t.Errorf("what the dropped session left: %+v, want it under the line still", got)
+	}
+}
+
+// Ensure is the line of a thing the user started that was filed under
+// none: the open line of that name, else a new one under an ID the store
+// makes, which the Planner's own updates then take.
+func TestEnsure(t *testing.T) {
+	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "fronts.json")
+	s := New(path, func() time.Time { return now })
+	f, made, err := s.Ensure("  费用跟踪 ")
+	if err != nil || !made || f.Name != "费用跟踪" || !ValidID(f.ID) || !f.Open() || !f.Created.Equal(now) {
+		t.Fatalf("made %+v, %v, %v", f, made, err)
+	}
+	u := Update{ID: f.ID, State: ptr("在查")}
+	if err := u.Validate(); err != nil {
+		t.Fatalf("the ID the store made is not one a front block may name: %v", err)
+	}
+	again, made, err := s.Ensure("费用跟踪")
+	if err != nil || made || again.ID != f.ID {
+		t.Fatalf("the same name again: %+v, %v, %v, want the line there is", again, made, err)
+	}
+	if got := New(path, nil).Open(); len(got) != 1 || got[0].ID != f.ID {
+		t.Fatalf("after a reload: %+v", got)
+	}
+
+	// A line of that name that is over is not the one: a new one is made,
+	// and the old one stays closed.
+	if _, err := s.Apply(Update{ID: f.ID, Close: true}); err != nil {
+		t.Fatal(err)
+	}
+	fresh, made, err := s.Ensure("费用跟踪")
+	if err != nil || !made || fresh.ID == f.ID {
+		t.Fatalf("after the line closed: %+v, %v, %v, want a new line", fresh, made, err)
+	}
+	if old, _ := s.Get(f.ID); old.Open() {
+		t.Error("the closed line was reopened")
+	}
+
+	long, _, err := s.Ensure(strings.Repeat("长", NameRunes+5))
+	if err != nil || long.Name != strings.Repeat("长", NameRunes) {
+		t.Fatalf("a name past the cap: %+v, %v", long, err)
+	}
+	if _, _, err := s.Ensure("  "); !errors.Is(err, ErrNoName) {
+		t.Errorf("no name: %v", err)
+	}
+	for i := len(s.Open()); i < MaxOpen; i++ {
+		if _, _, err := s.Ensure(fmt.Sprintf("线 %d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := s.Ensure("再来一条"); !errors.Is(err, ErrTooMany) {
+		t.Errorf("past the cap of open lines: %v", err)
+	}
+	if _, made, err := s.Ensure("线 5"); err != nil || made {
+		t.Errorf("a line there is, at the cap: %v, %v", made, err)
 	}
 }

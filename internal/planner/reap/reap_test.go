@@ -841,6 +841,39 @@ func TestUnreadResultHoldsPutAway(t *testing.T) {
 	}
 }
 
+// A task done on its session's own report (task.ByReport, §15.24 ①) is not
+// the user's word that they are through with it: the result they have not
+// looked at holds the session where it is (D136), as under the Planner's
+// mark, and it goes once they looked and it idled.
+func TestReportMarkHeldUntilSeen(t *testing.T) {
+	f := newFixture(t)
+	done := f.now
+	if _, err := f.sc.Update(key, func(m *sidecar.Meta) bool {
+		m.Report = &sidecar.Report{State: "done", Summary: "PR 已开", At: done}
+		m.Mark = &sidecar.Mark{State: string(task.Done), By: string(task.ByReport), Why: "会话汇报完成", At: done}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.sess.LastActive = done
+	f.r.Tick(context.Background())
+	if why, _ := f.r.Wait(key); f.archived != 0 || why != "结果你还没看" {
+		t.Fatalf("done by its report, the turn just over: archived %d, Wait = %q", f.archived, why)
+	}
+	f.now = done.Add(IdleFor + time.Hour)
+	f.r.Tick(context.Background())
+	if why, _ := f.r.Wait(key); f.archived != 0 || why != "结果你还没看" {
+		t.Fatalf("idle three hours, unread: archived %d, Wait = %q", f.archived, why)
+	}
+	if _, err := f.sc.Update(key, func(m *sidecar.Meta) bool { m.SeenAt = f.now; return true }); err != nil {
+		t.Fatal(err)
+	}
+	f.r.Tick(context.Background())
+	if f.archived != 1 || f.reap() == nil || f.reap().By != string(task.ByReport) {
+		t.Fatalf("after the look: archived %d, reap %+v", f.archived, f.reap())
+	}
+}
+
 // A task the user marked done or stopped themselves goes as soon as nothing
 // of it runs: no idleness, no "you are at it" hold it, they asked for it gone
 // (D137). A turn still running, a question unanswered or background work

@@ -4,7 +4,8 @@
 // it was worked in and what was decided. The Planner writes it with front
 // action blocks; the open ones ride in every snapshot, so what is in
 // progress is the same answer each time it is asked, across changes of
-// shift.
+// shift. The gateway puts the sessions it dispatches on their line itself
+// (Attach, Ensure; §15.24 ①), and never reopens a line doing so.
 //
 // State is fronts.json in the Planner state root, written atomically and
 // inside the Planner's read scope.
@@ -16,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"regexp"
 	"slices"
 	"strings"
@@ -25,6 +27,7 @@ import (
 
 	"github.com/naozhi/naozhi/internal/osutil"
 	"github.com/naozhi/naozhi/internal/osutil/jsonfile"
+	"github.com/naozhi/naozhi/internal/textutil"
 )
 
 // Version is the fronts.json format this build reads and writes.
@@ -40,8 +43,11 @@ const (
 	NameRunes     = 40
 	TextRunes     = 200
 	DecisionRunes = 300
-	// MaxSessions and MaxDecisions are what a front keeps, newest first.
-	MaxSessions  = 8
+	// MaxSessions and MaxDecisions are what a front keeps, newest first. A
+	// line is one conversation over the sessions it was worked in (§15.24
+	// ①): one the line no longer keeps is out of that conversation, unless
+	// its sidecar names the line.
+	MaxSessions  = 30
 	MaxDecisions = 20
 	// sessionKeyRunes caps a session key named in a front.
 	sessionKeyRunes = 200
@@ -215,21 +221,7 @@ func (s *Store) Apply(u Update) (Front, error) {
 		}
 	}
 	if len(u.Sessions) > 0 {
-		keys := slices.Clone(u.Sessions)
-		for _, k := range f.Sessions {
-			if !slices.Contains(keys, k) {
-				keys = append(keys, k)
-			}
-		}
-		n := min(len(keys), MaxSessions)
-		// What a session the line no longer keeps left under it stays under
-		// it: Items finds an item's line by the sessions kept.
-		for i := range s.items {
-			if it := &s.items[i]; it.Open() && it.Front == "" && slices.Contains(keys[n:], it.Source) {
-				it.Front = f.ID
-			}
-		}
-		f.Sessions = keys[:n]
+		s.putSessionsLocked(f, u.Sessions)
 	}
 	if u.Decision != "" {
 		f.Decisions = append([]Decision{{At: now, Text: u.Decision}}, f.Decisions...)
@@ -245,11 +237,146 @@ func (s *Store) Apply(u Update) (Front, error) {
 	return out, nil
 }
 
+// putSessionsLocked puts keys first in f's sessions, the ones it had after
+// them, and keeps MaxSessions: past it the oldest go.
+func (s *Store) putSessionsLocked(f *Front, keys []string) {
+	keys = slices.Clone(keys)
+	for _, k := range f.Sessions {
+		if !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
+	}
+	n := min(len(keys), MaxSessions)
+	// What a session the line no longer keeps left under it stays under
+	// it: Items finds an item's line by the sessions kept.
+	for i := range s.items {
+		if it := &s.items[i]; it.Open() && it.Front == "" && slices.Contains(keys[n:], it.Source) {
+			it.Front = f.ID
+		}
+	}
+	f.Sessions = keys[:n]
+}
+
+// ErrClosed is a session put on a line that is over.
+var ErrClosed = errors.New("这条工作线已经结束")
+
+// Attach puts session key first on line id, for the gateway (§15.24 ①): a
+// session it dispatched under the line. Only an open line takes one
+// (ErrClosed, ErrNoFront): unlike Apply it never reopens a line, so nothing
+// the gateway does after the user ended a line brings it back. A key the
+// line already holds stays where it is, and nothing is written.
+func (s *Store) Attach(id, key string) (Front, error) {
+	if key = strings.TrimSpace(key); key == "" || utf8.RuneCountInString(key) > sessionKeyRunes {
+		return Front{}, errors.New("空的或太长的会话 key")
+	}
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.IndexFunc(s.fronts, func(f Front) bool { return f.ID == id })
+	switch {
+	case i < 0:
+		return Front{}, ErrNoFront
+	case !s.fronts[i].Open():
+		return s.fronts[i], ErrClosed
+	}
+	f := &s.fronts[i]
+	if !slices.Contains(f.Sessions, key) {
+		s.putSessionsLocked(f, []string{key})
+		f.Updated = now
+		s.saveLocked(now)
+	}
+	return *f, nil
+}
+
+// Ensure returns the open line named name, the one updated last when
+// several are, or makes one with an ID of the store's own (made true): the
+// line of a thing the user started that the Planner filed under none
+// (§15.24 ①). A name past NameRunes is cut.
+func (s *Store) Ensure(name string) (f Front, made bool, err error) {
+	name = textutil.TruncateRunesNoEllipsis(strings.Join(strings.Fields(name), " "), NameRunes)
+	if name == "" {
+		return Front{}, false, ErrNoName
+	}
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	found := -1
+	for i, o := range s.fronts {
+		if o.Open() && o.Name == name && (found < 0 || o.Updated.After(s.fronts[found].Updated)) {
+			found = i
+		}
+	}
+	if found >= 0 {
+		return s.fronts[found], false, nil
+	}
+	if s.openLocked() >= MaxOpen {
+		return Front{}, false, ErrTooMany
+	}
+	f = Front{ID: s.newIDLocked(), Name: name, Created: now, Updated: now}
+	s.fronts = append(s.fronts, f)
+	s.saveLocked(now)
+	return f, true, nil
+}
+
+// frontIDLen is the random part of an ID the store makes (Ensure): "f" and
+// seven of [a-z0-9], inside what Validate takes of the Planner's own.
+const frontIDLen = 7
+
+func (s *Store) newIDLocked() string {
+	for {
+		b := make([]byte, frontIDLen)
+		for i := range b {
+			b[i] = itemIDAlphabet[rand.IntN(len(itemIDAlphabet))]
+		}
+		if id := "f" + string(b); !s.hasLocked(id) {
+			return id
+		}
+	}
+}
+
+// ValidID reports whether id has the shape of a front's ID.
+func ValidID(id string) bool { return idRE.MatchString(id) }
+
 // Has reports whether a front, open or closed, has the ID.
 func (s *Store) Has(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.hasLocked(id)
+}
+
+// Get returns the front id names, open or closed.
+func (s *Store) Get(id string) (Front, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.IndexFunc(s.fronts, func(f Front) bool { return f.ID == id })
+	if i < 0 {
+		return Front{}, false
+	}
+	return s.fronts[i], true
+}
+
+// ByKey returns the line whose sessions hold session key: an open one
+// before one that is over, and of those the one updated last, as Items
+// resolves an item's line.
+func (s *Store) ByKey(key string) (Front, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before := func(a, b Front) bool {
+		if a.Open() != b.Open() {
+			return a.Open()
+		}
+		return a.Updated.After(b.Updated)
+	}
+	found := -1
+	for i, f := range s.fronts {
+		if slices.Contains(f.Sessions, key) && (found < 0 || before(f, s.fronts[found])) {
+			found = i
+		}
+	}
+	if found < 0 {
+		return Front{}, false
+	}
+	return s.fronts[found], true
 }
 
 func (s *Store) openLocked() int {

@@ -12,15 +12,15 @@ import (
 	"github.com/naozhi/naozhi/internal/planner/sidecar"
 )
 
-// ledger gives r a ledger for its front blocks and its reports' open
-// items, with the line "gateway-refactor" in it.
+// ledger gives r a ledger for its front blocks, its dispatches' lines and
+// its reports' open items, with the line "gateway-refactor" in it.
 func ledger(t *testing.T, r *Runner) *front.Store {
 	t.Helper()
 	s := front.New("", r.cfg.Now)
 	if _, err := s.Apply(front.Update{ID: "gateway-refactor", Name: "网关重构"}); err != nil {
 		t.Fatal(err)
 	}
-	r.cfg.Front, r.cfg.Items = s.Apply, s
+	r.cfg.Front, r.cfg.Items, r.cfg.Fronts = s.Apply, s, s
 	return s
 }
 

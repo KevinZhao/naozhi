@@ -30,8 +30,10 @@ func (e *endRig) peerAt(at time.Time) {
 // progress from a session stopped, say what only the gateway knows at the
 // turn's end, and the message may have been a question asked on the way
 // (the dispatch prompt has them so ask): they are told at once, saying the
-// message came too, and done / blocked left 进行中 is reminded as ever. A
-// message from an earlier turn is not this report.
+// message came too. None is reminded of afterwards: the report block is
+// what the gateway goes by, done marked by it and the rest left 进行中
+// (§15.24 ①), whichever prompt the session was dispatched on. A message
+// from an earlier turn is not this report.
 func TestReportAlsoSentByPeer(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -85,9 +87,11 @@ func TestReportAlsoSentByPeer(t *testing.T) {
 			e.g.told = nil
 			e.wait(time.Minute)
 			e.planner("好。")
-			reminded := slices.ContainsFunc(e.g.told, func(x string) bool { return strings.Contains(x, "刚向你汇报") })
-			if want := c.state == "done" || c.state == "blocked"; reminded != want {
-				t.Errorf("told = %q, want the status reminder: %v", e.g.told, want)
+			if slices.ContainsFunc(e.g.told, func(x string) bool { return strings.Contains(x, "刚向你汇报") }) {
+				t.Errorf("told = %q, want no reminder to mark the task", e.g.told)
+			}
+			if st := e.r.cfg.Tasks.List()[0]; (st.State == task.Done) != (c.state == "done") {
+				t.Errorf("task = %+v after a %s report", st, c.state)
 			}
 		})
 	}

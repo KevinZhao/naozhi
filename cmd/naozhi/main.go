@@ -604,6 +604,8 @@ func main() {
 		Watched:   watched,
 		Name:      unitNames,
 		UserSince: sources.UserSince,
+		// Which sessions of a line of work a message still reaches (§15.24 ①).
+		LastActive: wireup.ReapSources{Router: router}.LastActive,
 	})
 	plannerAgent.SetTaskIndex(wireup.PlannerTaskIndex(tasks, digests))
 	plannerAgent.SetRoutines(wireup.PlannerRoutineList(scheduler))
@@ -947,6 +949,7 @@ func main() {
 		Routines:   wireup.PlannerRoutines{Sched: scheduler},
 		Front:      fronts.Apply,
 		Items:      fronts,
+		Fronts:     fronts,
 		Lookup:     wireup.PlannerLookup(lookups),
 		TellAnswer: wireup.PlannerTellAnswer(plannerAgent),
 		// The blocks naming a patrol finding, and the turns its findings
