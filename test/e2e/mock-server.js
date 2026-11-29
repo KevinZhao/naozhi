@@ -309,6 +309,8 @@ function defaultGitStates() {
  *   POST /api/tasks/seen ({ids} or {all:true}) clears the tasks' `new` and lands in
  *   tasksSeenCalls. As the gateway's viewing sink does, GET /api/tasks clears the `new` of
  *   the task a socket's latest viewing frame names (with ws: true). Unset, the routes 404.
+ *   `tasksSeenFail` makes POST /api/tasks/seen answer 500 and clear nothing; the reads of
+ *   GET /api/tasks are counted in tasksReads.
  * @param {object} [overrides.custody] - GET /api/custody body ({paused, paused_at, sessions}, the
  *   custody.Status wire shape of the sessions in custody); ?key= answers {paused, session}. PUT
  *   /api/custody ({key, on}) sets the session's switch as the user's, ({key, watch}) its 观察 (a
@@ -431,6 +433,7 @@ function startMockServer(overrides = {}) {
   const patrolCalls = [];
   const taskStopCalls = [];
   const tasksSeenCalls = [];
+  let tasksReads = 0;
   const custodyData = overrides.custody || null;
   const custodyCalls = [];
   // custodyShown is a session's custody as the gateway reports it: held back
@@ -1572,6 +1575,7 @@ function startMockServer(overrides = {}) {
     }
     if (pathname === NZ_CONTRACT.API.tasks && req.method === 'GET' && overrides.tasks) {
       if (!checkAuth()) return;
+      tasksReads++;
       // Opening a session (a viewing frame) marks its result read
       // (task.Board.SetViewing).
       for (const conn of wsConnections) {
@@ -1607,6 +1611,7 @@ function startMockServer(overrides = {}) {
       req.on('end', () => {
         const req2 = JSON.parse(body || '{}');
         tasksSeenCalls.push(req2);
+        if (overrides.tasksSeenFail) { res.writeHead(500); res.end('the mark was not kept'); return; }
         if (!req2.all === !(Array.isArray(req2.ids) && req2.ids.length)) { res.writeHead(400); res.end('give ids or all'); return; }
         let seen = 0;
         for (const t of overrides.tasks.tasks) {
@@ -1820,6 +1825,7 @@ function startMockServer(overrides = {}) {
         get patrolCalls() { return patrolCalls; },
         get taskStopCalls() { return taskStopCalls; },
         get tasksSeenCalls() { return tasksSeenCalls; },
+        get tasksReads() { return tasksReads; },
         get custodyCalls() { return custodyCalls; },
         get plannerStateCalls() { return plannerStateCalls; },
         get plannerForgetCalls() { return plannerForgetCalls; },

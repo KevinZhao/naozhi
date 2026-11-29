@@ -103,7 +103,7 @@ test('desktop: badge, 要你处理 cards, stream, controls, and the workbench co
     // The user bubble shows what was typed, not the gateway's snapshot; a
     // long reply has 复制 and a short one none (only a long passage does);
     // the long one's 追问 asks about the Planner's reply, not the selected
-    // session (§15.14 ⑥: it can become a 单独聊).
+    // session.
     await expect(page.locator('#pl-stream .event.user')).toHaveText(/现在都在干什么？/);
     await expect(page.locator('#pl-stream')).not.toContainText('naozhi-snapshot');
     await expect(page.locator('#pl-stream .event.text[data-uuid="pl-t0"] .event-copy-btn')).toHaveCount(1);

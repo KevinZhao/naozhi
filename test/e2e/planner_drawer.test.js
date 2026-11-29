@@ -196,3 +196,37 @@ test('phone: no drawer, no header button; the tab bar leads to the Planner page'
     mock.server.close();
   }
 });
+
+test('desktop: the drawer, under which the 追问 drawer would open, offers no ↗ 追问', async ({ browser }) => {
+  test.setTimeout(60000);
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const LONG = 'iso 修复批次还在跑，' + '其中三个 PR 在等 CI，两个在等评审。'.repeat(30);
+  const mock = await startMockServer({ ws: true, planner: planner(), plannerEvents: [
+    { type: 'user', detail: '<naozhi-snapshot at="x">\n</naozhi-snapshot>\n\niso 现在都在干什么？', time: now - 120000, uuid: 'as-u1' },
+    { type: 'text', detail: LONG, time: now - 110000, uuid: 'as-t1' },
+    { type: 'result', time: now - 109000, uuid: 'as-r1' },
+  ] });
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await waitForWs(page, 'CONNECTED');
+    // On the page the Planner's reply has it.
+    await page.evaluate(() => document.getElementById('abnav-planner').click());
+    const reply = page.locator('#pl-stream .event.text').first();
+    await reply.hover();
+    await expect(reply.locator('.event-ask-btn')).toBeVisible();
+    await page.evaluate(() => document.getElementById('abnav-chat').click());
+    await page.keyboard.press('Alt+KeyP');
+    await expect(page.locator('#planner-drawer')).toBeVisible();
+    const inDrawer = page.locator('#planner-drawer .event.text').first();
+    await expect(inDrawer).toBeVisible();
+    await inDrawer.hover();
+    await expect(inDrawer.locator('.event-ask-btn')).toBeHidden();
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});

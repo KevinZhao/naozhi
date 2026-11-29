@@ -696,8 +696,9 @@ div.pl-lookup{max-width:560px;margin:8px 0;padding:8px 12px;border:1px solid var
 .pl-thing{flex:1;min-height:0;display:flex;flex-direction:column}
 .pl-thing[hidden],.planner-main.pl-thing-open .pl-center>.pl-head,.planner-main.pl-thing-open #pl-note,.planner-main.pl-thing-open #pl-events,.planner-main.pl-sess-open .pl-thing{display:none}
 .pl-thing-title{flex:0 1 auto;display:flex;align-items:baseline;gap:10px;min-width:0}
-.pl-thing-title b{flex:0 0 auto;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--nz-fs-md);color:var(--nz-text-strong)}
-.pl-thing-where{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--nz-fs-xs);color:var(--nz-text-mute)}
+.pl-thing-title b{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--nz-fs-md);color:var(--nz-text-strong)}
+/* A long name leaves where the line stands a part of the row: it is said nowhere else on the page. */
+.pl-thing-where{flex:0 3 auto;min-width:6em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--nz-fs-xs);color:var(--nz-text-mute)}
 .pl-thing-where:empty{display:none}
 /* The panel's way in from the "⋯" menu is a phone's (responsive.css). */
 .pl-panel-tool{display:none}
@@ -749,7 +750,11 @@ div.pl-lookup{max-width:560px;margin:8px 0;padding:8px 12px;border:1px solid var
 .pl-panel-pane .pl-link.th-member-t{font-size:var(--nz-fs-sm2)}
 .pl-panel-pane .fr-add{margin-top:10px}
 .pl-panel-pane .fr-add input{border-color:var(--nz-border);font-size:var(--nz-fs-sm2);padding:5px 8px}
-.pl-panel-pane .files-row{padding-left:4px;padding-right:4px}
+.pl-panel-pane .files-row{flex-wrap:wrap;row-gap:1px;padding-left:4px;padding-right:4px}
+/* The session that made an output goes under its name: beside it, in a column this narrow, a title of some length left the name no room. */
+.pl-panel-pane .files-meta{flex:1 0 100%;display:flex;gap:4px;min-width:0;padding-left:27px;box-sizing:border-box;white-space:nowrap}
+.pl-panel-pane .files-who{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.pl-out-fail{margin-bottom:8px}
 /* Beside an open workbench the window has no room for both, short of a
    wide one: the preview takes the panel's place until it is closed. */
 @media (max-width:1799px){body.nz-split-open .pl-panel{display:none}}
@@ -1264,6 +1269,9 @@ div.pl-lookup{max-width:560px;margin:8px 0;padding:8px 12px;border:1px solid var
 /* 撤回 takes back the session's latest answer by the recommended option only
    (Engine.Undo): an earlier one's button would undo the latest. */
 .custody-suggested-msg:has(~ .custody-suggested-msg) :is(.custody-undo,.custody-sep){display:none}
+/* A line of work's conversation holds several sessions: 撤回 stays on each one's latest (planner_thing.js lay). */
+#pl-thing-stream>.custody-suggested-msg.tt-undo :is(.custody-undo,.custody-sep){display:revert}
+#pl-thing-stream>.custody-suggested-msg:not(.tt-undo) :is(.custody-undo,.custody-sep){display:none}
 .custody-chip,.watch-chip{display:inline-flex;align-items:center;gap:4px;max-width:260px;padding:1px 6px;border-radius:var(--nz-radius-xs);font-family:inherit;font-size:var(--nz-fs-2xs);font-weight:600;letter-spacing:.2px;white-space:nowrap;line-height:1.3;color:var(--nz-text-mute);background:var(--nz-bg-2);border:1px solid var(--nz-border)}
 :is(button.custody-chip,.watch-chip){cursor:pointer}
 :is(button.custody-chip,.watch-chip):hover:not(:disabled){border-color:var(--nz-accent)}

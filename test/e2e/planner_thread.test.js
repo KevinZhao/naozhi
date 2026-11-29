@@ -498,12 +498,16 @@ test('the panel: three tabs beside the conversation; 产出 is the line\'s sessi
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('**/api/projects/file?*', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ content: '# 十月账单复核', size: 20, mime: 'text/markdown' }) }));
+  // The library's list holds every session's, newest first.
   const outputs = [
-    file(B, 'reports/十月账单复核.md', 4), file(A, 'reports/十月费用分析.md', 170),
-    { key: A, type: 'pr', url: 'https://github.com/example/billing-tools/pull/12', time: iso(t(168)) },
-    file(C, 'api/handler.go', 50),
+    file(B, 'reports/十月账单复核.md', 4), file(C, 'api/handler.go', 50), file(A, 'reports/十月费用分析.md', 170),
+    { key: A, type: 'pr', url: 'https://github.com/example/billing-tools/pull/12', time: iso(t(175)) },
   ];
-  const mock = await open(page, { outputs });
+  // A title of some length, as a dispatched session's often is.
+  const LONG_TITLE = '按部门汇总并出图表（第二轮，换了口径）';
+  const fronts = ledger();
+  fronts.fronts[0].members[0].title = LONG_TITLE;
+  const mock = await open(page, { outputs, fronts, sessions: sessionsOf(listed(A, '更新并分析'), listed(B, LONG_TITLE)) });
   try {
     // Planner 总览 has no panel.
     const panel = page.locator('#pl-panel');
@@ -525,7 +529,7 @@ test('the panel: three tabs beside the conversation; 产出 is the line\'s sessi
 
     // 会话: the line's sessions with what each is doing.
     await openPanel(page, 'sess');
-    await expect(page.locator('#pl-panel-sess .th-member-t')).toHaveText(['复核金额', '更新并分析']);
+    await expect(page.locator('#pl-panel-sess .th-member-t')).toHaveText([LONG_TITLE, '更新并分析']);
     await expect(page.locator('#pl-panel-sess .th-member-w')).toHaveText(['在跑', '空闲']);
     await expect(page.locator('#pl-panel-items')).toBeHidden();
 
@@ -535,25 +539,54 @@ test('the panel: three tabs beside the conversation; 产出 is the line\'s sessi
     const rows = page.locator('#pl-panel-out .files-row');
     await expect(rows).toHaveCount(3);
     await expect(rows.nth(0)).toContainText('十月账单复核.md');
-    await expect(rows.nth(0).locator('.files-meta')).toContainText('复核金额');
+    await expect(rows.nth(0).locator('.files-meta')).toContainText(LONG_TITLE);
     await expect(rows.nth(1).locator('.files-meta')).toContainText('更新并分析');
     await expect(rows.nth(2)).toHaveAttribute('href', 'https://github.com/example/billing-tools/pull/12');
     await expect(page.locator('#pl-panel-out')).not.toContainText('handler.go');
-    // Read from the library's list, not once per session.
-    expect(mock.outputsCalls.filter((k) => k === '').length).toBeGreaterThan(0);
-    expect(mock.outputsCalls.filter((k) => k === A || k === B)).toEqual([]);
+    // Each session's own list, not the library's one list of the latest of
+    // every session's, which a line's older outputs fall out of.
+    expect(mock.outputsCalls.filter((k) => k === '')).toEqual([]);
+    expect(mock.outputsCalls).toEqual(expect.arrayContaining([A, B]));
+    expect(mock.outputsCalls).not.toContain(C);
+    // The session's title, however long, goes under the name: the file's
+    // name keeps its room in a column this narrow.
+    for (const i of [0, 2]) {
+      const name = await rows.nth(i).locator('.files-name').evaluate((el) => ({ w: el.clientWidth, need: el.scrollWidth }));
+      expect(name.w).toBeGreaterThanOrEqual(name.need);
+    }
+    await expect(rows.nth(0).locator('.files-name')).toBeVisible();
 
-    // A file previews in the workbench, which only previews: it takes the
-    // panel's place on a window not wide enough for both, and gives it back.
+    // The tabs are one stop for Tab; the arrows move among them.
+    await page.locator('#pl-tab-out').focus();
+    await page.keyboard.press('ArrowLeft');
+    await expect(page.locator('#pl-tab-sess')).toBeFocused();
+    await expect(page.locator('#pl-tab-sess')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#pl-tab-out')).toHaveAttribute('tabindex', '-1');
+    await page.keyboard.press('End');
+    await expect(page.locator('#pl-tab-out')).toBeFocused();
+    await expect(page.locator('#pl-panel-out')).toBeVisible();
+
+    // A file previews in the workbench: it takes the panel's place on a
+    // window not wide enough for both, and gives it back. Its other tabs
+    // describe the session whose output it is, as the panel's row says.
     const drawer = page.locator('#fv-drawer');
     await expect(drawer).not.toHaveClass(/fv-open/);
     await rows.nth(0).click();
     await expect(drawer).toHaveClass(/fv-open/);
     await expect(page.locator('#fv-body')).toContainText('十月账单复核');
     await expect(panel).toBeHidden();
+    // The panel's button waits: pressing it would change nothing in sight.
+    await expect(page.locator('#pl-panel-b')).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('#pl-panel-b')).toBeDisabled();
+    await drawer.locator('.wb-tab[data-wb-tab="outputs"]').click();
+    await expect(page.locator('#wb-outputs .files-row')).toHaveCount(1);
+    await expect(page.locator('#wb-outputs')).toContainText('十月账单复核.md');
+    await expect(page.locator('#wb-outputs')).not.toContainText('还没有产出');
     await page.keyboard.press('Escape');
     await expect(drawer).not.toHaveClass(/fv-open/);
     await expect(panel).toBeVisible();
+    await expect(page.locator('#pl-panel-b')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#pl-panel-b')).toBeEnabled();
     await expect(page.locator('#pl-tab-out')).toHaveAttribute('aria-selected', 'true');
 
     // Another line: its own; the tab chosen stays.
@@ -774,6 +807,424 @@ test('gone with 单独聊: no 发给 in the box, no 转成单独聊 on a 追问;
     await expect(page.locator('#ad-save')).toBeVisible();
     await page.locator('#ad-save').click();
     await expect.poll(() => mock.scratchPromoteCalls).toEqual(['scr-0001']);
+    await expect(drawer).not.toHaveClass(/visible/);
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+// ---- what the page tells the gateway of a line shown ----
+
+// A line whose two sessions both have a result not looked at; A's is far
+// above the latest screen, B's at the end.
+function twoNew() {
+  const data = { cost: { entries: [
+    entry(A, '更新并分析', 'brief', t(900), ev('n-ab', 'user', t(900), '更新十月的费用表。', { source: 'planner' })),
+    entry(A, '更新并分析', 'reply', t(890), ev('n-ar', 'text', t(890), 'A 的结果：十月总费用 48,210。')),
+    entry(B, '复核金额', 'brief', t(600), ev('n-bb', 'user', t(600), '复核对不上的金额。', { source: 'planner' })),
+  ] } };
+  for (let i = 0; i < 40; i++) {
+    data.cost.entries.push(entry(B, '复核金额', i % 2 ? 'reply' : 'user', t(590 - i), ev('n-b' + i, i % 2 ? 'text' : 'user', t(590 - i), 'B 的第 ' + i + ' 句，'.repeat(12))));
+  }
+  data.cost.entries.push(entry(B, '复核金额', 'reply', t(3), ev('n-br', 'text', t(3), 'B 的结果：两处都对上了。')));
+  const tk = { tasks: [
+    session(A, '更新并分析', { state: 'done', new: true, result_at: iso(t(890)) }),
+    session(B, '复核金额', { state: 'done', new: true, result_at: iso(t(3)) }),
+    session(C, '写接口'),
+  ] };
+  const fronts = ledger();
+  fronts.fronts[0].members = [member(B, '复核金额', 'new', 3), member(A, '更新并分析', 'new', 890)];
+  return { frontTalk: data, tasks: tk, fronts };
+}
+
+const seenIDs = (mock) => mock.tasksSeenCalls.flatMap((c) => c.ids || []);
+
+test('a result is looked at once it is on screen: the line opens on the earliest one not looked at, the rest follow the reader', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const mock = await open(page, twoNew());
+  try {
+    await expect(row(page, 'cost').locator('.th-word')).toHaveText('新结果');
+    await pick(page, 'cost');
+    // Opened on A's result, which the latest screen would not show; B's,
+    // at the end, is off screen and stays new.
+    const a = stream(page).locator('.event.text', { hasText: 'A 的结果' });
+    const b = stream(page).locator('.event.text', { hasText: 'B 的结果' });
+    await expect(a).toBeInViewport();
+    await expect(b).not.toBeInViewport();
+    await expect.poll(() => seenIDs(mock)).toEqual([A]);
+    await page.waitForTimeout(1500);
+    expect(seenIDs(mock)).toEqual([A]);
+    // Read down to the end: B's is looked at too.
+    await page.locator('#pl-thing-events').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect(b).toBeInViewport();
+    await expect.poll(() => seenIDs(mock)).toEqual([A, B]);
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('a mark that fails is sent once a result, not again with every read of the tasks', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  // B's result is the conversation's last reply: on screen as the line opens.
+  const tk = tasks();
+  Object.assign(tk.tasks[1], { state: 'done', new: true, result_at: iso(t(3)), health: 'idle', live: undefined });
+  const mock = await open(page, { tasks: tk, tasksSeenFail: true });
+  try {
+    await pick(page, 'cost');
+    await expect.poll(() => seenIDs(mock)).toEqual([B]);
+    await expect(page.locator('#toast')).toContainText('没有标为已读');
+    const reads = mock.tasksReads;
+    await page.waitForTimeout(4000);
+    // One mark, and the list read at its own pace: the failure, which
+    // leaves the result new, does not start the next mark.
+    expect(seenIDs(mock)).toEqual([B]);
+    expect(mock.tasksReads - reads).toBeLessThan(6);
+    // Opening the line again is the user asking: the mark goes once more.
+    await pick(page, 'dev');
+    await pick(page, 'cost');
+    await expect.poll(() => seenIDs(mock)).toEqual([B, B]);
+    await page.waitForTimeout(1500);
+    expect(seenIDs(mock)).toEqual([B, B]);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+const custodyOn = (...keys) => ({ paused: false, sessions: keys.map((key) => ({ key, on: true, state: 'on', sent: 0, max: 8 })) });
+const viewed = (mock) => {
+  const v = mock.wsConnections[mock.wsConnections.length - 1].messages.filter((m) => m.type === 'viewing');
+  return v.length ? v[v.length - 1].key : undefined;
+};
+
+test('a question card waiting in a line\'s conversation says you are at its session; custody\'s answer shows on the card with 撤回', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const data = talk();
+  data.cost.entries.push(askEntry(A, '更新并分析', 'toolu_a', t(2), '差额按哪边记？'));
+  const mock = await open(page, { frontTalk: data, custody: custodyOn(A, B) });
+  try {
+    await page.bringToFront();
+    // On the Planner's own conversation the tab is at no session.
+    await expect.poll(() => viewed(mock) || '').toBe('');
+    await pick(page, 'cost');
+    const card = (tuid) => stream(page).locator('.event.ask_question[data-tool-use-id="' + tuid + '"]');
+    await expect(card('toolu_a')).toBeVisible();
+    // A's question waits here: the gateway hears you are at A, so custody
+    // holds its answer back.
+    await expect.poll(() => viewed(mock), { timeout: 10000 }).toBe(A);
+
+    // Custody answered it by the recommended option while you were away
+    // (an 'answer' entry): the card says what was picked, with 撤回, and
+    // the answer is no bubble of its own. Nothing waits: at no session.
+    data.cost.entries.push(entry(A, '更新并分析', 'answer', now + 500, ev('a-c1', 'user', now + 500, '口径: 按账单 (Recommended).', { source: 'custody', custody_reason: '按建议执行', custody_n: 1 })));
+    await expect(card('toolu_a')).toHaveClass(/ask-done/, { timeout: 10000 });
+    await expect(card('toolu_a').locator('.ask-status')).toContainText('已按建议选：');
+    await expect(card('toolu_a').locator('.ask-choice')).toHaveText('按账单');
+    await expect(card('toolu_a').locator('.custody-undo')).toBeVisible();
+    await expect(stream(page).locator('.event.user', { hasText: 'Recommended' })).toHaveCount(0);
+    await expect.poll(() => viewed(mock), { timeout: 10000 }).toBe('');
+
+    // Another session's card answered the same way keeps its own 撤回: it
+    // takes back that session's answer.
+    data.cost.entries.push(
+      askEntry(B, '复核金额', 'toolu_b', now + 1000, '九月的要不要一起核？'),
+      entry(B, '复核金额', 'answer', now + 1500, ev('b-c1', 'user', now + 1500, '口径: 按台账 (Recommended).', { source: 'custody', custody_reason: '按建议执行', custody_n: 1 })),
+    );
+    await expect(card('toolu_b')).toHaveClass(/ask-done/, { timeout: 10000 });
+    await expect(card('toolu_b').locator('.custody-undo')).toBeVisible();
+    await expect(card('toolu_a').locator('.custody-undo')).toBeVisible();
+    await expect(card('toolu_b').locator('.custody-undo')).toHaveAttribute('data-key', B);
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('a line read again: after long out of view, and when a session joins it', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.clock.install({ time: now });
+  const data = talk();
+  const fronts = ledger();
+  const tk = tasks();
+  const mock = await open(page, { frontTalk: data, fronts, tasks: tk });
+  try {
+    await pick(page, 'cost');
+    await expect(stream(page).locator('.tt-e')).toHaveCount(9);
+    // A session read over the line for a long while: no news is asked.
+    await stream(page).locator('.tt-sep button').first().click();
+    await expect(page.locator('#pl-sess')).toBeVisible();
+    // Meanwhile a reply landed before the mark's time, as one does that a
+    // running session's in-memory record no longer holds: the news from
+    // the mark on never brings it.
+    data.cost.entries.push(entry(A, '更新并分析', 'reply', t(100), ev('a-old', 'text', t(100), '中间的一轮：补了九月的明细。')));
+    // (The news asked as the session opened has its answer by now.)
+    await page.waitForTimeout(800);
+    await page.clock.fastForward('03:00');
+    const before = mock.frontTalkCalls.length;
+    await page.locator('#pl-sess-thing').click();
+    await expect(page.locator('#pl-thing')).toBeVisible();
+    // Back in view: read anew (the latest page), not from the old mark.
+    await expect(stream(page).locator('.event.text', { hasText: '中间的一轮' })).toBeVisible({ timeout: 10000 });
+    expect(mock.frontTalkCalls.slice(before)[0]).toMatchObject({ id: 'cost', before: 0, after: null });
+    await expect(stream(page).locator('.tt-e')).toHaveCount(10);
+
+    // The Planner files session C under the line: what C said before it
+    // joined shows without choosing the line again.
+    fronts.fronts[0].members.push(member(C, '写接口', 'idle', 50));
+    fronts.fronts[0].sessions.push(C);
+    data.cost.entries.push(entry(C, '写接口', 'reply', t(50), ev('c-r1', 'text', t(50), '接口写完了，等联调。')));
+    tk.tasks[2].health = 'active';
+    for (const c of mock.wsConnections) c.send({ type: 'session_state', key: C, state: 'running' });
+    await page.clock.fastForward(5000);
+    await expect(page.locator('#pl-tab-sess .tk-n')).toHaveText('3', { timeout: 15000 });
+    await expect(stream(page).locator('.event.text', { hasText: '接口写完了' })).toBeVisible({ timeout: 10000 });
+    await expect(stream(page).locator('.tt-e')).toHaveCount(11);
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('a line that ended under an opened session: its name in the breadcrumb says so, and leaves no tick behind', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const fronts = ledger();
+  const mock = await open(page, { fronts });
+  try {
+    await pick(page, 'cost');
+    await stream(page).locator('.tt-sep button').first().click();
+    await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', A);
+    // The line ends (the Planner closed it); the session stays open.
+    fronts.fronts = fronts.fronts.filter((f) => f.id !== 'cost');
+    await page.evaluate(() => import('/static/fronts.js').then((m) => m.refreshFronts()));
+    await expect(row(page, 'cost')).toHaveCount(0);
+    await expect(page.locator('#pl-sess')).toBeVisible();
+    // Its name still stands in the breadcrumb: clicked, it says the line
+    // is over, the session stays, and nothing is asked of the gateway.
+    const calls = mock.frontTalkCalls.length;
+    await page.locator('#pl-sess-thing').click();
+    await expect(page.locator('#toast')).toContainText('这件事已经结束');
+    await expect(page.locator('#pl-sess')).toBeVisible();
+    await expect(page.locator('#pl-thing')).toBeHidden();
+    await page.waitForTimeout(500);
+    expect(mock.frontTalkCalls.length).toBe(calls);
+    expect(mock.frontTalkCalls.filter((c) => !c.id)).toEqual([]);
+    // Another line after it is asked for news by one tick, not two.
+    await pick(page, 'dev');
+    await expect(page.locator('#pl-thing-name')).toHaveText('某项开发');
+    const at = mock.frontTalkCalls.length;
+    await page.waitForTimeout(6500);
+    const news = mock.frontTalkCalls.slice(at).filter((c) => c.after !== null);
+    expect(news.length).toBeGreaterThanOrEqual(1);
+    expect(news.length).toBeLessThanOrEqual(3);
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('a line renamed: the input box and an opened session\'s breadcrumb say the new name', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const fronts = ledger();
+  const mock = await open(page, { fronts });
+  try {
+    await pick(page, 'cost');
+    await expect(page.locator('#pl-input')).toHaveAttribute('placeholder', '对「费用跟踪」说…');
+    fronts.fronts[0].name = '费用与预算';
+    await page.evaluate(() => import('/static/fronts.js').then((m) => m.refreshFronts()));
+    await expect(page.locator('#pl-thing-name')).toHaveText('费用与预算');
+    await expect(page.locator('#pl-input')).toHaveAttribute('placeholder', '对「费用与预算」说…');
+    await stream(page).locator('.tt-sep button').first().click();
+    await expect(page.locator('#pl-sess-thing')).toHaveText('费用与预算');
+    fronts.fronts[0].name = '费用';
+    await page.evaluate(() => import('/static/fronts.js').then((m) => m.refreshFronts()));
+    await expect(page.locator('#pl-sess-thing')).toHaveText('费用');
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('a text the record cut short says it is only the head, with the way to its session; a Planner note\'s 没用', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const data = talk();
+  const long = '第一段。' + '很长的一段话，'.repeat(280) + '...';
+  data.cost.entries[0] = entry(A, '更新并分析', 'brief', t(200), ev('a-b', 'user', t(200), '更新十月的费用表。\n\n' + long, { source: 'planner' }), { cut: true });
+  data.cost.entries.push(entry(B, '复核金额', 'reply', t(2), ev('b-long', 'text', t(2), long), { cut: true }));
+  const mock = await open(page, { frontTalk: data, notes: { [A]: [{ id: 'n1', key: A, time: iso(t(168)), kind: 'planner', text: '这三台上周就说要关。' }] } });
+  try {
+    await pick(page, 'cost');
+    // The reply: nothing on the page has the rest, so the line does not
+    // promise it; it opens the session.
+    const cut = stream(page).locator('.event.text[data-uuid="b-long"] .tt-cut');
+    await expect(cut).toContainText('这段话很长，这里只有开头。');
+    await expect(stream(page)).not.toContainText('全文');
+    // What the Planner told the session says the same once unfolded.
+    const brief = stream(page).locator('.tt-brief').first();
+    await expect(brief.locator('.tt-cut')).toBeHidden();
+    await brief.locator('summary').click();
+    await expect(brief.locator('.tt-cut')).toContainText('这里只有开头');
+    await cut.locator('button').click();
+    await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', B);
+    await expect(page.locator('#pl-sess-raw')).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('#pl-sess-thing').click();
+    await expect(page.locator('#pl-thing')).toBeVisible();
+
+    // 没用 on a note of the Planner's, by the note's session.
+    const note = stream(page).locator('.gw-note-pl');
+    await note.locator('.gw-note-btn').click();
+    await expect(note).toHaveClass(/gw-note-off/);
+    await expect(note.locator('.gw-note-done')).toHaveText('已标没用');
+    await expect.poll(() => mock.noteUselessCalls).toEqual([{ key: A, id: 'n1' }]);
+    // Kept: the mark is not taken back once the gateway has it.
+    await page.waitForTimeout(500);
+    await expect(note).toHaveClass(/gw-note-off/);
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('a line\'s header has no 要你决定 N: the Planner\'s own questions are not the line\'s', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const inbox = { open: [{ id: 'in_q', kind: 'question', level: 'timely', unit: PLANNER, title: '周报发给谁？', why: '', created: iso(t(5)), state: 'open', source: 'ask',
+    decision: { options: [{ id: 'a', label: '只发给组里' }, { id: 'b', label: '抄送上级' }] } }], closed: [], counts: { open: 1, badge: 1 } };
+  const mock = await open(page, { inbox });
+  try {
+    // The Planner's own conversation counts its question.
+    await expect(page.locator('#pl-pin')).toBeVisible();
+    await expect(page.locator('#pl-pin')).toContainText('决定 1');
+    // A line with nothing to decide says nothing of it beside its name.
+    await pick(page, 'trip');
+    await expect(page.locator('#pl-thing-name')).toHaveText('出差安排');
+    await expect(page.locator('#pl-thing .pl-pin')).toHaveCount(0);
+    await expect(page.locator('#pl-thing header')).not.toContainText('决定');
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('another node\'s Planner naming a line: the card says where to see it, and opens nothing here', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const NODE = 'pc';
+  const sessions = sessionsOf(listed(A, '更新并分析'), listed(B, '复核金额'));
+  sessions.nodes = { local: { display_name: '这台', status: 'ok' }, [NODE]: { display_name: '那台', status: 'ok', caps: ['files', 'planner', 'subscribe-history'] } };
+  const remote = { planner, tasks: { tasks: [] }, inbox: noInbox(), custody: { paused: false, sessions: [] },
+    events: { [PLANNER]: [{ type: 'text', detail: '费用那件事在 `front:cost` 这条线上。', time: t(5), uuid: 'rn-t1' }] } };
+  const mock = await open(page, { sessions, remote: { [NODE]: remote } });
+  try {
+    await page.locator('#pl-host select').selectOption(NODE);
+    const reply = page.locator('#pl-stream .event.text', { hasText: '费用那件事' });
+    const card = reply.locator('.pl-fcard');
+    await expect(card).toHaveCount(1);
+    // The line is that machine's: this page cannot read its ledger, so the
+    // card neither jumps nor says the line is over.
+    await expect(card).toBeDisabled();
+    await expect(card).toContainText('在那台机器的页面上看');
+    await expect(card).not.toContainText('已结束');
+    await expect(page.locator('#pl-thing')).toBeHidden();
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('phone: back to the Planner\'s conversation from a line drops the page\'s own history entries in one step', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const long = '把去年四个季度的云资源费用按部门拆开再汇总一遍';
+  const fronts = ledger();
+  fronts.fronts[2].name = long;
+  const mock = await open(page, { fronts });
+  const own = () => page.evaluate(() => (history.state && history.state.view) || '');
+  try {
+    const toggle = page.locator('#pl-left-toggle');
+    // (a) on a line, the left block unfolded, "Planner 总览" tapped.
+    await toggle.tap();
+    await pick(page, 'cost');
+    await expect(page.locator('#pl-thing')).toBeVisible();
+    await toggle.tap();
+    await pick(page, '');
+    await expect(page.locator('#pl-events')).toBeVisible();
+    await expect(page.locator('#pl-thing')).toBeHidden();
+    await expect.poll(own).not.toMatch(/^pl-/);
+    // (b) a session opened over a line, the breadcrumb's "Planner" tapped.
+    await toggle.tap();
+    await pick(page, 'cost');
+    await stream(page).locator('.tt-sep button').first().tap();
+    await expect(page.locator('#pl-sess')).toBeVisible();
+    await page.locator('#pl-sess [data-action="planner-close-session"]').tap();
+    await expect(page.locator('#pl-events')).toBeVisible();
+    await expect.poll(own).not.toMatch(/^pl-/);
+    await expect(page.locator('body')).toHaveClass(/nz-view-planner/);
+
+    // A long name is cut in the input box's one row; the header has it.
+    await toggle.tap();
+    await pick(page, 'trip');
+    await expect(page.locator('#pl-thing-name')).toHaveText(long);
+    await expect(page.locator('#pl-input')).toHaveAttribute('placeholder', '对「把去年四个季…」说…');
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('a 追问 on a Planner reply closes when the page switches to another node\'s Planner', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const NODE = 'pc';
+  const sessions = sessionsOf(listed(A, '更新并分析'));
+  sessions.nodes = { local: { display_name: '这台', status: 'ok' }, [NODE]: { display_name: '那台', status: 'ok', caps: ['files', 'planner', 'subscribe-history'] } };
+  const remote = { planner, tasks: { tasks: [] }, inbox: noInbox(), custody: { paused: false, sessions: [] },
+    events: { [PLANNER]: [{ type: 'text', detail: '那边的 Planner。', time: t(5), uuid: 'rn-t1' }] } };
+  const LONG = '修复批次还在跑，' + '其中三个 PR 在等 CI，两个在等评审。'.repeat(30);
+  const mock = await open(page, { sessions, remote: { [NODE]: remote }, plannerEvents: [
+    { type: 'user', detail: '<naozhi-snapshot at="x">\n</naozhi-snapshot>\n\n现在都在干什么？', time: t(30), uuid: 'as-u1' },
+    { type: 'text', detail: LONG, time: t(29), uuid: 'as-t1' },
+    { type: 'result', time: t(28), uuid: 'as-r1' },
+  ] });
+  try {
+    const reply = page.locator('#pl-stream .event.text').first();
+    await reply.hover();
+    await reply.locator('.event-ask-btn').click();
+    const drawer = page.locator('#aside-drawer');
+    await expect(drawer).toHaveClass(/visible/);
+    await page.locator('#pl-host select').selectOption(NODE);
     await expect(drawer).not.toHaveClass(/visible/);
     expect(errors).toEqual([]);
   } finally {

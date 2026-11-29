@@ -41,6 +41,7 @@ import { ICONS } from './icons.js';
 import { refreshHealth, sessionStatusHtml, sessionTitle } from './planner_cards.js';
 import { closeTaskActs, isRunningTask, seenTask, taskOf } from './tasks.js';
 import { followPlannerSubject, noteWorkbenchEvent } from './workbench_panes.js';
+import { closePlannerScratch } from './aside_drawer.js';
 import { wsm } from './ws_manager.js';
 import { shell } from './shell.js';
 import { followPane, notePane, settlePane } from './scroll_follow.js';
@@ -172,6 +173,11 @@ window.addEventListener('popstate', () => {
   if (st.sess && v !== ENTRY_SESS) closePlannerSession(false, true);
   if (st.thing && !st.sess && v !== ENTRY_THING && v !== ENTRY_LEFT) st.thing.close(false, true);
   if (v !== ENTRY_LEFT) showPlannerLeft(false, true);
+  // An entry whose line or session the page closed itself while another
+  // entry lay on it (popEntry drops the top one only) shows nothing: on to
+  // the one before it, or this back would change nothing on screen. Not
+  // while the page is not shown: coming back to it shows the line again.
+  if (ui.activeView === 'planner' && ((v === ENTRY_THING && !st.thing) || (v === ENTRY_SESS && !st.sess))) history.back();
 });
 
 // apiError is the user-facing text of a failed fetchJSON: the JSON error a
@@ -347,6 +353,14 @@ function fitInput(el) {
   el.style.height = Math.min(el.scrollHeight, 160) + 'px';
 }
 
+// shortName is a line's name as the input box's placeholder holds it: cut
+// to what one row of the box shows (the header over it has the whole).
+function shortName(name) {
+  const cps = Array.from(String(name || ''));
+  const max = isMobile() ? 6 : 24;
+  return cps.length > max ? cps.slice(0, max).join('') + '…' : cps.join('');
+}
+
 function paintComposer() {
   const to = $('pl-target-to');
   const input = $('pl-input');
@@ -375,7 +389,7 @@ function paintComposer() {
     // takes them when none can, so the box needs neither to be there.
     const why = st.thing.blocked();
     if (note) note.textContent = why || (st.sending ? '发送中…' : '');
-    input.placeholder = why ? '' : '对「' + st.thing.name + '」说…';
+    input.placeholder = why ? '' : '对「' + shortName(st.thing.name) + '」说…';
     input.disabled = !!why;
     $('pl-attach').disabled = input.disabled;
     send.disabled = st.sending || !!why;
@@ -395,9 +409,10 @@ function paintComposer() {
   row();
 }
 
-// repaintComposer repaints the input box for a target whose state moved
-// (a line of work that may now be spoken to, or no longer).
-export const repaintComposer = () => paintComposer();
+// repaintComposer repaints the input box for a target whose state moved (a
+// line of work that may now be spoken to, or no longer, or was renamed),
+// and with it the breadcrumb of a session opened over the line.
+export const repaintComposer = () => (st.sess ? paintSessionStatus() : paintComposer());
 
 async function sendFromComposer() {
   const input = $('pl-input');
@@ -531,8 +546,10 @@ function paintSessionStatus() {
   // the way back to its conversation.
   const of = $('pl-sess-thing');
   if (of) {
-    of.textContent = p.thingName;
-    of.hidden = !p.thingName;
+    // The line it was opened over says its own name, as it is now.
+    const name = st.thing && st.thing.id === p.thing ? st.thing.name : p.thingName;
+    if (of.textContent !== name) of.textContent = name;
+    of.hidden = !name;
   }
   const line = $('pl-sess-line');
   if (line) {
@@ -786,10 +803,13 @@ registerActions({
   'planner-back-thing': () => {
     const p = st.sess;
     if (!p) return;
-    closePlannerSession(false);
     if (p.thing && !(st.thing && st.thing.id === p.thing)) {
+      // Showing the line closes the session; a line that ended since is
+      // not shown (planner_thing.js says so), and the session stays.
       nzBus.dispatchEvent(new CustomEvent('planner:thing', { detail: { id: p.thing, name: p.thingName, key: '' } }));
+      return;
     }
+    closePlannerSession(false);
   },
   'planner-sess-raw': () => {
     const p = st.sess;
@@ -831,6 +851,8 @@ wsm.onReady(fetchPlannerStatus);
 // Another node's Planner: its switch, its sessions.
 nzBus.addEventListener('planner:node', () => {
   st.status = null;
+  // A 追问 on a reply of the Planner the page no longer shows goes with it.
+  closePlannerScratch();
   // The box goes with the Planner it was written for.
   if (st.sess || st.thing) showPlannerHome();
   else { stashDraft(); restoreDraft(); }

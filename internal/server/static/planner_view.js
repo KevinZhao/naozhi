@@ -602,11 +602,13 @@ function paintInlineCards(items) {
   paintPin(mine.length);
 }
 
-// paintPin writes "要你决定 N" in the conversation's header, a line of
-// work's and the opened session's (§15.12 ⑤, D103), N the questions at the
-// Planner's conversation's end:
-// not red (the badge is the one red count, D91), none with none. A phone's
-// header with the machine switch or N 件新结果 says "决定 N" (responsive.css).
+// paintPin writes "要你决定 N" in the conversation's header and the opened
+// session's (§15.12 ⑤, D103), N the questions at the Planner's
+// conversation's end: not red (the badge is the one red count, D91), none
+// with none. A line of work's header has none: beside the line's name the
+// count would read as the line's, and the questions are the Planner's. A
+// phone's header with the machine switch or N 件新结果 says "决定 N"
+// (responsive.css).
 function paintPin(n) {
   const html = '<span class="pl-pin-k">要你</span>决定 ' + n;
   for (const el of document.querySelectorAll('.pl-pin')) {
@@ -617,9 +619,9 @@ function paintPin(n) {
 }
 
 // jumpToAsk brings the questions at the Planner's conversation's end into
-// view and lights them (one, given its ref): from the header of a line of
-// work or an opened session back to that conversation, from a phone's
-// unfolded left block onto it.
+// view and lights them (one, given its ref): from the header of an opened
+// session or a card of the left column back to that conversation, from a
+// phone's unfolded left block onto it.
 //
 // The focus goes to the question's first answer (the first question's for
 // the pin): the button pressed scrolled away, and Tab from it would cross

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/naozhi/naozhi/internal/cli/clievent"
+	"github.com/naozhi/naozhi/internal/history"
+	"github.com/naozhi/naozhi/internal/planner/custody"
 	"github.com/naozhi/naozhi/internal/planner/note"
 )
 
@@ -200,6 +202,59 @@ func TestMergeTalk(t *testing.T) {
 	}}}}, nil)
 	if len(v.entries) != 4 || v.entries[1].Cut || !v.entries[3].Cut || v.entries[3].Kind != TalkReply || v.entries[2].Cut {
 		t.Errorf("cut marks = %v %v %v %v, want only the reply cut to the cap", v.entries[0].Cut, v.entries[1].Cut, v.entries[2].Cut, v.entries[3].Cut)
+	}
+}
+
+// What is cut is told by the cap it ends at: a reply is kept far longer
+// than a message, so one past a message's cap that ends in "..." of its own
+// is whole.
+func TestCut(t *testing.T) {
+	text := func(typ string, runes int, tail string) clievent.EventEntry {
+		return ev(1, typ, strings.Repeat("长", runes)+tail)
+	}
+	for _, c := range []struct {
+		name string
+		e    clievent.EventEntry
+		want bool
+	}{
+		{"a message at its cap", text(clievent.KindUser, clievent.EventDetailMaxRunes, "..."), true},
+		{"a reply at its cap", text(clievent.KindText, history.DetailMaxRunes, "..."), true},
+		{"a reply an older reader cut at a message's cap", text(clievent.KindText, clievent.EventDetailMaxRunes, "..."), true},
+		{"a whole reply past a message's cap ending in dots", text(clievent.KindText, clievent.EventDetailMaxRunes+500, "..."), false},
+		{"a short message ending in dots", text(clievent.KindUser, 10, "..."), false},
+		{"a message at the cap with no mark", text(clievent.KindUser, clievent.EventDetailMaxRunes+3, ""), false},
+	} {
+		if got := cut(c.e); got != c.want {
+			t.Errorf("%s: cut = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// The answer custody gave a question card by its recommended option is a
+// milestone, so that the card can say what was picked for the user;
+// custody's other messages (a retry's "继续") stay out.
+func TestMilestonesCustodyAnswer(t *testing.T) {
+	answer := from(ev(20, clievent.KindUser, "口径: 按账单 (推荐)."), clievent.SourceCustody)
+	answer.CustodyReason = string(custody.ReasonSuggested)
+	retry := from(ev(40, clievent.KindUser, "继续"), clievent.SourceCustody)
+	retry.CustodyReason = "出错后继续"
+	ms, _ := Milestones([]clievent.EventEntry{
+		ev(10, clievent.KindAskQuestion, "按哪个口径？"),
+		ev(11, clievent.KindText, "等你定"),
+		ev(12, clievent.KindResult, "done"),
+		answer,
+		ev(21, clievent.KindText, "按账单记了"),
+		ev(22, clievent.KindResult, "done"),
+		retry,
+		ev(41, clievent.KindText, "接着做完了"),
+		ev(42, clievent.KindResult, "done"),
+	}, false, true)
+	want := []string{"ask:按哪个口径？", "reply:等你定", "answer:口径: 按账单 (推荐).", "reply:按账单记了", "reply:接着做完了"}
+	if got := kinds(ms); !slices.Equal(got, want) {
+		t.Fatalf("milestones = %q\nwant %q", got, want)
+	}
+	if ms[2].Entry.Source != clievent.SourceCustody || ms[2].Entry.CustodyReason != string(custody.ReasonSuggested) {
+		t.Errorf("the answer's entry = %+v, want custody's own", ms[2].Entry)
 	}
 }
 

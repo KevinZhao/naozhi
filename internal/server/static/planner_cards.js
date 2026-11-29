@@ -35,7 +35,7 @@ import { sessionList } from './state.js';
 import { HEALTH_STATES, backgroundTasksText, esc, escAttr, evidenceText, fetchJSON, nzBus, registerActions, sessionHealthState, sessionTitleText, showToast } from './nz_util.js';
 import { sid } from './session_ident.js';
 import { formatAbsTime, formatMonthDayTime, timeAgo } from './utilities.js';
-import { plannerAPI, plannerHost } from './planner_host.js';
+import { isLocalNode, plannerAPI, plannerHost } from './planner_host.js';
 
 const PLANNER_KEY = 'planner:main';
 const HEALTH_MIN_MS = 20000;
@@ -122,21 +122,25 @@ export function noteWorkspaces(names) {
 const FRONT_CODE_RE = /^front:([a-z0-9][a-z0-9_-]{0,39})$/;
 
 // frontLine is what a line's card says of it: its name, or its ID while
-// the ledger has not been read, and whether the ledger read no longer lists
-// it (ended).
+// the ledger has not been read; gone, the ledger read no longer lists it
+// (ended); away, the page shows another node's Planner, whose ledger this
+// page cannot read: the line is that machine's.
 function frontLine(id) {
+  if (!isLocalNode(plannerHost.node)) return { name: id, gone: false, away: true };
   const name = pc.fronts ? pc.fronts.get(id) : '';
-  return { name: name || id, gone: !!pc.fronts && !name };
+  return { name: name || id, gone: !!pc.fronts && !name, away: false };
 }
 
 // frontCardHtml is the card that jumps to line id's conversation
-// (fronts.js thing-open). One the ledger no longer lists has nowhere to go.
+// (fronts.js thing-open). One the ledger no longer lists has nowhere to go,
+// and one of another machine opens on that machine's page.
 function frontCardHtml(id) {
-  const { name, gone } = frontLine(id);
-  return '<button type="button" class="pl-scard pl-fcard" data-action="thing-open" data-id="' + escAttr(id) + '"' + (gone ? ' disabled' : '') +
-    ' title="' + (gone ? '这件事已经结束，或不在台账里' : '跳到这件事的对话') + '">' +
+  const { name, gone, away } = frontLine(id);
+  const off = gone || away;
+  return '<button type="button" class="pl-scard pl-fcard" data-action="thing-open" data-id="' + escAttr(id) + '"' + (off ? ' disabled' : '') +
+    ' title="' + (away ? '这件事记在那台机器的台账里：在那台机器上打开页面看它的对话' : gone ? '这件事已经结束，或不在台账里' : '跳到这件事的对话') + '">' +
     '<span class="pl-scard-line"><span class="pl-fcard-k">事</span><span class="pl-scard-name">' + esc(name) + '</span></span>' +
-    '<span class="pl-fcard-go">' + (gone ? '已结束' : '跳到这件事的对话') + '</span>' +
+    '<span class="pl-fcard-go">' + (away ? '在那台机器的页面上看' : gone ? '已结束' : '跳到这件事的对话') + '</span>' +
     '<span class="pl-scard-open" aria-hidden="true">›</span></button>';
 }
 

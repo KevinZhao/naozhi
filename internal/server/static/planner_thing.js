@@ -30,8 +30,13 @@
 // from the header and remembered on this device (closed by default under
 // PANEL_MIN_PX; a phone opens it over the page from the "⋯" menu): 未了 and
 // 会话 are the ledger's (fronts.js mountThingPanel), 产出 the outputs of its
-// sessions (GET /api/sessions/outputs, the library's list by those keys),
-// each previewed in the workbench.
+// sessions (GET /api/sessions/outputs, each session's own list), each
+// previewed in the workbench, whose other tabs then describe that session.
+//
+// What the page shows of a line it tells as a session view would: a result
+// is looked at once its session's latest entry is on screen (§15.12 ④,
+// D136), and a question card not answered keeps custody from answering it
+// for you (custody.js shownSession reads the cards here).
 //
 // A question card belongs to the session that asked: the cards of several
 // sessions share the stream, so which are answered is read per session,
@@ -44,18 +49,19 @@ import { NZ_CONTRACT } from './contract.js';
 import { transcript, ui } from './state.js';
 import { esc, escAttr, fetchJSON, nzBus, registerActions, showToast } from './nz_util.js';
 import { eventHtml, withoutGatewayNote } from './event_render.js';
+import { plannerNoteHtml } from './session_notes.js';
 import { hydrateAskAnsweredFromHistory, lockRenderedAskCards } from './ask_card.js';
 import { renderMd, runPendingAsync } from './render_md.js';
 import { firstSentence, sessionTitle } from './planner_cards.js';
-import { REPORT_WORD, isRunningTask, refreshTasks, seenTask } from './tasks.js';
+import { REPORT_WORD, isRunningTask, refreshTasks, seenTask, taskOf } from './tasks.js';
 import { frontCounts, frontsWritable, mountThingPanel, showThingPanel, thingInfo } from './fronts.js';
 import { clearPending, closePlannerSession, repaintComposer, setThingTarget, showPlannerHome, showPlannerLeft } from './planner_chat.js';
 import { isLocalNode, plannerHost } from './planner_host.js';
-import { followPane, notePane, placedPane, settlePane } from './scroll_follow.js';
+import { followPane, notePane, paneFollows, placedPane, settlePane } from './scroll_follow.js';
 import { EVENT_DIVIDER_GAP_MS, formatAbsTime, formatTimeFull, formatTimeShort, isMobile, timeDividerHtml } from './utilities.js';
 import { isPreviewableOutput, mimeForPath, outputRowsHtml } from './file_rows.js';
 import { openFilePreview } from './file_refs.js';
-import { previewRef } from './workbench_panes.js';
+import { followPlannerSubject, previewRef } from './workbench_panes.js';
 import { lsGet, lsSet } from './platform.js';
 import { light } from './notify.js';
 
@@ -64,6 +70,11 @@ import { light } from './notify.js';
 // put away waits its turn at the gateway, well past fetchJSON's default).
 const POLL_MS = 3000;
 const SEND_MS = 60000;
+// STALE_MS: news not asked for this long (a hidden tab, a session read over
+// the line) is not asked from the old mark. A running session's news comes
+// from its in-memory record, which holds its latest entries only: what it
+// wrote meanwhile may have left it, so the latest page is read anew.
+const STALE_MS = 120000;
 // OLDER_EDGE_PX: scrolled to within this of its top the stream loads the
 // page before the oldest shown; a failed read is tried again no sooner than
 // OLDER_RETRY_MS.
@@ -75,13 +86,17 @@ const PANEL_KEY = 'plannerPanel';
 const PANEL_MIN_PX = 1280;
 // OUTPUTS_MS is how long after a session's turn ended its outputs are read
 // again: the turn-end scan that lists them runs off the read loop.
+// OUTPUTS_AT_ONCE is how many sessions' lists are read at a time.
 const OUTPUTS_MS = 1500;
+const OUTPUTS_AT_ONCE = 4;
 // REPORT_FENCE_RE finds the lines a report block may open with; the last
 // one is the block the gateway read (planner/action ParseReport).
 const REPORT_FENCE_RE = /^[ \t]*`{3,}[ \t]*naozhi-report[ \t]*$/gm;
 // HANDED is the route of a message no session could take: it went to the
 // Planner with the line named.
 const HANDED = 'handed';
+// GONE is said of a line asked for that the ledger does not list.
+const GONE = '这件事已经结束，或不在台账里';
 
 const $ = (id) => document.getElementById(id);
 
@@ -89,6 +104,9 @@ const $ = (id) => document.getElementById(id);
 const th = {
   id: '',
   name: '',
+  // target is what the input box was pointed at for the line (planner_chat.js
+  // setThingTarget); its name follows the ledger's.
+  target: null,
   gen: 0, // bumped by every opening and closing: an answer of before is dropped
   // seen are the entries placed, by entryId: the mark's own millisecond and
   // a late reply are given again.
@@ -98,6 +116,10 @@ const th = {
   byKey: new Map(),
   mark: 0, // what the next news is asked from
   hold: 0, // the gateway's hold, given back with the mark
+  readAt: 0, // when the conversation was last read up to the mark
+  // sessions are the keys of the line's sessions the conversation was read
+  // for, null before the ledger named them.
+  sessions: null,
   before: 0, // the cursor of the page before the oldest shown
   more: false,
   loading: false, // the first page is being read
@@ -107,13 +129,28 @@ const th = {
   timer: 0,
   // locate is the session to bring into view once the first page is in.
   locate: '',
-  outputsAll: [], // every session's outputs, as the library lists them
-  outputs: [], // the line's sessions' among them, newest first
+  // outByKey are the outputs read, by session; outputs the line's sessions'
+  // among them, newest first; outFailed the sessions whose list could not
+  // be read; outLater the ones to read again once their turn's scan ran.
+  outByKey: new Map(),
+  outputs: [],
+  outFailed: new Set(),
+  outLater: new Set(),
+  // outReading: lists are being read; outNext what a read asked for
+  // meanwhile reads once they are in ('' for none).
+  outReading: false,
+  outNext: '',
   outputsTimer: 0,
 };
 
+// seenTried are the results a mark was sent for, by session: the result's
+// time. One mark a result: a mark that failed leaves it new, and the list
+// read after the failure would send the next one at once, without end.
+const seenTried = new Map();
+
 // tab is the panel's tab shown; panelOpen whether the panel is open for
 // the lines shown (a phone starts closed each time, and keeps nothing).
+const TABS = ['items', 'sess', 'out'];
 let tab = 'items';
 let panelOpen = false;
 // handed are the messages the gateway handed to the Planner, by line: no
@@ -164,27 +201,28 @@ function reportHtml(r, withSummary) {
     (left.length ? '<ul aria-label="还剩下的">' + left.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') + '</div>';
 }
 
+// cutHtml says an entry is only the head of what was said: the record keeps
+// no more of a long text, so nothing on the page has the rest. The session
+// itself, opened on its raw record, is where what it went on to do shows.
+function cutHtml(e) {
+  return '<div class="tt-cut">这段话很长，这里只有开头。<button type="button" class="pl-link" data-action="planner-open-session" data-key="' + escAttr(e.key) +
+    '" data-thing="' + escAttr(th.id) + '" data-raw="1" title="打开这个会话，连工具调用一起看">打开这个会话</button></div>';
+}
+
 // briefHtml is what the Planner told a session it dispatched: a card
 // folded to its goal, never your bubble.
 function briefHtml(e) {
   const text = withoutGatewayNote(said(e.event)).trim();
   return '<details class="tt-brief"><summary title="' + escAttr(formatTimeFull(e.time)) + '"><span class="tt-brief-k">Planner 交代</span>' +
     '<span class="tt-brief-goal">' + esc(firstSentence(text.replace(/\s+/g, ' '))) + '</span></summary>' +
-    '<div class="md">' + renderMd(text) + '</div></details>';
+    '<div class="md">' + renderMd(text) + (e.cut ? cutHtml(e) : '') + '</div></details>';
 }
 
 // noteHtml is a side note the Planner wrote on a session, as the session's
 // own view shows it (session_notes.js): its words, what it goes by, 没用.
 function noteHtml(e) {
   const n = e.note || {};
-  const mark = n.useless ? '<span class="gw-note-done">已标没用</span>'
-    : '<button type="button" class="gw-note-btn" data-action="thing-note-useless" data-key="' + escAttr(e.key) + '" data-id="' + escAttr(n.id || '') +
-      '" title="告诉 Planner 这条旁注没有帮助；同一会话一天点 3 次，当天不再给它写">没用</button>';
-  return '<div class="gw-note gw-planner gw-note-pl' + (n.useless ? ' gw-note-off' : '') + '" role="note" title="' + escAttr(formatTimeFull(e.time)) + '">' +
-    '<span class="gw-note-icon" aria-hidden="true">✎</span><span class="gw-note-by">Planner</span>' +
-    '<span class="gw-note-text">' + esc(n.text || '') + '</span>' +
-    (n.why ? '<details class="gw-note-why"><summary>依据</summary><div>' + esc(n.why) + '</div></details>' : '') +
-    mark + '<span class="gw-note-time">' + esc(formatTimeShort(e.time)) + '</span></div>';
+  return plannerNoteHtml({ id: n.id || '', text: n.text, why: n.why, useless: n.useless, ms: e.time }, { action: 'thing-note-useless', key: e.key });
 }
 
 // handedHtml is a message of yours the gateway handed to the Planner: your
@@ -211,9 +249,7 @@ function entryEl(e) {
       ev = Object.assign({}, ev, { detail: body || e.report.summary || '', summary: '' });
       extra = reportHtml(e.report, !!body);
     }
-    if (e.cut) {
-      extra += '<div class="tt-cut">这段话很长，记录里只留了开头。<button type="button" class="pl-link" data-action="thing-full" data-key="' + escAttr(e.key) + '">看摘要里的全文</button></div>';
-    }
+    if (e.cut) extra += cutHtml(e);
     html = eventHtml(ev, { key: e.key });
   }
   if (!html) return null;
@@ -284,6 +320,12 @@ function lay() {
   }
   // A lead whose entry went (none does today) would stand alone.
   box.querySelectorAll(':scope > .tt-lead').forEach((l) => { if (!l.nextElementSibling || !l.nextElementSibling.matches('.tt-e')) l.remove(); });
+  // 撤回 takes back the latest answer custody gave a session: it stays on
+  // that one of each session, where a session's own view keeps it on the
+  // pane's last (views.css).
+  const answers = [...box.querySelectorAll(':scope > .tt-e.custody-suggested-msg')];
+  const latest = new Map(answers.map((el) => [el.dataset.key, el]));
+  for (const el of answers) el.classList.toggle('tt-undo', latest.get(el.dataset.key) === el);
 }
 
 // place puts el among the entries by its time: after the last one no later
@@ -301,11 +343,13 @@ function place(box, el) {
 
 // answered marks the question cards of session key that were answered, and
 // returns their tool_use IDs. A card is answered by a later message in its
-// own session (the card then says what you picked), or by that session
-// having ended another turn since: the turn that asked goes on to a last
-// reply of its own (the CLI answers the tool itself), so the second reply
-// after a card is a turn someone's answer started — custody's, whose
-// message is no milestone. Another session's entry answers nothing.
+// own session — yours, or the one custody sent by the recommended option
+// (an 'answer' entry, which shows on its card with 撤回 and as no bubble) —
+// and the card then says what was picked; or by that session having ended
+// another turn since: the turn that asked goes on to a last reply of its
+// own (the CLI answers the tool itself), so the second reply after a card
+// is a turn an answer started that the conversation does not hold.
+// Another session's entry answers nothing.
 function answered(key) {
   const list = th.byKey.get(key) || [];
   hydrateAskAnsweredFromHistory(list.map((e) => e.event));
@@ -386,8 +430,10 @@ function paintEmpty(sessions) {
 
 const talkURL = (q) => NZ_CONTRACT.API.planner_fronts_talk + '?id=' + encodeURIComponent(th.id) + q;
 
-// load reads the latest page and paints the conversation anew.
-async function load() {
+// load reads the latest page and paints the conversation anew. keep: a line
+// already shown is read again (STALE_MS, a session joined it), its reader
+// left where they were reading rather than put at the latest.
+async function load(keep) {
   const gen = th.gen;
   th.loading = true;
   let res;
@@ -396,6 +442,8 @@ async function load() {
   } catch (e) {
     if (gen !== th.gen) return;
     th.loading = false;
+    // A read again that failed leaves what is shown; the next tick tries.
+    if (keep && th.mark) return;
     const box = stream();
     if (box) {
       box.innerHTML = e && e.status === 404
@@ -410,10 +458,12 @@ async function load() {
   th.hold = Number(res.hold) || 0;
   th.before = Number(res.before) || 0;
   th.more = !!res.has_more && !!th.before;
+  th.readAt = Date.now();
   const box = stream();
   const pane = scroller();
   if (!box || !pane) return;
   notePane(pane);
+  const fromEnd = keep && !paneFollows(pane) ? pane.scrollHeight - pane.scrollTop : 0;
   const pending = box.querySelector(':scope > .pl-pending');
   box.innerHTML = '';
   th.seen = new Set();
@@ -422,17 +472,25 @@ async function load() {
   render(take((Array.isArray(res.entries) ? res.entries : []).concat(mine).sort((a, b) => a.time - b.time)));
   if (pending) box.append(pending);
   paintEmpty(Array.isArray(res.sessions) ? res.sessions.length > 0 : members().length > 0);
-  followPane(pane);
-  reveal();
+  if (fromEnd) {
+    pane.scrollTop = Math.max(0, pane.scrollHeight - fromEnd);
+    placedPane(pane);
+  } else {
+    followPane(pane);
+    if (!keep) reveal();
+  }
   seeResults();
   if (nearTop()) loadOlder();
 }
 
 // poll asks what came since the mark, and goes on while the answer says
-// more remains. A first page that failed is read again instead.
+// more remains; then the results now on screen are looked at. A first page
+// that failed is read again instead, and so is a conversation whose news
+// was not asked for long (STALE_MS).
 async function poll() {
   if (!th.id || th.polling || th.loading) return;
   if (!th.mark) { load(); return; }
+  if (Date.now() - th.readAt > STALE_MS) { load(true); return; }
   const gen = th.gen;
   th.polling = true;
   try {
@@ -443,6 +501,7 @@ async function poll() {
       const moved = Number(res.mark) > th.mark;
       th.mark = Number(res.mark) || th.mark;
       th.hold = Number(res.hold) || 0;
+      th.readAt = Date.now();
       // An answer that neither moved the mark nor brought anything ends
       // the round, whatever it says of more.
       more = !!res.has_more && (moved || fresh.length > 0);
@@ -457,13 +516,14 @@ async function poll() {
       render(fresh);
       settlePane(pane);
       // A turn that ended may have written something.
-      if (fresh.some((e) => e.kind === 'reply' || e.kind === 'report')) outputsLater();
+      outputsLater(fresh.filter((e) => e.kind === 'reply' || e.kind === 'report').map((e) => e.key));
     }
   } catch {
     // The next tick asks again from the same mark.
   } finally {
     if (gen === th.gen) th.polling = false;
   }
+  if (gen === th.gen) seeResults();
 }
 
 // nearTop reports whether the stream shows its top, or does not scroll.
@@ -501,27 +561,62 @@ async function loadOlder() {
   if (nearTop()) loadOlder();
 }
 
-// reveal brings the latest entry of the session asked for (th.locate) into
-// view and lights it, once: a card of 要你处理 opens the line on the session
-// that asked.
+// lastOf is the latest entry of session key the stream shows, null for none.
+function lastOf(key) {
+  const els = stream()?.querySelectorAll(':scope > .tt-e[data-key="' + CSS.escape(key) + '"]');
+  return els && els.length ? els[els.length - 1] : null;
+}
+
+// onScreen reports whether el shows in the stream's pane.
+function onScreen(el) {
+  const pane = scroller();
+  if (!pane || !el) return false;
+  const p = pane.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  return r.bottom > p.top && r.top < p.bottom;
+}
+
+// unseen reports whether session key has a result not looked at, as 任务
+// last read it.
+const unseen = (key) => !!taskOf(key)?.new;
+
+// reveal brings into view, once, what the line was opened for: the latest
+// entry of the session asked for (th.locate: a card of 要你处理 opens the
+// line on the session that asked), lit; with none asked for, the earliest
+// result not looked at that the latest screen does not show, so that
+// reading on from it passes the ones after it.
 function reveal() {
   const key = th.locate;
   th.locate = '';
-  const box = stream();
-  if (!key || !box) return;
-  const els = box.querySelectorAll(':scope > .tt-e[data-key="' + CSS.escape(key) + '"]');
-  const el = els[els.length - 1];
+  let el = key ? lastOf(key) : null;
+  if (!key) {
+    el = members().filter((m) => unseen(m.key)).map((m) => lastOf(m.key)).filter((x) => x && !onScreen(x))
+      .sort((a, b) => Number(a.dataset.time) - Number(b.dataset.time))[0];
+  }
   if (!el) return;
-  el.scrollIntoView({ block: 'center' });
+  el.scrollIntoView({ block: key ? 'center' : 'start' });
   placedPane(scroller());
   light(el, '#pl-thing-stream > .tt-e.inbox-lit', '');
 }
 
-// seeResults marks the new results of the line's sessions looked at: its
-// conversation in view shows each turn's last reply (§15.12 ④).
+// seeResults marks looked at the new results of the line's sessions that
+// the conversation has on screen: a result is its session's latest entry
+// (§15.12 ④; D136 keeps a session whose result was not looked at from
+// being put away, so one further up than the reader went stays new). A
+// session with nothing in the conversation has nothing to bring on screen:
+// the line opened is the look. Each result is marked once (seenTried).
 function seeResults() {
-  if (!inView()) return;
-  for (const m of members()) seenTask(m.key);
+  if (!inView() || th.loading) return;
+  for (const m of members()) {
+    const t = taskOf(m.key);
+    if (!t || !t.new) continue;
+    const at = t.result_at || '';
+    if (seenTried.get(m.key) === at) continue;
+    const el = lastOf(m.key);
+    if (el && !onScreen(el)) continue;
+    seenTried.set(m.key, at);
+    seenTask(m.key);
+  }
 }
 
 // ---- the header and its menu ----
@@ -609,12 +704,30 @@ function paintPanel() {
   if (!el) return;
   const open = !!th.id && panelOpen;
   el.hidden = !open;
-  $('pl-panel-b')?.setAttribute('aria-pressed', open ? 'true' : 'false');
-  for (const t of ['items', 'sess', 'out']) {
-    $('pl-tab-' + t)?.setAttribute('aria-selected', t === tab ? 'true' : 'false');
+  // An open workbench takes the panel's place on a window too narrow for
+  // both (views.css): the button then says the panel is not showing, and
+  // waits, rather than flip a choice whose effect cannot be seen.
+  const away = open && getComputedStyle(el).display === 'none';
+  const btn = $('pl-panel-b');
+  if (btn) {
+    btn.setAttribute('aria-pressed', open && !away ? 'true' : 'false');
+    btn.disabled = away;
+    btn.title = away ? '工作台开着时面板先让出来；关掉工作台它回来' : '这件事的未了事项、会话与产出';
+  }
+  for (const t of TABS) {
+    const b = $('pl-tab-' + t);
+    // One tab stop, the arrows move among them (the tablist's keys).
+    if (b) { b.setAttribute('aria-selected', t === tab ? 'true' : 'false'); b.tabIndex = t === tab ? 0 : -1; }
     const pane = $('pl-panel-' + t);
     if (pane) pane.hidden = t !== tab;
   }
+}
+
+// showTab shows tab t of the panel; 产出 reads its sessions' lists again.
+function showTab(t) {
+  tab = TABS.includes(t) ? t : 'items';
+  paintPanel();
+  if (tab === 'out') readOutputs('all');
 }
 
 // setCount writes how many a tab holds beside its name, none for zero.
@@ -639,41 +752,91 @@ function onLedger(counts) {
     else showPlannerHome();
     return;
   }
+  const f = info();
+  if (f) {
+    // Renamed: the input box, and the breadcrumb of a session opened over
+    // the line, say its name as it is now.
+    th.name = f.name;
+    if (th.target) th.target.name = f.name;
+    // A session that joined the line brings what it said before it did,
+    // which the news from the mark on does not hold.
+    const keys = f.members.map((m) => m.key).sort().join(' ');
+    if (th.sessions === null) th.sessions = keys;
+    else if (th.sessions !== keys && !th.loading) { th.sessions = keys; load(true); }
+  }
   paintHead();
+  // Something else docked beside the column may have taken the panel's
+  // place since (paintPanel).
+  paintPanel();
   repaintComposer();
   paintOutputs();
+  readOutputs('new');
 }
 
-// readOutputs reads the outputs of the line's sessions: the library's list
-// (every session's, newest first) by their keys.
-async function readOutputs() {
-  const id = th.id;
-  if (!id) return;
-  try {
-    const res = await fetchJSON(NZ_CONTRACT.API.sessions_outputs, { timeoutMs: 8000 });
-    if (th.id !== id) return;
-    th.outputsAll = res && Array.isArray(res.outputs) ? res.outputs : [];
-  } catch {
-    // What was listed stays; the next turn end reads again.
+// readOutputs reads the outputs of the line's sessions, each session's own
+// list: the library's one list of every session's holds only the latest,
+// which a line's older ones fall out of. which says whose: 'all' every
+// session's (产出 chosen, the panel opened), 'later' also the ones whose
+// turn just ended (outLater), 'new' only the ones not asked yet — not a
+// list that failed, which 'all' reads again. Only with the panel open:
+// nothing else shows them.
+const OUT_RANK = { '': 0, new: 1, later: 2, all: 3 };
+async function readOutputs(which) {
+  if (!th.id || !panelOpen) return;
+  if (th.outReading) {
+    if (OUT_RANK[which] > OUT_RANK[th.outNext]) th.outNext = which;
     return;
   }
+  const queue = members().map((m) => m.key).filter((k) => which === 'all' || (which === 'later' && th.outLater.has(k)) ||
+    (!th.outByKey.has(k) && !th.outFailed.has(k)));
+  if (which !== 'new') th.outLater.clear();
+  if (!queue.length) return;
+  th.outReading = true;
+  const gen = th.gen;
+  const worker = async () => {
+    for (let key = queue.shift(); key && gen === th.gen; key = queue.shift()) {
+      try {
+        const res = await fetchJSON(NZ_CONTRACT.API.sessions_outputs + '?key=' + encodeURIComponent(key), { timeoutMs: 8000 });
+        if (gen !== th.gen) return;
+        th.outByKey.set(key, res && Array.isArray(res.outputs) ? res.outputs : []);
+        th.outFailed.delete(key);
+      } catch {
+        // What was listed of it stays.
+        if (gen === th.gen) th.outFailed.add(key);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(OUTPUTS_AT_ONCE, queue.length) }, worker));
+  if (gen !== th.gen) return;
+  th.outReading = false;
   paintOutputs();
+  const next = th.outNext;
+  th.outNext = '';
+  if (next) readOutputs(next);
 }
 
-// outputsLater reads the outputs again a little after a turn ended.
-function outputsLater() {
+// outputsLater reads the outputs of the sessions keys again a little after
+// their turn ended.
+function outputsLater(keys) {
+  if (!keys.length) return;
+  for (const k of keys) th.outLater.add(k);
   if (th.outputsTimer) return;
-  th.outputsTimer = setTimeout(() => { th.outputsTimer = 0; readOutputs(); }, OUTPUTS_MS);
+  th.outputsTimer = setTimeout(() => { th.outputsTimer = 0; readOutputs('later'); }, OUTPUTS_MS);
 }
 
 function paintOutputs() {
-  const keys = new Set(members().map((m) => m.key));
-  th.outputs = (th.outputsAll || []).filter((o) => o && keys.has(o.key));
+  const keys = members().map((m) => m.key);
+  th.outputs = keys.flatMap((k) => th.outByKey.get(k) || []).sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
   setCount('out', th.outputs.length);
   const box = $('pl-panel-out');
   if (!box) return;
-  const html = outputRowsHtml(th.outputs, (o) => titleOf(o.key, '')) ||
-    '<div class="pl-none">这件事的会话还没有产出：写出的文档、网页、图片和 PR 会出现在这里</div>';
+  // Nothing is said of a line whose lists are not in yet, and a list that
+  // could not be read is not "none".
+  const failed = keys.some((k) => th.outFailed.has(k));
+  const read = !keys.length || keys.some((k) => th.outByKey.has(k) || th.outFailed.has(k));
+  const html = (failed ? '<div class="pl-none pl-out-fail">' + (th.outputs.length ? '有会话的产出没读到' : '读不到这件事的产出') + '，再点一次“产出”重读</div>' : '') +
+    (outputRowsHtml(th.outputs, (o) => titleOf(o.key, '')) ||
+      (failed || !read ? '' : '<div class="pl-none">这件事的会话还没有产出：写出的文档、网页、图片和 PR 会出现在这里</div>'));
   if (box._ttHtml !== html) { box._ttHtml = html; box.innerHTML = html; }
 }
 
@@ -691,10 +854,15 @@ function close(quiet, fromBack) {
   th.gen++;
   th.id = '';
   th.name = '';
+  th.target = null;
   th.seen = new Set();
   th.byKey = new Map();
-  th.outputsAll = [];
+  th.outByKey = new Map();
   th.outputs = [];
+  th.outFailed = new Set();
+  th.outLater = new Set();
+  th.outReading = false;
+  th.outNext = '';
   $('planner-main')?.classList.remove('pl-thing-open');
   const pane = $('pl-thing');
   if (pane) pane.hidden = true;
@@ -719,6 +887,9 @@ function open(id, name, key) {
     seeResults();
     return;
   }
+  // A line the ledger read no longer lists has no conversation to show: the
+  // breadcrumb of a session kept open past its line's end still names it.
+  if (!thingInfo(id) && frontCounts().known) { showToast(GONE, 'warning'); return; }
   // A phone's left block the row was tapped in folds, and a session opened
   // by itself closes: the line takes the column and their history entry,
   // as it takes the place of the line shown before.
@@ -730,6 +901,8 @@ function open(id, name, key) {
   th.name = name || id;
   th.mark = 0;
   th.hold = 0;
+  th.readAt = 0;
+  th.sessions = null;
   th.before = 0;
   th.more = false;
   // Being read from here on: what hears of the line shown before the read
@@ -746,22 +919,28 @@ function open(id, name, key) {
   if (pane) pane.hidden = false;
   const box = stream();
   if (box) box.innerHTML = '<div class="pl-empty">正在加载…</div>';
-  setThingTarget({
+  // A mark that failed is sent again when the line is opened again.
+  seenTried.clear();
+  th.target = {
     id, name: th.name, box: stream, blocked, close,
     send: (text, fileIDs) => send(id, text, fileIDs),
     has: (k) => members().some((m) => m.key === k),
-  });
+  };
+  setThingTarget(th.target);
   showThingPanel(id);
+  // The ledger painted for it may have closed it (onLedger: a line it no
+  // longer lists): nothing is left to read, and no tick to start.
+  if (th.id !== id) return;
   paintHead();
   paintPanel();
   load();
-  readOutputs();
+  readOutputs('all');
   th.timer = setInterval(() => { if (inView()) poll(); }, POLL_MS);
 }
 
 nzBus.addEventListener('planner:thing', (e) => {
   const d = e.detail || {};
-  if (d.gone) { showToast('这件事已经结束，或不在台账里', 'warning'); return; }
+  if (d.gone) { showToast(GONE, 'warning'); return; }
   if (!d.id) {
     showPlannerHome();
     showPlannerLeft(false);
@@ -769,9 +948,14 @@ nzBus.addEventListener('planner:thing', (e) => {
   }
   if (isLocalNode(plannerHost.node)) open(d.id, d.name || '', d.key || '');
 });
-// A session of the line moved on: what was a new result is looked at here,
-// and 停止 follows what runs.
-nzBus.addEventListener('tasks:list', () => { if (th.id) { seeResults(); paintHead(); } });
+// A session of the line moved on: 停止 follows what runs, and its news is
+// asked at once — a new result is looked at only once the reply it ended
+// with is in the conversation (poll, then seeResults).
+nzBus.addEventListener('tasks:list', () => {
+  if (!th.id) return;
+  paintHead();
+  if (inView()) poll();
+});
 nzBus.addEventListener('tasks:changed', () => { if (th.id) paintHead(); });
 // Back in view (a session closed over it, the tab shown again): the news
 // at once, not a tick later.
@@ -779,9 +963,12 @@ nzBus.addEventListener('planner:shown', (e) => {
   // A phone's panel covers the page: a session opened from it shows under
   // it otherwise.
   if (e.detail && e.detail.key && panelOpen && isMobile()) { panelOpen = false; paintPanel(); }
-  if (inView()) { poll(); seeResults(); }
+  if (inView()) poll();
 });
 document.addEventListener('visibilitychange', () => { if (inView()) poll(); });
+// The workbench opened or closed: the panel yields to it or comes back.
+nzBus.addEventListener('workbench:open', () => { if (th.id) paintPanel(); });
+nzBus.addEventListener('workbench:close', () => { if (th.id) paintPanel(); });
 
 registerActions({
   'thing-panel': () => {
@@ -791,29 +978,12 @@ registerActions({
     const more = $('pl-thing-more');
     if (more) more.open = false;
     paintPanel();
-    if (panelOpen) $('pl-tab-' + tab)?.focus({ preventScroll: true });
-    else $('pl-panel-b')?.focus({ preventScroll: true });
+    if (panelOpen) {
+      $('pl-tab-' + tab)?.focus({ preventScroll: true });
+      readOutputs('all');
+    } else $('pl-panel-b')?.focus({ preventScroll: true });
   },
-  'thing-tab': (el) => {
-    tab = ['items', 'sess', 'out'].includes(el.dataset.tab) ? el.dataset.tab : 'items';
-    paintPanel();
-    if (tab === 'out') readOutputs();
-  },
-  // The digest holds the whole of what the record cut short.
-  'thing-full': async (el) => {
-    const key = el.dataset.key || '';
-    el.disabled = true;
-    try {
-      const d = await fetchJSON(NZ_CONTRACT.API.sessions_digest + '?key=' + encodeURIComponent(key), { timeoutMs: 8000 });
-      const md = String((d && d.markdown) || '');
-      if (!md) throw new Error('empty');
-      el.closest('.tt-cut').outerHTML = '<details class="tt-brief tt-full" open><summary><span class="tt-brief-k">摘要</span></summary><div class="md">' + renderMd(md) + '</div></details>';
-      runPendingAsync();
-    } catch {
-      el.disabled = false;
-      showToast('读不到这个会话的摘要', 'error');
-    }
-  },
+  'thing-tab': (el) => showTab(el.dataset.tab),
   'thing-note-useless': async (el) => {
     const note = el.closest('.gw-note');
     if (!note) return;
@@ -835,7 +1005,23 @@ registerActions({
 });
 
 document.addEventListener('DOMContentLoaded', () => {
-  scroller()?.addEventListener('scroll', () => { if (nearTop()) loadOlder(); }, { passive: true });
+  // Scrolled: the page before at the top, and the results that came on
+  // screen are looked at (once a frame).
+  let seeing = 0;
+  scroller()?.addEventListener('scroll', () => {
+    if (nearTop()) loadOlder();
+    if (!seeing) seeing = requestAnimationFrame(() => { seeing = 0; seeResults(); });
+  }, { passive: true });
+  // The tablist's keys: the arrows, Home and End move among the tabs.
+  document.querySelector('#pl-panel .pl-panel-tabs')?.addEventListener('keydown', (e) => {
+    const at = TABS.indexOf(tab);
+    const to = e.key === 'ArrowRight' ? (at + 1) % TABS.length : e.key === 'ArrowLeft' ? (at + TABS.length - 1) % TABS.length
+      : e.key === 'Home' ? 0 : e.key === 'End' ? TABS.length - 1 : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    showTab(TABS[to]);
+    $('pl-tab-' + tab)?.focus({ preventScroll: true });
+  });
   // An output row previews in the workbench, as the library's rows do.
   $('pl-panel-out')?.addEventListener('click', (e) => {
     const row = e.target.closest('.files-row[data-kind="output"]');
@@ -843,6 +1029,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!o || !isPreviewableOutput(o)) return;
     const ref = previewRef(o, 'local');
     if (!ref) { showToast('这个产出所在的目录已不在可浏览范围，无法预览', 'warning'); return; }
+    // The workbench's other tabs (产出 · 文件 · 详情) describe a session:
+    // the one whose output is previewed, until the column shows something
+    // else (planner_chat.js points them back).
+    followPlannerSubject(o.key);
     openFilePreview({ dataset: { project: ref.project, node: 'local', path: ref.path, mime: mimeForPath(ref.path), displayPath: o.path } });
   });
 });

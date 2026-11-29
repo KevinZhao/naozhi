@@ -417,11 +417,27 @@ function viewedKey() {
   return key && !isDiscoveredKey(key) ? key : '';
 }
 
+// lineAskKey is the session you are at in the conversation of a line of
+// work the Planner page shows (planner_thing.js), '' for none. The
+// conversation holds several sessions and a tab views one: it is the one
+// whose question card waits for your answer there — custody would answer
+// it for you otherwise — the lowest such card on screen, else the latest.
+function lineAskKey() {
+  const pane = document.getElementById('pl-thing-events');
+  if (!pane || !pane.getClientRects().length) return '';
+  const cards = [...pane.querySelectorAll('.event.ask_question[data-ask-key][data-tool-use-id]:not(.ask-done)')];
+  if (!cards.length) return '';
+  const box = pane.getBoundingClientRect();
+  const seen = cards.filter((c) => { const r = c.getBoundingClientRect(); return r.bottom > box.top && r.top < box.bottom; });
+  return (seen[seen.length - 1] || cards[cards.length - 1]).dataset.askKey || '';
+}
+
 // shownSession is the session this tab shows you now, {key, node}, null
 // when it shows none or you are not at the tab: the 会话 view's selection
 // (the session list on a phone shows none), or the one open on the Planner
-// page beside its conversation, of the node whose Planner it shows. One
-// judgment for both ends: viewedKey's viewing frame tells this node's
+// page beside its conversation, of the node whose Planner it shows, or the
+// one whose question waits in the line of work shown there (lineAskKey).
+// One judgment for both ends: viewedKey's viewing frame tells this node's
 // gateway, and another node's, which no frame reaches, hears of the
 // results you saw from tasks.js (sessionShown).
 export function shownSession() {
@@ -434,7 +450,10 @@ export function shownSession() {
     const pane = document.getElementById('pl-sess');
     const key = pane && !pane.hidden ? pane.dataset.key || '' : '';
     const node = (pane && pane.dataset.node) || 'local';
-    return key && node === plannerHost.node ? { key, node } : null;
+    if (key) return node === plannerHost.node ? { key, node } : null;
+    // A line of work is this machine's.
+    const ask = isLocalNode(plannerHost.node) ? lineAskKey() : '';
+    return ask ? { key: ask, node: 'local' } : null;
   }
   return null;
 }
