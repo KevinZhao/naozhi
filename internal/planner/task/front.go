@@ -7,15 +7,43 @@ import (
 
 	"github.com/naozhi/naozhi/internal/planner/front"
 	"github.com/naozhi/naozhi/internal/planner/sidecar"
+	"github.com/naozhi/naozhi/internal/sessionkey"
 )
+
+// Status is what a session of a line of work is doing, the one word the
+// page says of it (docs/rfc/planner.md §15.24 ②). It is read off the
+// session's row of the 任务 list, never judged apart from it. Values are
+// wire-stable.
+type Status string
+
+const (
+	StatusWaiting Status = "waiting" // 等你: it waits on the user's reply
+	StatusNew     Status = "new"     // 新结果: a result the user has not looked at
+	StatusRunning Status = "running" // 在跑: a turn or background work goes on
+	StatusIdle    Status = "idle"    // 空闲
+)
+
+// status is row t's Status. 等你 leads and a new result comes before 在跑,
+// the order the page says a line's one word in.
+func status(t Task) Status {
+	switch {
+	case t.State == Waiting:
+		return StatusWaiting
+	case t.New:
+		return StatusNew
+	case t.Live != nil && (t.Live.Running || t.Live.Background != nil):
+		return StatusRunning
+	}
+	return StatusIdle
+}
 
 // FrontSession is one session of a line of work (docs/rfc/planner.md
 // §15.24 ①): what the page lists under the line, and what the gateway picks
 // from when the user speaks to the line.
 type FrontSession struct {
 	Key string `json:"key"`
-	// Title is the title the session was dispatched with, "" when its
-	// sidecar has none (most sessions the user opened).
+	// Title is how the user reads it: the title it was dispatched with, a
+	// session the user opened by its name; "" when nothing is known of it.
 	Title string `json:"title,omitempty"`
 	// Live says the session is in the router: a message reaches it, its
 	// process resumed first if it has none.
@@ -28,6 +56,93 @@ type FrontSession struct {
 	// live, else the latest its sidecar knows of (its last turn end, report
 	// or result). Zero when nothing is known of it.
 	LastActive time.Time `json:"last_active,omitzero"`
+	// Status is what it is doing; a session the 任务 list has no row of
+	// (one of another node, one long gone) is idle. "" where it was not
+	// asked for (FrontReach).
+	Status Status `json:"status"`
+	// Task is its state in the 任务 list (doing, waiting, failed, done), ""
+	// with no row there.
+	Task State `json:"task,omitempty"`
+	// Finding is the patrol finding it was dispatched to fix, "" for none:
+	// such a session is on no line and lists under the patrol's.
+	Finding string `json:"finding,omitempty"`
+}
+
+// sessionsView is one read of what the sessions of the lines are made of:
+// the sidecars by key and, when what the sessions are doing is asked for,
+// the 任务 list's session rows by key, the archived ones too.
+type sessionsView struct {
+	metas map[string]sidecar.Meta
+	// rows is nil in a view that only asks which sessions a message
+	// reaches: reading them asks every session of the router what it is
+	// doing, too much for a read made every few seconds.
+	rows map[string]Task
+	now  time.Time
+}
+
+func (b *Board) view(doing bool) sessionsView {
+	v := sessionsView{metas: map[string]sidecar.Meta{}, now: b.cfg.Now()}
+	if b.cfg.Sessions != nil {
+		for _, m := range b.cfg.Sessions.List() {
+			v.metas[m.Key] = m
+		}
+	}
+	if doing {
+		v.rows = map[string]Task{}
+		for _, t := range b.sessionRows(v.now) {
+			v.rows[t.ID] = t
+		}
+	}
+	return v
+}
+
+// session is key as a session of a line. Its title is the one it was
+// dispatched with, else what the 任务 list calls a session the user opened:
+// its name, or once put away the start of its last prompt.
+func (b *Board) session(v sessionsView, key string) FrontSession {
+	m := v.metas[key]
+	s := FrontSession{Key: key, Title: m.Title, Finding: m.Finding}
+	if b.cfg.LastActive != nil {
+		s.LastActive, s.Live = b.cfg.LastActive(key)
+	}
+	if !s.Live {
+		s.Reopen = m.Reap != nil && m.Reap.SessionID != ""
+		s.LastActive = lastKnown(m)
+	}
+	if v.rows != nil {
+		s.Status = StatusIdle
+		if t, listed := v.rows[key]; listed {
+			s.Status, s.Task = status(t), t.State
+		}
+	}
+	if s.Title == "" && !s.Live && m.Reap != nil {
+		s.Title = firstLine(m.Reap.LastPrompt)
+	}
+	// A name falls back on the key, which is no title.
+	if s.Title == "" {
+		if n := b.name(key); n != key {
+			s.Title = n
+		}
+	}
+	return s
+}
+
+// members lists the sessions of line f, the most recently active first.
+func (b *Board) members(v sessionsView, f front.Front) []FrontSession {
+	keys := slices.Clone(f.Sessions)
+	for k, m := range v.metas {
+		if m.Front == f.ID && !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
+	}
+	out := make([]FrontSession, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, b.session(v, k))
+	}
+	slices.SortStableFunc(out, func(a, b FrontSession) int {
+		return cmp.Or(b.LastActive.Compare(a.LastActive), cmp.Compare(a.Key, b.Key))
+	})
+	return out
 }
 
 // FrontSessions lists the sessions of line f, the most recently active
@@ -40,33 +155,88 @@ type FrontSession struct {
 // It lives here, not in planner/front, because the ledger is a leaf that
 // knows neither the sidecars nor the router; the Board already reads both.
 func (b *Board) FrontSessions(f front.Front) []FrontSession {
-	keys := slices.Clone(f.Sessions)
-	metas := map[string]sidecar.Meta{}
-	if b.cfg.Sessions != nil {
-		for _, m := range b.cfg.Sessions.List() {
-			metas[m.Key] = m
-			if m.Front == f.ID && !slices.Contains(keys, m.Key) {
-				keys = append(keys, m.Key)
-			}
+	return b.members(b.view(true), f)
+}
+
+// FrontReach is FrontSessions with nothing read of what the sessions are
+// doing (Status and Task empty): which of them a message reaches, when each
+// was last active and its title. What picks the session the user's words go
+// to, and what looks for news of the line every few seconds, ask no more.
+func (b *Board) FrontReach(f front.Front) []FrontSession {
+	return b.members(b.view(false), f)
+}
+
+// Fronts lists the sessions of each of lines by the line's ID
+// (FrontSessions), and loose, the sessions the 任务 list shows — dispatched
+// or opened by the user, not archived — that are on none of them, in the
+// list's order. Pass the lines in progress: a session of a line that is
+// over is loose, so one still at work stays in sight.
+func (b *Board) Fronts(lines []front.Front) (members map[string][]FrontSession, loose []FrontSession) {
+	v := b.view(true)
+	members = make(map[string][]FrontSession, len(lines))
+	on := map[string]bool{}
+	for _, f := range lines {
+		ms := b.members(v, f)
+		members[f.ID] = ms
+		for _, s := range ms {
+			on[s.Key] = true
 		}
 	}
+	rows := make([]Task, 0, len(v.rows))
+	for _, t := range v.rows {
+		if !on[t.ID] && !left(t, v.now) {
+			rows = append(rows, t)
+		}
+	}
+	slices.SortStableFunc(rows, compare)
+	loose = make([]FrontSession, 0, len(rows))
+	for _, t := range rows {
+		loose = append(loose, b.session(v, t.ID))
+	}
+	return members, loose
+}
+
+// Reach is each of keys as FrontReach lists a line's session, in the order
+// given: whether a message reaches it, or would once it is reopened.
+func (b *Board) Reach(keys []string) []FrontSession {
+	v := b.view(false)
 	out := make([]FrontSession, 0, len(keys))
 	for _, k := range keys {
-		m := metas[k]
-		s := FrontSession{Key: k, Title: m.Title}
-		if b.cfg.LastActive != nil {
-			s.LastActive, s.Live = b.cfg.LastActive(k)
-		}
-		if !s.Live {
-			s.Reopen = m.Reap != nil && m.Reap.SessionID != ""
-			s.LastActive = lastKnown(m)
-		}
-		out = append(out, s)
+		out = append(out, b.session(v, k))
 	}
-	slices.SortStableFunc(out, func(a, b FrontSession) int {
-		return cmp.Or(b.LastActive.Compare(a.LastActive), cmp.Compare(a.Key, b.Key))
-	})
 	return out
+}
+
+// IsSession reports whether key is a session of this node the user may
+// speak to through the Planner page: one the Planner dispatched, or one the
+// user opened that the gateway observes (also when it was put away from
+// 你开的).
+func (b *Board) IsSession(key string) bool {
+	if b.cfg.Sessions == nil {
+		return false
+	}
+	if sessionkey.IsTaskKey(key) {
+		m, ok := b.cfg.Sessions.Get(key)
+		return ok && m.Purpose == sidecar.PurposeTask
+	}
+	return b.yoursKey(key)
+}
+
+// SpokenWhy is the reason a done task the user speaks to again is 进行中
+// with.
+const SpokenWhy = "你接着对它说了话"
+
+// Spoken is the user speaking to session key again (§15.24 ②): one marked
+// done is in progress again, as theirs. A session that is not marked done
+// is left as it is.
+func (b *Board) Spoken(key string) error {
+	if b.cfg.Sessions == nil {
+		return nil
+	}
+	if m, ok := b.cfg.Sessions.Get(key); !ok || m.Mark == nil || State(m.Mark.State) != Done {
+		return nil
+	}
+	return b.Set(key, Doing, ByUser, SpokenWhy)
 }
 
 // lastKnown is the latest activity m records of a session no longer in the

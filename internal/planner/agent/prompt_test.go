@@ -110,6 +110,12 @@ func TestSystemPrompt(t *testing.T) {
 		"只带 done 的块不动工作线",
 		"线上还有未了事项时不要 close 这条线",
 		"用 front 的 item 记下来，source 填这个会话的 key",
+		// What the user said in a line's conversation with no session to
+		// take it (§15.24 ②).
+		`消息里带 <naozhi-front-ref>{"id","name"} 时`,
+		"它名下没有能接着聊的会话",
+		"用 dispatch 续派（front 填这个 id",
+		"一两句能答的自己答",
 		"用 item 带 id 把那一条的出处改成 issue 链接",
 		`{"type":"park","text":"…","source":"…"}`,
 		"交接里每条事项都带出处",

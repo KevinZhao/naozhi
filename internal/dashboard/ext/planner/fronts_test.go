@@ -60,7 +60,7 @@ func TestHandleFronts(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	New(nil, nil, nil, nil).HandleFronts(w, frontReq("GET", "", "127.0.0.1:1", nil))
-	if got := strings.TrimSpace(w.Body.String()); got != `{"fronts":[],"items":[],"writable":false}` {
+	if got := strings.TrimSpace(w.Body.String()); got != `{"fronts":[],"items":[],"loose":[],"writable":false}` {
 		t.Errorf("no ledger: %s", got)
 	}
 }

@@ -402,37 +402,7 @@ func (b *Board) units() map[string]health.Unit {
 // first), then 待提醒 (earliest due first), then 已完成 (latest first).
 func (b *Board) List() []Task {
 	now := b.cfg.Now()
-	var out []Task
-	if b.cfg.Sessions != nil {
-		units := b.units()
-		var live map[string]Live
-		if b.cfg.Live != nil {
-			live = b.cfg.Live()
-		}
-		for _, m := range b.cfg.Sessions.List() {
-			if m.Purpose != sidecar.PurposeTask {
-				continue
-			}
-			u := units[m.Key]
-			t := Task{ID: m.Key, Kind: KindSession, Title: cmp.Or(m.Title, m.Key), Created: m.Created, Health: u.State, HealthSince: u.Since, Retired: m.Retired, Reap: m.Reap, Report: m.Report}
-			t.Digest = b.cfg.Digest != nil && b.cfg.Digest(m.Key)
-			if l, ok := live[m.Key]; ok && m.Retired.IsZero() {
-				l.Activity, l.Reply, l.Progress = oneLine(l.Activity), oneLine(l.Reply), oneLine(l.Progress)
-				t.Live = &l
-			}
-			t.State, t.By, t.Why, t.At = sessionState(m, u)
-			t.ResultAt = resultTime(m, t.State, t.By, t.At)
-			// A sidecar a newer naozhi wrote cannot take seen_at here: its
-			// dot would never go out.
-			t.New = isNew(t.ResultAt, m.SeenAt) && m.V <= sidecar.Version
-			t.SeenAt = m.SeenAt
-			if t.State == Done && m.Reap == nil && b.cfg.ReapWait != nil {
-				t.ReapWait, t.ReapAt = b.cfg.ReapWait(m.Key)
-			}
-			out = append(out, t)
-		}
-		out = append(out, b.yours(units, live, now)...)
-	}
+	out := b.sessionRows(now)
 	if b.cfg.Promises != nil {
 		open, closed := b.cfg.Promises.List(1 << 30)
 		for _, p := range append(open, closed...) {
@@ -441,14 +411,63 @@ func (b *Board) List() []Task {
 			out = append(out, t)
 		}
 	}
-	out = slices.DeleteFunc(out, func(t Task) bool { return archived(t, now) })
+	out = slices.DeleteFunc(out, func(t Task) bool { return left(t, now) })
 	slices.SortStableFunc(out, compare)
 	return out
 }
 
-// yours lists the watched sessions not archived, from the health table
-// (most have no sidecar): this node's sessions, the user's own.
-func (b *Board) yours(units map[string]health.Unit, live map[string]Live, now time.Time) []Task {
+// left reports whether t has left the list: archived, as a session the user
+// opened is or as the rest are.
+func left(t Task, now time.Time) bool {
+	if t.Group == GroupYours {
+		return archivedYours(t, now)
+	}
+	return archived(t, now)
+}
+
+// sessionRows is every session the list knows of, the archived ones too,
+// unordered: the dispatched ones from their sidecars and the ones the user
+// opened. List drops the archived; a line of work reads the state of its
+// sessions from the same rows (Fronts), so the two never say different
+// things of one session.
+func (b *Board) sessionRows(now time.Time) []Task {
+	if b.cfg.Sessions == nil {
+		return nil
+	}
+	var out []Task
+	units := b.units()
+	var live map[string]Live
+	if b.cfg.Live != nil {
+		live = b.cfg.Live()
+	}
+	for _, m := range b.cfg.Sessions.List() {
+		if m.Purpose != sidecar.PurposeTask {
+			continue
+		}
+		u := units[m.Key]
+		t := Task{ID: m.Key, Kind: KindSession, Title: cmp.Or(m.Title, m.Key), Created: m.Created, Health: u.State, HealthSince: u.Since, Retired: m.Retired, Reap: m.Reap, Report: m.Report}
+		t.Digest = b.cfg.Digest != nil && b.cfg.Digest(m.Key)
+		if l, ok := live[m.Key]; ok && m.Retired.IsZero() {
+			l.Activity, l.Reply, l.Progress = oneLine(l.Activity), oneLine(l.Reply), oneLine(l.Progress)
+			t.Live = &l
+		}
+		t.State, t.By, t.Why, t.At = sessionState(m, u)
+		t.ResultAt = resultTime(m, t.State, t.By, t.At)
+		// A sidecar a newer naozhi wrote cannot take seen_at here: its
+		// dot would never go out.
+		t.New = isNew(t.ResultAt, m.SeenAt) && m.V <= sidecar.Version
+		t.SeenAt = m.SeenAt
+		if t.State == Done && m.Reap == nil && b.cfg.ReapWait != nil {
+			t.ReapWait, t.ReapAt = b.cfg.ReapWait(m.Key)
+		}
+		out = append(out, t)
+	}
+	return append(out, b.yours(units, live)...)
+}
+
+// yours lists the watched sessions, from the health table (most have no
+// sidecar): this node's sessions, the user's own.
+func (b *Board) yours(units map[string]health.Unit, live map[string]Live) []Task {
 	if b.cfg.Watched == nil {
 		return nil
 	}
@@ -474,9 +493,6 @@ func (b *Board) yours(units map[string]health.Unit, live map[string]Live, now ti
 		t.ResultAt = resultTime(m, t.State, t.By, t.At)
 		t.New = isNew(t.ResultAt, m.SeenAt) && m.V <= sidecar.Version
 		t.SeenAt = m.SeenAt
-		if archivedYours(t, now) {
-			continue
-		}
 		out = append(out, t)
 	}
 	// The ones the user marked done, put away since (planner/reap, D137):
@@ -493,9 +509,6 @@ func (b *Board) yours(units map[string]health.Unit, live map[string]Live, now ti
 			Retired: m.Retired, Reap: m.Reap, Report: m.Report, SeenAt: m.SeenAt,
 			State: State(m.Mark.State), By: By(m.Mark.By), Why: m.Mark.Why, At: m.Mark.At}
 		t.Digest = b.cfg.Digest != nil && b.cfg.Digest(m.Key)
-		if archivedYours(t, now) {
-			continue
-		}
 		out = append(out, t)
 	}
 	return out

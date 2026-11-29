@@ -44,6 +44,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"slices"
@@ -254,8 +255,10 @@ func (r *Reaper) OnState(key string, state task.State) {
 		// Only one put away has anything to put back; the look first keeps
 		// a reopening off r.mu (held through a worktree's git checks) when
 		// it is set from a read loop (a done task reporting again).
+		// A reopening that failed keeps its record and is journaled; the
+		// task's state was the caller's to set either way.
 		if m, ok := r.cfg.Sessions.Get(key); ok && m.Reap != nil {
-			r.Reopen(context.Background(), key)
+			_ = r.Reopen(context.Background(), key)
 		}
 	}
 }
@@ -747,26 +750,46 @@ func (r *Reaper) tell(key string, m sidecar.Meta, wt sidecar.Worktree) {
 		Why: wt.Why + "：" + wt.Dir + "。提交并推送后，等 PR 合并或关闭会自动删除。"})
 }
 
+// ErrNotPutAway is Reopen's answer for a session with no put-away record:
+// there is nothing to put back.
+var ErrNotPutAway = errors.New("这个会话没有收起的记录")
+
 // Reopen puts key's session back, if it was put away: under its key in the
 // session list, to resume its session, and the worktrees removed checked
-// out again on their branches. Done when the task is set back to 进行中.
-func (r *Reaper) Reopen(ctx context.Context, key string) {
+// out again on their branches. Done when the task is set back to 进行中,
+// and before a message to a session put away.
+//
+// The error says the session is not back: no record (ErrNotPutAway), no
+// session ID on it, or the router would not take it. The record stays
+// then: what reads the session's kept event log goes by it
+// (wireup.PutAwayRecord), and a later try may go through. A worktree that
+// could not be checked out again is journaled and no failure: the session
+// is back.
+func (r *Reaper) Reopen(ctx context.Context, key string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	m, ok := r.cfg.Sessions.Get(key)
 	if !ok || m.Reap == nil {
-		return
+		return ErrNotPutAway
 	}
 	rp := *m.Reap
-	rec := record{Event: "reopened", Key: key}
-	if rp.SessionID == "" {
-		rec.Skipped = append(rec.Skipped, skip{Step: "session", Why: "没有记下会话 ID"})
-	} else if r.cfg.Restore != nil {
+	var failed error
+	switch {
+	case rp.SessionID == "":
+		failed = errors.New("没有记下会话 ID")
+	case r.cfg.Restore != nil:
 		if err := r.cfg.Restore(key, rp.SessionID, rp.Workspace, rp.LastPrompt); err != nil {
-			rec.Skipped = append(rec.Skipped, skip{Step: "session", Why: "放回失败：" + short(err)})
-		} else {
-			rec.Steps = append(rec.Steps, "会话放回会话列表，下一条消息接着上下文继续")
+			failed = errors.New("放回失败：" + short(err))
 		}
+	}
+	if failed != nil {
+		slog.Warn("reap: put-away session not reopened", "key", key, "err", failed)
+		r.journal(record{Event: "reopen_failed", Key: key, Skipped: []skip{{Step: "session", Why: failed.Error()}}})
+		return failed
+	}
+	rec := record{Event: "reopened", Key: key}
+	if r.cfg.Restore != nil {
+		rec.Steps = append(rec.Steps, "会话放回会话列表，下一条消息接着上下文继续")
 	}
 	for _, wt := range rp.Worktrees {
 		r.forget(wt.Dir)
@@ -782,6 +805,7 @@ func (r *Reaper) Reopen(ctx context.Context, key string) {
 	}
 	slog.Info("reap: put-away session reopened", "key", key)
 	r.journal(rec)
+	return nil
 }
 
 // checkOut checks removed worktree wt out again on its branch, unless its
@@ -804,7 +828,7 @@ func (r *Reaper) checkOut(ctx context.Context, wt sidecar.Worktree, rec *record)
 // record is a KindReap journal entry: the session, what set it done
 // (Trigger, Why), the steps taken and the ones not.
 type record struct {
-	Event   string   `json:"event"` // reaped | worktree | reopened | reset
+	Event   string   `json:"event"` // reaped | worktree | reopened | reopen_failed | reset
 	Key     string   `json:"key"`
 	Trigger string   `json:"trigger,omitempty"`
 	Why     string   `json:"why,omitempty"`

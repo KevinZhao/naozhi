@@ -267,7 +267,25 @@ function defaultGitStates() {
  *   PUT / DELETE /api/inbox/pause set
  *   paused_until, and pause or resume custody with it (D94: one pause). Every write lands in
  *   inboxCalls. Unset, the routes 404.
- * @param {object} [overrides.fronts] - GET /api/planner/fronts body ({fronts, items, writable}); POST
+ * @param {object} [overrides.frontTalk] - the conversations of the lines of work, by line id:
+ *   {front, sessions, entries}, entries oldest first, each {key, title, kind, time, event | note,
+ *   report} as GET /api/planner/fronts/talk gives them (kind: user | brief | relay | reply | report |
+ *   ask | note). The route pages them as the gateway does: no cursor is the latest `limit` (100)
+ *   with has_more, `before` (the cursor to go back with) and `mark`; ?before= the page before it;
+ *   ?after= what came from that mark on (the mark's own time included), oldest first, with the
+ *   next mark. An id it does not have is a 404. Every read lands in frontTalkCalls ({id, before,
+ *   after, limit}). Unset, the route 404s.
+ * @param {object} [overrides.frontSend] - POST /api/planner/fronts/send ({id | key, text, file_ids}):
+ *   lands in frontSendCalls and answers 202 {status, route, key} — `route` (sent | reopened |
+ *   handed, default sent) and `key` as given, else the key posted, else the line's first session in
+ *   frontTalk, else planner:main (always planner:main when handed). `fail: {status, error,
+ *   files_consumed}` answers that instead; a ledger that is not writable (overrides.fronts.writable
+ *   false) answers 403 as a request not from loopback does. A message that reached a session is
+ *   added to the line's frontTalk entries as what you said, so the next read shows it. Read on each
+ *   request: a test changes route / fail between sends. Unset, the route 404s.
+ * @param {object} [overrides.fronts] - GET /api/planner/fronts body ({fronts, items, writable}; each
+ *   line may carry `members`, its sessions [{key, title, live, reopen, last_active, status, task}],
+ *   and the body `loose`, the sessions on no line, as the gateway lists them — served as given); POST
  *   /api/planner/fronts lands in frontsCalls and edits or closes the line when writable (403 otherwise);
  *   {item} adds an open item (id i<n>, from user) and {item_done} drops one. `itemsFail` (not served)
  *   makes those two answer 500. `findings` (served) are the patrol findings the items point at, by
@@ -411,6 +429,8 @@ function startMockServer(overrides = {}) {
   const apiWatchCalls = [];
   const tasksCalls = [];
   const frontsCalls = [];
+  const frontTalkCalls = [];
+  const frontSendCalls = [];
   const patrolCalls = [];
   const taskStopCalls = [];
   const tasksSeenCalls = [];
@@ -1493,6 +1513,69 @@ function startMockServer(overrides = {}) {
       });
       return;
     }
+    // The conversation of a line of work (overrides.frontTalk, by line id),
+    // paged as the gateway pages it: the latest page, the one before a
+    // cursor, or the news from a mark on.
+    if (pathname === NZ_CONTRACT.API.planner_fronts_talk && req.method === 'GET' && overrides.frontTalk) {
+      if (!checkAuth()) return;
+      const q = url.searchParams;
+      const id = q.get('id') || '';
+      const before = Number(q.get('before') || 0);
+      const limit = Math.min(Number(q.get('limit') || 100), 200);
+      frontTalkCalls.push({ id, before, after: q.has('after') ? Number(q.get('after')) : null, limit });
+      const talk = overrides.frontTalk[id];
+      if (!talk) { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '没有这条工作线' })); return; }
+      const all = (talk.entries || []).slice().sort((a, b) => a.time - b.time);
+      const out = { front: talk.front || { id, name: id }, sessions: talk.sessions || [], entries: [], has_more: false };
+      if (q.has('after')) {
+        const after = Number(q.get('after'));
+        const news = all.filter(e => e.time >= after);
+        out.entries = news.slice(0, limit);
+        out.has_more = news.length > limit;
+        out.mark = out.entries.length ? out.entries[out.entries.length - 1].time : Math.max(after, 1);
+      } else {
+        const older = before ? all.filter(e => e.time < before) : all;
+        out.entries = older.slice(-limit);
+        out.has_more = older.length > limit;
+        if (out.has_more) out.before = out.entries[0].time;
+        if (!before) out.mark = all.length ? all[all.length - 1].time : 1;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(out));
+      return;
+    }
+    // What you say to a line of work, or to one session of the page
+    // (overrides.frontSend). Lands in frontSendCalls.
+    if (pathname === NZ_CONTRACT.API.planner_fronts_send && req.method === 'POST' && overrides.frontSend) {
+      if (!checkAuth()) return;
+      let body = '';
+      req.on('data', c => (body += c));
+      req.on('end', () => {
+        const req2 = JSON.parse(body || '{}');
+        frontSendCalls.push(req2);
+        const cfg = overrides.frontSend;
+        const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+        if (overrides.fronts && overrides.fronts.writable === false) return json(403, { error: 'fronts_readonly_remote' });
+        if (cfg.fail) {
+          const { status, ...rest } = cfg.fail;
+          return json(status || 403, rest);
+        }
+        const talk = (overrides.frontTalk || {})[req2.id];
+        const route = cfg.route || 'sent';
+        const first = talk && talk.sessions && talk.sessions[0] ? talk.sessions[0].key : '';
+        const key = route === 'handed' ? 'planner:main' : cfg.key || req2.key || first || 'planner:main';
+        if (talk && route !== 'handed') {
+          const time = Date.now();
+          const sess = (talk.sessions || []).find(x => x.key === key);
+          (talk.entries || (talk.entries = [])).push({
+            key, title: sess ? sess.title : '', kind: 'user', time,
+            event: { uuid: 'fs' + frontSendCalls.length, type: 'user', time, summary: req2.text || '', detail: req2.text || '' },
+          });
+        }
+        json(202, { status: cfg.status || 'accepted', route, key });
+      });
+      return;
+    }
     if (pathname === NZ_CONTRACT.API.planner_patrol_decide && req.method === 'POST' && overrides.fronts) {
       if (!checkAuth()) return;
       let body = '';
@@ -1772,6 +1855,8 @@ function startMockServer(overrides = {}) {
         get apiWatchCalls() { return apiWatchCalls; },
         get tasksCalls() { return tasksCalls; },
         get frontsCalls() { return frontsCalls; },
+        get frontTalkCalls() { return frontTalkCalls; },
+        get frontSendCalls() { return frontSendCalls; },
         get patrolCalls() { return patrolCalls; },
         get taskStopCalls() { return taskStopCalls; },
         get tasksSeenCalls() { return tasksSeenCalls; },

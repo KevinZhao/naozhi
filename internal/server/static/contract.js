@@ -85,6 +85,8 @@ export const NZ_CONTRACT = Object.freeze({
     planner_aside_end: '/api/planner/aside/end',
     planner_briefs: '/api/planner/briefs',
     planner_fronts: '/api/planner/fronts',
+    planner_fronts_send: '/api/planner/fronts/send',
+    planner_fronts_talk: '/api/planner/fronts/talk',
     planner_lookup: '/api/planner/lookup',
     planner_memory_forget: '/api/planner/memory/forget',
     planner_notes: '/api/planner/notes',

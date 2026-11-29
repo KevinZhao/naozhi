@@ -223,6 +223,12 @@ func buildServerWithHandlers(opts ServerOptions) (*Server, *handlerSet) {
 	hs.plannerH.SetLookups(opts.Lookups)
 	hs.plannerH.SetFronts(opts.Fronts)
 	hs.plannerH.SetPatrol(opts.Patrol)
+	// The conversation of a line of work: its sessions read from the
+	// router or the records kept, and the user's words sent to one.
+	hs.plannerH.SetTasks(opts.Tasks)
+	hs.plannerH.SetNotes(opts.Notes)
+	hs.plannerH.SetSessions(frontSessions{s: s, putAway: opts.PutAway})
+	hs.plannerH.SetReopen(opts.Reopen)
 	if router != nil {
 		hs.plannerH.SetArchive(func(key string) bool {
 			_, ok := router.Archive(key)

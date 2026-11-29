@@ -172,9 +172,10 @@ type Config struct {
 	UserTyped func(key string, since time.Time) bool
 	// Reopen puts a dispatched session put away back under its key without
 	// touching its task's state (planner/reap.Reaper.Reopen): a relay or an
-	// answer reaches it, and what it reports next decides the state. nil
-	// leaves put-away sessions unreachable to them.
-	Reopen func(key string)
+	// answer reaches it, and what it reports next decides the state. Its
+	// error says the session is not back. nil leaves put-away sessions
+	// unreachable to them.
+	Reopen func(key string) error
 	// Prompted reports whether anything was sent session key after since:
 	// the user's message, custody's, a relay, the Planner's dispatch. A
 	// turn after none woke by itself (a Monitor's push, a background task's
@@ -2376,7 +2377,9 @@ func (r *Runner) reachable(key string) (reopened bool, err error) {
 	if r.cfg.Reopen == nil {
 		return false, errors.New("这个会话已经收起，重新打开没有接通")
 	}
-	r.cfg.Reopen(key)
+	if err := r.cfg.Reopen(key); err != nil {
+		return false, fmt.Errorf("这个会话已经收起，重新打开没成功（%v）", err)
+	}
 	r.reopen(key)
 	if err := r.cfg.RelayTarget(key); err != nil {
 		return true, fmt.Errorf("这个会话已经收起，重新打开后还是送不到（%v）", err)

@@ -273,7 +273,7 @@ func putAwayRunner(t *testing.T) (r *Runner, g *fakeGateway, inbox *notify.Notif
 		return nil
 	}})
 	r.cfg.Tasks = task.New(task.Config{Sessions: side, OnState: reaper.OnState})
-	r.cfg.Reopen = func(k string) { reaper.Reopen(context.Background(), k) }
+	r.cfg.Reopen = func(k string) error { return reaper.Reopen(context.Background(), k) }
 	r.cfg.RelayTarget = func(k string) error {
 		if !live[k] {
 			return errors.New("找不到会话 " + k)
@@ -326,6 +326,22 @@ func TestRelayReopensPutAway(t *testing.T) {
 	r.handle(<-r.ch)
 	if len(*out) != 1 || len(g.notes) != 1 || !strings.Contains(g.notes[0], "找不到会话 task:000000000000") {
 		t.Errorf("relayed %q notes %q, want the unknown key refused as before", *out, g.notes)
+	}
+}
+
+// A relay to a session put away that could not be put back is not sent, and
+// the Planner is told the reopening failed rather than that it was reopened.
+func TestRelayReopenFails(t *testing.T) {
+	r, g, _, key, live := putAwayRunner(t)
+	out := userTurn(r, said)
+	r.cfg.Reopen = func(string) error { return errors.New("放回失败：这个会话已在别的 key 下打开") }
+	r.Result(r.cfg.Planner, block(`{"type":"relay","key":"`+key+`","text":"用户确认拆除"}`))
+	r.handle(<-r.ch)
+	if len(*out) != 0 || live[key] {
+		t.Fatalf("relayed = %q live = %v, want nothing sent", *out, live)
+	}
+	if len(g.unrun) != 1 || !strings.Contains(g.unrun[0], "重新打开没成功（放回失败") || strings.Contains(g.unrun[0], "已重新打开") {
+		t.Errorf("unrun = %q, want the failed reopening said", g.unrun)
 	}
 }
 
