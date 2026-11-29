@@ -10,12 +10,16 @@
 // the Planner to find the line's session; 编辑 and 结束 are the user's own
 // change to the ledger, which the Planner sees in its next snapshot.
 //
-// Under a line are its open items (未了事项, §15.23, D143): the things left
-// undone on it, the oldest first, five shown and the rest behind "另有 N
-// 条". Each says where it came from (a session's report, the patrol, the
-// Planner, you), opens its source (a link, or the session) and can be
-// struck with "×"; an opened card takes one more typed in. The items under
-// no line are listed after the cards as 未归线, by workspace.
+// A line has open items (未了事项, §15.23, D143): the things left undone on
+// it. Its card only counts them ("未了 N"), which unfolds the list: the
+// oldest first, five shown and the rest behind "另有 N 条". Each says where
+// it came from (a session's report, the Planner, you), opens its source (a
+// link, or the session) and can be struck with "×"; an opened card takes
+// one more typed in. The items under no line come after the cards as 未归线,
+// by workspace, and what the project patrol filed, under a line or not, as
+// 巡查, by workspace too; both are folded until asked for (§15.24 第 0 期:
+// unfolded, the lists ran to several screens). What was unfolded is kept by
+// this module, so a repaint leaves it; a reload starts folded again.
 //
 // An item the project patrol filed opens with "⋯" (§15.23 ④, D142). One
 // that is a deep check's finding (its source "patrol:<ref>") shows what
@@ -50,8 +54,9 @@ const MAX_DECISIONS = 3;
 // MAX_ITEMS is how many open items a line (or a workspace's loose ones)
 // lists before "另有 N 条".
 const MAX_ITEMS = 5;
-// FROM names where an item came from.
-const FROM = { report: '汇报', patrol: '巡查', planner: 'Planner', user: '你' };
+// FROM names where an item came from. The patrol's are told by their fold
+// (巡查), not one by one.
+const FROM = { report: '汇报', planner: 'Planner', user: '你' };
 // PATROL opens the source of an item that is a deep check's finding.
 const PATROL = 'patrol:';
 // CONFIDENCE and STATE word a finding's sureness and what became of it.
@@ -80,11 +85,23 @@ const heldItems = new Map();
 const heldDoing = new Map();
 // moreKeys are the item lists unfolded past MAX_ITEMS, by listKey.
 const moreKeys = new Set();
+// unfolded are the folds the user opened: a line's items (its listKey),
+// the items under no line (LOOSE), the patrol's (PATROL_FOLD). Kept here,
+// not in the DOM: the group is repainted whole every half minute.
+const unfolded = new Set();
+const LOOSE = 'loose';
+const PATROL_FOLD = 'patrol';
+// drafts is what is typed in each "加一条" input and not yet sent, by its
+// list's key: a repaint, and a fold closed over the input, keep it.
+const drafts = new Map();
 let tmpSeq = 0;
 
 const str = (v) => (typeof v === 'string' ? v : '');
 // listKey names an item list: a line's, or a workspace's loose ones.
 const listKey = (front, ws) => (front ? 'f:' + front : 'w:' + ws);
+// patrolKey names the list of what the patrol filed about a workspace.
+const patrolKey = (ws) => 'p:' + ws;
+const isPatrol = (it) => it.from === 'patrol';
 // waitText drops the verb the Planner often writes itself ("等客户确认").
 const waitText = (w) => str(w).replace(/^等\s*/, '').trim();
 
@@ -138,7 +155,7 @@ function sourceHtml(src) {
 // any other item (the gateway lists the findings its open items point at).
 function findingOf(it) {
   const src = str(it.source);
-  if (it.from !== 'patrol' || !src.startsWith(PATROL)) return null;
+  if (!isPatrol(it) || !src.startsWith(PATROL)) return null;
   const ref = src.slice(PATROL.length);
   const d = last && last.findings && typeof last.findings === 'object' ? last.findings[ref] : null;
   if (!d || typeof d !== 'object') return null;
@@ -201,7 +218,7 @@ function itemHtml(it, writable) {
   const f = findingOf(it);
   // A patrol item opens when there is something behind it: a finding to
   // read, or (where this page may write) a choice to make.
-  const opens = it.from === 'patrol' && (f || (writable && str(it.workspace)));
+  const opens = isPatrol(it) && (f || (writable && str(it.workspace)));
   const open = opens && openItem === id;
   // One being added has no ID of the ledger's yet: nothing to strike. A
   // finding is not struck: it is done, turned down, or left.
@@ -237,9 +254,17 @@ function addHtml(front, ws, label) {
     '<input type="text" maxlength="100" autocomplete="off" placeholder="加一条未了事项，回车记下" aria-label="' + escAttr(label) + '"></form>';
 }
 
+// foldHtml is the button a fold opens and closes with: its label and how
+// many it holds. The mark is the stylesheet's, by aria-expanded.
+function foldHtml(key, label, n, cls, title) {
+  return '<button type="button" class="fr-fold' + (cls ? ' ' + cls : '') + '" data-action="front-fold" data-key="' + escAttr(key) + '" aria-expanded="' + unfolded.has(key) + '"' +
+    (title ? ' title="' + escAttr(title) + '"' : '') + '>' + label + ' <span class="tk-n">' + n + '</span></button>';
+}
+
 function cardHtml(f, items, writable, now) {
   const id = str(f.id);
   const open = openId === id;
+  const key = listKey(id, '');
   const editing = writable && editId === id;
   const acts = '<button type="button" class="pl-btn tk-act" data-action="front-continue" data-id="' + escAttr(id) + '" title="在 Planner 的输入框里写上“继续「' + escAttr(str(f.name)) + '」”">接着做</button>' +
     (writable
@@ -248,29 +273,50 @@ function cardHtml(f, items, writable, now) {
       : '');
   return '<div class="tk-card fr-card' + (open ? ' tk-acts-open' : '') + '" role="listitem" data-id="' + escAttr(id) + '">' +
     '<div class="tk-top"><div class="tk-title"><span class="tk-title-t">' + esc(str(f.name) || id) + '</span></div>' +
+      (items.length ? foldHtml(key, '未了', items.length, 'fr-left', '「' + (str(f.name) || id) + '」上没做完的事') : '') +
       '<button type="button" class="tk-more" data-action="front-more" data-id="' + escAttr(id) + '" aria-expanded="' + open + '" aria-label="' + escAttr((str(f.name) || id) + ' 的更多操作') + '">⋯</button></div>' +
     (editing ? editHtml(f)
       : (str(f.state) ? '<div class="fr-state">' + esc(str(f.state)) + '</div>' : '') + metaHtml(f, now) +
-        itemsHtml(items, listKey(id, ''), writable) +
+        (unfolded.has(key) ? itemsHtml(items, key, writable) : '') +
         (open ? decisionsHtml(f) + (writable ? addHtml(id, '', '给「' + (str(f.name) || id) + '」加一条未了事项') : '') + '<div class="tk-acts">' + acts + '</div>' : '')) +
     '</div>';
 }
 
-// looseHtml lists the items under no line, by workspace in the order their
-// first item came.
-function looseHtml(items, writable) {
-  if (!items.length) return '';
+// byWorkspace groups items by workspace, in the order their first item
+// came, each with the name the page shows for it.
+function byWorkspace(items) {
   const by = new Map();
   for (const it of items) {
     const ws = str(it.workspace);
     if (!by.has(ws)) by.set(ws, []);
     by.get(ws).push(it);
   }
-  let html = '<h3 class="fr-loose-h">未归线 <span class="tk-n">' + items.length + '</span></h3>';
-  for (const [ws, list] of by) {
-    const name = ws ? workspaceName(ws) || ws : '没有工作区';
+  return [...by].map(([ws, list]) => ({ ws, list, name: ws ? workspaceName(ws) || ws : '没有工作区' }));
+}
+
+// looseHtml is the fold of the items under no line, by workspace.
+function looseHtml(items, writable) {
+  if (!items.length) return '';
+  let html = '<h3 class="fr-loose-h">' + foldHtml(LOOSE, '未归线', items.length, '', '没挂在哪条工作线下的未了事项') + '</h3>';
+  if (!unfolded.has(LOOSE)) return html;
+  for (const { ws, list, name } of byWorkspace(items)) {
     html += '<div class="fr-loose" data-ws="' + escAttr(ws) + '"><div class="fr-loose-ws" title="' + escAttr(ws) + '">' + esc(name) + '</div>' +
       itemsHtml(list, listKey('', ws), writable) + (writable ? addHtml('', ws, '给「' + name + '」加一条未了事项') : '') + '</div>';
+  }
+  return html;
+}
+
+// patrolHtml is the fold of what the project patrol filed, by workspace:
+// its items read apart from the ones you, the Planner and the sessions
+// left, whatever line the ledger shows them under. Nothing is typed in
+// here: an item added is yours.
+function patrolHtml(items, writable) {
+  if (!items.length) return '';
+  let html = '<h3 class="fr-patrol-h">' + foldHtml(PATROL_FOLD, '巡查', items.length, '', '项目巡查记下的事；点开一条可以定 做 / 不做') + '</h3>';
+  if (!unfolded.has(PATROL_FOLD)) return html;
+  for (const { ws, list, name } of byWorkspace(items)) {
+    html += '<div class="fr-patrol" data-ws="' + escAttr(ws) + '"><div class="fr-patrol-ws" title="' + escAttr(ws) + '">' + esc(name) + '</div>' +
+      itemsHtml(list, patrolKey(ws), writable) + '</div>';
   }
   return html;
 }
@@ -299,8 +345,9 @@ function applyEdit(fronts, edit) {
 }
 
 // frontsHtml renders a GET /api/planner/fronts answer, "" with no line and
-// no open item. An item goes under the line the ledger shows it under; one
-// whose line this page no longer lists is loose.
+// no open item. The patrol's items are its own fold; any other goes under
+// the line the ledger shows it under, and one whose line this page no
+// longer lists is loose.
 export function frontsHtml(data, now = Date.now()) {
   const fronts = data && Array.isArray(data.fronts) ? data.fronts : [];
   const items = data && Array.isArray(data.items) ? data.items : [];
@@ -308,10 +355,11 @@ export function frontsHtml(data, now = Date.now()) {
   const writable = !!data.writable;
   const by = new Map(fronts.map((f) => [f.id, []]));
   const loose = [];
-  for (const it of items) (by.get(it.front) || loose).push(it);
+  const patrol = [];
+  for (const it of items) (isPatrol(it) ? patrol : by.get(it.front) || loose).push(it);
   return '<h2 class="pl-group-h tk-head">工作线' + (fronts.length ? ' <span class="tk-n">' + fronts.length + '</span>' : '') + '</h2>' +
     '<div class="tk-list" role="list">' + fronts.map((f) => cardHtml(f, by.get(f.id), writable, now)).join('') + '</div>' +
-    looseHtml(loose, writable);
+    looseHtml(loose, writable) + patrolHtml(patrol, writable);
 }
 
 // paintFronts repaints the group from the last read: the workspaces' names
@@ -328,8 +376,10 @@ function paint() {
   // through a repaint, the input its focus.
   const typed = {};
   mount.querySelectorAll('.fr-edit textarea').forEach((t) => { typed[t.dataset.field] = t.value; });
-  const adding = {};
-  mount.querySelectorAll('.fr-add').forEach((f) => { adding[f.dataset.key] = f.querySelector('input').value; });
+  mount.querySelectorAll('.fr-add').forEach((f) => {
+    const v = f.querySelector('input').value;
+    if (v) drafts.set(f.dataset.key, v); else drafts.delete(f.dataset.key);
+  });
   const at = document.activeElement?.closest?.('.fr-add');
   const focused = at && mount.contains(at) ? at.dataset.key : null;
   mount._frHtml = html;
@@ -337,7 +387,7 @@ function paint() {
   mount.querySelectorAll('.fr-edit textarea').forEach((t) => { if (t.dataset.field in typed) t.value = typed[t.dataset.field]; });
   mount.querySelectorAll('.fr-add').forEach((f) => {
     const input = f.querySelector('input');
-    if (adding[f.dataset.key]) input.value = adding[f.dataset.key];
+    if (drafts.has(f.dataset.key)) input.value = drafts.get(f.dataset.key);
     if (f.dataset.key === focused) input.focus();
   });
 }
@@ -509,6 +559,8 @@ async function addItem(form) {
   const tmp = { id: 'tmp-' + (++tmpSeq), text, front, workspace: ws, from: 'user', created: new Date().toISOString() };
   const mark = { op: 'add', upTo: Infinity, item: tmp };
   heldItems.set(tmp.id, mark);
+  // What was typed under a line shows, its list unfolded.
+  if (front) unfolded.add(key);
   input.value = '';
   setItems((list) => list.concat([tmp]));
   const body = { item: { text } };
@@ -522,8 +574,9 @@ async function addItem(form) {
   } catch (e) {
     heldItems.delete(tmp.id);
     setItems((list) => list.filter((it) => it.id !== tmp.id));
+    // Into the input, or kept for it where a fold has closed over it since.
     const again = mount?.querySelector('.fr-add[data-key="' + CSS.escape(key) + '"] input');
-    if (again && !again.value) again.value = text;
+    if (again) { if (!again.value) again.value = text; } else if (!drafts.has(key)) drafts.set(key, text);
     showToast('没有记下：' + errorText(e), 'error');
     return;
   }
@@ -549,7 +602,7 @@ async function decide(id, choice) {
   if (choice === 'mute_ws') {
     if (!ws) return;
     body = { workspace: ws, choice };
-    gone = items.filter((x) => x.from === 'patrol' && str(x.workspace) === ws && !str(x.source).startsWith('check:routine:'));
+    gone = items.filter((x) => isPatrol(x) && str(x.workspace) === ws && !str(x.source).startsWith('check:routine:'));
   } else {
     if (!f) return;
     body = { ref: f.ref, choice };
@@ -635,5 +688,11 @@ registerActions({
     const key = el.dataset.key || '';
     if (!moreKeys.delete(key)) moreKeys.add(key);
     paint();
+  },
+  'front-fold': (el) => {
+    const key = el.dataset.key || '';
+    if (!unfolded.delete(key)) unfolded.add(key);
+    paint();
+    mount?.querySelector('[data-action="front-fold"][data-key="' + CSS.escape(key) + '"]')?.focus();
   },
 });

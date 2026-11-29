@@ -4,7 +4,7 @@
 // question and the answer's first sentence, the source sites as links, the
 // whole answer and each fact's quote in the fold. A failed lookup says why.
 // Under 对话 the answers are 动态 (§15.14 ②): one row, 网页查询 3 条; the
-// cards are what 全部 shows.
+// cards are what 含动态 shows.
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');

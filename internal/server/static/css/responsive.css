@@ -120,7 +120,7 @@
   .pl-dyn,.pl-shift{max-width:100%;padding:0 12px}
   .pl-dyn-src{max-width:7em}
   .pl-dyn-h{white-space:normal}
-  /* 对话 | 全部 is in "⋯" on a phone: the header has no room for it. */
+  /* 对话 | 含动态 is in "⋯" on a phone: the header has no room for it. */
   .pl-head>.pl-layer{display:none}
   .pl-layer-tool{display:flex}
   .pl-composer{padding:6px 12px 10px}

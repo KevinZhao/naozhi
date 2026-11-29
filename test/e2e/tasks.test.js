@@ -1,6 +1,8 @@
 // E2E: the Planner page's "任务" group (tasks.js, planner RFC §15.4, D85,
-// §15.7) renders GET /api/tasks in three parts — 进行中 (等你 and 失败 first),
-// 待提醒, and 已完成 folded — the group's heading (what is in progress) and each part's counted, each card's state said
+// §15.7) renders GET /api/tasks in three parts — 进行中 (the dispatched
+// sessions, 等你 and 失败 first), 你的待办与提醒 (the promises, §15.24
+// 第 0 期), and 已完成 folded — the group's heading (the sessions in
+// progress, not the promises) and each part's counted, each card's state said
 // once (its badge) with who set it only when not the default (the Planner's
 // judgment and its reason); the card's "⋯" marks a task done as yours
 // through POST /api/tasks/state, a done one reopens, and a dispatched
@@ -51,8 +53,9 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['mob
       await waitForWs(page, 'CONNECTED');
       await page.click('#abnav-planner');
       if (name === 'mobile') {
-        // 任务 counts what 进行中 lists: the one waiting on you too.
-        await expect(page.locator('#pl-left-toggle')).toHaveText('等你 0 · 任务 2');
+        // 任务 counts what 进行中 lists, the dispatched sessions (the one
+        // waiting on you too), not the two promises.
+        await expect(page.locator('#pl-left-toggle')).toHaveText('等你 0 · 任务 1');
         await page.click('#pl-left-toggle');
         // Unfolded, what waits on you comes first, as on a desktop (§15.13
         // v0.7.0, UX review 1; Q15 put the tasks first).
@@ -63,20 +66,25 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['mob
       const group = page.locator('#pl-task');
       // The heading counts what is in progress, the folded block's number
       // (one 任务 number on the screen, §15.8 F1); each part its own.
-      await expect(group.locator('.tk-head')).toHaveText('任务 2');
-      await expect(group.locator('.tk-sec > .tk-sec-h')).toHaveText(['进行中 2', '待提醒 1', '已完成 1']);
+      await expect(group.locator('.tk-head')).toHaveText('任务 1');
+      await expect(group.locator('.tk-sec > .tk-sec-h')).toHaveText(['进行中 1', '你的待办与提醒 2', '已完成 1']);
+      // 进行中 is the dispatched sessions; the promises, the one to do and
+      // the one to remind you, are a part of their own.
       const doing = group.locator('.tk-sec-doing .tk-card');
-      await expect(doing.locator('.tk-title')).toHaveText(['iso 写 hello', 'iso CI 绿了告诉你']);
+      await expect(doing.locator('.tk-title')).toHaveText(['iso 写 hello']);
+      const promises = group.locator('.tk-sec-promise .tk-card');
+      await expect(promises.locator('.tk-title')).toHaveText(['iso CI 绿了告诉你', 'iso 明早提醒你看压测结果']);
       // The state is the badge's, said once; the default source goes unsaid.
-      await expect(doing.locator('.tk-badge')).toHaveText(['等你', '进行中']);
+      await expect(doing.locator('.tk-badge')).toHaveText(['等你']);
+      await expect(promises.locator('.tk-badge')).toHaveText(['进行中', '待提醒']);
       await expect(doing.nth(0).locator('.tk-open')).toHaveCount(1);
       await expect(doing.nth(0)).not.toContainText('按健康状态');
-      await expect(doing.nth(1).locator('.tk-open')).toHaveCount(0);
-      await expect(doing.nth(1).locator('.tk-now')).toHaveText('完成条件：master CI 绿');
+      await expect(promises.locator('.tk-open')).toHaveCount(0);
+      await expect(promises.nth(0).locator('.tk-now')).toHaveText('完成条件：master CI 绿');
       // No control shows until "⋯" opens the card's row.
       await expect(group.locator('.tk-act, select')).toHaveCount(0);
       // A point in time reads M/D HH:mm, as everywhere on the page (D92).
-      await expect(group.locator('.tk-sec-remind .tk-card .tk-now')).toHaveText(/到点提醒 \d{1,2}\/\d{1,2} \d\d:\d\d/);
+      await expect(promises.nth(1).locator('.tk-now')).toHaveText(/到点提醒 \d{1,2}\/\d{1,2} \d\d:\d\d/);
       // 已完成 is folded; unfolded, the Planner's judgment and its reason.
       await expect(group.locator('.tk-sec-done .tk-card')).toBeHidden();
       await group.locator('.tk-sec-done summary').click();
@@ -89,12 +97,13 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['mob
       await page.screenshot({ path: test.info().outputPath(`tasks-${name}.png`) });
 
       // Marking the promise done from its "⋯": yours, and folded away.
-      await doing.nth(1).locator('.tk-more').click();
+      await promises.nth(0).locator('.tk-more').click();
       // One card's row is open at a time.
       await expect(group.locator('.tk-acts')).toHaveCount(1);
-      await expect(doing.nth(1).locator('.tk-act')).toHaveText(['标为已完成']);
-      await doing.nth(1).locator('.tk-done').click();
+      await expect(promises.nth(0).locator('.tk-act')).toHaveText(['标为已完成']);
+      await promises.nth(0).locator('.tk-done').click();
       await expect.poll(() => mock.tasksCalls).toEqual([{ id: 'pr_cond', state: 'done' }]);
+      await expect(group.locator('.tk-sec-promise > .tk-sec-h')).toHaveText('你的待办与提醒 1');
       await expect(group.locator('.tk-sec-done')).toHaveAttribute('open', '');
       await expect(group.locator('.tk-sec-done .tk-card[data-id="pr_cond"] .tk-now')).toHaveText('你标记');
       await expect(group.locator('.tk-acts')).toHaveCount(0);
@@ -202,6 +211,50 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['mob
     }
   });
 }
+
+// The promises read apart from the sessions (§15.24 第 0 期): most are your
+// own to-dos, and with only those nothing the Planner dispatched is in
+// progress.
+test('promises are listed after the sessions, yours included, and are not counted as 任务', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const page = await ctx.newPage();
+  const promise = (id, title, extra) => ({ id, kind: 'promise', title, state: 'doing', at: iso(now - 3600000), created: iso(now - 7200000), ...extra });
+  const data = {
+    tasks: [
+      promise('pr_a', 'iso 会后把结论发给大家', { close_when: '你确认发出' }),
+      promise('pr_b', 'iso 周五前交自评'),
+      { id: 'dashboard:direct:u1:general', kind: 'session', group: 'yours', title: 'iso 你开的一个会话', state: 'doing', by: 'health', health: 'idle', at: iso(now - 600000), created: iso(now - 3600000) },
+      promise('pr_c', 'iso 明早提醒你看压测结果', { state: 'remind', due: iso(now + 20 * 3600000) }),
+    ],
+  };
+  const mock = await startMockServer({
+    ws: true, tasks: data, plannerEvents: [], inbox: { open: [], closed: [], counts: { open: 0, badge: 0 } },
+    planner: { enabled: true, stopped: false, key: PLANNER, alive: true },
+  });
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await waitForWs(page, 'CONNECTED');
+    await page.click('#abnav-planner');
+    const toggle = page.locator('#pl-left-toggle');
+    await expect(toggle).toHaveText('等你 0 · 任务 0');
+    await toggle.click();
+    const group = page.locator('#pl-task');
+    await expect(group.locator('.tk-head')).toHaveText('任务');
+    await expect(group.locator('.tk-sec > .tk-sec-h')).toHaveText(['你开的 1', '你的待办与提醒 3']);
+    await expect(group.locator('.tk-sec-doing')).toHaveCount(0);
+    await expect(group.locator('.tk-sec-promise .tk-title')).toHaveText(['iso 会后把结论发给大家', 'iso 周五前交自评', 'iso 明早提醒你看压测结果']);
+
+    // A session dispatched since: the one 任务 counts.
+    data.tasks.unshift({ id: TASK, kind: 'session', title: 'iso 写 hello', state: 'doing', by: 'health', health: 'active', at: iso(now), created: iso(now) });
+    for (const c of mock.wsConnections) c.send({ type: 'session_state', key: TASK, state: 'running' });
+    await expect(group.locator('.tk-head')).toHaveText('任务 1');
+    await expect(group.locator('.tk-sec > .tk-sec-h')).toHaveText(['进行中 1', '你开的 1', '你的待办与提醒 3']);
+    await expect(toggle).toHaveText('等你 0 · 任务 1');
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
 
 // A done dispatched session is put away only once it has been idle 2 hours
 // (D105): while that alone holds it, its status line says about when

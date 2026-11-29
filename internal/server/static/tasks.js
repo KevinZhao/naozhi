@@ -1,16 +1,19 @@
 // tasks.js — the "任务" group of the Planner page's left column (planner RFC
 // §15.4, D85, §15.7): the sessions the Planner dispatched and its promises,
-// from GET /api/tasks, in four parts — 进行中 (等你 and 失败 first), 待提醒,
-// 你开的 and 已完成 under a fold (the gateway archives a done task 24 hours
-// on); each part's heading counts its cards.
+// from GET /api/tasks, in four parts — 进行中 (the dispatched sessions, 等你
+// and 失败 first), 你开的, 你的待办与提醒 (the promises: what is yet to be
+// done and what is yet to remind you) and 已完成 under a fold (the gateway
+// archives a done task 24 hours on); each part's heading counts its cards.
+// The sessions and the promises read apart (§15.24 第 0 期): most promises
+// are your own to-dos a meeting left, not work the Planner has out.
 //
 // 你开的 (§15.12 ⑥, D104) are the sessions you opened that the gateway
 // observes (group "yours"): the same card, its state by health (等你 / 失败,
 // else 在跑 / 停滞 / 空闲 from health and live), a blue dot when a turn
 // ended with you away; "⋯" only marks it done or back in progress (no 停止,
 // nothing is put away: the session itself is left alone) and opens its raw
-// record. The group's heading counts what the Planner dispatched and
-// promised, not these.
+// record. The group's heading counts the sessions the Planner dispatched,
+// not these and not the promises.
 //
 // Every card has one shape, the column's full width: the title (two lines at
 // most, the whole of it in the tooltip; a dispatched session's opens it in
@@ -163,12 +166,15 @@ const BY_LABEL = { planner: 'Planner 判断', user: '你标记', auto: '自动�
 // STOPPED_WHY is the reason the gateway gives a task you stopped
 // (task.StoppedWhy): done as yours, said as 已停止 · 你停的.
 const STOPPED_WHY = '已停止';
-// SECTIONS are the parts before 已完成; yours holds the sessions you opened
-// (group "yours"), the others what the Planner dispatched and promised.
+// SECTIONS are the parts before 已完成: doing the sessions the Planner
+// dispatched, yours the sessions you opened (group "yours"), promise the
+// promises, in the gateway's order (the ones to do before the ones only to
+// remind you).
+const OPEN_STATES = ['waiting', 'failed', 'doing'];
 const SECTIONS = [
-  { id: 'doing', label: '进行中', states: ['waiting', 'failed', 'doing'] },
-  { id: 'remind', label: '待提醒', states: ['remind'] },
-  { id: 'yours', label: '你开的', states: ['waiting', 'failed', 'doing'], yours: true },
+  { id: 'doing', label: '进行中', states: OPEN_STATES },
+  { id: 'yours', label: '你开的', states: OPEN_STATES, yours: true },
+  { id: 'promise', label: '你的待办与提醒', states: [...OPEN_STATES, 'remind'], promise: true },
 ];
 // A done task whose result you have not looked at is not over for you: it
 // is listed first, under 做完了，等你看, and joins the 已完成 fold only once
@@ -180,14 +186,16 @@ let freshKept = new Set();
 const isFresh = (t) => t.state === 'done' && (!!t.new || freshKept.has(t.id));
 // isYours reports whether task t is a session you opened (你开的).
 export const isYours = (t) => !!t && t.group === 'yours';
-const inSection = (s, t) => s.states.includes(t.state) && !!s.yours === isYours(t);
+const isPromise = (t) => t.kind === 'promise';
+const inSection = (s, t) => s.states.includes(t.state) && !!s.promise === isPromise(t) && (isPromise(t) || !!s.yours === isYours(t));
 const STATES = ['doing', 'waiting', 'failed', 'done', 'remind'];
 // REPORT_WORD names a report's state before its conclusion (the words of
 // the conversation's 📨 line).
 const REPORT_WORD = { done: '完成', blocked: '卡住', need_user: '要你决定', progress: '进度' };
 
-// inProgress reports whether task t is listed under 进行中: the count the
-// phone's folded left block gives.
+// inProgress reports whether task t is listed under 进行中, a dispatched
+// session not done: the count the group's heading and the phone's folded
+// left block give.
 export const inProgress = (t) => !!t && inSection(SECTIONS[0], t);
 
 // reapHtml says what became of a done dispatched session (planner/reap):
@@ -487,9 +495,9 @@ function cardHtml(t) {
 // the empty state says none).
 export const countHeadHtml = (label, n) => esc(label) + (n ? ' <span class="tk-n">' + n + '</span>' : '');
 
-// tasksHtml renders a GET /api/tasks answer; the heading counts the tasks in
-// progress, the phone's folded block's number (one number for 任务 on the
-// screen, §15.8 F1), its parts each their own.
+// tasksHtml renders a GET /api/tasks answer; the heading counts the
+// dispatched sessions in progress, the phone's folded block's number (one
+// number for 任务 on the screen, §15.8 F1), its parts each their own.
 export function tasksHtml(data) {
   // A session put away is listed from its record, watched or not.
   const all = ((data && Array.isArray(data.tasks)) ? data.tasks : []).filter((t) => !(isYours(t) && !t.reap && !t.retired && unwatched.has(t.id)));

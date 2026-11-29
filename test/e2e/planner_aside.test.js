@@ -110,7 +110,7 @@ test('desktop: 新对话 opens a 单独聊 in the middle column, its line reopen
     await expect(pane).toBeVisible();
     await expect(page.locator('#pl-sess-name')).toHaveText('单独聊：比特币行情');
 
-    // 全部 shows the line itself, which opens it too.
+    // 含动态 shows the line itself, which opens it too.
     await page.click('#pl-sess .pl-crumb [data-action="planner-close-session"]');
     await page.click('.pl-head > .pl-layer [data-layer="all"]');
     const note = page.locator('#pl-stream .pl-aside');
