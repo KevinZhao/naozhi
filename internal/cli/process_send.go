@@ -17,8 +17,23 @@ import (
 	"github.com/naozhi/naozhi/internal/cli/clievent"
 	"github.com/naozhi/naozhi/internal/ctxutil"
 	"github.com/naozhi/naozhi/internal/eventlog/ring"
+	"github.com/naozhi/naozhi/internal/sessionkey"
 	"github.com/naozhi/naozhi/internal/textutil"
 )
+
+// loggedText is text, the turn's message, as its user entry keeps it. The
+// gateway puts a snapshot before every message to the Planner, and the entry
+// holds only the message's head, which the snapshot fills by itself: its body
+// is left out, so the entry holds the user's words that follow. The CLI is
+// written text whole. Any other session's message is the user's own, a
+// snapshot in it included. history/merged pairs the transcript's copy of the
+// message with the entry by the same rule.
+func loggedText(ctx context.Context, text string) string {
+	if ctxutil.SessionKey(ctx) != sessionkey.PlannerMainKey {
+		return text
+	}
+	return textutil.ElideSnapshots(text)
+}
 
 // buildUserEntry renders the ring.EventLog entry for a single user message of
 // run runID, sent by source ("" for the user). Shared by Send and SendPassthrough: readLoop filters the CLI's
@@ -141,7 +156,7 @@ func (p *Process) Send(ctx context.Context, text string, images []clievent.Attac
 
 	// Log the user message AFTER a successful write so a rejected write leaves
 	// no ghost entry; passthrough.go orders the same way.
-	entry := buildUserEntry(text, images, ctxutil.RunID(ctx), ctxutil.Source(ctx))
+	entry := buildUserEntry(loggedText(ctx, text), images, ctxutil.RunID(ctx), ctxutil.Source(ctx))
 	c := ctxutil.CustodyOf(ctx)
 	entry.CustodyReason, entry.CustodyN = c.Reason, c.N
 	p.eventLog.Append(entry)
