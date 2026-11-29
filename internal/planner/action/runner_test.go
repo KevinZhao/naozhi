@@ -1175,19 +1175,17 @@ func (e *endRig) questions() []notify.Item {
 // a turn that ended without a report. The sidecar keeps it for the task
 // card, the digest its full text; need_user opens a question in "等你" on
 // the session, closed (auto) by the end of a turn after the user answered,
-// not by one with no word from them. The reply to a done or
-// blocked line that leaves the task 进行中 with no status block, as a
-// Planner on the prompt of before the report block would (v15), is
-// reminded; progress asks for nothing and need_user waits on the user.
+// not by one with no word from them. A done report marks the task done at
+// once, as the report's (§15.24 ①), and its line says so; no state asks the
+// Planner for a status block, so a reply with none is reminded of nothing.
 func TestTaskReportBlock(t *testing.T) {
 	cases := []struct {
 		state, word string
-		reminded    bool
 	}{
-		{"done", "完成", true},
-		{"blocked", "卡住", true},
-		{"need_user", "要你决定", false},
-		{"progress", "进度", false},
+		{"done", "完成"},
+		{"blocked", "卡住"},
+		{"need_user", "要你决定"},
+		{"progress", "进度"},
 	}
 	for _, c := range cases {
 		t.Run(c.state, func(t *testing.T) {
@@ -1196,7 +1194,15 @@ func TestTaskReportBlock(t *testing.T) {
 			at := e.now
 			e.reportEnd(reportReply(c.state, "测试全部通过。文档没动"))
 			path := w.Path(e.key)
-			want := e.key + "（iso 跑测试）汇报：" + c.word + " · 「测试全部通过。文档没动」 · 全文 " + path
+			want := e.key + "（iso 跑测试）汇报：" + c.word + " · 「测试全部通过。文档没动」"
+			if c.state == "done" {
+				want += "（网关已标完成）"
+			}
+			want += " · 全文 " + path
+			st := e.r.cfg.Tasks.List()[0]
+			if done := c.state == "done"; (st.State == task.Done) != done || done && (st.By != task.ByReport || st.Why != ReportDoneWhy || !st.New) {
+				t.Errorf("task = %+v, want done by its report, a result not looked at, only for a done report", st)
+			}
 			if c.state == "progress" {
 				// No background work: nothing wakes it (TestProgressReportStopped).
 				want += "。后台没有任务在跑，这一轮结束后它不会自己接着做"
@@ -1231,20 +1237,21 @@ func TestTaskReportBlock(t *testing.T) {
 			e.g.told = nil
 			e.wait(time.Minute)
 			e.planner("收到。")
-			if got := len(e.g.told) == 1 && strings.Contains(e.g.told[0], "刚向你汇报，它在任务里仍是进行中"); got != c.reminded || !c.reminded && len(e.g.told) != 0 {
-				t.Errorf("told after the reply = %q, want a reminder: %v", e.g.told, c.reminded)
-			}
-			e.planner("再一条。")
-			if len(e.g.told) > 1 {
-				t.Errorf("reminded again: %q", e.g.told)
+			if len(e.g.told) != 0 {
+				t.Errorf("told after the reply = %q, want no reminder to mark the task", e.g.told)
 			}
 
 			// The next turn ends without one, the user not having said a
-			// word (a background task's end woke it): its receipt comes,
-			// the question stays.
+			// word (a background task's end woke it): its receipt comes
+			// for a task still 进行中, the question stays.
 			e.wait(time.Minute)
 			e.end("后台的测试跑完了")
-			if got := e.receipts(); len(got) != 1 || !strings.Contains(got[0], "没有写汇报块") || strings.Contains(got[0], "格式不对") {
+			switch got := e.receipts(); {
+			case c.state == "done":
+				if len(got) != 0 {
+					t.Errorf("receipts = %q, want none for a task done", got)
+				}
+			case len(got) != 1 || !strings.Contains(got[0], "没有写汇报块") || strings.Contains(got[0], "格式不对"):
 				t.Errorf("receipts = %q, want one of the unreported turn", got)
 			}
 			if qs := e.questions(); len(qs) != map[bool]int{true: 1}[c.state == "need_user"] {
@@ -1276,7 +1283,7 @@ func TestTaskReportBlock(t *testing.T) {
 		busy = false
 		e.check()
 		// No digest writer: the line points at none.
-		if want := e.key + "（iso 跑测试）汇报：完成 · 「写好了」"; len(e.g.told) != 1 || e.g.told[0] != want {
+		if want := e.key + "（iso 跑测试）汇报：完成 · 「写好了」（网关已标完成）"; len(e.g.told) != 1 || e.g.told[0] != want {
 			t.Errorf("told = %q, want %q", e.g.told, want)
 		}
 	})
@@ -1300,7 +1307,7 @@ func TestTaskReportBlock(t *testing.T) {
 		}
 		e.wait(endGrace)
 		e.fire()
-		if want := e.key + "（iso 跑测试）汇报：完成 · 「写好了」 · 摘要还没生成"; len(e.g.told) != 1 || e.g.told[0] != want {
+		if want := e.key + "（iso 跑测试）汇报：完成 · 「写好了」（网关已标完成） · 摘要还没生成"; len(e.g.told) != 1 || e.g.told[0] != want {
 			t.Errorf("told = %q, want %q", e.g.told, want)
 		}
 	})
@@ -1324,7 +1331,7 @@ func TestTaskReportBlock(t *testing.T) {
 		e.check()
 		e.wait(endGrace)
 		e.fire()
-		if want := e.key + "（iso 跑测试）汇报：完成 · 「写好了」 · 全文稍后写进 " + w.Path(e.key); len(e.g.told) != 1 || e.g.told[0] != want {
+		if want := e.key + "（iso 跑测试）汇报：完成 · 「写好了」（网关已标完成） · 全文稍后写进 " + w.Path(e.key); len(e.g.told) != 1 || e.g.told[0] != want {
 			t.Errorf("told = %q, want %q", e.g.told, want)
 		}
 	})
@@ -1390,7 +1397,7 @@ func TestTaskReportBlock(t *testing.T) {
 		e.check()
 		testhelper.Eventually(t, func() bool { return !w.ReportShown(e.key).IsZero() }, 5*time.Second, "the report's digest is held back by MinGap")
 		e.fire()
-		want := e.key + "（iso 跑测试）汇报：完成 · 「写好了」 · 全文 " + w.Path(e.key)
+		want := e.key + "（iso 跑测试）汇报：完成 · 「写好了」（网关已标完成） · 全文 " + w.Path(e.key)
 		if len(e.g.told) != 1 || e.g.told[0] != want {
 			t.Fatalf("told = %q, want %q", e.g.told, want)
 		}
@@ -1661,7 +1668,7 @@ func TestTaskEndedAcrossRestart(t *testing.T) {
 			}
 		}},
 		{"report", reportReply("done", "hello.md 写好了"), func(t *testing.T, key string, g *fakeGateway) {
-			if want := key + "（iso 写 hello）汇报：完成 · 「hello.md 写好了」"; len(g.told) != 1 || g.told[0] != want {
+			if want := key + "（iso 写 hello）汇报：完成 · 「hello.md 写好了」（网关已标完成）"; len(g.told) != 1 || g.told[0] != want {
 				t.Fatalf("told = %q, want %q", g.told, want)
 			}
 			if !slices.Contains(g.notes, "📨 "+key+" 汇报：完成 · hello.md 写好了") {

@@ -214,6 +214,11 @@ type Config struct {
 	// D143): what a dispatched session's report leaves, and a front block's
 	// item and done. nil drops the former and refuses the latter.
 	Items Items
+	// Fronts is the ledger's lines as a dispatch joins them (front.Store,
+	// §15.24 ①): the session goes on the line the block names, or on one
+	// the gateway makes for a thing the user started. nil puts a session on
+	// no line and refuses a dispatch naming one.
+	Fronts Fronts
 	// Lookup starts a web lookup of q (planner/reader.Reader.Lookup): its
 	// answer, or the cache's of the same question today, reaches the
 	// Planner as a turn of its own. nil refuses lookup blocks.
@@ -427,16 +432,10 @@ type Runner struct {
 	// after it (Config.Prompted) are not told. Only the handling goroutine
 	// touches it; a restart tells the next one afresh.
 	custodyTold map[string]time.Time
-	// reportTold is the reports told the Planner, by task, until the reply
-	// of the turn they started comes: that reply is checked for leaving the
-	// task 进行中 (checkReports), as for a report sent by SendMessage.
-	reportTold map[string]toldReport
-}
-
-// toldReport is a report told the Planner: when, and its state.
-type toldReport struct {
-	at    time.Time
-	state string
+	// reportTold is when a done report was told the Planner, by task, until
+	// the reply of the turn it started comes: that reply is checked for
+	// leaving a promise citing the task open (checkReports).
+	reportTold map[string]time.Time
 }
 
 // ended is a dispatched session's turn end: the reply, when the turn ended
@@ -530,7 +529,7 @@ func New(cfg Config) *Runner {
 	// previous run's to check.
 	r := &Runner{cfg: cfg, ch: make(chan reply, queueLen), endCh: make(chan ended, queueLen), watchCh: make(chan ended, watchQueue), grace: endGrace, reportGrace: endReportGrace,
 		after: func(d time.Duration, f func()) { time.AfterFunc(d, f) }, last: cfg.Now(), doneTold: map[string]bool{}, endTold: map[string]time.Time{}, doingAt: map[string]time.Time{},
-		quiet: map[string]ended{}, custodyTold: map[string]time.Time{}, reopened: map[string]bool{}, reportTold: map[string]toldReport{}, relayedAt: map[string]time.Time{}}
+		quiet: map[string]ended{}, custodyTold: map[string]time.Time{}, reopened: map[string]bool{}, reportTold: map[string]time.Time{}, relayedAt: map[string]time.Time{}}
 	if cfg.Inbox != nil {
 		cfg.Inbox.HandleDecisions(HandlerAsk, r.decideAsk)
 		open, _ := cfg.Inbox.List(0)
@@ -653,7 +652,7 @@ func (r *Runner) taskEnded(key, text string) {
 	// Filed before the turn is recorded: a restart in between has the
 	// session report again, and the same item is not filed twice.
 	if ok {
-		e.left, e.leftFull = r.fileLeft(key, m.Workspace, rep)
+		e.left, e.leftFull = r.fileLeft(m, rep)
 		// A session the patrol's finding was dispatched to: its pull
 		// request is read off the report, not left to the Planner to pass on.
 		if m.Finding != "" && r.cfg.Patrol != nil {
@@ -692,6 +691,7 @@ func (r *Runner) taskEnded(key, text string) {
 		e.markedDone = true
 		e.reopened = reopen
 	}
+	markDone := ok && rep.State == ReportDone && !e.markedDone
 	if e.report != nil {
 		r.laterIn(r.reportGrace, e)
 	} else {
@@ -705,6 +705,18 @@ func (r *Runner) taskEnded(key, text string) {
 		} else {
 			slog.Info("planner actions: a done task reported again, set back to doing", "key", key, "report", rep.State)
 			r.reopen(key)
+		}
+	}
+	// A report that says done is the task done (§15.24 ①, D147): marked
+	// here on the session's own word, not left for the Planner to mark in a
+	// turn of its own. The Planner is still told of the report and, having
+	// checked, may set the task back to doing. The result is new until the
+	// user looks at it, which keeps the session from being put away (D136).
+	// A task done already keeps its mark: whose it is (the user's own puts
+	// the session away at once) and since when.
+	if markDone {
+		if err := r.cfg.Tasks.Set(key, task.Done, task.ByReport, ReportDoneWhy); err != nil {
+			slog.Warn("planner actions: a task that reported done not marked done", "key", key, "err", err)
 		}
 	}
 	if r.cfg.Inbox == nil {
@@ -750,16 +762,22 @@ func (r *Runner) taskEnded(key, text string) {
 // done: blocked or waiting, the session has not finished them. It returns
 // how many are new, and how many the full ledger did not take: those are
 // logged and said in the receipt, the report itself still goes on.
-func (r *Runner) fileLeft(key, ws string, rep Report) (filed, full int) {
+//
+// An item is filed under the line the session was dispatched under (m.Front,
+// §15.24 ①), so it stays there whatever the line keeps of its sessions.
+// Filing reopens nothing: under a line the user ended since, the item shows
+// under no line (front.Store.Items).
+func (r *Runner) fileLeft(m sidecar.Meta, rep Report) (filed, full int) {
 	if r.cfg.Items == nil {
 		return 0, 0
 	}
+	key := m.Key
 	mine := func(it front.Item) bool { return it.From == front.FromReport && it.Source == key }
 	switch {
 	case len(rep.Left) > 0:
 		want := make([]front.Item, len(rep.Left))
 		for i, l := range rep.Left {
-			want[i] = front.Item{Text: l, Workspace: ws, Source: key, From: front.FromReport}
+			want[i] = front.Item{Text: l, Workspace: m.Workspace, Front: m.Front, Source: key, From: front.FromReport}
 		}
 		added, _, full := r.cfg.Items.ReconcileText(mine, want, front.ByReport)
 		if full > 0 {
@@ -771,6 +789,10 @@ func (r *Runner) fileLeft(key, ws string, rep Report) (filed, full int) {
 	}
 	return 0, 0
 }
+
+// ReportDoneWhy is the reason a task its session reported done is 已完成
+// with (task.ByReport); the report's conclusion is on the card already.
+const ReportDoneWhy = "会话汇报完成"
 
 // ReportSource is the "等你" source of session key's need_user report:
 // closed when a turn ends after the user answered, or its task is marked
@@ -991,11 +1013,12 @@ func (r *Runner) checkEnded(e ended) {
 // checkReport tells the Planner of the report a dispatched session ended
 // turn e with, in one line: the state, the summary and where the full text
 // is, its digest; the conversation gets the line too, as a note (the
-// receipt itself is not shown). Every state is told, progress too, though
-// only done and blocked are checked for the task left 进行中
-// (checkReports): progress asks for no status, need_user waits on the
-// user. Progress with no background work open says the session will not
-// go on by itself, and, in custody, how to have it go on.
+// receipt itself is not shown). Every state is told, progress too; none
+// asks the Planner for a status block: done is marked by the gateway
+// (taskEnded) and the line says so, blocked and progress leave the task
+// 进行中, need_user waits on the user. Progress with no background work
+// open says the session will not go on by itself, and, in custody, how to
+// have it go on.
 // A report other than progress is what the receipts of an unreported turn
 // end ask for, so it ends their quiet: the next unreported turn end is
 // told; progress is the session still at it, as the doing block that
@@ -1009,7 +1032,8 @@ func (r *Runner) checkEnded(e ended) {
 // line waits while the user is chatting with the Planner (TellLater, or
 // the check itself for a session stopped); the rest go at once (D114).
 func (r *Runner) checkReport(e ended, tasks []task.Task, i int, now time.Time) {
-	if m, ok := r.cfg.Sessions.Get(e.key); ok && m.Report != nil && m.Report.At.After(e.report.At) {
+	m, ok := r.cfg.Sessions.Get(e.key)
+	if ok && m.Report != nil && m.Report.At.After(e.report.At) {
 		if err := r.cfg.Sessions.Checked(e.key, e.at); err != nil {
 			slog.Warn("planner actions: a dispatched session's turn end not marked checked", "key", e.key, "err", err)
 		}
@@ -1052,6 +1076,18 @@ func (r *Runner) checkReport(e ended, tasks []task.Task, i int, now time.Time) {
 	if i < 0 {
 		return
 	}
+	// The done report whose mark was never made (taskEnded: the write
+	// failed, or a restart came between the report kept and the mark) is
+	// marked now: nothing else would, the Planner being told the gateway
+	// marks these. A state set since the report is someone's answer to it,
+	// and stands.
+	if e.report.State == ReportDone && !e.markedDone && ok && (m.Mark == nil || task.State(m.Mark.State) != task.Done && !m.Mark.At.After(e.report.At)) {
+		if err := r.cfg.Tasks.Set(e.key, task.Done, task.ByReport, ReportDoneWhy); err != nil {
+			slog.Warn("planner actions: a task that reported done not marked done", "key", e.key, "err", err)
+		} else {
+			tasks[i].State, tasks[i].By = task.Done, task.ByReport
+		}
+	}
 	word := digest.ReportWord(e.report.State)
 	// The summary is the session's text: quoted, its angle brackets
 	// defused, so it cannot close the receipt it rides in (v16 prompt: the
@@ -1062,12 +1098,23 @@ func (r *Runner) checkReport(e ended, tasks []task.Task, i int, now time.Time) {
 		line += "（任务已标完成，网关已改回进行中）"
 	case e.markedDone:
 		line += "（任务已标完成）"
+	case e.report.State == ReportDone && tasks[i].State == task.Done && tasks[i].By == task.ByReport:
+		// Said so the Planner writes no status block for it, whatever
+		// prompt its conversation started on.
+		line += "（网关已标完成）"
 	}
 	switch {
 	case e.leftFull > 0:
 		line += fmt.Sprintf(" · 留下 %d 条未了事项（已入列；另有 %d 条没记进去：台账已满）", e.left, e.leftFull)
 	case e.left > 0:
 		line += fmt.Sprintf(" · 留下 %d 条未了事项（已入列）", e.left)
+	}
+	// A line that is over is not in the snapshot: said, so the reply does
+	// not write to it, which the gateway would turn away (Runner.front).
+	if ok && m.Front != "" && r.cfg.Fronts != nil {
+		if f, ok := r.cfg.Fronts.Get(m.Front); ok && !f.Open() {
+			line += " · 它所在的工作线「" + f.Name + "」已经结束（不用 front 块更新那条线）"
+		}
 	}
 	// A path is named only where the digest shows the report: one not
 	// written yet is a file the Planner cannot read.
@@ -1123,7 +1170,9 @@ func (r *Runner) checkReport(e ended, tasks []task.Task, i int, now time.Time) {
 	if peer {
 		line += "。这一轮它也用 SendMessage 给你发过消息：说的是这份汇报的话，回过的不必再回"
 	}
-	r.reportTold[e.key] = toldReport{at: now, state: e.report.State}
+	if e.report.State == ReportDone {
+		r.reportTold[e.key] = now
+	}
 	if e.report.State == ReportProgress {
 		r.tellLaterAbout(patrol, line)
 	} else {
@@ -1436,7 +1485,9 @@ func (r *Runner) handle(rep reply) {
 			return
 		}
 		var err error
-		reopened := false
+		// said is what the gateway did beside running the block, for the
+		// receipt: a session put away that it reopened first.
+		reopened, said := false, ""
 		switch {
 		case rep.watch && !(b.Note != nil || b.Notify != nil || b.Front != nil && rep.outside == ""):
 			// Before the two below: a watch turn's limit is the narrowest, and
@@ -1483,7 +1534,7 @@ func (r *Runner) handle(rep reply) {
 		case b.Notify != nil:
 			err = r.notify(*b.Notify, len(rep.words) == 0)
 		case b.Custody != nil:
-			reopened, err = r.custody(*b.Custody)
+			said, err = r.custody(*b.Custody)
 		case b.Halt != nil:
 			var what string
 			if what, err = r.halt(*b.Halt); err == nil && what != "" {
@@ -1494,8 +1545,11 @@ func (r *Runner) handle(rep reply) {
 		case b.Note != nil:
 			err = r.sideNote(*b.Note)
 		}
-		if reopened && err == nil {
-			un.note(i, b, "这个会话已经收起，网关已重新打开并送到")
+		if reopened {
+			said = reopenedSaid
+		}
+		if said != "" && err == nil {
+			un.note(i, b, said)
 		}
 		var bad blockError
 		var held refused
@@ -1575,32 +1629,36 @@ func blockLabel(b Block) string {
 }
 
 // checkReports reminds the Planner of the dispatched sessions that reported
-// to it during the turn and that its reply left open: the task still 进行中
-// with no status block for it, or the reply marking it done while a promise
-// citing it (its key in the text or close_when) stays open with none
-// (docs/rfc/planner.md §15.4; D61: the gateway keeps the list honest when the
-// model forgets). A done block with no report in the turn reminds of the
-// citing promises too, once per task, so they do not wait on another
-// report. A doing or failed block is the Planner's answer, so the promises
-// waiting on the task are left alone. It runs after the reply's blocks, so
-// what they closed is not asked about. The receipt's own turn takes no
-// report, so a report gets at most one.
+// to it during the turn and that its reply left open (docs/rfc/planner.md
+// §15.4; D61: the gateway keeps the list honest when the model forgets).
+//
+// A task whose session reported done in a report block is marked by the
+// gateway (taskEnded), so only a promise citing it (its key in the text or
+// close_when) that the reply left open is reminded of. A done block with no
+// report in the turn reminds of the citing promises too, once per task, so
+// they do not wait on another report. A doing or failed block is the
+// Planner's answer, so the promises waiting on the task are left alone.
+//
+// A session dispatched on the prompt of before the report block reports by
+// SendMessage, which the gateway cannot read a state from: its task still
+// 进行中 with no status block for it is asked for one, as it always was.
+//
+// It runs after the reply's blocks, so what they closed is not asked about.
+// The receipt's own turn takes no report, so a report gets at most one.
 func (r *Runner) checkReports(rep reply, statused map[string]string) {
 	if r.cfg.Tasks == nil {
 		return
 	}
-	var reported []string
+	// reported are the senders of the turn's cross-session reports, done the
+	// tasks whose done report's line was told before the reply came: it
+	// started the reply's turn (checkReport waits for an idle Planner).
+	var reported, done []string
 	if !rep.to.IsZero() {
 		reported = r.reports(rep.from, rep.to)
-		// The report lines told before the reply came started its turn
-		// (checkReport waits for an idle Planner); progress asks for
-		// nothing, and need_user waits on the user, not on a status block.
 		for _, k := range slices.Sorted(maps.Keys(r.reportTold)) {
-			if t := r.reportTold[k]; !t.at.After(rep.to) {
+			if !r.reportTold[k].After(rep.to) {
 				delete(r.reportTold, k)
-				if t.state == ReportDone || t.state == ReportBlocked {
-					reported = append(reported, k)
-				}
+				done = append(done, k)
 			}
 		}
 	}
@@ -1626,9 +1684,9 @@ func (r *Runner) checkReports(rep reply, statused map[string]string) {
 		delete(r.endTold, k)
 		delete(r.doingAt, k)
 	}
-	keys := slices.Clone(reported)
+	keys := slices.Concat(reported, done)
 	for _, k := range slices.Sorted(maps.Keys(statused)) {
-		if statused[k] == string(task.Done) && !r.doneTold[k] && !slices.Contains(reported, k) {
+		if statused[k] == string(task.Done) && !r.doneTold[k] && !slices.Contains(keys, k) {
 			keys = append(keys, k)
 		}
 	}
@@ -1663,15 +1721,19 @@ func (r *Runner) checkReports(rep reply, statused map[string]string) {
 			}
 		}
 		var line string
+		// Done by its own report, the reply saying nothing of its state: the
+		// gateway's mark stands. One no longer done (the user reopened it
+		// meanwhile) is theirs, and asks nothing.
+		byReport := slices.Contains(done, key) && t.State == task.Done && statused[key] == ""
 		switch {
-		case t.State == task.Doing && statused[key] == "":
+		case t.State == task.Doing && statused[key] == "" && slices.Contains(reported, key):
 			line = key + "（" + t.Title + "）刚向你汇报，它在任务里仍是进行中；完成了就用 status 标 done，没完成用 doing 并说明原因（" + statusFormat(key) + "）"
 			if len(ids) > 0 {
 				line += "；相关的承诺 " + strings.Join(ids, "、") + " 也一并处理，task 填承诺 ID"
 			}
-		case statused[key] == string(task.Done) && len(ids) > 0:
+		case (statused[key] == string(task.Done) || byReport) && len(ids) > 0:
 			line = key + "（" + t.Title + "）刚向你汇报"
-			if !slices.Contains(reported, key) {
+			if !slices.Contains(reported, key) && !slices.Contains(done, key) {
 				line = "你刚把 " + key + "（" + t.Title + "）标为已完成"
 			}
 			r.doneTold[key] = true
@@ -1816,7 +1878,25 @@ func (r *Runner) resolve(ref string) (workspace.Workspace, string, error) {
 // gateway and comes back as the error, for the reply's receipt of blocks
 // not run, which says so: the Planner need not send it again. A start that
 // failed is told here and is no error.
+//
+// The session belongs to a line of work (§15.24 ①, D147). The line the
+// block names must be there and open, checked before anything is started: a
+// session up with no line to go on would be a thing the user cannot find
+// under what they asked for, and a line the user ended is not reopened by a
+// dispatch. A block naming none, in a turn the user started, gets a line
+// of the gateway's making once the session is up (join); the turns nobody
+// started make none. A task of the patrol's goes on no line, named or not
+// (join), so the line it names is not looked at.
 func (r *Runner) dispatch(d Dispatch, words []Words) (string, error) {
+	if d.Front != "" && d.Finding == "" {
+		if wrongID, err := r.openFront(d.Front); err != nil {
+			err = fmt.Errorf("「%s」没有派出：%w", d.Title, err)
+			if wrongID {
+				return "", blockError{err}
+			}
+			return "", err
+		}
+	}
 	if d.Finding != "" {
 		if err := r.findingDispatch(&d, len(words) == 0); err != nil {
 			return "", err
@@ -1834,10 +1914,83 @@ func (r *Runner) dispatch(d Dispatch, words []Words) (string, error) {
 	if d.Finding != "" {
 		r.cfg.Patrol.Dispatched(d.Finding, key)
 	}
+	line := r.join(key, d, len(words) > 0)
 	// A patrol finding's task: what the Planner does on hearing of it is
 	// the patrol's to limit, as the dispatch was.
-	r.tellLaterAbout(d.Finding != "", "已派出："+d.Title+"（"+key+"），工作区 "+wsName+"。它的跨会话名字是「"+d.Title+"」（重名时 CC 会加短 ID，以 ListAgents 为准）。它做完、卡住会在回复末尾写汇报块，网关一行转给你；一轮结束却没写汇报块时网关会再告诉你。收到后在对话里告诉用户结果。")
+	r.tellLaterAbout(d.Finding != "", "已派出："+d.Title+"（"+key+"），工作区 "+wsName+line+"。它的跨会话名字是「"+d.Title+"」（重名时 CC 会加短 ID，以 ListAgents 为准）。它做完、卡住会在回复末尾写汇报块，网关一行转给你；一轮结束却没写汇报块时网关会再告诉你。收到后在对话里告诉用户结果。")
 	return key, nil
+}
+
+// openFront is why a dispatch may not go on line id, nil when it may: the
+// line is in the ledger and open. wrongID is an ID no line has, the block's
+// own fault; a line that is over is none.
+//
+// Neither reason offers leaving front out: the block is sent again in the
+// receipt's turn, which the user did not start, where a dispatch naming no
+// line goes on none (join) — and what the user asked for would be on no
+// line. A line that is over comes back only in a turn the user started
+// (Runner.front), so that turn is told to make another.
+func (r *Runner) openFront(id string) (wrongID bool, err error) {
+	if r.cfg.Fronts == nil {
+		return false, errors.New("这台网关没有工作线台账，dispatch 不能带 front，去掉 front 重发")
+	}
+	switch f, ok := r.cfg.Fronts.Get(id); {
+	case !ok:
+		return true, fmt.Errorf("没有 id 为 %s 的工作线（id 见快照里方括号中的那个）；先用 front 块建这条线（带 name，写在 dispatch 前面），再带 front 重发", id)
+	case !f.Open():
+		return false, fmt.Errorf("工作线「%s」已经结束，派活不会重新打开它；先用 front 块另建一条线（换一个 id，写在 dispatch 前面），再带新线的 id 重发；要接着做原来那条，得用户发话后在那一轮里先用 front 块重新打开它", f.Name)
+	}
+	return false, nil
+}
+
+// join puts dispatched session key on its line and records the line in its
+// sidecar, and returns what the dispatch's receipt says of it ("" for no
+// line). The line is the one the block names; with none named, in a turn
+// the user started (byUser), the open line named as the task is, else one
+// the gateway makes under that name. A task of the patrol's goes on no
+// line, not even one the block names: the patrol's findings and what was
+// dispatched for them are listed apart (其他 · 巡查), not among the things
+// the user is driving, and on a line the session would be part of that
+// line's conversation. Nor is a line made in a turn nobody started (a
+// receipt, a reminder), whose dispatch is the Planner's own step on
+// something already on a line or on none.
+//
+// The session is up by now, so nothing here fails the dispatch: with the
+// ledger full it goes on no line, and the receipt says so.
+func (r *Runner) join(key string, d Dispatch, byUser bool) string {
+	switch {
+	case r.cfg.Fronts == nil:
+		return ""
+	case d.Finding != "" && d.Front != "":
+		return "，巡查发现的任务不挂工作线（它列在巡查下），front 没有用"
+	case d.Finding != "":
+		return ""
+	}
+	id, made := d.Front, false
+	if id == "" {
+		if !byUser {
+			return ""
+		}
+		f, m, err := r.cfg.Fronts.Ensure(d.Title)
+		if err != nil {
+			slog.Warn("planner actions: no line made for a dispatched session", "key", key, "err", err)
+			return "，没有挂到工作线上（" + err.Error() + "）"
+		}
+		id, made = f.ID, m
+	}
+	f, err := r.cfg.Fronts.Attach(id, key)
+	if err != nil {
+		// The user ended the line while the session started.
+		slog.Warn("planner actions: a dispatched session not put on its line", "key", key, "front", id, "err", err)
+		return "，没有挂到工作线 " + id + " 上（" + err.Error() + "）"
+	}
+	if _, err := r.cfg.Sessions.Update(key, func(m *sidecar.Meta) bool { m.Front = id; return true }); err != nil {
+		slog.Warn("planner actions: a dispatched session's line not kept in its sidecar", "key", key, "front", id, "err", err)
+	}
+	if made {
+		return "，网关为它新建了工作线「" + f.Name + "」（id " + id + "）并挂上"
+	}
+	return "，已挂到工作线「" + f.Name + "」（id " + id + "）"
 }
 
 // patrolNote follows the message of a session dispatched to fix a patrol
@@ -2277,6 +2430,16 @@ func (r *Runner) closedByUser(key string) string {
 	return "标了完成"
 }
 
+// doneByReport reports whether key is a dispatched session whose task its
+// own report marked done (taskEnded), nobody having judged it since.
+func (r *Runner) doneByReport(key string) bool {
+	if !r.doneTask(key) {
+		return false
+	}
+	m, _ := r.cfg.Sessions.Get(key)
+	return task.By(m.Mark.By) == task.ByReport
+}
+
 // doneTask reports whether key is a dispatched session whose task is
 // marked done.
 func (r *Runner) doneTask(key string) bool {
@@ -2661,7 +2824,10 @@ const (
 // themselves since, or its task was marked done or put away since. An ask
 // about a task done already is asked on purpose; only what happens after
 // it settles it, so a mark at the very instant (the reply that asked
-// marking it first, handle) does not.
+// marking it first, handle) does not. Nor does the session's own report
+// marking it (task.ByReport): the session saying it is done is not the
+// user's answer, and what the Planner asks about a task is what a session
+// may not settle by itself (a merge, a release).
 func (r *Runner) expiry(key string, asked time.Time) string {
 	if key == "" {
 		return ""
@@ -2677,7 +2843,7 @@ func (r *Runner) expiry(key string, asked time.Time) string {
 	case !ok:
 		return ""
 	case m.Reap != nil && m.Reap.At.After(asked),
-		m.Mark != nil && task.State(m.Mark.State) == task.Done && m.Mark.At.After(asked):
+		m.Mark != nil && task.State(m.Mark.State) == task.Done && task.By(m.Mark.By) != task.ByReport && m.Mark.At.After(asked):
 		return expiredDone
 	}
 	return ""
@@ -2826,6 +2992,14 @@ func (r *Runner) routine(t Routine) error {
 	return nil
 }
 
+// Fronts is the ledger's lines as a dispatch reads and joins them
+// (front.Store).
+type Fronts interface {
+	Get(id string) (front.Front, bool)
+	Ensure(name string) (f front.Front, made bool, err error)
+	Attach(id, key string) (front.Front, error)
+}
+
 // Items is the ledger's open items as the runner writes them (front.Store).
 type Items interface {
 	AddItem(front.Item) (front.Item, bool, error)
@@ -2845,9 +3019,10 @@ type Items interface {
 // (front.Store.reconcile files nothing the user closed).
 //
 // A block that only closes items applies nothing to its front: Apply
-// reopens a closed line, which closing an item must not. What cannot be
-// checked before the first write fails on its own, and the error says which
-// part was done.
+// reopens a closed line, which closing an item must not. Nor does a block
+// of a turn the user did not start write to a line that is over. What
+// cannot be checked before the first write fails on its own, and the error
+// says which part was done.
 func (r *Runner) front(f Front, byUser bool) error {
 	items := f.Item != nil || len(f.Done) > 0
 	newItem := f.Item != nil && f.Item.ID == ""
@@ -2857,6 +3032,15 @@ func (r *Runner) front(f Front, byUser bool) error {
 		return errors.New("这台网关没有工作线台账，没有记")
 	case items && r.cfg.Items == nil:
 		return errors.New("这台网关的工作线台账不记未了事项，整块没有记")
+	}
+	// A line that is over comes back on the user's word only (§15.24 ①): a
+	// report that comes after the user ended it, a receipt, the morning
+	// tidy are not that, and Apply would reopen it. Closed lines are not in
+	// the snapshot, so the Planner may not know it is writing to one.
+	if apply && !byUser && !f.Close && r.cfg.Fronts != nil {
+		if cur, ok := r.cfg.Fronts.Get(f.ID); ok && !cur.Open() {
+			return fmt.Errorf("工作线「%s」已经结束，这一轮不是用户发起的，没有重新打开，整块没有记；用户说要接着做这件事时再写（未了事项可以不带 id 单独记）", cur.Name)
+		}
 	}
 	var it front.Item
 	if newItem {
@@ -3129,47 +3313,76 @@ func requestID() string {
 // A message to a dispatched session put away reopens it first, as a relay
 // does (reachable), unless custody would refuse it anyway: reopening sets
 // the task back to 进行中, which nothing undoes for a message never sent.
-// reopened says so. Its switch is left as it is: there is nothing to watch.
+// said says so. Its switch is left as it is: there is nothing to watch.
 // A task the user closed (stopped, or marked done) stays closed: the user's
 // own control (D88, D91) is not the Planner's to undo; the user may reopen
 // it by answering an ask or through a relay.
-func (r *Runner) custody(c Custody) (reopened bool, err error) {
+//
+// So is a message to a session whose own report marked its task done
+// (task.ByReport, §15.24 ①), not put away yet: the Planner, having checked
+// the report, sends it on, and the mark that was the session's word, not
+// the Planner's judgment, would have custody read off. The task goes back
+// to 进行中 first, as a status block before this one would set it; said
+// tells the Planner what the gateway did beside sending.
+func (r *Runner) custody(c Custody) (said string, err error) {
 	if r.cfg.Custody == nil {
-		return false, errors.New("托管没有接通")
+		return "", errors.New("托管没有接通")
 	}
 	if c.Watch != nil {
 		// Only observing goes off: custody, the inbox and the session are
 		// left as they are, and a session put away has nothing observed.
-		return false, watchError(c, r.cfg.Custody.SetWatch(c.Key, false, custody.ByPlanner))
+		return "", watchError(c, r.cfg.Custody.SetWatch(c.Key, false, custody.ByPlanner))
+	}
+	if c.On == nil && !r.putAway(c.Key) && r.doneByReport(c.Key) {
+		if custody.Irreversible(c.Text) {
+			return "", errIrreversible
+		}
+		// Asked before the task is set back, as for one put away: a message
+		// custody would refuse anyway leaves the task done.
+		if err := r.cfg.Custody.Blocked(c.Key); err != nil {
+			return "", custodyError(c, err)
+		}
+		if err := r.cfg.Tasks.Set(c.Key, task.Doing, task.ByPlanner, "Planner 核实汇报后让它接着做"); err != nil {
+			return "", fmt.Errorf("它的任务按汇报标了完成，改回进行中失败（%v），没有发出", err)
+		}
+		r.reopen(c.Key)
+		if err := r.custodyRun(c); err != nil {
+			return "", fmt.Errorf("它的任务按汇报标了完成，网关已改回进行中，但%v", err)
+		}
+		return "它的任务按汇报标了完成，网关已改回进行中并送到", nil
 	}
 	if r.putAway(c.Key) {
 		switch {
 		case c.On != nil:
-			return false, errors.New("这个会话已经收起（任务已完成），托管开关没有改，不用重发；要它接着做就用 text 给它发消息，网关会先重新打开它")
+			return "", errors.New("这个会话已经收起（任务已完成），托管开关没有改，不用重发；要它接着做就用 text 给它发消息，网关会先重新打开它")
 		case custody.Irreversible(c.Text):
-			return false, errIrreversible
+			return "", errIrreversible
 		}
 		if what := r.closedByUser(c.Key); what != "" {
-			return false, errors.New("这个会话已经收起，是用户亲手" + what + "的，托管不重新打开它，没有发出；要它接着做就用 ask（带 task）问用户，用户决定了再用 relay 转达")
+			return "", errors.New("这个会话已经收起，是用户亲手" + what + "的，托管不重新打开它，没有发出；要它接着做就用 ask（带 task）问用户，用户决定了再用 relay 转达")
 		}
 		// Blocked stops a lineage at its limit, so it is asked last.
 		switch err := r.cfg.Custody.Blocked(c.Key); {
 		case errors.Is(err, custody.ErrOff):
-			return false, errors.New("这个会话已经收起，托管也被关掉了，没有发出，也没有重新打开；要它接着做就用 ask 问用户，用户决定了再用 relay 转达")
+			return "", errors.New("这个会话已经收起，托管也被关掉了，没有发出，也没有重新打开；要它接着做就用 ask 问用户，用户决定了再用 relay 转达")
 		case err != nil:
-			return false, custodyError(c, err)
+			return "", custodyError(c, err)
 		}
 		if err := r.cfg.Tasks.Set(c.Key, task.Doing, task.ByPlanner, "Planner 经托管发消息给它，网关重新打开"); err != nil {
-			return false, fmt.Errorf("这个会话已经收起，重新打开失败（%v）", err)
+			return "", fmt.Errorf("这个会话已经收起，重新打开失败（%v）", err)
 		}
 		r.reopen(c.Key)
 		if err := r.custodyRun(c); err != nil {
-			return true, fmt.Errorf("这个会话已经收起，网关已重新打开（任务回到进行中），但%v", err)
+			return "", fmt.Errorf("这个会话已经收起，网关已重新打开（任务回到进行中），但%v", err)
 		}
-		return true, nil
+		return reopenedSaid, nil
 	}
-	return false, r.custodyRun(c)
+	return "", r.custodyRun(c)
 }
+
+// reopenedSaid is the receipt's word of a message that reached a session
+// put away, the gateway having reopened it first (relay, custody).
+const reopenedSaid = "这个会话已经收起，网关已重新打开并送到"
 
 // custodyRun runs custody block c, its errors as the receipt says them.
 func (r *Runner) custodyRun(c Custody) error {

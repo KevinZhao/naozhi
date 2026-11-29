@@ -50,9 +50,10 @@ func TestSystemPrompt(t *testing.T) {
 		"它说后台没有任务在跑时，这一轮结束后会话不会自己接着做，按托管的规则判断要不要让它继续",
 		`或"汇报：进度"且说后台没有任务在跑，下一步显而易见`,
 		"问某个会话的进展先读它的摘要",
-		`"汇报：完成"的回执，核实后`,
+		`派出的会话汇报"完成"时网关已经把任务标成已完成，不用你再标`,
+		"就用 doing 标回进行中，why 写原因",
+		`"完成"后面写着"网关已标完成"的，任务已经是已完成`,
 		"不要再用 ask 重复问",
-		"每个任务最多 3 行",
 		"要你决定（等用户拍板的）→ 新结果",
 		`"goal":"…"`,
 		"/state/planner/parked.md（搁置区",
@@ -126,7 +127,22 @@ func TestSystemPrompt(t *testing.T) {
 		"/state/planner/fronts.json",
 		"进行中的工作线（方括号里是它的 id",
 		"同一条回复里用 front 块更新那一条，只写变了的字段",
-		"请用户点开接着聊",
+		// A dispatch says which line of work it belongs to, and going on with
+		// a thing is a jump to its line (§15.24 ① ④).
+		`"message":"…","front":"<工作线 id>"}`,
+		"这件事属于哪条工作线就填它的 id",
+		"是新的事就不填（去掉这个字段），网关会建",
+		"并在回复里写出反引号括起的 front:<id>（如 `front:cost-tracking`",
+		"界面会据此给出跳到那条对话的卡片",
+		"一条线最多记 30 个",
+		// What the gateway does about a line is said where the Planner would
+		// trip on it: several sessions of one new thing, a line that is over,
+		// a task of the patrol's, a session sent on after its done report.
+		"一件新的事要派几个会话时，先写 front 块建线（放在 dispatch 前面）",
+		"已结束的线只在用户发起的回合里才能重新打开",
+		"带 finding 的巡查任务不挂工作线",
+		"要它接着做就用 custody 给它发消息（这时网关会先把任务改回进行中",
+		"旧会话用 <cross-session-message> 汇报做完的，网关读不出状态、不会标",
 		"同一类问题用户问到第三次",
 		`没有新变化时整条回复只写"没有变化"`,
 		`{"type":"routine","id":"<快照里方括号中的 id>","off":true}`,
@@ -161,13 +177,21 @@ func TestSystemPrompt(t *testing.T) {
 	if strings.Contains(p, "%!") {
 		t.Error("prompt has a bad format verb")
 	}
+	// Gone with §15.24 ④: a report's result is read in its line's
+	// conversation, not retold in three lines, and going on with a thing no
+	// longer sends the user off to open a session.
+	for _, gone := range []string{"每个任务最多 3 行", "请用户点开接着聊", "同一条回复里带 state 为 done 的 status 块"} {
+		if strings.Contains(p, gone) {
+			t.Errorf("prompt still says %q", gone)
+		}
+	}
 	fill := strings.NewReplacer(
 		"<工作区 ID 或名字>", "naozhi", "<RFC3339 或空>", "", "<task: key、承诺 ID，或你开的会话的 key>", "task:ab12",
 		"done | doing | failed", "done", "timely | brief", "timely", "<http(s) 链接或空>", "", "<巡检发现的 id 或空>", "", "…", "x",
 		"<会话 key>", "dashboard:direct:u:general", "<会话 key 或空>", "",
 		"<工作区 ID 或名字，或 global>", "global", "<slug>", "style", "<task: key>", "task:ab12",
 		"<定时表达式>", "0 9 * * 1-5", "<快照里方括号中的 id>", "1cc584f384db82fc",
-		"<出处>", "task:ab12", "<未了事项的 id>", "i7k2m9qa",
+		"<出处>", "task:ab12", "<未了事项的 id>", "i7k2m9qa", "<工作线 id>", "cost-tracking",
 	)
 	// One object, whose fields may hold an object of their own (a front
 	// block's item).

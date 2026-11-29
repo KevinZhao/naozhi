@@ -860,16 +860,25 @@ func TestPatrolTaskReceiptsSource(t *testing.T) {
 		t.Fatalf("a progress report: patrol later %q now %q, plain %q", *later, *now, e.g.told)
 	}
 	e.wait(time.Minute)
+	proms := promise.New(promise.Config{})
+	cited, err := proms.Add(promise.Promise{Text: e.key + " 修好后告诉用户"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.r.cfg.Promises = proms
 	e.end("修好了。\n\n" + reportBlock(`{"state":"done","summary":"已开 PR"}`))
 	if len(*now) != 1 || !strings.Contains((*now)[0], "汇报：") || len(e.g.told) != 0 {
 		t.Fatalf("a done report: patrol %q, plain %q", *now, e.g.told)
 	}
-	// The reminder to mark it, after a reply that did not: the patrol's too.
+	// The reminder of the promise citing it, after a reply that left it
+	// open: the patrol's too.
 	e.r.handle(reply{text: "好的", from: e.now.Add(-time.Second), to: e.now})
-	if len(*now) != 2 || !strings.Contains((*now)[1], "刚向你汇报，它在任务里仍是进行中") || len(e.g.told) != 0 {
-		t.Fatalf("the reminder to mark the task: patrol %q, plain %q", *now, e.g.told)
+	if len(*now) != 2 || !strings.Contains((*now)[1], "刚向你汇报；相关的承诺 "+cited.ID+" 还没完成") || len(e.g.told) != 0 {
+		t.Fatalf("the reminder of the citing promise: patrol %q, plain %q", *now, e.g.told)
 	}
-	// A turn that ended with no report block.
+	// A turn that ended with no report block, the Planner having set the
+	// task back to 进行中.
+	e.r.handle(reply{text: block(`{"type":"status","task":"` + e.key + `","state":"doing","why":"CI 还没过"}`)})
 	e.wait(time.Minute)
 	e.end("我看了一下，还没弄完")
 	if len(*now) != 3 || !strings.Contains((*now)[2], "这一轮已经结束，没有写汇报块") || len(e.g.told) != 0 {

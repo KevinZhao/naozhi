@@ -80,6 +80,11 @@ type Meta struct {
 	// back to the finding's record, and a respawn keeps the rules such a
 	// session starts with (wireup.TaskOpts).
 	Finding string `json:"finding,omitempty"`
+	// Front is the line of work the session was dispatched under, by its ID
+	// in the ledger (planner/front; §15.24 ①), "" for none: which thing the
+	// session belongs to, kept here past what the line itself keeps of its
+	// sessions.
+	Front string `json:"front,omitempty"`
 	// ReportBlock is set on a session dispatched on the prompt that has it
 	// report in a naozhi-report block (§15.12 ③): what it sends the Planner
 	// by SendMessage is a question on the way, not a report. A session

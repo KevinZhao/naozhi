@@ -135,6 +135,11 @@ type Dispatch struct {
 	// with no word of the user's, and counts the task against the
 	// workspace's cap.
 	Finding string `json:"finding,omitempty"`
+	// Front is the line of work the task belongs to, by its ID in the
+	// ledger (§15.24 ①), "" for none named: the gateway puts the session on
+	// that line, and in a turn the user started makes a line for one that
+	// names none.
+	Front string `json:"front,omitempty"`
 }
 
 // findingRE is a patrol finding's ref, "<workspace ID>/<finding ID>"
@@ -856,6 +861,9 @@ func (d *Dispatch) validate() error {
 	}
 	if err := validFinding(&d.Finding); err != nil {
 		return err
+	}
+	if d.Front = strings.TrimSpace(d.Front); d.Front != "" && !front.ValidID(d.Front) {
+		return errors.New("front 要写已有工作线的 id（快照里方括号中的那个）；是新的事就不填")
 	}
 	return validMCPTools(d.MCPTools)
 }

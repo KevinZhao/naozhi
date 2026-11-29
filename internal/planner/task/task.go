@@ -2,8 +2,9 @@
 // the sessions the Planner dispatched (task: keys, from their sidecars) and
 // the promises, in one list with one state model. A dispatched session's
 // 等你 and 失败 follow its health state, so they come and go with it; 已完成
-// is the Planner's judgment (its status action block) or the user's, kept in
-// the sidecar; a session the user stopped is 已完成 as theirs (D91: 失败 is
+// is the session's own report saying so (ByReport, §15.24 ①), the Planner's
+// judgment (its status action block) or the user's, kept in the sidecar; a
+// session the user stopped is 已完成 as theirs (D91: 失败 is
 // left to a process that died by itself). A retired session (gone from the
 // router) keeps the failure it had, else it ended: 已完成 by itself. A promise is 待提醒 before its
 // due reminder, done once closed. Every state someone sets is journaled with who and why; a done
@@ -76,6 +77,10 @@ const (
 	ByAuto    By = "auto"    // a pure reminder done once it reminded
 	ByHealth  By = "health"  // the session's health state
 	ByEnded   By = "ended"   // a retired session that had not failed
+	// ByReport is a dispatched session's own report saying it is done
+	// (§15.24 ①): the gateway marks it without waiting on the Planner, who
+	// may still set it back.
+	ByReport By = "report"
 )
 
 // GroupYours is Task.Group of a session the user opened (你开的).
@@ -205,6 +210,11 @@ type Config struct {
 	// t: a watched session's mark from before it no longer holds. nil
 	// says never.
 	UserSince func(key string, t time.Time) bool
+	// LastActive is session key's last activity in the router (zero when it
+	// has had none), false when key is not in the router
+	// (wireup.ReapSources.LastActive): which sessions of a line of work a
+	// message still reaches (FrontSessions). nil finds none in the router.
+	LastActive func(key string) (time.Time, bool)
 	// Now is the wall clock; nil is time.Now.
 	Now func() time.Time
 }
@@ -606,6 +616,12 @@ func (b *Board) Title(id string) (string, bool) {
 // Set sets task id to state (doing, done or failed; a promise is never
 // failed) for by, with the reason why, and journals it. Setting a state the
 // task is in already is no change.
+//
+// A session's own report (ByReport) says nothing over a mark that has its
+// task done already: whose that mark is (the user's own puts the session
+// away at once, and keeps the Planner from reopening it) and since when
+// stay. Judged under the sidecar's lock, so a stop the user makes while the
+// report is being handled is not written over.
 func (b *Board) Set(id string, state State, by By, why string) error {
 	if state != Doing && state != Done && state != Failed {
 		return ErrState
@@ -616,12 +632,22 @@ func (b *Board) Set(id string, state State, by By, why string) error {
 		if _, ok := b.Title(id); !ok {
 			return ErrNotFound
 		}
-		ok, err := b.cfg.Sessions.SetMark(id, sidecar.Mark{State: string(state), By: string(by), Why: why, At: b.cfg.Now()})
+		mark := sidecar.Mark{State: string(state), By: string(by), Why: why, At: b.cfg.Now()}
+		kept := false
+		ok, err := b.cfg.Sessions.Update(id, func(m *sidecar.Meta) bool {
+			if kept = by == ByReport && m.Mark != nil && State(m.Mark.State) == Done; kept {
+				return false
+			}
+			m.Mark = &mark
+			return true
+		})
 		switch {
 		case !ok:
 			return ErrNotFound
 		case err != nil:
 			return err
+		case kept:
+			return nil
 		}
 	} else if b.yoursKey(id) {
 		// A session the user opened has a sidecar once a mark needs one.
