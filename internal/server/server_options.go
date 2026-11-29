@@ -156,6 +156,11 @@ type ServerOptions struct {
 	Meetings *meeting.Manager
 	// Tasks are the Planner page's 任务 /api/tasks serves; nil lists none.
 	Tasks *task.Board
+	// Reopen puts a session put away back under its key
+	// (planner/reap.Reaper.Reopen), for a message the user sends a line of
+	// work whose latest session was put away (POST
+	// /api/planner/fronts/send); nil leaves those unreachable.
+	Reopen func(ctx context.Context, key string) error
 	// Custody is what /api/custody serves (planner/custody); nil lists none.
 	Custody *custody.Engine
 	// Purpose is a session's purpose from its sidecar file (task: a session

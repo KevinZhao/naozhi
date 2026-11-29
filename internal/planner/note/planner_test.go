@@ -414,3 +414,45 @@ func TestPlannerNoJournal(t *testing.T) {
 		t.Error("Useless without a journal succeeded")
 	}
 }
+
+// The Planner's notes on the sessions of one line of work come in one read:
+// only the Planner's own words, only the sessions asked for, only from the
+// time asked, oldest first, with the user's "没用" marks whenever made.
+func TestPlanners(t *testing.T) {
+	r := newPlannerRig(t)
+	const a, b, other = "task:aaaaaaaaaaaa", "dashboard:direct:u:general", "task:cccccccccccc"
+	first := r.write(a, "账单比上月多了三成")
+	r.now = r.now.Add(10 * time.Minute)
+	r.write(other, "别的事")
+	second := r.write(b, "这个会话在等你确认")
+	// A health note on the same session is not the Planner's.
+	data, _ := json.Marshal(map[string]string{"from": "active", "to": "waiting"})
+	if err := r.j.Append(journal.Entry{TS: r.now, Kind: journal.KindHealth, Unit: a, Data: data}); err != nil {
+		t.Fatal(err)
+	}
+	r.now = r.now.Add(10 * time.Minute)
+	third := r.write(a, "PR 已合并")
+	if _, err := r.n.Useless(a, first.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	got := r.n.Planners([]string{a, b}, time.Time{}, r.now)
+	if len(got) != 3 || got[0].ID != first.ID || got[1].ID != second.ID || got[2].ID != third.ID {
+		t.Fatalf("notes = %+v, want the three of the two sessions, oldest first", got)
+	}
+	if !got[0].Useless || got[1].Useless || got[2].Useless || got[0].Text != "账单比上月多了三成" || got[1].Key != b {
+		t.Errorf("notes = %+v", got)
+	}
+	// From a time on: the mark on an earlier note is not needed, the later
+	// ones come.
+	if got := r.n.Planners([]string{a, b}, third.Time, r.now); len(got) != 1 || got[0].ID != third.ID {
+		t.Errorf("notes since the last = %+v", got)
+	}
+	// Past the window nothing is read; no session asked, nothing either.
+	if got := r.n.Planners([]string{a}, time.Time{}, r.now.Add(Window+time.Hour)); len(got) != 0 {
+		t.Errorf("notes past the window = %+v", got)
+	}
+	if got := r.n.Planners(nil, time.Time{}, r.now); got != nil {
+		t.Errorf("notes of no session = %+v", got)
+	}
+}

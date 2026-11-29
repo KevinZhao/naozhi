@@ -379,6 +379,59 @@ func TestPutAwayAndReopen(t *testing.T) {
 	}
 }
 
+// A reopening that fails says so and keeps the record: the session's kept
+// event log is read by it, and a later try goes through. One with nothing
+// put away has nothing to put back.
+func TestReopenFailureKeepsRecord(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if err := f.r.Reopen(ctx, key); !errors.Is(err, ErrNotPutAway) {
+		t.Fatalf("Reopen of a session not put away = %v, want ErrNotPutAway", err)
+	}
+	f.markDone(t)
+	f.r.Tick(ctx)
+	if f.reap() == nil {
+		t.Fatal("not put away")
+	}
+
+	// The router will not take it back: its session is open under another key.
+	restore := f.r.cfg.Restore
+	f.r.cfg.Restore = func(string, string, string, string) error {
+		return errors.New("这个会话已在 dashboard:direct:x:general 下打开")
+	}
+	err := f.r.Reopen(ctx, key)
+	if err == nil || !strings.Contains(err.Error(), "放回失败") {
+		t.Fatalf("Reopen = %v, want the router's refusal", err)
+	}
+	if rp := f.reap(); rp == nil || rp.SessionID != "sid-1" {
+		t.Fatalf("Reap after a failed reopening = %+v, want the record kept", rp)
+	}
+	recs := f.records(t)
+	if last := recs[len(recs)-1]; last.Event != "reopen_failed" || len(last.Skipped) != 1 || !strings.Contains(last.Skipped[0].Why, "放回失败") {
+		t.Fatalf("journal = %+v, want the failure last", recs)
+	}
+	// The task set back to 进行中 while it still cannot be put back: the
+	// record stays for the next try.
+	f.r.OnState(key, task.Doing)
+	if f.reap() == nil {
+		t.Fatal("record dropped by a reopening that failed")
+	}
+
+	// It goes through once the router takes it.
+	f.r.cfg.Restore = restore
+	if err := f.r.Reopen(ctx, key); err != nil || len(f.restored) != 1 || f.reap() != nil {
+		t.Fatalf("Reopen = %v, restored %v, Reap %+v", err, f.restored, f.reap())
+	}
+
+	// No session ID on the record: nothing to resume, the record kept.
+	if _, err := f.sc.Update(key, func(m *sidecar.Meta) bool { m.Reap = &sidecar.Reap{At: f.now}; return true }); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.Reopen(ctx, key); err == nil || !strings.Contains(err.Error(), "会话 ID") || f.reap() == nil || len(f.restored) != 1 {
+		t.Fatalf("Reopen with no session ID = %v, Reap %+v, restored %v", err, f.reap(), f.restored)
+	}
+}
+
 func mkdirs(t *testing.T, names ...string) []string {
 	t.Helper()
 	root := t.TempDir()

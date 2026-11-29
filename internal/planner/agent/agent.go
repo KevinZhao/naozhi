@@ -1151,34 +1151,68 @@ func (a *Agent) askHandoff(ctx context.Context) (text string, res handoffResult)
 // sent with it, which also make an empty text a message; they ride the turn
 // as the CLI's content blocks, so the Planner sees them without a tool.
 func (a *Agent) Send(text, ref string, images []clievent.Attachment) error {
+	return a.send(text, images, func() (string, Source, error) {
+		if ref == "" {
+			return "", SourceUser, nil
+		}
+		if ref == Key || !a.cfg.Sessions.State(ref).Exists {
+			return "", "", ErrNoRef
+		}
+		return sessionRef(ref, a.cfg.Sessions.Name(ref), a.cfg.Sessions.Label(ref)), SourceHandover, nil
+	})
+}
+
+// FrontRef names the line of work a message to the Planner is about.
+type FrontRef struct {
+	ID   string
+	Name string
+}
+
+// SendFront takes to the Planner what the user said in the conversation of
+// line of work f when none of the line's sessions can take it (§15.24 ②):
+// the user's own message, as Send's is, so the Planner may dispatch on it,
+// led by the block naming the line. The Planner dispatches a session under
+// the line with what the ledger knows of it, or answers itself.
+func (a *Agent) SendFront(text string, f FrontRef, images []clievent.Attachment) error {
+	return a.send(text, images, func() (string, Source, error) {
+		return frontRef(f), SourceUser, nil
+	})
+}
+
+// send is Send with what leads the message: lead gives the block ("" for
+// none, with which the text may not be empty unless pictures go with it)
+// and what the turn is from, or why the message is refused; it is asked
+// only of a Planner that takes messages.
+func (a *Agent) send(text string, images []clievent.Attachment, lead func() (block string, src Source, err error)) error {
 	if !a.cfg.Enabled {
 		return ErrOff
 	}
 	a.mu.Lock()
 	turns, stopped, opts := a.turns, a.state.Stopped, a.opts
 	a.mu.Unlock()
-	switch text = strings.TrimSpace(text); {
+	text = strings.TrimSpace(text)
+	switch {
 	case stopped:
 		return ErrStopped
 	case turns == nil:
 		return ErrNotReady
-	case text == "" && ref == "" && len(images) == 0:
+	}
+	head, src, err := lead()
+	switch {
+	case err != nil:
+		return err
+	case text == "" && len(images) == 0 && (head == "" || src == SourceUser):
 		return ErrEmpty
 	case len(text) > maxMessageBytes:
 		return ErrTooLong
 	}
-	// A handed-over session leads: the logged user bubble keeps only the
-	// first EventDetailMaxRunes of the message, which the snapshot alone may
-	// fill.
-	head, src := "", SourceUser
-	if ref != "" {
-		src = SourceHandover
-		if ref == Key || !a.cfg.Sessions.State(ref).Exists {
-			return ErrNoRef
-		}
-		head = sessionRef(ref, a.cfg.Sessions.Name(ref), a.cfg.Sessions.Label(ref)) + "\n"
+	// What leads goes before the snapshot: the logged user bubble keeps
+	// only the first EventDetailMaxRunes of the message, which the snapshot
+	// alone may fill.
+	if head != "" {
+		head += "\n"
 	}
-	// The words are the user's own, without the snapshot or the ref: what
+	// The words are the user's own, without the snapshot or the block: what
 	// a relay quotes (D98).
 	var said *Words
 	if text != "" {

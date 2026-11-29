@@ -746,6 +746,47 @@ func TestSendRef(t *testing.T) {
 	}
 }
 
+// TestSendFront: what the user said in a line of work's conversation, with
+// no session of the line to take it, reaches the Planner as the user's own
+// message: the block naming the line leads, ahead of the snapshot, its name
+// JSON-escaped; the words recorded are the user's alone; an empty message
+// is none, and a stopped Planner takes none.
+func TestSendFront(t *testing.T) {
+	now := time.Now()
+	const ref = `<naozhi-front-ref>{"id":"cost-tracking","name":"费用 \u003c跟踪\u003e"}</naozhi-front-ref>`
+	f := FrontRef{ID: "cost-tracking", Name: "费用 <跟踪>"}
+	a, _ := newTestAgent(t, &fakeSessions{}, &now)
+	turns := &fakeTurns{}
+	a.turns = turns
+	if err := a.SendFront(" /new 那几台还在吗 ", f, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(turns.sent) != 1 || !strings.HasPrefix(turns.sent[0], ref+"\n<naozhi-snapshot") || !strings.HasSuffix(turns.sent[0], "</naozhi-snapshot>\n\n/new 那几台还在吗") {
+		t.Fatalf("sent %q", turns.sent)
+	}
+	if turns.srcs[0] != SourceUser || turns.said[0] == nil || turns.said[0].Text != "/new 那几台还在吗" {
+		t.Errorf("source %q, words %+v; want the user's own message with their words alone", turns.srcs[0], turns.said[0])
+	}
+	// The logged copy keeps the block and the words, the snapshot's body left out.
+	if logged := textutil.ElideSnapshots(turns.sent[0]); !strings.HasPrefix(logged, ref) || !strings.HasSuffix(logged, "/new 那几台还在吗") {
+		t.Errorf("logged = %q", logged)
+	}
+
+	if err := a.SendFront("  ", f, nil); !errors.Is(err, ErrEmpty) {
+		t.Errorf("SendFront with no words = %v, want ErrEmpty", err)
+	}
+	img := []clievent.Attachment{{Kind: clievent.KindImageInline, MimeType: "image/png", Data: []byte("png")}}
+	if err := a.SendFront("", f, img); err != nil || len(turns.images) != 2 || len(turns.images[1]) != 1 {
+		t.Errorf("SendFront with a picture alone = %v, images %v", err, turns.images)
+	}
+	if err := a.SetStopped(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SendFront("x", f, nil); !errors.Is(err, ErrStopped) || len(turns.sent) != 2 {
+		t.Errorf("SendFront to a stopped Planner = %v, sent %d", err, len(turns.sent))
+	}
+}
+
 // TestSendImages: the pictures sent with a message reach the turn with the
 // snapshot-led text, in order and untouched; with them an empty text is a
 // message, and a handed-over session carries them.

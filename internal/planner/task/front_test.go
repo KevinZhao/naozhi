@@ -1,9 +1,11 @@
 package task
 
 import (
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/naozhi/naozhi/internal/monitor/health"
 	"github.com/naozhi/naozhi/internal/planner/front"
 	"github.com/naozhi/naozhi/internal/planner/sidecar"
 )
@@ -71,5 +73,195 @@ func TestFrontSessions(t *testing.T) {
 		if s.Live {
 			t.Errorf("no router wired, yet live: %+v", s)
 		}
+	}
+}
+
+// A session of a line says what it is doing in one word read off its row
+// of the 任务 list — 等你 before a new result before 在跑, else 空闲 — and
+// the sessions the list shows that are on no line in progress are loose, in
+// the list's order.
+func TestFronts(t *testing.T) {
+	r := newYoursRig(t)
+	put := func(m sidecar.Meta) {
+		t.Helper()
+		if err := r.sc.Put(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Dispatched under the line: one at work in the background, one whose
+	// done report the user has not looked at, one archived long ago.
+	put(sidecar.Meta{Key: "task:bbbbbbbbbbbb", Purpose: sidecar.PurposeTask, Title: "跑评测", Front: "cost", Created: t0.Add(-2 * time.Hour)})
+	put(sidecar.Meta{Key: "task:cccccccccccc", Purpose: sidecar.PurposeTask, Title: "对账", Front: "cost", Created: t0.Add(-3 * time.Hour),
+		Mark:   &sidecar.Mark{State: string(Done), By: string(ByReport), At: t0.Add(-time.Hour)},
+		Report: &sidecar.Report{State: "done", Summary: "对完了", At: t0.Add(-time.Hour)}})
+	put(sidecar.Meta{Key: "task:dddddddddddd", Purpose: sidecar.PurposeTask, Title: "上个月的", Front: "cost", Created: t0.Add(-40 * 24 * time.Hour),
+		Retired: t0.Add(-30 * 24 * time.Hour), SeenAt: t0.Add(-29 * 24 * time.Hour)})
+	// A patrol finding's task: on no line.
+	put(sidecar.Meta{Key: "task:eeeeeeeeeeee", Purpose: sidecar.PurposeTask, Title: "修 lint", Finding: "f1", Created: t0.Add(-30 * time.Minute)})
+	r.units = append(r.units,
+		health.Unit{ID: "task:bbbbbbbbbbbb", Kind: health.KindSession, State: health.Idle, Since: t0.Add(-10 * time.Minute)},
+		health.Unit{ID: "task:cccccccccccc", Kind: health.KindSession, State: health.Idle, Since: t0.Add(-time.Hour)},
+		health.Unit{ID: "task:eeeeeeeeeeee", Kind: health.KindSession, State: health.Active, Since: t0.Add(-30 * time.Minute)})
+	r.live["task:bbbbbbbbbbbb"] = Live{Background: &health.IndexBackground{Count: 1}}
+	r.live["task:eeeeeeeeeeee"] = Live{Running: true}
+
+	// The line keeps a session the user opened that waits on them and one
+	// in a turn; the line that is over keeps the failed one.
+	open := front.Front{ID: "cost", Name: "费用跟踪", Sessions: []string{yIM, yDash}}
+	over := front.Front{ID: "old", Name: "旧事", Sessions: []string{ySlk}, Closed: t0.Add(-time.Hour)}
+	members, loose := r.b.Fronts([]front.Front{open})
+	if _, ok := members[over.ID]; ok || len(members) != 1 {
+		t.Fatalf("members = %+v, want the one line asked for", members)
+	}
+	got := map[string]FrontSession{}
+	for _, s := range members["cost"] {
+		got[s.Key] = s
+	}
+	for key, want := range map[string]struct {
+		status Status
+		task   State
+		title  string
+	}{
+		yIM:                 {StatusWaiting, Waiting, "名字 " + yIM},
+		yDash:               {StatusRunning, Doing, "名字 " + yDash},
+		"task:bbbbbbbbbbbb": {StatusRunning, Doing, "跑评测"},
+		"task:cccccccccccc": {StatusNew, Done, "对账"},
+		"task:dddddddddddd": {StatusIdle, Done, "上个月的"},
+	} {
+		s, ok := got[key]
+		if !ok || s.Status != want.status || s.Task != want.task || s.Title != want.title {
+			t.Errorf("%s = %+v (listed %v), want %s / %s / %q", key, s, ok, want.status, want.task, want.title)
+		}
+	}
+	if len(got) != 5 {
+		t.Errorf("members of the line = %+v, want 5", members["cost"])
+	}
+	// Each says what its row of the list says.
+	for _, tk := range r.b.List() {
+		if s, ok := got[tk.ID]; ok && (s.Task != tk.State || s.Status != status(tk)) {
+			t.Errorf("%s: line says %s / %s, the list %s / %s", tk.ID, s.Task, s.Status, tk.State, status(tk))
+		}
+	}
+
+	// Asked only which sessions a message reaches, the board reads nothing
+	// of what they are doing: no health table, no live states.
+	health0, live0 := r.b.cfg.Health, r.b.cfg.Live
+	r.b.cfg.Health = func() health.Snapshot { t.Error("health read for reach"); return health.Snapshot{} }
+	r.b.cfg.Live = func() map[string]Live { t.Error("live states read for reach"); return nil }
+	reach := r.b.FrontReach(open)
+	if len(reach) != 5 {
+		t.Errorf("reach = %+v, want the same 5 sessions", reach)
+	}
+	for _, s := range reach {
+		if s.Status != "" || s.Task != "" || s.Title != got[s.Key].Title {
+			t.Errorf("reach of %s = %+v, want its title and no state", s.Key, s)
+		}
+	}
+	if one := r.b.Reach([]string{yDash}); len(one) != 1 || one[0].Key != yDash || one[0].Status != "" {
+		t.Errorf("Reach = %+v", one)
+	}
+	r.b.cfg.Health, r.b.cfg.Live = health0, live0
+
+	// Loose: what the list shows that is on no line in progress, in its
+	// order (失败 first, then the ones in progress, the newest first). The
+	// archived one of the line is on the line, not loose; the session of
+	// the line that is over is loose; the unwatched one is not listed.
+	var keys []string
+	for _, s := range loose {
+		keys = append(keys, s.Key)
+	}
+	want := []string{ySlk, "task:eeeeeeeeeeee", "task:aaaaaaaaaaaa"}
+	if !slices.Equal(keys, want) {
+		t.Fatalf("loose = %v, want %v", keys, want)
+	}
+	if s := loose[1]; s.Finding != "f1" || s.Status != StatusRunning || s.Title != "修 lint" {
+		t.Errorf("the finding's task = %+v", s)
+	}
+	if s := loose[0]; s.Task != Failed || s.Status != StatusNew {
+		t.Errorf("the failed session = %+v, want its failure a new result", s)
+	}
+
+	// With no line at all every listed session is loose; the project
+	// session idle for more than a day has left the list, and is not.
+	_, loose = r.b.Fronts(nil)
+	listed := 0
+	for _, tk := range r.b.List() {
+		if tk.Kind == KindSession {
+			listed++
+		}
+	}
+	if len(loose) != listed || listed != 7 {
+		t.Errorf("loose with no line = %d of %+v, the list shows %d sessions; want 7", len(loose), loose, listed)
+	}
+}
+
+// The sessions the user may speak to through the Planner page: the ones the
+// Planner dispatched and the ones the user opened that the gateway
+// observes.
+func TestIsSession(t *testing.T) {
+	r := newYoursRig(t)
+	if err := r.sc.Put(sidecar.Meta{Key: "dashboard:direct:away:general", Mark: &sidecar.Mark{State: string(Done), By: string(ByUser), At: t0},
+		Reap: &sidecar.Reap{At: t0, SessionID: "s", LastPrompt: "看账单"}}); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]bool{
+		"task:aaaaaaaaaaaa":             true,
+		yDash:                           true,
+		"dashboard:direct:away:general": true,  // put away from 你开的
+		"task:000000000000":             false, // never dispatched
+		yOff:                            false, // not observed
+		"cron:nightly":                  false,
+		"dashboard:direct:r:general":    false, // another node's
+		"planner:main":                  false,
+	} {
+		watched := r.b.cfg.Watched
+		r.b.cfg.Watched = func(k string) bool { return k != "planner:main" && watched(k) }
+		if got := r.b.IsSession(key); got != want {
+			t.Errorf("IsSession(%s) = %v, want %v", key, got, want)
+		}
+		r.b.cfg.Watched = watched
+	}
+}
+
+// Speaking to a session marked done sets it back to 进行中 as the user's;
+// one not marked done is left alone.
+func TestSpoken(t *testing.T) {
+	r := newYoursRig(t)
+	const key = "task:aaaaaaaaaaaa"
+	if err := r.b.Spoken(key); err != nil || len(r.states) != 0 {
+		t.Fatalf("Spoken to a task in progress: %v, states %v", err, r.states)
+	}
+	if err := r.b.Set(key, Done, ByReport, "会话汇报完成"); err != nil {
+		t.Fatal(err)
+	}
+	r.states = nil
+	r.now = r.now.Add(time.Minute)
+	if err := r.b.Spoken(key); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := r.sc.Get(key)
+	if m.Mark == nil || State(m.Mark.State) != Doing || By(m.Mark.By) != ByUser || m.Mark.Why != SpokenWhy {
+		t.Fatalf("mark = %+v, want doing as the user's", m.Mark)
+	}
+	if !slices.Equal(r.states, []string{key + "=doing"}) {
+		t.Errorf("OnState = %v, want the reaper told it is in progress again", r.states)
+	}
+	for _, tk := range r.b.List() {
+		if tk.ID == key && tk.State != Doing {
+			t.Errorf("task = %+v, want 进行中", tk)
+		}
+	}
+	// A session the user opened, marked done: back as well.
+	if err := r.b.Set(yDash, Done, ByUser, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.b.Spoken(yDash); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := r.sc.Get(yDash); m.Mark == nil || State(m.Mark.State) != Doing {
+		t.Errorf("mark of the user's session = %+v, want doing", m.Mark)
+	}
+	if err := r.b.Spoken("dashboard:direct:none:general"); err != nil {
+		t.Errorf("Spoken to a session with no sidecar: %v", err)
 	}
 }

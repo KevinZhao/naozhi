@@ -23,6 +23,13 @@
 //	POST /api/planner/aside/end {"key": "<dashboard session key>"} — ends
 //	                         that aside chat: put away to the history,
 //	                         its event log kept (Router.Archive)
+//	GET  /api/planner/fronts/talk ?id=<line> — the conversation of one
+//	                         line of work: its sessions' milestones merged
+//	                         by time (fronts_talk.go)
+//	POST /api/planner/fronts/send {"id" | "key", "text", "file_ids"} — what
+//	                         the user says to a line, or to one session of
+//	                         the page, only straight from loopback
+//	                         (fronts_send.go)
 //	POST /api/scout/run      a scout run now, outside the schedule (§15.6);
 //	                         202 with the run ID, the record lands in
 //	                         <state root>/planner/scout/runs
@@ -37,20 +44,23 @@
 package planner
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/naozhi/naozhi/internal/cli/clievent"
 	"github.com/naozhi/naozhi/internal/dashboard/httputil"
 	"github.com/naozhi/naozhi/internal/planner/agent"
 	"github.com/naozhi/naozhi/internal/planner/brief"
 	"github.com/naozhi/naozhi/internal/planner/front"
+	"github.com/naozhi/naozhi/internal/planner/note"
 	"github.com/naozhi/naozhi/internal/planner/patrol"
 	"github.com/naozhi/naozhi/internal/planner/reader"
 	"github.com/naozhi/naozhi/internal/planner/scout"
+	"github.com/naozhi/naozhi/internal/planner/task"
 	"github.com/naozhi/naozhi/internal/sessionkey"
 )
 
@@ -70,6 +80,15 @@ type Handler struct {
 	fronts *front.Store
 	// patrol is the project patrol (SetPatrol).
 	patrol *patrol.Patrol
+	// tasks, notes, sessions and reopen serve the conversation of a line
+	// of work (SetTasks, SetNotes, SetSessions, SetReopen).
+	tasks    *task.Board
+	notes    *note.Notes
+	sessions Sessions
+	reopen   func(ctx context.Context, key string) error
+	// now is the clock a line's conversation marks its answers by; nil is
+	// time.Now.
+	now func() time.Time
 }
 
 // New returns a Handler for a, b, sc and files (any nil when not built; with
@@ -168,29 +187,9 @@ func (h *Handler) HandleSend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, agent.ErrOff, false)
 		return
 	}
-	var images []clievent.Attachment
-	var rollback func()
-	consumed := len(req.FileIDs) > 0
-	if consumed {
-		// A switched-off Planner is refused before Take consumes the
-		// uploads, so they stay for a retry; past Take a refusal says
-		// files_consumed and the page drops its chips.
-		switch st := h.agent.Status(); {
-		case !st.Enabled:
-			writeErr(w, agent.ErrOff, false)
-			return
-		case st.Stopped:
-			writeErr(w, agent.ErrStopped, false)
-			return
-		}
-		if h.files == nil {
-			httputil.WriteJSONStatus(w, http.StatusServiceUnavailable, map[string]string{"error": "uploads not configured"})
-			return
-		}
-		var ok bool
-		if images, rollback, ok = h.files.Take(w, r, req.FileIDs); !ok {
-			return
-		}
+	images, rollback, consumed, ok := h.takeFiles(w, r, req.FileIDs)
+	if !ok {
+		return
 	}
 	if err := h.agent.Send(req.Text, req.Ref, images); err != nil {
 		if rollback != nil {

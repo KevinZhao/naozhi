@@ -40,6 +40,11 @@ type sendParams struct {
 	Source string
 	// Custody is why custody sent it and its count (turn.Request.Custody).
 	Custody ctxutil.Custody
+	// Plain sends Text as the words they are: a leading /new, /clear or
+	// /urgent is no command. What the user says in a line of work's
+	// conversation (planner RFC §15.24 ②) goes to a session the gateway
+	// picked, where a reset would drop the context the line was worked in.
+	Plain bool
 }
 
 // sendAckStatus describes the immediate ack status for a queued send.
@@ -143,7 +148,9 @@ func (e *sendEngine) prepareSend(p sendParams) (cmd turn.Cmd, reset bool, err er
 	// /clear and /new without an argument reset (the CLI built-in does not
 	// work in stream-json); "/new <arg>" is sent as text. The workspace
 	// override goes too: the dashboard re-sends it with the next send.
-	cmd = turn.Parse(p.Text)
+	if !p.Plain {
+		cmd = turn.Parse(p.Text)
+	}
 	if cmd.Kind == turn.CmdReset && cmd.Arg == "" {
 		e.turns.Reset(e.ctx, key, true)
 		e.notify.BroadcastSessionsUpdate()

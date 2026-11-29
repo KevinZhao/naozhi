@@ -293,3 +293,40 @@ func (n *Notes) List(key string, now time.Time) []Note {
 	}
 	return out
 }
+
+// Planners returns the Planner's notes (KindPlanner) on the sessions keys,
+// written from since on (no earlier than the Window before now), oldest
+// first: what the Planner told the user on the sessions of one line of
+// work, in one read of the journal where List would take one per session
+// (docs/rfc/planner.md §15.24 ②). The marks of the notes the user found
+// useless are read up to now whatever since is.
+func (n *Notes) Planners(keys []string, since, now time.Time) []Note {
+	if n.cfg.Journal == nil || len(keys) == 0 {
+		return nil
+	}
+	if floor := now.Add(-Window); since.Before(floor) {
+		since = floor
+	}
+	entries, err := n.cfg.Journal.Read(since, now.Add(time.Minute))
+	if err != nil {
+		slog.Warn("session notes: journal read", "keys", len(keys), "err", err)
+	}
+	var out []Note
+	useless := map[string]bool{}
+	for _, e := range entries {
+		if !slices.Contains(keys, e.Unit) {
+			continue
+		}
+		if d, ok := plannerData(e); ok && d.Event == EventUseless {
+			useless[e.Unit+"\x00"+d.ID] = true
+		}
+		if nt, ok := FromEntry(e); ok && nt.Kind == KindPlanner {
+			out = append(out, nt)
+		}
+	}
+	for i := range out {
+		out[i].Useless = useless[out[i].Key+"\x00"+out[i].ID]
+	}
+	slices.SortStableFunc(out, func(a, b Note) int { return a.Time.Compare(b.Time) })
+	return out
+}

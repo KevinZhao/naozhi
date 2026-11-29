@@ -9,18 +9,22 @@ import (
 	"github.com/naozhi/naozhi/internal/dashboard/httputil"
 	"github.com/naozhi/naozhi/internal/planner/front"
 	"github.com/naozhi/naozhi/internal/planner/patrol"
+	"github.com/naozhi/naozhi/internal/planner/task"
 )
 
 // The ledger of the user's lines of work on the Planner page (planner RFC
 // §15.19, D134):
 //
 //	GET  /api/planner/fronts  the lines in progress, the latest updated
-//	                          first, the open items (§15.23, D143) each
-//	                          with the line it shows under, oldest first,
-//	                          the project patrol's findings those items
-//	                          point at (by ref: kind, size, evidence with
-//	                          its links, impact, fix, pull request), and
-//	                          whether this request may edit them
+//	                          first, each with its sessions and what they
+//	                          are doing ("members", §15.24 ②), the sessions
+//	                          on no line ("loose"), the open items (§15.23,
+//	                          D143) each with the line it shows under,
+//	                          oldest first, the project patrol's findings
+//	                          those items point at (by ref: kind, size,
+//	                          evidence with its links, impact, fix, pull
+//	                          request), and whether this request may edit
+//	                          them
 //	POST /api/planner/fronts  {"id", "name", "state", "next", "waiting",
 //	                          "close"} — the user's own edit of one line
 //	                          (a field left out stays, "" clears it);
@@ -40,9 +44,22 @@ const maxFrontBody = 16 << 10
 // SetFronts wires the ledger; nil (no Planner state root) lists none.
 func (h *Handler) SetFronts(s *front.Store) { h.fronts = s }
 
+// frontView is a line of work as the page lists it: the line, and Members,
+// its sessions (the line's own keys together with the ones dispatched under
+// it), the most recently active first, each with whether a message reaches
+// it and what it is doing — the word the 任务 list says of it
+// (task.FrontSession).
+type frontView struct {
+	front.Front
+	Members []task.FrontSession `json:"members"`
+}
+
 type frontsResponse struct {
-	Fronts []front.Front `json:"fronts"`
-	Items  []front.Item  `json:"items"`
+	Fronts []frontView  `json:"fronts"`
+	Items  []front.Item `json:"items"`
+	// Loose are the sessions the 任务 list shows that are on no line in
+	// progress, dispatched or opened by the user, in the list's order.
+	Loose []task.FrontSession `json:"loose"`
 	// Findings are the patrol findings the items point at (source
 	// "patrol:<ref>"), by ref; left out with none.
 	Findings map[string]patrol.Detail `json:"findings,omitempty"`
@@ -53,15 +70,23 @@ type frontsResponse struct {
 
 // HandleFronts lists the lines of work in progress.
 func (h *Handler) HandleFronts(w http.ResponseWriter, r *http.Request) {
-	resp := frontsResponse{Fronts: []front.Front{}, Items: []front.Item{}, Writable: h.fronts != nil && httputil.DirectLoopback(r)}
+	resp := frontsResponse{Fronts: []frontView{}, Items: []front.Item{}, Loose: []task.FrontSession{}, Writable: h.fronts != nil && httputil.DirectLoopback(r)}
+	var open []front.Front
 	if h.fronts != nil {
-		if open := h.fronts.Open(); open != nil {
-			resp.Fronts = open
-		}
+		open = h.fronts.Open()
 		if items := h.fronts.Items(); items != nil {
 			resp.Items = items
 			resp.Findings = h.findingDetails(items)
 		}
+	}
+	// One read of the sidecars and the 任务 list for every line, and for
+	// the sessions on none.
+	members, loose := h.board().Fronts(open)
+	for _, f := range open {
+		resp.Fronts = append(resp.Fronts, frontView{Front: f, Members: members[f.ID]})
+	}
+	if loose != nil {
+		resp.Loose = loose
 	}
 	httputil.WriteJSON(w, resp)
 }

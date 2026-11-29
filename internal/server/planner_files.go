@@ -36,23 +36,34 @@ func plannerImageDir(stateDir string) string {
 	return datadir.FromRoot(stateDir).PlannerAttachmentsRoot()
 }
 
-// Take mirrors handleSend's file_ids steps: the per-send cap, the upload
-// owner, the atomic TakeAll and the persist, with its statuses and texts.
-func (p plannerFiles) Take(w http.ResponseWriter, r *http.Request, ids []string) ([]clievent.Attachment, func(), bool) {
+// takeUploads is the file_ids steps every send shares: the per-send cap, the
+// upload owner and the atomic TakeAll, with handleSend's statuses and texts.
+// On a refusal it has written the response and nothing was consumed.
+func takeUploads(w http.ResponseWriter, r *http.Request, store *uploadStore, ah *auth.Handlers, trustedProxy bool, ids []string) (files []clievent.Attachment, owner string, ok bool) {
 	if len(ids) > maxFilesPerSend {
 		writeJSONStatus(w, http.StatusBadRequest, map[string]string{"error": errTooManyFiles})
-		return nil, nil, false
+		return nil, "", false
 	}
-	owner, ok := uploadOwnerOrFail(w, r, p.auth, p.trustedProxy)
+	owner, ok = uploadOwnerOrFail(w, r, ah, trustedProxy)
 	if !ok {
-		return nil, nil, false
+		return nil, "", false
 	}
 	// Never echo a client-supplied fid in the error. TakeAll is atomic: a
 	// missing, expired or foreign fid consumes nothing.
-	images, err := p.store.TakeAll(ids, owner)
+	files, err := store.TakeAll(ids, owner)
 	if err != nil {
-		slog.Debug("planner send: one or more file_ids not found or expired", "count", len(ids))
+		slog.Debug("send: one or more file_ids not found or expired", "count", len(ids))
 		writeJSONStatus(w, http.StatusBadRequest, map[string]string{"error": "file not found or expired"})
+		return nil, "", false
+	}
+	return files, owner, true
+}
+
+// Take mirrors handleSend's file_ids steps: the per-send cap, the upload
+// owner, the atomic TakeAll and the persist, with its statuses and texts.
+func (p plannerFiles) Take(w http.ResponseWriter, r *http.Request, ids []string) ([]clievent.Attachment, func(), bool) {
+	images, owner, ok := takeUploads(w, r, p.store, p.auth, p.trustedProxy, ids)
+	if !ok {
 		return nil, nil, false
 	}
 
