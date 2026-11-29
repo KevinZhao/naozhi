@@ -643,6 +643,22 @@ test('停止 in the header stops the session that runs; 结束 in "⋯" ends the
     await expect(row(page, 'cost')).toHaveCount(0);
     await expect(row(page, '')).toHaveClass(/\bsel\b/);
     await expect(page.locator('#pl-input')).toHaveAttribute('placeholder', '交代、追问…');
+
+    // A line that ends (the Planner closed it) while one of its sessions is
+    // being read over it leaves that session open; closed, there is no
+    // line to go back to.
+    await pick(page, 'dev');
+    await openPanel(page, 'sess');
+    await page.locator('#pl-panel-sess .th-member-t').click();
+    await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', C);
+    fronts.fronts = fronts.fronts.filter((f) => f.id !== 'dev');
+    mock.wsConnections.at(-1).send({ type: 'event', key: PLANNER, event: { type: 'result', time: Date.now(), uuid: 'th-end1' } });
+    await expect(row(page, 'dev')).toHaveCount(0, { timeout: 10000 });
+    await expect(page.locator('#pl-sess')).toBeVisible();
+    await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', C);
+    await page.click('#pl-sess .pl-crumb [data-action="planner-close-session"]');
+    await expect(page.locator('#pl-thing')).toBeHidden();
+    await expect(page.locator('#pl-events')).toBeVisible();
     expect(errors).toEqual([]);
   } finally {
     await ctx.close();

@@ -632,8 +632,13 @@ function onLedger(counts) {
   if (!th.id) return;
   // The line ended (结束 here or in the left column) or a ledger read lists
   // it no more: nothing is left to speak to. A ledger not read (a blip, the
-  // page just opened) says nothing of it.
-  if (!info() && frontCounts().known) { showPlannerHome(); return; }
+  // page just opened) says nothing of it. A session being read over it
+  // stays open, by itself.
+  if (!info() && frontCounts().known) {
+    if ($('pl-sess') && !$('pl-sess').hidden) close(true);
+    else showPlannerHome();
+    return;
+  }
   paintHead();
   repaintComposer();
   paintOutputs();
