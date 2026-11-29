@@ -9,6 +9,7 @@
 // takes no message. Desktop and phone.
 const { test, expect } = require('@playwright/test');
 const { startMockServer, defaultSessions } = require('./mock-server');
+const { openOther } = require('./planner_left');
 const { waitForWs } = require('./shim_wait');
 
 const PLANNER = 'planner:main';
@@ -159,12 +160,30 @@ for (const vp of VIEWPORTS) {
       await putImage(page, 'drop');
       await expect(page.locator('#pl-file-preview .file-thumb')).toHaveCount(0);
       await expect(page.locator('#toast')).toHaveText('发给别的节点的消息不能带附件');
-      // The badge counts the node's question; 等你 lists it.
+      // The badge counts the node's question; 要你处理 lists it.
       await expect(page.locator('#abnav-planner-count')).toHaveText('1');
-      if (vp.isMobile) await page.click('#pl-left-toggle');
+      if (vp.isMobile) {
+        // That node's lines of work are not this page's to read: the
+        // folded block counts its dispatched sessions in progress instead.
+        await expect(page.locator('#pl-left-toggle')).toHaveText('要你处理 1 · 任务 1');
+        await page.click('#pl-left-toggle');
+      }
       const card = page.locator('#pl-wait .pl-card[data-id="' + NODE + '|in_q1"]');
       await expect(card).toContainText('iso 要不要顺手改 CHANGELOG？');
+      // The column is not blank for it: 进行中的事 is "Planner 总览" alone,
+      // lit, and the node's sessions list under 其他.
+      await expect(page.locator('#pl-front .pl-group-h')).toHaveText('进行中的事');
+      await expect(page.locator('#pl-front .th-row .th-name')).toHaveText(['Planner 总览']);
+      await expect(page.locator('#pl-front .th-row')).toHaveClass(/sel/);
+      await expect(page.locator('#pl-other-toggle')).toHaveText('其他 会话 1');
+      // With that one row the part is no taller than it, 其他 right under.
+      const part = await page.locator('.pl-g-things').boundingBox();
+      const home = await page.locator('#pl-front .th-row').boundingBox();
+      expect(part.y + part.height - (home.y + home.height)).toBeLessThanOrEqual(2);
+      await openOther(page, 'sess');
       await expect(page.locator('#pl-task .tk-card[data-id="' + OLD_TASK + '"]')).toContainText('iso 整理 README');
+      // No reply box on another node's card: this page cannot send for it.
+      await expect(page.locator('#pl-wait .pl-reply')).toHaveCount(0);
       await page.screenshot({ path: test.info().outputPath('remote-planner-' + vp.name + '.png') });
       // Closing it closes the node's item.
       await card.locator('.pl-close').click();
@@ -183,8 +202,9 @@ for (const vp of VIEWPORTS) {
       // The new task is the node's; opening it reads its events on the node.
       if (vp.isMobile) await page.click('#pl-left-toggle');
       const done = page.locator('#pl-task .tk-card[data-id="' + NEW_TASK + '"]');
-      await expect(done).toContainText('iso 跑 go vet', { timeout: 15000 });
-      await page.locator('#pl-task .tk-sec-done summary').click();
+      await expect(page.locator('#pl-other-toggle')).toContainText('已完成 1', { timeout: 15000 });
+      await openOther(page, 'done');
+      await expect(done).toContainText('iso 跑 go vet');
       await done.locator('.tk-open').click();
       await expect(page.locator('#pl-sess')).toHaveAttribute('data-node', NODE);
       await expect(page.locator('#pl-sess-stream')).toContainText('iso go vet 没有报错。');
@@ -235,6 +255,9 @@ for (const vp of VIEWPORTS) {
       planner: { enabled: true, stopped: false, key: PLANNER, alive: true },
       plannerEvents: [{ type: 'text', detail: 'iso 这里是 EC2 的 Planner。', time: now - 40000, uuid: 'l-t0' }],
       tasks: { tasks: [{ id: LOCAL_TASK, kind: 'session', title: 'iso EC2 清日志', state: 'doing', at: iso(now - 30000), created: iso(now - 30000) }] },
+      // This node's ledger: one line of work, the dispatched session its own.
+      fronts: { writable: true, items: [], fronts: [{ id: 'logs', name: 'iso 清日志', state: '在清', sessions: [LOCAL_TASK], created: iso(now - 60000), updated: iso(now - 30000),
+        members: [{ key: LOCAL_TASK, title: 'iso EC2 清日志', live: true, status: 'running', task: 'doing' }] }] },
       inbox: {
         open: [
           { id: 'in_l1', kind: 'error', level: 'timely', unit: LOCAL_TASK, title: 'iso EC2 清日志 失败', why: '', created: iso(now - 60000), state: 'open', source: 'health:failed:' + LOCAL_TASK },
@@ -258,22 +281,39 @@ for (const vp of VIEWPORTS) {
       const stream = page.locator('#pl-stream');
       await expect(stream).toContainText('iso 这里是 EC2 的 Planner。');
       await expect(page.locator('#abnav-planner-count')).toHaveText('2');
-      if (vp.isMobile) await page.click('#pl-left-toggle');
+      const things = page.locator('#pl-front .th-row .th-name');
+      if (vp.isMobile) {
+        await expect(page.locator('#pl-left-toggle')).toHaveText('要你处理 2 · 事 1');
+        await page.click('#pl-left-toggle');
+      }
       await expect(page.locator('#pl-wait .pl-card')).toHaveCount(2);
-      await expect(page.locator('#pl-task .tk-card[data-id="' + LOCAL_TASK + '"]')).toHaveCount(1);
+      // This node's line of work, its session running; the session is the
+      // line's, so 其他 has nothing to hold.
+      await expect(page.locator('#pl-front .pl-group-h')).toHaveText('进行中的事 1');
+      await expect(things).toHaveText(['Planner 总览', 'iso 清日志']);
+      await expect(page.locator('#pl-front .th-row[data-id="logs"] .th-word')).toHaveText('在跑 1');
+      await expect(page.locator('.pl-g-other')).toBeHidden();
       if (vp.isMobile) await page.click('#pl-left-toggle');
       await page.screenshot({ path: test.info().outputPath('switch-local-' + vp.name + '.png') });
 
-      // To MBP's: its conversation, its subscription, its 任务 and 等你 alone.
+      // To MBP's: its conversation, its subscription, its sessions and what
+      // waits on you there alone; this node's lines of work are not shown
+      // over them.
       await pick.selectOption(NODE);
       await expect(stream).toContainText('iso 早上好');
       await expect(stream).not.toContainText('iso 这里是 EC2 的 Planner。');
       await expect.poll(() => wsSubs().map((m) => m.node || 'local')).toEqual(['local', NODE]);
       await expect.poll(() => mock.wsConnections.flatMap((c) => c.messages).some((m) => m.type === 'unsubscribe' && m.key === PLANNER && !m.node)).toBe(true);
       await expect(page.locator('#abnav-planner-count')).toHaveText('1');
-      if (vp.isMobile) await page.click('#pl-left-toggle');
+      if (vp.isMobile) {
+        await expect(page.locator('#pl-left-toggle')).toHaveText('要你处理 1 · 任务 1');
+        await page.click('#pl-left-toggle');
+      }
       await expect(page.locator('#pl-wait .pl-card')).toHaveCount(1);
       await expect(page.locator('#pl-wait .pl-card[data-id="' + NODE + '|in_q1"]')).toHaveCount(1);
+      await expect(page.locator('#pl-front .pl-group-h')).toHaveText('进行中的事');
+      await expect(things).toHaveText(['Planner 总览']);
+      await openOther(page, 'sess');
       await expect(page.locator('#pl-task .tk-card[data-id="' + OLD_TASK + '"]')).toHaveCount(1);
       await expect(page.locator('#pl-task .tk-card[data-id="' + LOCAL_TASK + '"]')).toHaveCount(0);
       if (vp.isMobile) await page.click('#pl-left-toggle');
@@ -293,6 +333,8 @@ for (const vp of VIEWPORTS) {
       await expect(stream).toContainText('iso 这里是 EC2 的 Planner。');
       await expect(stream).not.toContainText('iso 早上好');
       await expect(page.locator('#abnav-planner-count')).toHaveText('2');
+      // This node's lines of work are back with it.
+      await expect(page.locator('#pl-front .th-row .th-name')).toHaveText(['Planner 总览', 'iso 清日志']);
       await page.fill('#pl-input', 'iso 给 EC2 的话');
       await page.click('#pl-send');
       await expect.poll(() => mock.plannerSendCalls.map((b) => b.text)).toEqual(['iso 给 EC2 的话']);

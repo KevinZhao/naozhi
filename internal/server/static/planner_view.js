@@ -1,9 +1,15 @@
 // planner_view.js — the Planner page (docs/rfc/planner.md §10, §10.1, D77;
-// §15.1 PR ⑥, §15.4 D85, §15.7). Left: 等你 (the open inbox items of GET
-// /api/inbox that wait on you to act, decisions and questions first and
-// labelled, each closable; decision cards answer through /api/inbox/decide;
-// below them, for a while, the questions that expired and why, §15.14 ④)
-// and the #pl-task container 任务 (tasks.js) mounts into. The header's "⋯"
+// §15.1 PR ⑥, §15.4 D85, §15.7; the left column §15.24 ③, D146). Left, in
+// three parts: 要你处理 (the open inbox items of GET /api/inbox that wait on
+// you to act, decisions and questions first and labelled, each closable;
+// decision cards answer through /api/inbox/decide; a dispatched session
+// waiting on your word with no answers to pick from takes it in a reply box
+// on its card, sent to that session through POST /api/planner/fronts/send;
+// below them, for a while, the questions that expired and why, §15.14 ④),
+// 进行中的事 (fronts.js: "Planner 总览" and a row per line of work, which
+// scroll among themselves) and 其他, folded to one line that counts what it
+// holds: the ledger's items under no line and the patrol's (fronts.js), the
+// sessions on no line, the promises and what is done (tasks.js). The header's "⋯"
 // menu holds the seldom used controls — browser notifications (only while
 // the browser has not asked yet), the one pause of pushes and custody (D94:
 // no push goes out and no session is replied for while it holds) and 停用
@@ -29,11 +35,12 @@
 // (#pl-cards); the header pins "要你决定 N" to them (also over an opened
 // session, and in the drawer, which holds the same end), and a desktop's
 // left column keeps one line each that points there (UX review 9). A report
-// line in the conversation (planner_cards.js) opens its 任务 card.
+// line in the conversation (planner_cards.js) opens what it is about
+// (openReport).
 //
 // The rail badge counts the inbox's `badge` (notify.js: what waits on you to
 // act — questions, decisions and errors, §15.7 S1), the one count of what is
-// yours to handle, and the left column's 等你 lists those items alone (D94:
+// yours to handle, and the left column's 要你处理 lists those items alone (D94:
 // a notice goes to the morning brief). It is seeded from GET /api/inbox on every WS auth_ok and kept
 // by inbox_count frames. The 会话 view's sidebar bar (side_wait.js) shows the
 // badge's items and count: actionListHtml and fetchInbox, with 'inbox:items'
@@ -56,8 +63,8 @@ import { followWorkbenchSubject, noteWorkbenchEvent } from './workbench_panes.js
 import { decisionActsHtml, decorateEvents, noteWorkspaces, paintSessionCards, refreshHealth, tidyEmpty, unitName, webLinkHtml, workspaceName } from './planner_cards.js';
 import { clearAck, clearPending, closePlannerSession, mountComposer, noteAck, notePlannerStatus, openPlannerSession, showPlannerLeft } from './planner_chat.js';
 import { onSessionsApplied } from './session_list.js';
-import { countHeadHtml, ensureTasks, inProgress, mountTasks, refreshTasks, revealTask, taskOf } from './tasks.js';
-import { mountFronts, paintFronts, refreshFronts } from './fronts.js';
+import { countHeadHtml, ensureTasks, inProgress, mountTasks, newResultIds, newResults, refreshTasks, revealTask, taskCounts, taskOf } from './tasks.js';
+import { frontCounts, frontsRead, frontsWritable, mountFronts, openThing, paintFronts, refreshFronts, revealFixer, shownThing, thingName, thingOf } from './fronts.js';
 import { initPlannerResize } from './planner_resize.js';
 import { custody, holdCustodyPaused, refreshCustody, setCustodyPaused } from './custody.js';
 import { workbench } from './workbench.js';
@@ -77,8 +84,8 @@ const EVENTS_LIMIT = 200;
 // the status, and retries a subscription that is not up.
 const POLL_MS = 3000;
 const SLOW_TICKS = 10;
-// TASK_REFRESH_MS is how long after a Planner turn ends 任务 is refetched:
-// the turn's promise and status blocks are run off the read loop.
+// TASK_REFRESH_MS is how long after a Planner turn ends the tasks and the
+// ledger are read again: the turn's blocks are run off the read loop.
 const TASK_REFRESH_MS = 1500;
 
 // KIND_LABEL labels a card by kind: the kinds that wait on you to act, the
@@ -97,9 +104,18 @@ const pl = {
   // 'unread' (not yet), 'read', or 'failed' (offline, or the read failed).
   openState: 'unread',
   expired: [], // the questions closed without an answer lately (expiredHtml)
-  tasksActive: null, // the tasks 进行中, as 任务 last listed them; null before a list
-  tasksAll: -1, // every task 任务 last listed, done ones too; -1 before a list
-  notice: '', // the notice a push or link opened, shown in 等你 (waitListHtml)
+  tasksActive: null, // the dispatched sessions not done, as last listed; null before a list
+  notice: '', // the notice a push or link opened, shown in 要你处理 (waitListHtml)
+  // otherOpen is whether 其他 is unfolded: kept here, so a repaint leaves
+  // it; a reload starts folded again.
+  otherOpen: false,
+  // waitStale: 要你处理 was not repainted because a reply was being typed
+  // in it; it is once the input lets go.
+  waitStale: false,
+  // kept is the line of work the page showed when it was left (and the
+  // session of it), shown again when the page is back (the drawer shows the
+  // Planner's own conversation meanwhile); null for none.
+  kept: null,
   pausedUntil: 0,
   customPause: false,
   // lastTime is the newest logged event time taken; seenAtWM the uuids taken
@@ -134,7 +150,7 @@ const pl = {
 
 const $ = (id) => document.getElementById(id);
 
-// ---- 等你 ----
+// ---- 要你处理 ----
 
 // waitedText is how long a question or a decision has waited on you.
 function waitedText(ms) {
@@ -149,10 +165,11 @@ function waitedText(ms) {
 // itemWhy is a card's subtitle: for a failed session the cause in words
 // (its death reason, else its error class), else the item's own why. Items
 // opened before v0.4.1 wrote "失败 · 其他", which says nothing the title
-// does not.
+// does not; one a dispatched session opened before v0.11 ends by sending
+// you to that session, where its card now takes the reply.
 function itemWhy(it, target) {
   const cause = it.kind === 'error' && target ? sessionFailureText(target.s) : '';
-  return cause || (it.why === '失败' || it.why === '失败 · 其他' ? '' : it.why || '');
+  return cause || (it.why === '失败' || it.why === '失败 · 其他' ? '' : (it.why || '').replace(/，请在该会话里回复$/, ''));
 }
 
 // unitTarget is the listed session an item is about, or null: a local one,
@@ -211,37 +228,108 @@ function itemOf(ref) {
   return i > 0 ? { node: ref.slice(0, i), id: ref.slice(i + 1) } : { node: 'local', id: ref };
 }
 
-// itemHtml is an item's card. ref (the left column, for the Planner's own
-// question the conversation's end repeats, UX review 9) adds the one line
-// that points there, which a desktop shows in place of the card's body; a
-// phone keeps the whole card, its left block covering the conversation.
-function itemHtml(it, ref = false) {
+// REPORT_SOURCE leads the source of the question a dispatched session's
+// report opens when it needs your word (planner/action ReportSource): the
+// one kind of item with no answers to pick from that a line you type
+// answers.
+const REPORT_SOURCE = 'report:';
+
+// replies are the answers typed into such cards and sent, by the card's
+// ref: {text, title, at}. The gateway closes the question once that session
+// ends a turn after your message; until then the card says what you
+// replied. One the session asked again since (retitled, or reported that it
+// needs you after the reply went) takes a reply again. replyDrafts is what
+// is typed and not sent, kept through a repaint.
+const replies = new Map();
+const replyDrafts = new Map();
+
+// repliable reports whether card it takes a typed reply: a dispatched
+// session's question to you, on the machine this page may send from (the
+// gateway takes a message to a line's session only straight from loopback,
+// which the ledger's `writable` says).
+function repliable(it) {
+  return it.kind === 'question' && !it.decision && !!it.unit && isLocalNode(it.node) &&
+    String(it.source || '').startsWith(REPORT_SOURCE) && frontsWritable();
+}
+
+// repliedTo is the reply sent to card it that still answers it, or null.
+function repliedTo(it) {
+  const ref = itemRef(it);
+  const m = replies.get(ref);
+  if (!m) return null;
+  const r = taskOf(it.unit)?.report;
+  if (m.title !== (it.title || '') || (r && r.state === 'need_user' && Date.parse(r.at) > m.at)) {
+    replies.delete(ref);
+    return null;
+  }
+  return m;
+}
+
+// replyHtml is the card's reply box, or what was replied through it.
+function replyHtml(it, ref) {
+  const m = repliedTo(it);
+  if (m) return '<div class="pl-replied" title="' + escAttr(m.text) + '"><b>已回复</b>' + esc(m.text) + '</div>';
+  return '<form class="pl-reply" data-id="' + escAttr(ref) + '">' +
+    '<input type="text" maxlength="2000" autocomplete="off" placeholder="回复它，回车发送" aria-label="' + escAttr('回复「' + (it.title || '') + '」') + '">' +
+    '<button type="submit" class="pl-btn pri" aria-label="发送回复">发送</button></form>';
+}
+
+// lineOf is the line of work the session item it is about is one of, '' for
+// none (the Planner's own, another node's, a session of no line).
+const lineOf = (it) => (it.unit && it.unit !== PLANNER_KEY && (it.node || 'local') === plannerHost.node ? thingOf(it.unit) : '');
+
+// titleHtml is a card's title. In the left column (page) the title of a
+// card about a session opens it in the middle column: the line of work it
+// is one of, else the session itself.
+function titleHtml(it, page) {
+  const title = esc(it.title || '');
+  const key = page && it.unit && it.unit !== PLANNER_KEY && (it.node || 'local') === plannerHost.node ? it.unit : '';
+  const line = key ? lineOf(it) : '';
+  if (line) return '<button type="button" class="pl-link pl-card-title" data-action="thing-open" data-id="' + escAttr(line) + '" data-key="' + escAttr(key) + '" title="在中栏打开这件事">' + title + '</button>';
+  if (key && taskOf(key)) return '<button type="button" class="pl-link pl-card-title" data-action="planner-open-session" data-key="' + escAttr(key) + '" title="在中栏打开这个会话">' + title + '</button>';
+  return '<div class="pl-card-title">' + title + '</div>';
+}
+
+// itemHtml is an item's card. opts.page is the left column's own card: its
+// title opens what it is about and it takes a reply; the 会话 sidebar's bar
+// and the conversation's end list the same cards without either. opts.ref
+// (the left column, for the Planner's own question the conversation's end
+// repeats, UX review 9) adds the one line that points there, which a
+// desktop shows in place of the card's body; a phone keeps the whole card,
+// its left block covering the conversation.
+function itemHtml(it, opts = {}) {
   const kind = KIND_LABEL[it.kind] ? it.kind : 'notice';
   const id = itemRef(it);
-  const body = cardBodyHtml(it, kind, id);
-  return '<div class="pl-card pl-k-' + kind + (ref ? ' pl-card-mine' : '') + (isLit(id) ? ' inbox-lit' : '') + '" role="listitem" data-id="' + escAttr(id) + '">' +
-    (ref ? '<div class="pl-card-ref"><span class="pl-card-ref-t" title="' + escAttr(it.title || '') + '">' + esc(it.title || '') + '</span>' +
+  const body = cardBodyHtml(it, kind, id, !!opts.page);
+  return '<div class="pl-card pl-k-' + kind + (opts.ref ? ' pl-card-mine' : '') + (isLit(id) ? ' inbox-lit' : '') + '" role="listitem" data-id="' + escAttr(id) + '">' +
+    (opts.ref ? '<div class="pl-card-ref"><span class="pl-card-ref-t" title="' + escAttr(it.title || '') + '">' + esc(it.title || '') + '</span>' +
       '<button type="button" class="pl-link" data-action="planner-jump-ask" data-id="' + escAttr(id) + '">在对话底部回答 ↓</button></div>' +
       '<div class="pl-card-full">' + body + '</div>' : body) +
     '</div>';
 }
 
 // cardBodyHtml is a card's content: its kind and age, title, reason, source
-// and answers.
-function cardBodyHtml(it, kind, ref) {
+// and answers, or the reply box of one that takes a typed reply. In the left
+// column (page) a card about a session of a line of work names the line
+// beside its kind, and one that takes a reply leaves out the reason: that a
+// dispatched session waits on your word is what the box under it says.
+function cardBodyHtml(it, kind, ref, page) {
   const meta = metaHtml(it);
   const link = webLinkHtml(it.link);
   const acts = decisionActsHtml(Object.assign({}, it, { id: ref }));
-  const why = itemWhy(it, unitTarget(it.unit, it.node));
+  const takes = page && repliable(it);
+  const why = takes ? '' : itemWhy(it, unitTarget(it.unit, it.node));
+  const of = page && KIND_LABEL[kind] ? thingName(lineOf(it)) : '';
   return '<div class="pl-card-top">' +
       (KIND_LABEL[kind] ? '<span class="pl-kind">' + esc(KIND_LABEL[kind]) + '</span>' : '') +
+      (of ? '<span class="pl-kind-of" title="' + escAttr('这件事：' + of) + '">' + esc(of) + '</span>' : '') +
       timeHtml(it, kind) +
       '<button type="button" class="pl-close btn-close" data-action="planner-inbox-close" data-id="' + escAttr(ref) + '" title="关闭" aria-label="关闭这一条">&times;</button>' +
     '</div>' +
-    '<div class="pl-card-title">' + esc(it.title || '') + '</div>' +
+    titleHtml(it, page) +
     (why ? '<div class="pl-card-why" title="' + escAttr(why) + '">' + esc(why) + '</div>' : '') +
     (meta || link ? '<div class="pl-card-meta">' + [meta, link].filter(Boolean).join(' · ') + '</div>' : '') +
-    acts;
+    acts + (takes ? replyHtml(it, ref) : '');
 }
 
 // sortedOpen orders the open items: decisions first, then questions,
@@ -256,21 +344,22 @@ function sortedOpen() {
 // badge's count. A notice is the morning brief's (D94): no list holds it.
 const actionItems = () => sortedOpen().filter((it) => KIND_LABEL[it.kind]);
 
-// waitListHtml is the left column's 等你: the cards actionListHtml lists,
-// and the notice a push or link opened (inbox.focus), which no list holds
-// otherwise: it stays at the end, uncounted, until it closes.
+// waitListHtml is the left column's 要你处理: the cards actionListHtml
+// lists, and the notice a push or link opened (inbox.focus), which no list
+// holds otherwise: it stays at the end, uncounted, until it closes. With
+// none it is one faint line.
 function waitListHtml() {
   if (inbox.focus && pl.open.some((it) => itemRef(it) === inbox.focus && !KIND_LABEL[it.kind])) pl.notice = inbox.focus;
   const notice = pl.notice ? pl.open.find((it) => itemRef(it) === pl.notice) : null;
   if (!notice) pl.notice = '';
-  const html = actionItems().map((it) => itemHtml(it, isPlannerAsk(it))).join('') + (notice ? itemHtml(notice) : '');
+  const html = actionItems().map((it) => itemHtml(it, { page: true, ref: isPlannerAsk(it) })).join('') + (notice ? itemHtml(notice, { page: true }) : '');
   // Not readable (the node offline, or the read failed) is not "none".
-  const none = { read: '没有等你的事', failed: '连上后显示' }[pl.openState];
-  return (html || (none ? '<div class="pl-empty">' + none + '</div>' : '')) + pl.expired.map(expiredHtml).join('');
+  const none = { read: '没有要你处理的', failed: '连上后显示' }[pl.openState];
+  return (html || (none ? '<div class="pl-none">' + none + '</div>' : '')) + pl.expired.map(expiredHtml).join('');
 }
 
 // EXPIRED_MS is how long a question that closed without an answer stays in
-// 等你 as a card saying why (§15.14 ④: you handled it in the session, or
+// 要你处理 as a card saying why (§15.14 ④: you handled it in the session, or
 // its task is done), so an answer meant for it finds where it went. It
 // counts nowhere and has nothing to press but its session.
 const EXPIRED_MS = 12 * 3600 * 1000;
@@ -316,42 +405,157 @@ export function actionListHtml(max = Infinity) {
   return { html: items.slice(0, max).map((it) => itemHtml(it)).join(''), n: items.length };
 }
 
-// paintLeftToggle writes the phone's folded left block: 等你 N · 任务 M,
-// the counts of what it holds (the badge's, and the tasks in progress).
-// Known to hold nothing at all (no item by the badge, no task, done ones
-// neither, no expired question saying why) the block takes no row: pl-left-none hides it on a phone while
-// it is folded. Until both are known it stays, so the conversation does not
-// move under a row coming back.
+// paintLeftToggle writes the phone's folded left block: 要你处理 N · 事 M,
+// the badge's count and the lines of work in progress. For a node whose
+// ledger this page cannot read it counts that node's dispatched sessions in
+// progress instead (任务 M). Known to hold nothing at all (no item by the
+// badge, no line, no task, done ones neither, nothing the ledger lists
+// under no line, no expired question saying why) the block takes no row:
+// pl-left-none hides it on a phone while it is folded. Until all of it is
+// known it stays, so the conversation does not move under a row coming
+// back.
 function paintLeftToggle() {
   const el = $('pl-left-toggle')?.querySelector('span');
   if (!el) return;
   const n = actionItems().length;
+  const f = frontCounts();
+  const t = taskCounts();
+  const local = isLocalNode(plannerHost.node);
   // A count not read yet (or not readable) is left out rather than said as 0.
-  const text = (pl.openState === 'read' ? '等你 ' + n : '等你') + ' · ' + (pl.tasksActive === null ? '任务' : '任务 ' + pl.tasksActive);
+  const text = (pl.openState === 'read' ? '要你处理 ' + n : '要你处理') + ' · ' +
+    (local ? (f.known ? '事 ' + f.things : '事') : (pl.tasksActive === null ? '任务' : '任务 ' + pl.tasksActive));
   if (el.textContent !== text) el.textContent = text;
-  $('planner-main')?.classList.toggle('pl-left-none', !n && inbox.badge === 0 && pl.tasksAll === 0 && !pl.expired.length);
+  const none = !n && inbox.badge === 0 && !pl.expired.length && t.known && !t.all && (!local || (f.known && !f.things && !f.patrol && !f.loose));
+  $('planner-main')?.classList.toggle('pl-left-none', none);
 }
 
 function noteItems() {
   nzBus.dispatchEvent(new CustomEvent('inbox:items'));
 }
 
-// paintWaitHead writes 等你's heading with the count paintLeftToggle gives.
+// paintWaitHead writes 要你处理's heading with the count the badge gives.
 function paintWaitHead() {
   const el = $('pl-wait-h');
   if (!el) return;
-  const html = countHeadHtml('等你', actionItems().length);
+  const html = countHeadHtml('要你处理', actionItems().length);
   if (el.innerHTML !== html) el.innerHTML = html;
 }
 
-function paintWaiting() {
+// replyInput is the reply input holding the focus in 要你处理, or null.
+function replyInput() {
+  const a = document.activeElement;
+  return a && a.matches?.('#pl-wait .pl-reply input') ? a : null;
+}
+
+// paintWaiting repaints 要你处理 and what counts it. While a reply is being
+// typed in one of its cards the cards wait (a repaint would end an IME
+// composition under the caret) until the input lets go; force repaints all
+// the same, for the reply itself going out.
+function paintWaiting(force) {
   const box = $('pl-wait');
   if (!box) return;
-  box.innerHTML = waitListHtml();
+  if (!force && replyInput()) pl.waitStale = true;
+  else {
+    pl.waitStale = false;
+    const refs = new Set(pl.open.map(itemRef));
+    for (const ref of replies.keys()) if (!refs.has(ref)) replies.delete(ref);
+    for (const ref of replyDrafts.keys()) if (!refs.has(ref)) replyDrafts.delete(ref);
+    // Only what changed is painted: the lists that feed it are read every
+    // few seconds, and a card's "⋯" opened must not fold under the pointer.
+    const html = waitListHtml();
+    if (box._plHtml !== html) {
+      box._plHtml = html;
+      box.innerHTML = html;
+      for (const f of box.querySelectorAll('.pl-reply')) {
+        const text = replyDrafts.get(f.dataset.id);
+        if (text) f.querySelector('input').value = text;
+      }
+    }
+  }
   paintInlineCards(sortedOpen());
   paintWaitHead();
   paintLeftToggle();
   revealWaiting();
+}
+
+// sendReply sends what was typed in a card's reply box to the session that
+// asked (POST /api/planner/fronts/send by key: reopened first when it was
+// put away), the card saying 已回复 at once. A refusal puts the words back
+// in the box and says why.
+async function sendReply(form) {
+  const ref = form.dataset.id || '';
+  const input = form.querySelector('input');
+  const text = input.value.trim();
+  const it = pl.open.find((x) => itemRef(x) === ref);
+  if (!text || replies.has(ref)) return;
+  // Closed while it was being typed (the card stays under a focused input):
+  // the words are kept, and said not to have gone.
+  if (!it) {
+    showToast('这个提问已经关了，没有发出', 'warning');
+    return;
+  }
+  const mark = { text, title: it.title || '', at: Date.now() };
+  replies.set(ref, mark);
+  replyDrafts.delete(ref);
+  paintWaiting(true);
+  try {
+    // Reopening a session put away waits its turn at the gateway: well past
+    // fetchJSON's default.
+    await fetchJSON(NZ_CONTRACT.API.planner_fronts_send, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: it.unit, text }), timeoutMs: 60000,
+    });
+  } catch (e) {
+    if (replies.get(ref) === mark) {
+      replies.delete(ref);
+      if (!replyDrafts.has(ref)) replyDrafts.set(ref, text);
+      paintWaiting(true);
+      $('pl-wait')?.querySelector('.pl-reply[data-id="' + CSS.escape(ref) + '"] input')?.focus();
+    }
+    showToast('没有发出：' + errorText(e), 'error');
+    return;
+  }
+  // The session takes a turn on it: its line's word and its card follow.
+  refreshTasks();
+}
+
+// errorText is why a request was refused, as its handler said it, else the
+// failure as fetchJSON words it.
+function errorText(e) {
+  const m = /^HTTP \d+: ([\s\S]*)$/.exec((e && e.message) || '');
+  try { const j = m && JSON.parse(m[1]); if (j && j.error) return j.error; } catch { /* not JSON */ }
+  return (e && e.message) || '';
+}
+
+// ---- 其他 ----
+
+// paintOther writes the folded line of 其他 — what it holds, each with its
+// count, and the dot of a new result inside — and shows its body as the
+// user last left it. With nothing in it the part takes no room.
+function paintOther() {
+  const sec = $('pl-other')?.closest('.pl-group');
+  const btn = $('pl-other-toggle');
+  const sum = $('pl-other-sum');
+  if (!sec || !btn || !sum) return;
+  const f = frontCounts();
+  const t = taskCounts();
+  const parts = [['巡查', f.patrol], ['未归', f.loose], ['会话', t.sess], ['待办', t.promise], ['已完成', t.done]]
+    .filter((p) => p[1] > 0).map((p) => p[0] + ' ' + p[1]);
+  // No list of the tasks could be read: said, not left out as none.
+  if (t.failed) parts.push('任务没读到');
+  const html = esc(parts.join(' · ')) + (t.news || f.news ? '<span class="tk-new" role="img" aria-label="里面有新结果" title="里面有新结果"></span>' : '');
+  if (sum.innerHTML !== html) sum.innerHTML = html;
+  sec.hidden = !parts.length;
+  const open = pl.otherOpen && parts.length > 0;
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  $('pl-other').hidden = !open;
+  sec.classList.toggle('pl-other-open', open);
+}
+
+// openOther unfolds 其他, for a card inside it about to be shown.
+function openOther() {
+  if (pl.otherOpen) return;
+  pl.otherOpen = true;
+  paintOther();
 }
 
 // revealWaiting brings the focused item into view (notify.js), unfolding
@@ -410,7 +614,7 @@ function paintPin(n) {
 //
 // The focus goes to the question's first answer (the first question's for
 // the pin): the button pressed scrolled away, and Tab from it would cross
-// all of 任务 and the conversation to get there.
+// the whole left column and the conversation to get there.
 function jumpToAsk(ref) {
   closePlannerSession(false);
   showPlannerLeft(false);
@@ -423,33 +627,53 @@ function jumpToAsk(ref) {
   el.querySelector('.pl-card-acts button')?.focus({ preventScroll: true });
 }
 
-// openReport opens the 任务 card a report line is about, expanded on its
-// digest and lit (on a phone in the unfolded left block); a session 任务
-// does not list (put away) opens in the middle column instead. From the
-// drawer either goes to the page first: the drawer has no left column, and
-// no middle column for a session (the composer would send to it there).
+// showSession shows session key where the left column has it: the line of
+// work it is one of opens on it in the middle column; else 其他 opens (on a
+// phone the left block too) around the finding it was dispatched to fix, or
+// its card, which expand opens on its digest.
+function showSession(key, expand) {
+  const line = thingOf(key);
+  if (line) {
+    openThing(line, key);
+    return;
+  }
+  openOther();
+  showPlannerLeft(true);
+  if (!revealFixer(key)) revealTask(key, { expand });
+}
+
+// openReport opens what a report line is about: the line of work its
+// session is one of, in the middle column; else the session's card under
+// 其他, expanded on its digest and lit (on a phone in the unfolded left
+// block); a session no list holds (put away) opens in the middle column
+// instead. From the drawer each goes to the page first: the drawer has no
+// left column, and no middle column for a session (the composer would send
+// to it there).
 async function openReport(key) {
   if (!key) return;
-  // The drawer may show the conversation with 任务 never read.
+  // The drawer may show the conversation with the tasks never read.
   if (!taskOf(key)) await ensureTasks();
   if (pl.host !== 'page') shell.setActivityView('planner');
-  if (!taskOf(key)) {
+  // The page just opened is still reading the ledger: which line the
+  // session is of is known once it has.
+  await frontsRead();
+  if (ui.activeView !== 'planner') return;
+  if (!thingOf(key) && !taskOf(key)) {
     openPlannerSession(key);
     return;
   }
-  showPlannerLeft(true);
-  revealTask(key, { expand: true });
+  showSession(key, true);
 }
 
 // fetchInbox lists the inbox of the node the Planner shown runs on: each
-// node's Planner has its own 等你 (remote-planner.md §2), so another node's
+// node's Planner has its own 要你处理 (remote-planner.md §2), so another node's
 // never mixes in. Items carry their node; a node offline keeps what it
 // listed last.
 export async function fetchInbox() {
   const host = plannerHost.node;
   const seq = ++inboxSeq;
   const local = isLocalNode(host);
-  // What it listed last stays; never listed, 等你 says it could not read.
+  // What it listed last stays; never listed, 要你处理 says it could not read.
   const failed = () => {
     if (host !== plannerHost.node || pl.openState === 'read') return;
     pl.openState = 'failed';
@@ -493,7 +717,7 @@ export async function fetchInbox() {
 // one shown.
 let inboxSeq = 0;
 let inboxShown = 0;
-// gone is the items this tab took off 等你 ahead of the gateway (closed, or
+// gone is the items this tab took off 要你处理 ahead of the gateway (closed, or
 // answered), by ref: {it, upTo}. While the request is out (upTo Infinity),
 // and for a read started before it answered (seq ≤ upTo), a list still
 // holding the item must not put it back.
@@ -511,7 +735,7 @@ function countBy(it, d) {
   try { if (hostRemote()) onInboxCount(null, c); else onInboxCount(c); } finally { pl.seeding = false; }
 }
 
-// takeOff takes item ref off 等你 at once, with what counts it, ahead of
+// takeOff takes item ref off 要你处理 at once, with what counts it, ahead of
 // the request that closes it. done() once the gateway closed it; back() when
 // it did not: the item is listed again as it was. Either reads the list
 // again.
@@ -608,9 +832,10 @@ function onHostChanged() {
   // What was held was the last node's.
   gone.clear();
   pauseHold = null;
-  // The last node's tasks are not this one's.
+  // The last node's tasks are not this one's, nor what was replied there.
   pl.tasksActive = null;
-  pl.tasksAll = -1;
+  replies.clear();
+  replyDrafts.clear();
   remoteSeen = null;
   hostWasOnline = hostOnline();
   paintHost();
@@ -695,7 +920,7 @@ function paintTools() {
   // Repainting under the custom-pause input would drop what is typed; only
   // the input holding focus counts (Chromium focuses the clicked 自定义).
   if (pl.customPause && document.activeElement?.id === 'pl-pause-hours') return;
-  box.innerHTML = layerToolHtml() + notifyToolHtml() +
+  box.innerHTML = layerToolHtml() + newsToolHtml() + notifyToolHtml() +
     '<div class="pl-tool" title="暂停期间不推送，也不替任何会话回话；正在跑的回合不受影响"><span class="pl-tool-l">暂停推送与托管</span><div class="pl-tool-btns">' + pauseToolHtml() + '</div></div>' +
     '<div class="pl-tool">' + stopToolHtml() + '</div>' +
     '<div class="pl-tool"><button type="button" class="pl-link" data-action="memory-open" data-node="' + escAttr(plannerHost.node) + '" title="这台机器的 Planner 和各项目会话记住的事">懂你（记忆）›</button></div>';
@@ -707,6 +932,13 @@ function layerToolHtml() {
   const mode = layerMode();
   const b = (m, label) => '<button type="button" class="pl-layer-b" data-action="planner-layer" data-layer="' + m + '" aria-pressed="' + (mode === m) + '">' + label + '</button>';
   return '<div class="pl-tool pl-layer-tool"><span class="pl-tool-l">时间线</span><span class="pl-layer" role="group" aria-label="时间线">' + b('talk', '对话') + b('all', '含动态') + '</span></div>';
+}
+
+// newsToolHtml is 全部已读 in the "⋯" menu, where a phone has it: its
+// header keeps "N 件新结果" alone (responsive.css).
+function newsToolHtml() {
+  const n = newResults();
+  return n ? '<div class="pl-tool pl-news-tool"><button type="button" class="pl-link" data-action="tasks-seen-all">全部已读（' + n + ' 件新结果）</button></div>' : '';
 }
 
 // pauseEnd is when a pause asked for as forVal ends, as the gateway reads
@@ -825,7 +1057,7 @@ function paintStatus() {
     if (away) {
       html = '<b>' + esc(hostName()) + ' 离线。</b>Planner 和它派出的会话都在那台机器上，照常运行；连上后这里自动刷新。';
     } else if (s && !s.enabled) {
-      html = '<b>Planner 没有开启。</b>在配置里设 <code>planner.enabled: true</code> 并重启 naozhi 后，这里是你和 Planner 的对话：早报、它派出的会话与汇报。' + left + '的"等你"照常可用。';
+      html = '<b>Planner 没有开启。</b>在配置里设 <code>planner.enabled: true</code> 并重启 naozhi 后，这里是你和 Planner 的对话：早报、它派出的会话与汇报。' + left + '的"要你处理"照常可用。';
     } else if (s && s.stopped) {
       html = '<b>Planner 已停用。</b>它不再运行，也不收消息；关掉' + menu + '里的"停用 Planner"即可恢复。';
     }
@@ -1371,7 +1603,7 @@ function startConversation() {
   fetchStatus();
   fetchBriefs();
   fetchInbox();
-  // The drawer mounts no 任务, whose titles name the tasks in its cards
+  // The drawer mounts no left column, whose tasks' titles name the tasks in its cards
   // (a status line, a report line): read them once.
   if (pl.host === 'drawer') ensureTasks();
   if (!pl.timer) {
@@ -1434,15 +1666,24 @@ export function openPlannerPanel() {
   if (ui.activeView !== 'planner') { shell.setActivityView('planner'); return; }
   hostConversation('page', $('planner-main'));
   mountTasks($('pl-task'));
-  mountFronts($('pl-front'));
+  mountFronts($('pl-front'), $('pl-items'));
+  paintOther();
   paintTools();
   followWorkbenchSubject();
+  // The line of work the page showed when it was left is shown again: the
+  // drawer, and the other views, do not change what the page has chosen.
+  const kept = pl.kept;
+  pl.kept = null;
+  if (kept) openThing(kept.id, kept.key);
 }
 
 // closePlannerPanel runs on leaving the page (ui.activeView already moved):
 // the workbench was showing planner:main, so it closes and re-points.
 export function closePlannerPanel() {
-  if (pl.host === 'page') stopConversation();
+  if (pl.host === 'page') {
+    pl.kept = shownThing();
+    stopConversation();
+  }
   pl.customPause = false;
   closeMenu();
   if (workbench.isOpen()) workbench.close();
@@ -1456,21 +1697,47 @@ nzBus.addEventListener('inbox:count', (e) => {
   if (badge) { badge.textContent = n > 99 ? '99+' : String(n); badge.hidden = !n; }
   if (!pl.seeding && pl.host) fetchInbox();
 });
-// The phone's folded left block counts the tasks in progress.
+// The folded 其他 line and the phone's folded left block count what the
+// tasks' list holds.
 nzBus.addEventListener('tasks:list', (e) => {
   const tasks = (e.detail && Array.isArray(e.detail.tasks)) ? e.detail.tasks : [];
   pl.tasksActive = tasks.filter(inProgress).length;
-  pl.tasksAll = tasks.length;
+  paintOther();
   paintLeftToggle();
+  if (!pl.host) return;
+  // A card whose session reported again takes a reply again, and a card's
+  // title opens a session only once it is listed.
+  if (pl.open.length) paintWaiting();
   // A 动态 row names its tasks by their titles.
-  if (pl.host) relayer();
+  relayer();
 });
-// 在 Planner 中查看 from a dispatched session's header (tasks.js) opens the
-// page on its card: on a phone that is in the left block, unfolded.
-nzBus.addEventListener('tasks:reveal', () => showPlannerLeft(true));
+// The ledger read anew: the counts, and which cards may take a reply and
+// open a line of work.
+nzBus.addEventListener('fronts:list', () => {
+  paintOther();
+  paintLeftToggle();
+  if (pl.host && pl.open.length) paintWaiting();
+});
+// 在 Planner 中查看 from a dispatched session's header (tasks.js, with the
+// session's id) opens the page on it (showSession). "N 件新结果" (news)
+// goes to the next new result: a line's session before a card of 其他, so
+// each press shows one more of them. Either may come as the page opens:
+// which line a session is of is known once the ledger is read.
+nzBus.addEventListener('tasks:reveal', async (e) => {
+  const d = e.detail || {};
+  await frontsRead();
+  if (ui.activeView !== 'planner') return;
+  const ids = d.news ? newResultIds() : [];
+  const key = d.id || ids.find((id) => thingOf(id)) || ids[0] || '';
+  if (key) showSession(key, false);
+});
+// No list of the tasks could be read: 其他 says so.
+nzBus.addEventListener('tasks:failed', paintOther);
 // The health table names the units no list holds.
 nzBus.addEventListener('planner:health', () => { if (pl.host) { paintWaiting(); relayer(); } });
 nzBus.addEventListener('custody:changed', () => { if (pl.host) paintTools(); });
+// The "⋯" menu's 全部已读 counts the new results.
+nzBus.addEventListener('tasks:changed', () => { if (pl.host === 'page') paintTools(); });
 // A push or link without an item lands on the conversation, even where the
 // phone's left block was left unfolded or a session opened in its place.
 nzBus.addEventListener('inbox:focus', () => {
@@ -1597,6 +1864,10 @@ registerActions({
     }
     h.done();
   },
+  'planner-other-fold': () => {
+    pl.otherOpen = !pl.otherOpen;
+    paintOther();
+  },
   'planner-notify-perm': async () => {
     await requestNotifyPermission();
     paintTools();
@@ -1637,6 +1908,26 @@ document.addEventListener('DOMContentLoaded', () => {
   }, { passive: true });
   $('pl-left-toggle')?.addEventListener('click', () => {
     showPlannerLeft(!$('planner-main')?.classList.contains('pl-left-open'));
+  });
+  // A card's reply box: Enter or 发送 sends it; what is typed is kept
+  // through a repaint, and the repaint held back while it was typed runs
+  // once the input lets go.
+  const wait = $('pl-wait');
+  wait?.addEventListener('submit', (e) => {
+    const form = e.target.closest('.pl-reply');
+    if (!form) return;
+    e.preventDefault();
+    sendReply(form);
+  });
+  wait?.addEventListener('input', (e) => {
+    const form = e.target.closest?.('.pl-reply');
+    if (!form) return;
+    if (e.target.value) replyDrafts.set(form.dataset.id, e.target.value);
+    else replyDrafts.delete(form.dataset.id);
+  });
+  wait?.addEventListener('focusout', () => {
+    // After the focus has landed: on another reply box the cards still wait.
+    setTimeout(() => { if (pl.waitStale && pl.host) paintWaiting(); });
   });
   // The "⋯" menu closes on a click outside it. The path is the one at
   // dispatch: a menu button repaints itself away before this runs.

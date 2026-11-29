@@ -45,7 +45,7 @@ function inbox() {
 }
 
 for (const vp of [{ name: 'desktop', width: 1280, height: 800 }, { name: 'phone', width: 390, height: 844 }]) {
-  test(`${vp.name}: an expired ask says why in 等你 and a late answer is refused`, async ({ browser }) => {
+  test(`${vp.name}: an expired ask says why in 要你处理 and a late answer is refused`, async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
     const page = await ctx.newPage();
     const mock = await startMockServer({
@@ -61,7 +61,7 @@ for (const vp of [{ name: 'desktop', width: 1280, height: 800 }, { name: 'phone'
       const expired = page.locator('#pl-wait .pl-card-expired');
       if (vp.name === 'phone') {
         // The fold counts what waits on you: the expired one is not.
-        await expect(page.locator('#pl-left-toggle')).toHaveText('等你 1 · 任务 0');
+        await expect(page.locator('#pl-left-toggle')).toHaveText('要你处理 1 · 事 0');
         await page.click('#pl-left-toggle');
       }
       await expect(expired).toHaveCount(1);
@@ -85,13 +85,13 @@ for (const vp of [{ name: 'desktop', width: 1280, height: 800 }, { name: 'phone'
       if (vp.name === 'phone') {
         // Nothing waits on you now, yet the fold stays for the cards that
         // say why.
-        await expect(page.locator('#pl-left-toggle')).toHaveText('等你 0 · 任务 0');
+        await expect(page.locator('#pl-left-toggle')).toHaveText('要你处理 0 · 事 0');
         await page.click('#pl-left-toggle');
       }
       await expect(expired).toHaveCount(2);
       await expect(page.locator('#pl-wait .pl-card-expired[data-id="in_late"] .pl-card-why')).toHaveText('任务已完成，不用再回答');
       await expect(page.locator('#pl-wait .pl-card:not(.pl-card-expired)')).toHaveCount(0);
-      await expect(page.locator('#pl-wait .pl-empty')).toHaveText('没有等你的事');
+      await expect(page.locator('#pl-wait .pl-none')).toHaveText('没有要你处理的');
       expect(mock.inboxCalls.filter((c) => c.path.endsWith('/decide'))).toHaveLength(1);
     } finally {
       await ctx.close();

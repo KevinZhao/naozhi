@@ -71,10 +71,10 @@
   body.nz-view-cron .cron-main,body.nz-view-settings .settings-main,body.nz-view-system .system-main{position:fixed;inset:var(--vv-top,0) 0 0 0;width:100%!important;height:var(--vv-height,100%);z-index:10;padding-bottom:var(--nz-tabbar-h)}
   body.nz-view-cron .cron-list-head .btn-mobile-back{display:none}
   .settings-head,.system-head{padding-top:max(14px,env(safe-area-inset-top))}
-  /* Planner page: the stream is the page; 通知 · 任务 fold into a
-     toggle above it that, opened, takes the stream's place (the cards and
-     the conversation never share the screen). The workbench is the
-     full-screen drawer. */
+  /* Planner page: the stream is the page; the left column folds into a
+     toggle above it (要你处理 N · 事 M) that, opened, takes the stream's
+     place (the cards and the conversation never share the screen). The
+     workbench is the full-screen drawer. */
   body.nz-view-planner .planner-main{position:fixed;inset:var(--vv-top,0) 0 0 0;width:100%;height:var(--vv-height,100%);z-index:10;padding-bottom:var(--nz-tabbar-h);flex-direction:column}
   /* The tab bar gives way to the keyboard (above): so does the room these
      panels keep for it. */
@@ -87,10 +87,13 @@
   .pl-left-toggle svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;transition:transform var(--nz-dur) var(--nz-ease)}
   .planner-main.pl-left-open .pl-left-toggle svg{transform:rotate(180deg)}
   .pl-left .pl-left-body{display:none}
-  /* Nothing waits and there is no task: no 等你 0 · 任务 0 row. */
+  /* Nothing waits, no line of work and no task: no 要你处理 0 · 事 0 row. */
   .planner-main.pl-left-none:not(.pl-left-open) .pl-left{display:none}
   .planner-main.pl-left-none:not(.pl-left-open) .pl-center{padding-top:env(safe-area-inset-top)}
   .planner-main.pl-left-open .pl-left .pl-left-body{display:flex;padding-top:4px}
+  /* Unfolded, the block is one scroll: its parts take their own height. */
+  .pl-g-wait,.pl-g-things,.pl-g-other.pl-other-open{flex:none;max-height:none;min-height:0}
+  .pl-g-wait>.pl-list,.th-list,.pl-other{overflow:visible}
   /* A 单独聊 takes the screen (§15.14 ⑥); its breadcrumb is the way back. */
   .planner-main.pl-aside-open:not(.pl-left-open) .pl-left{display:none}
   .planner-main.pl-aside-open:not(.pl-left-open) .pl-center{padding-top:env(safe-area-inset-top)}
@@ -98,7 +101,7 @@
   .pl-head{height:44px;gap:6px;padding:0 12px}
   /* The header says 已暂停到 …; 恢复 is in "⋯". */
   .pl-paused>[aria-hidden],.pl-paused>button{display:none}
-  /* The phone keeps "N 件新结果"; its 全部已读 is in the filtered list. */
+  /* The phone's header keeps "N 件新结果" alone; 全部已读 is in "⋯". */
   .pl-news-sep,.pl-news-all{display:none}
   /* A crowded header (the machine switch, 要你决定 N, N 件新结果, 已暂停 at
      once) keeps, in this order: 要你决定 and N 件新结果 whole (the two
@@ -122,7 +125,7 @@
   .pl-dyn-h{white-space:normal}
   /* 对话 | 含动态 is in "⋯" on a phone: the header has no room for it. */
   .pl-head>.pl-layer{display:none}
-  .pl-layer-tool{display:flex}
+  .pl-layer-tool,.pl-news-tool{display:flex}
   .pl-composer{padding:6px 12px 10px}
   /* "发给" is the select's own label on a phone: the input keeps the width. */
   .pl-to-k{display:none}

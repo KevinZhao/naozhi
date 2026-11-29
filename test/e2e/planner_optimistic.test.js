@@ -8,6 +8,7 @@
 const { test, expect } = require('@playwright/test');
 const { startMockServer, defaultSessions } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
+const { openOther } = require('./planner_left');
 
 const PLANNER = 'planner:main';
 const A = 'dashboard:direct:2026-01-01-120000-1:myproject';
@@ -72,7 +73,7 @@ async function openPlanner(page, overrides) {
 // a count frame or a turn's end would start.
 const read = (page, mod, fn) => page.evaluate(async ([m, f]) => { await (await import('/static/' + m))[f](); }, [mod, fn]);
 
-test('等你: a card closes and an answer goes at once; a failure puts the card back', async ({ page }) => {
+test('要你处理: a card closes and an answer goes at once; a failure puts the card back', async ({ page }) => {
   const box = inbox();
   const mock = await openPlanner(page, { inbox: box });
   try {
@@ -85,7 +86,7 @@ test('等你: a card closes and an answer goes at once; a failure puts the card 
     const close = await holdPath(page, '/api/inbox/close', 'POST');
     await page.click('.pl-card[data-id="in_err"] .pl-close');
     await expect(page.locator('.pl-card[data-id="in_err"]')).toHaveCount(0);
-    await expect(page.locator('#pl-wait-h')).toHaveText('等你 2');
+    await expect(page.locator('#pl-wait-h')).toHaveText('要你处理 2');
     await expect(page.locator('#abnav-planner-count')).toHaveText('2');
     expect(close.held).toBe(1);
     expect(mock.inboxCalls).toEqual([]);
@@ -96,13 +97,13 @@ test('等你: a card closes and an answer goes at once; a failure puts the card 
     close.release();
     await expect.poll(() => mock.inboxCalls).toEqual([{ path: '/api/inbox/close', method: 'POST', body: { id: 'in_err' } }]);
     await expect(cards).toHaveCount(2);
-    await expect(page.locator('#pl-wait-h')).toHaveText('等你 2');
+    await expect(page.locator('#pl-wait-h')).toHaveText('要你处理 2');
 
     // Answering: the decision is gone at once, both answers with it.
     const decide = await holdPath(page, '/api/inbox/decide', 'POST');
     await page.click('.pl-card[data-id="in_d"] [data-act="模板 B"]');
     await expect(page.locator('.pl-card[data-id="in_d"]')).toHaveCount(0);
-    await expect(page.locator('#pl-wait-h')).toHaveText('等你 1');
+    await expect(page.locator('#pl-wait-h')).toHaveText('要你处理 1');
     await expect(page.locator('#abnav-planner-count')).toHaveText('1');
     expect(decide.held).toBe(1);
     await read(page, 'planner_view.js', 'fetchInbox');
@@ -119,7 +120,7 @@ test('等你: a card closes and an answer goes at once; a failure puts the card 
     await expect(page.locator('#toast')).toHaveText(/关闭失败：/);
     await expect(page.locator('.pl-card[data-id="in_q"]')).toHaveCount(1);
     await expect(page.locator('.pl-card[data-id="in_q"] .pl-close')).toBeEnabled();
-    await expect(page.locator('#pl-wait-h')).toHaveText('等你 1');
+    await expect(page.locator('#pl-wait-h')).toHaveText('要你处理 1');
     await expect(page.locator('#abnav-planner-count')).toHaveText('1');
 
     // Closed on the gateway already (404: another tab closed it, no frame
@@ -130,14 +131,14 @@ test('等你: a card closes and an answer goes at once; a failure puts the card 
     await page.evaluate(() => { document.getElementById('toast').className = 'toast'; });
     await page.click('.pl-card[data-id="in_q"] .pl-close');
     await expect(page.locator('.pl-card[data-id="in_q"]')).toHaveCount(0);
-    await expect(page.locator('#pl-wait .pl-empty')).toHaveText('没有等你的事');
+    await expect(page.locator('#pl-wait .pl-none')).toHaveText('没有要你处理的');
     await expect(page.locator('#toast')).not.toHaveClass(/show/);
   } finally {
     mock.server.close();
   }
 });
 
-test('等你: an answer that fails puts the decision back, its answers live', async ({ page }) => {
+test('要你处理: an answer that fails puts the decision back, its answers live', async ({ page }) => {
   const mock = await openPlanner(page, { inbox: inbox() });
   try {
     await expect(page.locator('#pl-wait .pl-card')).toHaveCount(3);
@@ -149,7 +150,7 @@ test('等你: an answer that fails puts the decision back, its answers live', as
     await expect(card).toHaveCount(1);
     await expect(card.locator('.pl-card-acts button')).toHaveText(['模板 A', '模板 B']);
     await expect(card.locator('.pl-card-acts button').first()).toBeEnabled();
-    await expect(page.locator('#pl-wait-h')).toHaveText('等你 3');
+    await expect(page.locator('#pl-wait-h')).toHaveText('要你处理 3');
     await expect(page.locator('#abnav-planner-count')).toHaveText('3');
   } finally {
     mock.server.close();
@@ -230,26 +231,26 @@ function fronts() {
   return {
     writable: true,
     fronts: [
-      { id: 'jd-tgw', name: 'JD TGW 迁移', state: 'EC2 VXLAN 方案被否', next: '改迁移路线图', created: iso(t - 2 * 86400e3), updated: iso(t - 3600e3) },
-      { id: 'blog', name: 'trn2 blog', state: '草稿完成', created: iso(t - 9 * 86400e3), updated: iso(t - 2 * 3600e3) },
+      { id: 'net-move', name: '网络迁移', state: '第一版方案被否', next: '改迁移路线图', created: iso(t - 2 * 86400e3), updated: iso(t - 3600e3) },
+      { id: 'blog', name: '技术博客', state: '草稿完成', created: iso(t - 9 * 86400e3), updated: iso(t - 2 * 3600e3) },
       { id: 'eval', name: '搜索评测', state: '跑完一轮', created: iso(t - 9 * 86400e3), updated: iso(t - 3 * 3600e3) },
     ],
   };
 }
 
-test('工作线: an edit and 结束 show at once; a failure puts the line back', async ({ page }) => {
+test('进行中的事: an edit and 结束 show at once; a failure puts the line back', async ({ page }) => {
   const data = fronts();
   const mock = await openPlanner(page, { fronts: data });
   try {
     const group = page.locator('#pl-front');
-    const cards = group.locator('.fr-card');
+    const cards = group.locator('.th-row:not(.th-home)');
     await expect(cards).toHaveCount(3);
     const post = await holdPath(page, '/api/planner/fronts', 'POST');
 
     // 编辑 of the second line: saved, it shows the edit and goes first (the
     // latest updated), the editor closed, before the gateway answers; a
     // read meanwhile (the line as it was) does not undo it.
-    const blog = group.locator('.fr-card[data-id="blog"]');
+    const blog = group.locator('.th-row[data-id="blog"]');
     await blog.locator('.tk-more').click();
     await blog.locator('[data-action="front-edit"]').click();
     await blog.locator('textarea[data-field="state"]').fill('发出去了');
@@ -267,16 +268,16 @@ test('工作线: an edit and 结束 show at once; a failure puts the line back',
 
     // 结束: off the list with its count at once, and a read meanwhile
     // does not bring it back.
-    const evalCard = group.locator('.fr-card[data-id="eval"]');
+    const evalCard = group.locator('.th-row[data-id="eval"]');
     await evalCard.locator('.tk-more').click();
     const post2 = await holdPath(page, '/api/planner/fronts', 'POST');
     await evalCard.locator('[data-action="front-close"]').click();
     await expect(evalCard).toHaveCount(0);
-    await expect(group.locator('.pl-group-h')).toHaveText('工作线 2');
+    await expect(group.locator('.pl-group-h')).toHaveText('进行中的事 2');
     expect(post2.held).toBe(1);
     await read(page, 'fronts.js', 'refreshFronts');
     await expect(evalCard).toHaveCount(0);
-    await expect(group.locator('.pl-group-h')).toHaveText('工作线 2');
+    await expect(group.locator('.pl-group-h')).toHaveText('进行中的事 2');
     post2.release();
     await expect.poll(() => mock.frontsCalls.length).toBe(2);
     expect(mock.frontsCalls[1]).toEqual({ id: 'eval', close: true });
@@ -287,7 +288,7 @@ test('工作线: an edit and 结束 show at once; a failure puts the line back',
     await page.unrouteAll({ behavior: 'ignoreErrors' });
     await page.route((u) => u.pathname === '/api/planner/fronts', (route) => (route.request().method() === 'POST'
       ? route.fulfill({ status: 500, contentType: 'text/plain', body: 'boom' }) : route.continue()));
-    const jd = group.locator('.fr-card[data-id="jd-tgw"]');
+    const jd = group.locator('.th-row[data-id="net-move"]');
     await jd.locator('.tk-more').click();
     await jd.locator('[data-action="front-edit"]').click();
     await jd.locator('textarea[data-field="next"]').fill('写新路线图');
@@ -303,7 +304,7 @@ test('工作线: an edit and 结束 show at once; a failure puts the line back',
     await expect(page.locator('#toast')).toHaveText(/没有结束：/);
     await expect(jd).toHaveCount(1);
     await expect(jd.locator('[data-action="front-close"]')).toBeVisible();
-    await expect(group.locator('.pl-group-h')).toHaveText('工作线 2');
+    await expect(group.locator('.pl-group-h')).toHaveText('进行中的事 2');
   } finally {
     mock.server.close();
   }
@@ -352,7 +353,7 @@ test('托管 and 观察 switch at once; the gateway\'s answer then; a failure pu
     await watch.click();
     await expect(watch).toHaveText('观察关');
     await expect(watch).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.locator('#toast')).toHaveText('观察已关：不进任务、不写摘要（托管不受影响）');
+    await expect(page.locator('#toast')).toHaveText('观察已关：不列进 Planner 页、不写摘要（托管不受影响）');
     expect(put2.held).toBe(1);
     await read(page, 'custody.js', 'refreshCustody');
     await expect(watch).toHaveText('观察关');
@@ -376,7 +377,7 @@ test('托管 and 观察 switch at once; the gateway\'s answer then; a failure pu
   }
 });
 
-test('等你: a notice a push opened comes back when its close fails; a 409 still open says so', async ({ page }) => {
+test('要你处理: a notice a push opened comes back when its close fails; a 409 still open says so', async ({ page }) => {
   const box = inbox();
   box.open.push({ id: 'in_n', kind: 'notice', level: 'timely', unit: PLANNER, title: 'iso 例行巡检', why: 'iso 一切正常', created: iso(now - 9 * 60000), state: 'open', source: 'planner:n0' });
   box.counts = { open: 4, badge: 3 };
@@ -443,20 +444,20 @@ test('恢复 clicked while the pause is out: both failing leave nothing paused',
   }
 });
 
-test('工作线: 结束 over an edit still out; the edit failing does not bring the line back', async ({ page }) => {
+test('进行中的事: 结束 over an edit still out; the edit failing does not bring the line back', async ({ page }) => {
   const data = fronts();
   const mock = await openPlanner(page, { fronts: data });
   try {
     const group = page.locator('#pl-front');
-    await expect(group.locator('.fr-card')).toHaveCount(3);
+    await expect(group.locator('.th-row:not(.th-home)')).toHaveCount(3);
     const post = await queuePath(page, '/api/planner/fronts', 'POST');
-    const blog = group.locator('.fr-card[data-id="blog"]');
+    const blog = group.locator('.th-row[data-id="blog"]');
     await blog.locator('.tk-more').click();
     await blog.locator('[data-action="front-edit"]').click();
     await blog.locator('textarea[data-field="state"]').fill('发出去了');
     await blog.locator('[type="submit"]').click();
     await expect(blog.locator('.fr-state')).toHaveText('发出去了');
-    // The card is left open: 结束 is right there.
+    // The row's "⋯" is left open: 结束 is right there.
     await blog.locator('[data-action="front-close"]').click();
     await expect(blog).toHaveCount(0);
     await expect.poll(() => post.routes.length).toBe(2);
@@ -467,12 +468,12 @@ test('工作线: 结束 over an edit still out; the edit failing does not bring 
     await expect(page.locator('#toast')).toHaveText(/没有保存：/);
     await expect(blog).toHaveCount(0);
     await expect(group.locator('.fr-edit')).toHaveCount(0);
-    await expect(group.locator('.pl-group-h')).toHaveText('工作线 2');
+    await expect(group.locator('.pl-group-h')).toHaveText('进行中的事 2');
     get.release();
     await post.answer(1);
     await expect.poll(() => mock.frontsCalls).toEqual([{ id: 'blog', close: true }]);
     await expect(blog).toHaveCount(0);
-    await expect(group.locator('.fr-card')).toHaveCount(2);
+    await expect(group.locator('.th-row:not(.th-home)')).toHaveCount(2);
   } finally {
     mock.server.close();
   }
@@ -519,6 +520,7 @@ test('观察 switched off: 你开的 loses the card at once, gets it back if it 
   const mock = await openPlanner(page, { sessions: defaultSessions(), tasks, custody: { paused: false, sessions: [] } });
   try {
     const card = (k) => page.locator('#pl-task .tk-card[data-id="' + k + '"]');
+    await openOther(page, 'sess');
     await expect(card(A)).toHaveCount(1);
     await expect(card(B)).toHaveCount(1);
     await openSession(page, mock, A);
@@ -530,7 +532,7 @@ test('观察 switched off: 你开的 loses the card at once, gets it back if it 
     // Out of 你开的 before the gateway answers; a list read meanwhile (still
     // listing it) does not bring it back.
     await expect(card(A)).toHaveCount(0);
-    await expect(page.locator('#pl-task .tk-sec-yours .tk-sec-h')).toHaveText('你开的 1');
+    await expect(page.locator('#pl-task .tk-sec-sess .tk-sec-h')).toHaveText('会话 1');
     expect(put.held).toBe(1);
     await read(page, 'tasks.js', 'refreshTasks');
     await expect(card(A)).toHaveCount(0);

@@ -85,7 +85,7 @@ for (const width of [390, 360]) {
         await expect(page.locator('#pl-host select')).toHaveValue(node);
         await expect(page.locator('#pl-pin')).toHaveText('要你决定 2');
         await expect(page.locator('#pl-pin')).toBeVisible();
-        await expect(page.locator('#pl-news [data-action="tasks-only-new"]')).toHaveText(news);
+        await expect(page.locator('#pl-news [data-action="tasks-show-new"]')).toHaveText(news);
         await expect(page.locator('#pl-paused')).toBeVisible();
         // The switch stands in for the title; the pin says "决定 2", the
         // pause no time (its title has it).
@@ -112,7 +112,7 @@ for (const width of [390, 360]) {
       // Paused alone, the header keeps the time whole (planner_page.test.js).
       await page.locator('#pl-host select').selectOption('local');
       // Its pin and news still count: tapping them works.
-      await page.locator('#pl-news [data-action="tasks-only-new"]').click();
+      await page.locator('#pl-news [data-action="tasks-show-new"]').click();
       await expect(page.locator('#planner-main')).toHaveClass(/pl-left-open/);
     } finally {
       await ctx.close();
@@ -137,7 +137,7 @@ for (const width of [390, 360]) {
       await waitForWs(page, 'CONNECTED');
       await page.click('#abnav-planner');
       const head = page.locator('#planner-main .pl-center > .pl-head');
-      await expect(page.locator('#pl-news [data-action="tasks-only-new"]')).toHaveText('12 件新结果');
+      await expect(page.locator('#pl-news [data-action="tasks-show-new"]')).toHaveText('12 件新结果');
       await expect(page.locator('#pl-pin')).toBeVisible();
       await expect(page.locator('#pl-paused')).toBeVisible();
       await expect(page.locator('#pl-host')).toBeHidden();

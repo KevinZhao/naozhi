@@ -1,21 +1,22 @@
 // E2E: a task's new result and latest conclusion (tasks.js, planner RFC
 // §15.12 ④ and ②, D102): a card with a result not looked at has a blue dot
-// at its start (apart from the blue left edge of 在跑), the Planner page's
-// header says "N 件新结果" (text, not red), which filters the cards to those
-// (a card looked at in the filter stays, only its dot goes) and back, with
-// 全部已读 beside it (marking only what the page was shown); a dispatched
+// at its start (apart from the blue left edge of 在跑), as do its fold's
+// heading and the folded 其他 line; the Planner page's header says "N 件
+// 新结果" (text, not red), which brings them into view (其他 and their fold
+// unfolded), with 全部已读 beside it (marking only what the page was shown;
+// in the "⋯" menu on a phone); a dispatched
 // session's card carries its latest report's first sentence (a progress
 // report goes in its status line instead), and expands its digest
 // (rendered, without the frontmatter, kept across a live repaint, read
 // again when the card moves on), which marks it read; opening the session
-// marks it read too, a node's session in the 会话 view as well. Switching
-// the Planner shown ends the filter. The drawer has no left column, so no
-// "N 件新结果".
+// marks it read too, a node's session in the 会话 view as well. The drawer
+// has no left column, so no "N 件新结果".
 const fs = require('fs');
 const path = require('path');
 const { test, expect } = require('@playwright/test');
 const { startMockServer, defaultSessions } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
+const { openOther } = require('./planner_left');
 const { openSessionCard } = require('./session_nav');
 
 const SHOTS = process.env.NZ_SHOTS_DIR || '';
@@ -90,33 +91,43 @@ for (const [name, opts] of [['desktop', { viewport: { width: 1440, height: 900 }
       await waitForWs(page, 'CONNECTED');
       await page.click('#abnav-planner');
       const news = page.locator('#pl-news');
+      const showNew = news.locator('[data-action="tasks-show-new"]');
       // The header says how many, as text: no badge, not red.
       await expect(news).toBeVisible();
-      await expect(news.locator('[data-action="tasks-only-new"]')).toHaveText('3 件新结果');
+      await expect(showNew).toHaveText('3 件新结果');
       const red = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--nz-status-failed').trim());
-      const newsColor = await news.locator('[data-action="tasks-only-new"]').evaluate((el) => getComputedStyle(el).color);
+      const newsColor = await showNew.evaluate((el) => getComputedStyle(el).color);
       expect(newsColor).not.toBe(red);
-      // The Planner's badge counts 等你 only.
+      // The Planner's badge counts 要你处理 only.
       await expect(page.locator('#abnav-planner-count')).toBeHidden();
-      if (name === 'mobile') {
-        await shot(page, 'results-header-' + name);
-        await page.click('#pl-left-toggle');
-      }
+      if (name === 'mobile') await shot(page, 'results-header-' + name);
 
-      // A blue dot before the title of each new card in progress. A done
-      // task whose result was not looked at is not in the 已完成 fold: it
-      // is listed first, under 做完了，等你看, unmuted (D136).
-      const doing = page.locator('#pl-task .tk-sec-doing');
-      await expect(doing.locator('.tk-card.tk-has-new')).toHaveCount(2);
+      // 其他 is folded: its line counts what it holds and carries the dot
+      // of the new results inside. "3 件新结果" brings them into view: 其他
+      // and the fold that holds them unfold (on a phone the left block too).
+      await expect(page.locator('#pl-other-toggle')).toHaveText('其他 会话 4 · 待办 1 · 已完成 1');
+      await expect(page.locator('#pl-other-sum .tk-new')).toHaveCount(1);
+      await expect(page.locator('#pl-task .tk-card')).toHaveCount(0);
+      await showNew.click();
+      if (name === 'mobile') await expect(page.locator('#planner-main')).toHaveClass(/pl-left-open/);
+      await expect(page.locator('#pl-other-toggle')).toHaveAttribute('aria-expanded', 'true');
+      const sess = page.locator('#pl-task .tk-sec-sess');
+      await expect(sess.locator('.tk-card')).toHaveCount(4);
+      await expect(sess.locator('.tk-card.tk-has-new').first()).toBeInViewport();
+      // The folds with nothing new stay folded.
+      await expect(page.locator('#pl-task [data-action="tasks-fold"]')).toHaveText(['会话 4', '你的待办与提醒 1', '已完成 1']);
+      await expect(page.locator('#pl-task [data-action="tasks-fold"][aria-expanded="true"]')).toHaveCount(1);
+      await expect(sess.locator('.tk-sec-h .tk-new')).toHaveCount(1);
+
+      // A blue dot before the title of each new card. A done task whose
+      // result was not looked at is not in the 已完成 fold: it is listed
+      // first under 会话, unmuted (D136).
+      await expect(sess.locator('.tk-card.tk-has-new')).toHaveCount(3);
       await expect(card(page, FAIL).locator('.tk-top > .tk-new:first-child')).toBeVisible();
       await expect(card(page, RUN).locator('.tk-new')).toHaveCount(0);
-      const fresh = page.locator('#pl-task .tk-sec-fresh');
-      await expect(fresh.locator('.tk-sec-h')).toHaveText('做完了，等你看 1');
-      await expect(fresh.locator('.tk-card')).toHaveCount(1);
-      await expect(fresh.locator('.tk-card')).toHaveAttribute('data-id', DONE);
-      await expect(fresh.locator('.tk-card .tk-new')).toBeVisible();
-      await expect(page.locator('#pl-task .tk-sec > :first-child').first()).toHaveText('做完了，等你看 1');
-      await expect(page.locator('#pl-task .tk-sec-done .tk-card[data-id="' + DONE + '"]')).toHaveCount(0);
+      await expect(sess.locator('.tk-card').first()).toHaveAttribute('data-id', DONE);
+      await expect(sess.locator('.tk-card').first()).toHaveClass(/tk-fresh/);
+      await expect(card(page, DONE).locator('.tk-new')).toBeVisible();
       // The dot is round and apart from 在跑's blue left edge.
       const dot = await card(page, OPEN).locator('.tk-new').evaluate((el) => {
         const s = getComputedStyle(el);
@@ -141,25 +152,9 @@ for (const [name, opts] of [['desktop', { viewport: { width: 1440, height: 900 }
       expect(oneLine).toBe('nowrap');
       await shot(page, 'results-cards-' + name);
 
-      // "3 件新结果" filters to those cards, 已完成 unfolded; again shows all.
-      if (name === 'desktop') {
-        await news.locator('[data-action="tasks-only-new"]').click();
-        await expect(news.locator('[data-action="tasks-only-new"]')).toHaveAttribute('aria-pressed', 'true');
-      } else {
-        // The phone's left block hides the header: fold, filter from it.
-        await page.click('#pl-left-toggle');
-        await news.locator('[data-action="tasks-only-new"]').click();
-        await expect(page.locator('#planner-main')).toHaveClass(/pl-left-open/);
-      }
-      await expect(page.locator('#pl-task .tk-filter')).toContainText('只看新结果 3 件');
-      await expect(page.locator('#pl-task .tk-card')).toHaveCount(3);
-      await expect(card(page, DONE)).toBeVisible();
-      await expect(card(page, RUN)).toHaveCount(0);
-      await shot(page, 'results-filtered-' + name);
-
-      // Expanding the done card's digest in the filter: rendered, without
-      // its frontmatter and the Planner's note; it marks the result read,
-      // and the card stays in the filter, its dot gone.
+      // Expanding the done card's digest: rendered, without its
+      // frontmatter and the Planner's note; it marks the result read, and
+      // the card stays where it is, its dot gone.
       const done = card(page, DONE);
       await expect(done.locator('.tk-report')).toHaveText('完成已修好 index.json 的 last_active。');
       await done.locator('.tk-expand').click();
@@ -168,26 +163,21 @@ for (const [name, opts] of [['desktop', { viewport: { width: 1440, height: 900 }
       await expect(dg).toBeVisible();
       await expect.poll(() => mock.tasksSeenCalls).toContainEqual({ ids: [DONE] });
       await expect(done.locator('.tk-new')).toHaveCount(0);
-      await expect(page.locator('#pl-task .tk-card')).toHaveCount(3);
-      await expect(page.locator('#pl-task .tk-filter')).toContainText('只看新结果 3 件');
+      await expect(sess.locator('.tk-card')).toHaveCount(4);
       await expect(dg.locator('.md-h2').first()).toHaveText('目标');
-      // Opening another's session from the filter keeps its card there too.
+      // Opening another's session marks its result read too.
       await card(page, OPEN).locator('.tk-open').click();
       await expect.poll(() => mock.tasksSeenCalls).toContainEqual({ ids: [OPEN] });
-      if (name === 'mobile') {
-        await page.click('[data-action="planner-close-session"]');
-        await page.click('#pl-left-toggle');
-      }
+      await page.click('[data-action="planner-close-session"]');
+      // The left block and 其他 are as they were left.
+      if (name === 'mobile') await page.click('#pl-left-toggle');
       await expect(card(page, OPEN)).toBeVisible();
       await expect(card(page, OPEN).locator('.tk-new')).toHaveCount(0);
-      await expect(page.locator('#pl-task .tk-card')).toHaveCount(3);
-      if (name === 'desktop') await page.click('[data-action="planner-close-session"]');
-      await page.locator('#pl-task .tk-filter [data-action="tasks-only-new"]').click();
-      await expect(page.locator('#pl-task .tk-filter')).toHaveCount(0);
-      await expect(page.locator('#pl-task .tk-card')).toHaveCount(6);
-      // Read, the card stays under 做完了，等你看 until the page is opened
-      // again, the digest open: it does not jump into the fold as it is read.
-      await expect(page.locator('#pl-task .tk-sec-fresh .tk-card[data-id="' + DONE + '"] .tk-digest')).toBeVisible();
+      // Read, the done card stays first under 会话 until the page is opened
+      // again, the digest open: it does not jump into 已完成 as it is read.
+      await expect(sess.locator('.tk-card').first()).toHaveAttribute('data-id', DONE);
+      await expect(sess.locator('.tk-card[data-id="' + DONE + '"] .tk-digest')).toBeVisible();
+      await expect(page.locator('#pl-other-toggle')).toHaveText('其他 会话 4 · 待办 1 · 已完成 1');
       await expect(dg.locator('.md-h2').first()).toHaveText('目标');
       await expect(dg).toContainText('结论：已修好。');
       await expect(dg).not.toContainText('v: 1');
@@ -197,7 +187,7 @@ for (const [name, opts] of [['desktop', { viewport: { width: 1440, height: 900 }
       await expect(dg.locator('b')).toHaveCount(0);
       await expect(dg).toContainText('<b>CI</b>');
       expect(mock.digestCalls).toContain(DONE);
-      await expect(news.locator('[data-action="tasks-only-new"]')).toHaveText('1 件新结果');
+      await expect(showNew).toHaveText('1 件新结果');
       await shot(page, 'results-digest-' + name);
 
       // A live repaint (another card changed) keeps it expanded: the running
@@ -214,19 +204,22 @@ for (const [name, opts] of [['desktop', { viewport: { width: 1440, height: 900 }
       await expect(done.locator('.tk-digest')).toHaveCount(0);
 
       // 全部已读: every new result shown read, by its ID; the header line
-      // goes, and so does the filter.
+      // goes, and the dots. A phone has it in the header's "⋯".
       if (name === 'desktop') {
         await news.locator('[data-action="tasks-seen-all"]').click();
       } else {
         await page.click('#pl-left-toggle');
-        await news.locator('[data-action="tasks-only-new"]').click();
-        await page.locator('#pl-task .tk-filter [data-action="tasks-seen-all"]').click();
+        await expect(news.locator('[data-action="tasks-seen-all"]')).toBeHidden();
+        await page.click('#pl-more > summary');
+        await expect(page.locator('#pl-tools [data-action="tasks-seen-all"]')).toHaveText('全部已读（1 件新结果）');
+        await page.click('#pl-tools [data-action="tasks-seen-all"]');
       }
       await expect.poll(() => mock.tasksSeenCalls.at(-1)).toEqual({ ids: [FAIL] });
-      await expect(page.locator('#pl-task .tk-filter')).toHaveCount(0);
       await expect(page.locator('#pl-task .tk-new')).toHaveCount(0);
+      await expect(page.locator('#pl-other-sum .tk-new')).toHaveCount(0);
       await expect(news).toBeHidden();
-      await expect(page.locator('#pl-task .tk-card')).toHaveCount(6);
+      await expect(page.locator('#pl-tools [data-action="tasks-seen-all"]')).toHaveCount(0);
+      await expect(sess.locator('.tk-card')).toHaveCount(4);
     } finally {
       await ctx.close();
       await mock.server.close();
@@ -242,12 +235,13 @@ test('opening a session marks its new result read', async ({ browser }) => {
     await page.goto(mock.url + '/dashboard');
     await waitForWs(page, 'CONNECTED');
     await page.click('#abnav-planner');
+    await openOther(page, 'sess');
     await expect(card(page, OPEN).locator('.tk-new')).toBeVisible();
     await card(page, OPEN).locator('.tk-open').click();
     await expect(page.locator('#pl-sess')).toBeVisible();
     await expect.poll(() => mock.tasksSeenCalls).toContainEqual({ ids: [OPEN] });
     await expect(card(page, OPEN).locator('.tk-new')).toHaveCount(0);
-    await expect(page.locator('#pl-news [data-action="tasks-only-new"]')).toHaveText('2 件新结果');
+    await expect(page.locator('#pl-news [data-action="tasks-show-new"]')).toHaveText('2 件新结果');
     // Nothing new, nothing sent.
     const n = mock.tasksSeenCalls.length;
     await page.click('[data-action="planner-close-session"]');
@@ -272,6 +266,7 @@ test('the viewing frame marks a result read', async ({ browser }) => {
     await page.goto(mock.url + '/dashboard');
     await waitForWs(page, 'CONNECTED');
     await page.click('#abnav-planner');
+    await openOther(page, 'sess');
     await expect(card(page, FAIL).locator('.tk-new')).toBeVisible();
     // As another tab of the user would: the frame names the session.
     mock.wsConnections[mock.wsConnections.length - 1].messages.push({ type: 'viewing', key: FAIL });
@@ -295,19 +290,23 @@ test('全部已读 leaves a result the page has not shown', async ({ browser }) 
     await page.goto(mock.url + '/dashboard');
     await waitForWs(page, 'CONNECTED');
     await page.click('#abnav-planner');
-    await expect(page.locator('#pl-news [data-action="tasks-only-new"]')).toHaveText('3 件新结果');
+    await expect(page.locator('#pl-news [data-action="tasks-show-new"]')).toHaveText('3 件新结果');
+    await openOther(page, 'sess');
     // The session reports done after the page's last read.
     Object.assign(data.tasks.find((t) => t.id === RUN), { state: 'done', by: 'planner', new: true, result_at: iso(Date.now()) });
     await page.click('#pl-news [data-action="tasks-seen-all"]');
     await expect.poll(() => mock.tasksSeenCalls).toEqual([{ ids: [FAIL, OPEN, DONE] }]);
-    await expect(page.locator('#pl-news [data-action="tasks-only-new"]')).toHaveText('1 件新结果');
+    await expect(page.locator('#pl-news [data-action="tasks-show-new"]')).toHaveText('1 件新结果');
     await expect(card(page, RUN).locator('.tk-new')).toHaveCount(1);
-    // Done since, not looked at: under 做完了，等你看. The one just marked
+    // Done since, not looked at: first under 会话. The one just marked
     // read stays there too until the page is opened again.
-    const fresh = page.locator('#pl-task .tk-sec-fresh');
-    await expect(fresh.locator('.tk-card[data-id="' + RUN + '"] .tk-new')).toBeVisible();
-    await expect(fresh.locator('.tk-card[data-id="' + DONE + '"]')).toHaveCount(1);
-    await expect(fresh.locator('.tk-card[data-id="' + DONE + '"] .tk-new')).toHaveCount(0);
+    const fresh = page.locator('#pl-task .tk-sec-sess .tk-card.tk-fresh');
+    await expect(fresh).toHaveCount(2);
+    await expect(page.locator('#pl-task .tk-sec-sess .tk-card').nth(1)).toHaveClass(/tk-fresh/);
+    await expect(card(page, RUN)).toHaveClass(/tk-fresh/);
+    await expect(card(page, RUN).locator('.tk-new')).toBeVisible();
+    await expect(card(page, DONE)).toHaveClass(/tk-fresh/);
+    await expect(card(page, DONE).locator('.tk-new')).toHaveCount(0);
   } finally {
     await ctx.close();
     await mock.server.close();
@@ -326,6 +325,7 @@ test('an expanded digest follows its card', async ({ browser }) => {
     await page.goto(mock.url + '/dashboard');
     await waitForWs(page, 'CONNECTED');
     await page.click('#abnav-planner');
+    await openOther(page, 'sess');
     const run = card(page, RUN);
     await run.locator('.tk-expand').click();
     await expect(run.locator('.tk-digest')).toContainText('压测。');
@@ -367,6 +367,7 @@ test('an expanded digest keeps its scroll and selection across live repaints', a
     await page.goto(mock.url + '/dashboard');
     await waitForWs(page, 'CONNECTED');
     await page.click('#abnav-planner');
+    await openOther(page, 'sess');
     const open = card(page, OPEN);
     await open.locator('.tk-expand').click();
     const dg = open.locator('.tk-digest');
@@ -410,11 +411,11 @@ test('an expanded digest keeps its scroll and selection across live repaints', a
   }
 });
 
-// A Planner on each node: the filter and the count are the Planner shown's,
-// ended by a switch; a node's dispatched session opened in the 会话 view
-// is marked read on that node (no viewing frame reaches it), with the page
-// showing this node's Planner or that node's.
-test('a node: switching the Planner ends the filter, its session is marked read', async ({ browser }) => {
+// A Planner on each node: the count and the cards are the Planner shown's,
+// what was unfolded staying so across a switch; a node's dispatched session
+// opened in the 会话 view is marked read on that node (no viewing frame
+// reaches it), with the page showing this node's Planner or that node's.
+test('a node: switching the Planner shows its new results, its session is marked read', async ({ browser }) => {
   test.setTimeout(60000);
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
@@ -437,19 +438,20 @@ test('a node: switching the Planner ends the filter, its session is marked read'
     await page.goto(mock.url + '/dashboard');
     await waitForWs(page, 'CONNECTED');
     await page.click('#abnav-planner');
-    const news = page.locator('#pl-news [data-action="tasks-only-new"]');
+    const news = page.locator('#pl-news [data-action="tasks-show-new"]');
     await expect(news).toHaveText('3 件新结果');
     await news.click();
-    await expect(page.locator('#pl-task .tk-filter')).toHaveCount(1);
+    await expect(page.locator('#pl-task .tk-sec-sess .tk-card')).toHaveCount(4);
     await page.locator('#pl-host select').selectOption(NODE);
+    // The node's own: its one session, 其他 and 会话 still unfolded.
     await expect(card(page, REMOTE)).toBeVisible();
+    await expect(page.locator('#pl-task .tk-card')).toHaveCount(1);
+    await expect(page.locator('#pl-other-toggle')).toHaveText('其他 会话 1');
     await expect(news).toHaveText('1 件新结果');
-    await expect(news).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.locator('#pl-task .tk-filter')).toHaveCount(0);
-    // Back on this node's: every card, the filter not carried over.
+    // Back on this node's: its cards again.
     await page.locator('#pl-host select').selectOption('local');
-    await expect(page.locator('#pl-task .tk-card')).toHaveCount(6);
-    await expect(page.locator('#pl-task .tk-filter')).toHaveCount(0);
+    await expect(page.locator('#pl-task .tk-sec-sess .tk-card')).toHaveCount(4);
+    await expect(news).toHaveText('3 件新结果');
     expect(seenOnNode()).toEqual([]);
 
     // The node's session in the 会话 view, the page showing this node's
@@ -492,6 +494,7 @@ test('a node: the session open on its Planner page is marked read as its turn en
     await waitForWs(page, 'CONNECTED');
     await page.click('#abnav-planner');
     await page.locator('#pl-host select').selectOption(NODE);
+    await openOther(page, 'sess');
     await card(page, YOURS).locator('[data-action="planner-open-session"]').click();
     await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', YOURS);
     // Nothing new when opened: nothing told.

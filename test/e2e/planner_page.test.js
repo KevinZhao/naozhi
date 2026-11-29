@@ -15,6 +15,7 @@
 const { test, expect } = require('@playwright/test');
 const { startMockServer, defaultSessions } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
+const { openOther } = require('./planner_left');
 
 const SESSION = 'dashboard:direct:2026-01-01-120000-1:myproject';
 const PLANNER = 'planner:main';
@@ -50,7 +51,7 @@ async function routePreview(page) {
   });
 }
 
-test('desktop: badge, 等你 cards, stream, controls, and the workbench counts outputs', async ({ browser }) => {
+test('desktop: badge, 要你处理 cards, stream, controls, and the workbench counts outputs', async ({ browser }) => {
   test.setTimeout(60000);
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await ctx.newPage();
@@ -81,7 +82,7 @@ test('desktop: badge, 等你 cards, stream, controls, and the workbench counts o
     await expect(cards).toHaveCount(3);
     // The column lists what waits on you to act, the badge's items (D94),
     // and its heading counts them as the badge does (UX review 1).
-    await expect(page.locator('#pl-wait-h')).toHaveText('等你 3');
+    await expect(page.locator('#pl-wait-h')).toHaveText('要你处理 3');
     // Decisions first, then questions, then errors.
     await expect(cards.nth(0).locator('.pl-kind')).toHaveText('待你决定');
     await expect(cards.nth(0).locator('.pl-card-acts button')).toHaveText(['模板 A', '模板 B']);
@@ -89,6 +90,9 @@ test('desktop: badge, 等你 cards, stream, controls, and the workbench counts o
     await expect(q.locator('.pl-kind')).toHaveText('提问');
     await expect(q.locator('.pl-wait')).toHaveText('等了 12 分钟');
     await expect(q.locator('.pl-link')).toHaveText('打开');
+    // The promise is under 其他, which counts it on its folded line.
+    await expect(page.locator('#pl-other-toggle')).toHaveText('其他 待办 1');
+    await openOther(page, 'promise');
     await expect(page.locator('#pl-task .tk-card')).toHaveText(/iso 两分钟后提醒你看 hello\.md/);
     // Running goes unsaid; the seldom used controls are folded in "⋯".
     await expect(page.locator('#pl-status')).toHaveText('');
@@ -157,7 +161,7 @@ test('desktop: badge, 等你 cards, stream, controls, and the workbench counts o
     events.push({ type: 'result', summary: 'done', time: Date.now(), uuid: 'pl-r1' });
     await expect(wbBtn).toHaveText('工作台产出 1', { timeout: 10000 });
     await expect(page.locator('#fv-drawer')).not.toHaveClass(/fv-open/);
-    // The turn's end refetches 任务: a promise it registered shows.
+    // The turn's end reads the tasks again: a promise it registered shows.
     await expect(page.locator('#pl-task .tk-card')).toHaveCount(2);
     // Opened from the button, it leaves the left column as it is.
     await wbBtn.click();
@@ -219,8 +223,9 @@ test('phone: the left column is a collapsible block above the stream', async ({ 
     await page.click('#abnav-planner');
     const toggle = page.locator('#pl-left-toggle');
     await expect(toggle).toBeVisible();
-    // Folded, it says what it holds (Q15): what waits on you, the tasks in progress.
-    await expect(toggle).toHaveText('等你 3 · 任务 1');
+    // Folded, it says what it holds (Q15): what waits on you, and the
+    // lines of work in progress (none here).
+    await expect(toggle).toHaveText('要你处理 3 · 事 0');
     await expect(page.locator('#pl-wait')).toBeHidden();
     await expect(page.locator('#pl-stream')).toContainText('两个会话在跑');
     await page.screenshot({ path: test.info().outputPath('planner-mobile.png') });
@@ -231,7 +236,9 @@ test('phone: the left column is a collapsible block above the stream', async ({ 
     // Unfolded, the cards take the stream's place rather than squeezing it.
     await expect(page.locator('#pl-center')).toBeHidden();
     await page.screenshot({ path: test.info().outputPath('planner-mobile-open.png') });
-    // A 任务 title opens its session in the middle column: the block folds.
+    // A session's title under 其他 opens it in the middle column: the
+    // block folds.
+    await openOther(page, 'sess');
     await page.locator('#pl-task .tk-open').tap();
     await expect(page.locator('#pl-sess')).toBeVisible();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -242,7 +249,7 @@ test('phone: the left column is a collapsible block above the stream', async ({ 
     // the Planner page, not to the session list.
     await toggle.click();
     for (const back of [() => page.locator('.main-header .btn-mobile-back').tap(), () => page.goBack()]) {
-      await page.locator('.pl-card[data-id="in_q"] .pl-link').tap();
+      await page.locator('.pl-card[data-id="in_q"] [data-action="session-select"]').tap();
       await page.waitForFunction((key) => window.nz.test.selectedKey === key, SESSION);
       await expect(page.locator('body')).not.toHaveClass(/nz-view-planner/);
       await back();
@@ -391,7 +398,7 @@ test('planner.enabled off: the page explains it and the stop switch is off', asy
     await expect(page.locator('#pl-note')).toContainText('Planner 没有开启');
     await expect(page.locator('#pl-status')).toHaveText('未开启');
     await expect(page.locator('#pl-stop')).toBeDisabled();
-    await expect(page.locator('#pl-wait')).toContainText('没有等你的事');
+    await expect(page.locator('#pl-wait')).toContainText('没有要你处理的');
     await expect(page.locator('#abnav-planner-count')).toBeHidden();
   } finally {
     mock.server.close();
@@ -509,7 +516,7 @@ test('a coalesced turn: snapshots and receipts are not your bubble', async ({ br
 // title names it only its workspace; a long reason shows two lines, the
 // whole of it in the tooltip. The "⋯" menu offers 允许浏览器通知 only while
 // the browser has not asked yet (Q15).
-test('等你 cards and the "⋯" menu say only what is needed', async ({ browser }) => {
+test('要你处理 cards and the "⋯" menu say only what is needed', async ({ browser }) => {
   const why = 'iso 两个会议在同一时段，'.repeat(20);
   // A notice is the morning brief's (D5): only the question and the error list.
   const box = { open: [

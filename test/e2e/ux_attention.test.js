@@ -21,6 +21,7 @@ const fs = require('fs');
 const path = require('path');
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
+const { openOther } = require('./planner_left');
 const { waitForWs } = require('./shim_wait');
 const { openSessionCard } = require('./session_nav');
 
@@ -152,7 +153,7 @@ const sparse = () => ({ ws: true, sessions: sparseSessions(), inbox: { open: [],
 // ---- 1. the left column ----
 
 for (const [name, vp] of VIEWPORTS) {
-  test(`the Planner page's left column counts 等你 and 任务, 等你 first (${name})`, async ({ browser }) => {
+  test(`the Planner page's left column counts 要你处理 and what 其他 holds, 要你处理 first (${name})`, async ({ browser }) => {
     for (const [label, data] of [['crowded', crowded()], ['sparse', sparse()]]) {
       const ctx = await browser.newContext(vp);
       const page = await ctx.newPage();
@@ -165,7 +166,7 @@ for (const [name, vp] of VIEWPORTS) {
         await page.click('#abnav-planner');
         const toggle = page.locator('#pl-left-toggle');
         if (name === 'phone' && label === 'sparse') {
-          // Nothing waits and there is no task: no "等你 0 · 任务 0" row
+          // Nothing waits, no line of work, no task: no "要你处理 0 · 事 0" row
           // (UX review 7), the conversation takes the screen.
           await expect(toggle).toBeHidden();
           await expect(page.locator('#pl-left')).toBeHidden();
@@ -174,29 +175,34 @@ for (const [name, vp] of VIEWPORTS) {
           continue;
         }
         if (name === 'phone') {
-          // 任务 on the folded block counts what is in progress: 等你 2,
-          // 失败 2 and the 7 running, stalled or idle ones.
-          await expect(toggle).toHaveText('等你 6 · 任务 11');
+          // The folded block counts what waits on you and the lines of
+          // work (none here: the sessions are on no line).
+          await expect(toggle).toHaveText('要你处理 6 · 事 0');
           await toggle.click();
           await expect(toggle).toHaveAttribute('aria-expanded', 'true');
         }
         const head = page.locator('#pl-wait-h');
-        const tkHead = page.locator('#pl-task .tk-head');
+        const other = page.locator('#pl-other-toggle');
         if (label === 'crowded') {
           // The same number as the badge and the folded block's.
-          await expect(head).toHaveText('等你 6');
+          await expect(head).toHaveText('要你处理 6');
           await expect(page.locator('#pl-wait .pl-card')).toHaveCount(6);
-          // 任务 says the folded block's number: what is in progress.
-          await expect(tkHead).toHaveText('任务 11');
-          await expect(page.locator('#pl-task .tk-sec > .tk-sec-h')).toHaveText(['进行中 11', '你的待办与提醒 3', '已完成 6']);
+          // 其他 is one line that counts what it holds: the sessions in
+          // progress (等你 2, 失败 2 and the 7 running, stalled or idle
+          // ones), the promises, what is done.
+          await expect(other).toHaveText('其他 会话 11 · 待办 3 · 已完成 6');
+          await expect(page.locator('#pl-other')).toBeHidden();
+          // 要你处理 comes first on a phone too: it is the first thing
+          // unfolded.
+          const [wait, rest] = await Promise.all([page.locator('#pl-wait').boundingBox(), other.boundingBox()]);
+          expect(wait.y).toBeLessThan(rest.y);
         } else {
-          // An empty group says so; its heading has no 0.
-          await expect(head).toHaveText('等你');
-          await expect(tkHead).toHaveText('任务');
+          // An empty part says so in one line, its heading has no 0; 其他
+          // with nothing in it takes no room.
+          await expect(head).toHaveText('要你处理');
+          await expect(page.locator('#pl-wait .pl-none')).toHaveText('没有要你处理的');
+          await expect(page.locator('.pl-g-other')).toBeHidden();
         }
-        // 等你 comes first on a phone too: it is the first thing unfolded.
-        const [wait, tk] = await Promise.all([page.locator('#pl-wait').boundingBox(), page.locator('#pl-task').boundingBox()]);
-        expect(wait.y).toBeLessThan(tk.y);
         if (name === 'phone') await expect(head).toBeInViewport();
         await shot(page, `left-${label}-${name}`);
       } finally {
@@ -380,7 +386,8 @@ test('a done task\'s link unfolds 已完成; a session the Planner did not dispa
     await openSessionCard(page, page.locator('.session-card[data-key="' + taskKey(11) + '"]'));
     await expect(page.locator('#header-task .tk-badge')).toHaveText('已完成');
     await page.locator('#header-task .tk-reveal').click();
-    await expect(page.locator('#pl-task .tk-sec-done')).toHaveAttribute('open', '');
+    await expect(page.locator('#pl-other-toggle')).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('#pl-task [data-action="tasks-fold"][data-key="done"]')).toHaveAttribute('aria-expanded', 'true');
     await expect(page.locator('#pl-task .tk-card[data-id="' + taskKey(11) + '"]')).toBeInViewport();
   } finally {
     await ctx.close();
@@ -511,6 +518,7 @@ test('a read in flight answers neither another node\'s Planner nor a change just
     await page.goto(mock.url + '/dashboard');
     await waitForWs(page, 'CONNECTED');
     await page.click('#abnav-planner');
+    await openOther(page, 'sess', 'promise');
     const titles = page.locator('#pl-task .tk-card .tk-title');
     await expect(titles).toHaveText(['iso 本机的任务', 'iso 本机的约定']);
 
@@ -521,7 +529,9 @@ test('a read in flight answers neither another node\'s Planner nor a change just
     const promise = page.locator('#pl-task .tk-card[data-id="pr_l1"]');
     await promise.locator('.tk-more').click();
     await promise.locator('[data-action="task-done"]').click();
-    await expect(page.locator('#pl-task .tk-sec-done .tk-card[data-id="pr_l1"]')).toHaveCount(1, { timeout: 6000 });
+    await expect(page.locator('#pl-other-toggle')).toHaveText('其他 会话 1 · 已完成 1', { timeout: 6000 });
+    await openOther(page, 'done');
+    await expect(page.locator('#pl-task .tk-sec-done .tk-card[data-id="pr_l1"]')).toHaveCount(1);
 
     // Switching to the other node's Planner while this node's read is in
     // flight: the list is that node's, and stays so once the read lands.
@@ -563,7 +573,7 @@ test('a dispatched session\'s header follows its task with the Planner page off 
     // The page mounted and off screen: a turn of this session ending, then
     // another task's within the same burst, still reads it for the header.
     await page.click('#abnav-planner');
-    await expect(page.locator('#pl-task .tk-card').first()).toBeVisible();
+    await expect(page.locator('#pl-other-toggle')).toBeVisible();
     await page.click('#abnav-chat');
     await openSessionCard(page, page.locator('.session-card[data-key="' + taskKey(0) + '"]'));
     await expect(badge).toHaveText('等你');

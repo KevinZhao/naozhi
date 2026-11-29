@@ -1,10 +1,10 @@
-// E2E: the Planner page's "任务" group (tasks.js, planner RFC §15.4, D85,
-// §15.7) renders GET /api/tasks in three parts — 进行中 (the dispatched
-// sessions, 等你 and 失败 first), 你的待办与提醒 (the promises, §15.24
-// 第 0 期), and 已完成 folded — the group's heading (the sessions in
-// progress, not the promises) and each part's counted, each card's state said
-// once (its badge) with who set it only when not the default (the Planner's
-// judgment and its reason); the card's "⋯" marks a task done as yours
+// E2E: the tasks of GET /api/tasks on the Planner page (tasks.js, planner
+// RFC §15.4, D85, §15.7) are three folds of the left column's 其他 (§15.24
+// ③) — 会话 (the sessions on no line of work, 等你 and 失败 first),
+// 你的待办与提醒 (the promises) and 已完成 — each counted on the folded 其他
+// line and on its own heading, and folded until asked for; each card's
+// state said once (its badge) with who set it only when not the default (the
+// Planner's judgment and its reason); the card's "⋯" marks a task done as yours
 // through POST /api/tasks/state, a done one reopens, and a dispatched
 // session's title opens it in the middle column, whose header has 停止
 // while it is in progress. A session's "⋯ → 原始记录" and 看原始记录 › under
@@ -14,6 +14,7 @@
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
+const { openOther } = require('./planner_left');
 
 const PLANNER = 'planner:main';
 const TASK = 'task:ab12cd34ef56';
@@ -53,24 +54,29 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['mob
       await waitForWs(page, 'CONNECTED');
       await page.click('#abnav-planner');
       if (name === 'mobile') {
-        // 任务 counts what 进行中 lists, the dispatched sessions (the one
-        // waiting on you too), not the two promises.
-        await expect(page.locator('#pl-left-toggle')).toHaveText('等你 0 · 任务 1');
+        // The folded block counts what waits on you and the lines of work,
+        // not the tasks.
+        await expect(page.locator('#pl-left-toggle')).toHaveText('要你处理 0 · 事 0');
         await page.click('#pl-left-toggle');
-        // Unfolded, what waits on you comes first, as on a desktop (§15.13
-        // v0.7.0, UX review 1; Q15 put the tasks first).
-        await expect(page.locator('#pl-task .tk-sec-doing')).toBeVisible();
-        const [tk, wait] = await Promise.all([page.locator('#pl-task').boundingBox(), page.locator('#pl-wait').boundingBox()]);
-        expect(wait.y).toBeLessThan(tk.y);
       }
       const group = page.locator('#pl-task');
-      // The heading counts what is in progress, the folded block's number
-      // (one 任务 number on the screen, §15.8 F1); each part its own.
-      await expect(group.locator('.tk-head')).toHaveText('任务 1');
-      await expect(group.locator('.tk-sec > .tk-sec-h')).toHaveText(['进行中 1', '你的待办与提醒 2', '已完成 1']);
-      // 进行中 is the dispatched sessions; the promises, the one to do and
-      // the one to remind you, are a part of their own.
-      const doing = group.locator('.tk-sec-doing .tk-card');
+      // 其他 is one line that counts what it holds; its folds show only
+      // once it is unfolded, after what waits on you and the lines of work,
+      // as on a desktop.
+      await expect(page.locator('#pl-other-toggle')).toHaveText('其他 会话 1 · 待办 2 · 已完成 1');
+      await expect(page.locator('#pl-other-toggle')).toHaveAttribute('aria-expanded', 'false');
+      await expect(page.locator('#pl-other')).toBeHidden();
+      await openOther(page);
+      const [tk, wait, things] = await Promise.all([group.boundingBox(), page.locator('#pl-wait').boundingBox(), page.locator('#pl-front').boundingBox()]);
+      expect(wait.y).toBeLessThan(things.y);
+      expect(things.y).toBeLessThan(tk.y);
+      // Each fold counts its own, and lists nothing until unfolded.
+      await expect(group.locator('.tk-sec > .tk-sec-h')).toHaveText(['会话 1', '你的待办与提醒 2', '已完成 1']);
+      await expect(group.locator('.tk-card')).toHaveCount(0);
+      await openOther(page, 'sess', 'promise');
+      // 会话 is the sessions on no line of work; the promises, the one to
+      // do and the one to remind you, are a fold of their own.
+      const doing = group.locator('.tk-sec-sess .tk-card');
       await expect(doing.locator('.tk-title')).toHaveText(['iso 写 hello']);
       const promises = group.locator('.tk-sec-promise .tk-card');
       await expect(promises.locator('.tk-title')).toHaveText(['iso CI 绿了告诉你', 'iso 明早提醒你看压测结果']);
@@ -86,8 +92,8 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['mob
       // A point in time reads M/D HH:mm, as everywhere on the page (D92).
       await expect(promises.nth(1).locator('.tk-now')).toHaveText(/到点提醒 \d{1,2}\/\d{1,2} \d\d:\d\d/);
       // 已完成 is folded; unfolded, the Planner's judgment and its reason.
-      await expect(group.locator('.tk-sec-done .tk-card')).toBeHidden();
-      await group.locator('.tk-sec-done summary').click();
+      await expect(group.locator('.tk-sec-done .tk-card')).toHaveCount(0);
+      await openOther(page, 'done');
       const done = group.locator('.tk-sec-done .tk-card');
       await expect(done.locator('.tk-now')).toHaveText('Planner 判断：它汇报测试全部通过');
       await expect(done.locator('.tk-badge')).toHaveText('已完成');
@@ -104,7 +110,10 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['mob
       await promises.nth(0).locator('.tk-done').click();
       await expect.poll(() => mock.tasksCalls).toEqual([{ id: 'pr_cond', state: 'done' }]);
       await expect(group.locator('.tk-sec-promise > .tk-sec-h')).toHaveText('你的待办与提醒 1');
-      await expect(group.locator('.tk-sec-done')).toHaveAttribute('open', '');
+      // A repaint leaves the folds as they were.
+      await expect(group.locator('[data-action="tasks-fold"]')).toHaveText(['会话 1', '你的待办与提醒 1', '已完成 2']);
+      await expect(group.locator('[data-action="tasks-fold"][aria-expanded="true"]')).toHaveCount(3);
+      await expect(page.locator('#pl-other-toggle')).toHaveText('其他 会话 1 · 待办 1 · 已完成 2');
       await expect(group.locator('.tk-sec-done .tk-card[data-id="pr_cond"] .tk-now')).toHaveText('你标记');
       await expect(group.locator('.tk-acts')).toHaveCount(0);
       // Reopening the session the Planner judged done.
@@ -113,7 +122,7 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['mob
       await done1.locator('.tk-reopen').click();
       await expect.poll(() => mock.tasksCalls.length).toBe(2);
       expect(mock.tasksCalls[1]).toEqual({ id: 'task:done1', state: 'doing' });
-      await expect(group.locator('.tk-sec-doing .tk-card[data-id="task:done1"]')).toBeVisible();
+      await expect(group.locator('.tk-sec-sess .tk-card[data-id="task:done1"]')).toBeVisible();
       // The session waiting on you, marked back in progress from its "⋯",
       // which offers 停止 too while it runs.
       const waiting = group.locator('.tk-card[data-id="' + TASK + '"]');
@@ -212,10 +221,10 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['mob
   });
 }
 
-// The promises read apart from the sessions (§15.24 第 0 期): most are your
-// own to-dos, and with only those nothing the Planner dispatched is in
-// progress.
-test('promises are listed after the sessions, yours included, and are not counted as 任务', async ({ browser }) => {
+// 会话 lists the sessions the Planner dispatched before the ones you
+// opened, which are marked 你开的; the promises are a fold of their own, and
+// with nothing in it 其他 takes no room.
+test('会话 lists the dispatched sessions before yours; the promises are their own fold', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const page = await ctx.newPage();
   const promise = (id, title, extra) => ({ id, kind: 'promise', title, state: 'doing', at: iso(now - 3600000), created: iso(now - 7200000), ...extra });
@@ -236,20 +245,28 @@ test('promises are listed after the sessions, yours included, and are not counte
     await waitForWs(page, 'CONNECTED');
     await page.click('#abnav-planner');
     const toggle = page.locator('#pl-left-toggle');
-    await expect(toggle).toHaveText('等你 0 · 任务 0');
+    await expect(toggle).toHaveText('要你处理 0 · 事 0');
     await toggle.click();
     const group = page.locator('#pl-task');
-    await expect(group.locator('.tk-head')).toHaveText('任务');
-    await expect(group.locator('.tk-sec > .tk-sec-h')).toHaveText(['你开的 1', '你的待办与提醒 3']);
-    await expect(group.locator('.tk-sec-doing')).toHaveCount(0);
+    await expect(page.locator('#pl-other-toggle')).toHaveText('其他 会话 1 · 待办 3');
+    await openOther(page, 'sess', 'promise');
+    await expect(group.locator('.tk-sec > .tk-sec-h')).toHaveText(['会话 1', '你的待办与提醒 3']);
+    await expect(group.locator('.tk-sec-sess .tk-card .tk-yours')).toHaveText('你开的');
     await expect(group.locator('.tk-sec-promise .tk-title')).toHaveText(['iso 会后把结论发给大家', 'iso 周五前交自评', 'iso 明早提醒你看压测结果']);
 
-    // A session dispatched since: the one 任务 counts.
-    data.tasks.unshift({ id: TASK, kind: 'session', title: 'iso 写 hello', state: 'doing', by: 'health', health: 'active', at: iso(now), created: iso(now) });
+    // A session dispatched since lists before the one you opened; the
+    // folded block still counts the lines of work, of which there is none.
+    data.tasks.push({ id: TASK, kind: 'session', title: 'iso 写 hello', state: 'doing', by: 'health', health: 'active', at: iso(now), created: iso(now) });
     for (const c of mock.wsConnections) c.send({ type: 'session_state', key: TASK, state: 'running' });
-    await expect(group.locator('.tk-head')).toHaveText('任务 1');
-    await expect(group.locator('.tk-sec > .tk-sec-h')).toHaveText(['进行中 1', '你开的 1', '你的待办与提醒 3']);
-    await expect(toggle).toHaveText('等你 0 · 任务 1');
+    await expect(group.locator('.tk-sec > .tk-sec-h')).toHaveText(['会话 2', '你的待办与提醒 3']);
+    await expect(group.locator('.tk-sec-sess .tk-title')).toHaveText(['iso 写 hello', 'iso 你开的一个会话']);
+    await expect(group.locator('.tk-sec-sess .tk-card').nth(0).locator('.tk-yours')).toHaveCount(0);
+    await expect(toggle).toHaveText('要你处理 0 · 事 0');
+
+    // Nothing left to list: 其他 takes no room.
+    data.tasks.length = 0;
+    for (const c of mock.wsConnections) c.send({ type: 'session_state', key: TASK, state: 'ready' });
+    await expect(page.locator('.pl-g-other')).toBeHidden();
   } finally {
     await ctx.close();
     mock.server.close();
@@ -291,7 +308,7 @@ for (const [name, opts] of [['desktop', { viewport: { width: 1440, height: 900 }
       await page.click('#abnav-planner');
       if (name === 'phone') await page.click('#pl-left-toggle');
       const group = page.locator('#pl-task');
-      await group.locator('.tk-sec-done summary').click();
+      await openOther(page, 'done');
       const card = (id) => group.locator('.tk-card[data-id="' + id + '"]');
       await expect(card('task:idle1').locator('.tk-badge')).toHaveText('已完成');
       await expect(card('task:idle1').locator('.tk-now')).toHaveText('约 1 小时 30 分后收起 · Planner 判断：PR 已合并');
