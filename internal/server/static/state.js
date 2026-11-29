@@ -130,7 +130,7 @@ export const sessionList = {
   allSessionsCache: [],
   // Keys (sid(key,node)) taken off the sidebar while the request that removes
   // them server-side is in flight (or, for 移除, waits out its 撤销 window): a
-  // managed session's DELETE, a discovered CLI's close, a 单独聊's end.
+  // managed session's DELETE, a discovered CLI's close.
   // fetchSessions/renderSidebar skip them so a lagging poll or sessions_update
   // cannot resurrect the card. Cleared once the request settles.
   optimisticDeleteKeys: new Set(),

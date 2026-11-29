@@ -117,8 +117,8 @@ func (h *Handler) HandleOpen(w http.ResponseWriter, r *http.Request) {
 	// to the access profile's default_backend.
 	workspace, backend := snap.Workspace, snap.Backend
 	if req.SourceKey == sessionkey.PlannerMainKey {
-		// An aside on a Planner reply is an ordinary chat, as the 单独聊 it
-		// may become (§15.14 ⑥): the default agent with its own account,
+		// An aside on a Planner reply is an ordinary chat, as the session
+		// saving it makes of it: the default agent with its own account,
 		// backend and model on the default workspace, as a sidebar new
 		// session gets, none of the Planner's. Only the quote goes in: the
 		// turns around it carry the gateway's snapshots and receipts.
@@ -307,8 +307,8 @@ func (h *Handler) HandlePromote(w http.ResponseWriter, r *http.Request) {
 	var newKey string
 	if sc.SourceKey == sessionkey.PlannerMainKey {
 		// An aside on a Planner reply becomes an ordinary dashboard session
-		// (a 单独聊, §15.14 ⑥) on the default agent, which a respawn under
-		// the new key resolves to again.
+		// on the default agent, which a respawn under the new key resolves
+		// to again.
 		newKey = sessionkey.SessionKey(sessionkey.DashboardPlatform, "direct", "aside-"+short, "general")
 	} else {
 		// Promoted key: "{platform}:{chatType}:{chatID}:aside-{agentID}-{shortID}"

@@ -1,5 +1,5 @@
-// E2E: the Planner timeline's two layers (planner RFC §15.14 ②, D113). 对话,
-// the default, shows the turns you started (your message, your answer to a
+// E2E: how the Planner's own conversation folds (planner RFC §15.14 ②, D113;
+// §15.24 ③). It shows the turns you started (your message, your answer to a
 // question) with the Planner's whole reply; a receipt, a report line, a
 // session's SendMessage, a scout run and a receipt from before entries
 // carried their source fold into one 动态 row between two of yours, which
@@ -9,12 +9,14 @@
 // handoff; the Planner on a turn you did not start says 处理汇报中 and
 // writes nothing into the timeline; a session you opened ending a turn
 // (§15.22 ①, D138) is an entry only when the Planner had something to say.
-// 含动态 is the timeline with those turns unfolded too, all but the watch
-// turns that said 无 (§15.24 第 0 期), remembered on this device. The page,
-// the Alt+P drawer and a phone alike.
+// 完整时间线, a switch in the "⋯" menu (there is no 对话 | 含动态 in the header
+// any more), is the timeline with those turns unfolded too, all but the
+// watch turns that said 无 (§15.24 第 0 期), remembered on this device. The
+// page, the Alt+P drawer and a phone alike.
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
+const { fullTimeline } = require('./planner_left');
 
 const PLANNER = 'planner:main';
 const FIX = 'task:fix00001';
@@ -85,7 +87,7 @@ async function openPlanner(page, mock) {
 }
 
 for (const vp of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phone', width: 390, height: 844 }]) {
-  test(`${vp.name}: 对话 folds what you did not start into 动态, 含动态 shows it all`, async ({ browser }) => {
+  test(`${vp.name}: what you did not start folds into 动态, 完整时间线 in "⋯" shows it all`, async ({ browser }) => {
     test.setTimeout(60000);
     const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
     const page = await ctx.newPage();
@@ -95,15 +97,15 @@ for (const vp of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phone'
     try {
       await openPlanner(page, mock);
       const stream = page.locator('#pl-stream');
-      // The switch is in the header, on a phone in "⋯".
       const phone = vp.name === 'phone';
-      const sw = phone ? page.locator('#pl-tools .pl-layer') : page.locator('.pl-head > .pl-layer');
-      await expect(page.locator('.pl-head > .pl-layer')).toBeVisible({ visible: !phone });
-      if (phone) await page.click('#pl-more > summary');
-      await expect(sw.locator('[data-layer="talk"]')).toHaveAttribute('aria-pressed', 'true');
-      // The other layer is 含动态: 原始记录 is a session's tool calls.
-      await expect(sw.locator('[data-layer]')).toHaveText(['对话', '含动态']);
-      if (phone) await page.click('#pl-more > summary');
+      // The header has no 对话 | 含动态: the whole timeline is a switch in
+      // "⋯", off to begin with, and not called 原始记录 (a session's tool
+      // calls).
+      await expect(page.locator('#pl-center [data-layer], #pl-center .pl-layer')).toHaveCount(0);
+      await page.click('#pl-more > summary');
+      await expect(page.locator('#pl-tools .pl-switch').first()).toHaveText('完整时间线');
+      await expect(page.locator('#pl-timeline')).not.toBeChecked();
+      await page.click('#pl-more > summary');
       // Yours: two messages and the answer, the answer as your bubble.
       await expect(stream.locator('.event.user:visible')).toHaveCount(3);
       const answer = stream.locator('.event.user:visible').nth(2);
@@ -145,7 +147,7 @@ for (const vp of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phone'
       await expect(full.locator('.pl-act-ask')).toContainText('iso 发到 wiki 吗？');
       await expect(full.locator('.event.peer_message')).toHaveCount(1);
       await page.screenshot({ path: test.info().outputPath(`planner-layers-${vp.name}.png`), fullPage: false });
-      // The report's line, unfolded, opens its session's card as in 含动态.
+      // The report's line, unfolded, opens its session's card as in 完整时间线.
       if (!phone) {
         await lines.nth(0).click();
         const report = rows.locator('.pl-dyn-item').nth(0).locator('.pl-dyn-full .pl-report');
@@ -167,10 +169,8 @@ for (const vp of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phone'
 
       expect(errors).toEqual([]);
 
-      // 含动态: everything, as the timeline was; remembered on reload.
-      if (phone) await page.click('#pl-more > summary');
-      await sw.locator('[data-layer="all"]').click();
-      await expect(sw.locator('[data-layer="all"]')).toHaveAttribute('aria-pressed', 'true');
+      // 完整时间线: everything, as the timeline was; remembered on reload.
+      await fullTimeline(page, true);
       await expect(stream.locator('.pl-dyn')).toHaveCount(0);
       await expect(stream.locator('.pl-shift')).toHaveCount(0);
       await expect(stream.getByText('iso 修复批次完成了，PR 已合并。')).toBeVisible();
@@ -179,9 +179,13 @@ for (const vp of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phone'
       await page.reload();
       await waitForWs(page, 'CONNECTED');
       await page.evaluate(() => document.getElementById('abnav-planner').click());
-      await expect(sw.locator('[data-layer="all"]')).toHaveAttribute('aria-pressed', 'true');
       await expect(page.locator('#pl-stream').getByText('iso 巡检没有要你处理的。')).toBeVisible();
       await expect(page.locator('#pl-stream .pl-dyn')).toHaveCount(0);
+      await page.click('#pl-more > summary');
+      await expect(page.locator('#pl-timeline')).toBeChecked();
+      // Off again folds them back.
+      await page.locator('#pl-timeline').setChecked(false);
+      await expect(page.locator('#pl-stream .pl-dyn')).toHaveCount(1);
       expect(errors).toEqual([]);
     } finally {
       await ctx.close();
@@ -230,11 +234,18 @@ test('the drawer folds as the page does', async ({ browser }) => {
     await page.keyboard.press('Alt+KeyP');
     const drawer = page.locator('#planner-drawer');
     await expect(drawer).toBeVisible();
-    await expect(drawer.locator('.pl-head > .pl-layer [data-layer="talk"]')).toBeVisible();
     await expect(drawer.locator('#pl-stream .pl-dyn')).toHaveCount(1);
     await expect(drawer.locator('#pl-stream .pl-shift')).toHaveCount(1);
     await expect(drawer.locator('#pl-stream .event.user:visible')).toHaveCount(3);
-    await drawer.locator('.pl-head > .pl-layer [data-layer="all"]').click();
+    // The drawer has no "⋯" menu: it shows the timeline as the page's
+    // switch was last left on this device.
+    await expect(drawer.locator('[data-layer], .pl-layer, #pl-more:visible')).toHaveCount(0);
+    await page.keyboard.press('Alt+KeyP');
+    await page.click('#abnav-planner');
+    await fullTimeline(page, true);
+    await page.click('#abnav-chat');
+    await page.keyboard.press('Alt+KeyP');
+    await expect(drawer).toBeVisible();
     await expect(drawer.locator('#pl-stream .pl-dyn')).toHaveCount(0);
     await expect(drawer.getByText('iso 修复批次完成了，PR 已合并。')).toBeVisible();
   } finally {
@@ -339,7 +350,7 @@ test('a turn cut off without a result is over once the Planner is idle', async (
   }
 });
 
-test('a session you opened ending a turn: the Planner saying 无 leaves nothing in either layer, a note is one 动态 entry', async ({ browser }) => {
+test('a session you opened ending a turn: the Planner saying 无 leaves nothing, folded or in 完整时间线; a note is one 动态 entry', async ({ browser }) => {
   test.setTimeout(60000);
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await ctx.newPage();
@@ -413,10 +424,10 @@ test('a session you opened ending a turn: the Planner saying 无 leaves nothing 
     await expect(rows).toHaveCount(1);
     await expect(rows.locator('.pl-dyn-h')).toContainText('1 条动态（hello world）');
 
-    // 含动态 unfolds the turn with the note; the 无 ones and the one without
-    // a word show there no more than in 对话, with what they said on the way
-    // and their time dividers, still without a bubble of yours.
-    await page.locator('.pl-head > .pl-layer [data-layer="all"]').click();
+    // 完整时间线 unfolds the turn with the note; the 无 ones and the one
+    // without a word show there no more than folded, with what they said on
+    // the way and their time dividers, still without a bubble of yours.
+    await fullTimeline(page, true);
     await expect(stream.locator('.pl-dyn')).toHaveCount(0);
     await expect(stream.locator('.event.text:visible .pl-act-note')).toHaveCount(1);
     await expect(stream.locator('.event.text:visible', { hasText: /^无[。]?$/ })).toHaveCount(0);
@@ -429,8 +440,8 @@ test('a session you opened ending a turn: the Planner saying 无 leaves nothing 
     // within five minutes of the first 无 and has none of its own.
     const whole = ['time', 'you', 'reply', 'time', 'you', 'reply', 'time', 'reply'];
     expect(await shown()).toEqual(whole);
-    // One arriving in this layer: nothing while it is under way, nothing
-    // once it said 无; one with something to say shows whole.
+    // One arriving with the switch on: nothing while it is under way,
+    // nothing once it said 无; one with something to say shows whole.
     const t1 = Date.now();
     events.push({ type: 'user', source: 'watch', detail: watch('iso 第五轮。'), time: t1, uuid: 'wt-all-u' },
       { type: 'text', detail: 'iso 再看一下摘要。', time: t1 + 1, uuid: 'wt-all-t0' });
@@ -445,8 +456,8 @@ test('a session you opened ending a turn: the Planner saying 无 leaves nothing 
     // It came within five minutes of the hidden ones, so without a divider
     // of its own: the last one hidden before it tells its time.
     expect(await shown()).toEqual([...whole, 'time', 'reply']);
-    // Back in 对话 it is an entry of the row, the 无 ones still none.
-    await page.locator('.pl-head > .pl-layer [data-layer="talk"]').click();
+    // Folded again it is an entry of the row, the 无 ones still none.
+    await fullTimeline(page, false);
     await expect(rows.locator('.pl-dyn-h')).toContainText('2 条动态（hello world 2 条）');
     expect(errors).toEqual([]);
   } finally {
@@ -474,14 +485,13 @@ test('what comes right after a hidden 无 turn keeps a time above it; a stream o
     await openPlanner(page, mock);
     const stream = page.locator('#pl-stream');
     const empty = stream.locator('> .pl-empty');
-    const layer = (name) => page.locator('.pl-head > .pl-layer [data-layer="' + name + '"]').click();
     // What shows, in order: the dividers by their time.
     const shown = () => stream.evaluate((box) => [...box.children].filter((c) => c.offsetParent !== null)
       .map((c) => (c.matches('.event-time-divider') ? 'time ' + c.textContent : c.matches('.pl-dyn') ? 'row' : c.matches('.event.user') ? 'you'
         : c.matches('.event.system') ? 'line' : c.matches('.event.text') ? 'reply' : c.matches('.pl-empty') ? 'empty' : '')).filter(Boolean));
     await expect(empty.locator('.pl-example')).toHaveCount(3);
     expect(await shown()).toEqual(['empty']);
-    await layer('all');
+    await fullTimeline(page, true);
     await expect(empty.locator('.pl-example')).toHaveCount(3);
     expect(await shown()).toEqual(['empty']);
 
@@ -504,16 +514,16 @@ test('what comes right after a hidden 无 turn keeps a time above it; a stream o
     );
     await expect(stream.getByText('iso 没有别的了。')).toBeVisible();
     await expect(empty).toHaveCount(0);
-    // 含动态: the report reads under the hidden turn's 35, not under 16; of
-    // the two hidden before it only the last stays.
+    // 完整时间线: the report reads under the hidden turn's 35, not under
+    // 16; of the two hidden before it only the last stays.
     expect(await shown()).toEqual([
       'time ' + hm(at(16)), 'you', 'reply',
       'time ' + hm(at(35)), 'line', 'reply',
       'time ' + hm(at(45)), 'you', 'reply',
     ]);
-    // 对话: the row tells the report's time itself; your message has the
+    // Folded: the row tells the report's time itself; your message has the
     // hidden turn's.
-    await layer('talk');
+    await fullTimeline(page, false);
     await expect(stream.locator('.pl-dyn-h')).toHaveText('▸ ' + hm(at(37)) + ' · 1 条动态（iso 修复批次）');
     expect(await shown()).toEqual(['time ' + hm(at(16)), 'you', 'reply', 'row', 'time ' + hm(at(45)), 'you', 'reply']);
     expect(errors).toEqual([]);

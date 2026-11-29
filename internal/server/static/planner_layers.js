@@ -1,31 +1,31 @@
-// planner_layers.js — the Planner timeline's two layers (docs/rfc/planner.md
-// §15.14 ②, D113; revises D103's 汇报一行). 对话, the default, shows the
-// turns you started — your message, a session you handed over, your answer
-// to a question — with the Planner's whole reply. Every other turn is one
-// 动态 entry: a receipt (a report, a dispatch's outcome, custody's), a
-// session's SendMessage, a due reminder, the receipt of blocks not run or
-// refused, a scout run, a pre-meeting brief, a web lookup's answer, the
-// line a 单独聊 you opened left (§15.14 ⑥: its line opens it), a session
-// you opened ending a turn (§15.22 ①, D138), which is an entry only when
-// the Planner had something to say. The
-// entries between two of yours fold into one row
+// planner_layers.js — how the Planner's own conversation ("Planner 总览")
+// folds the turns you did not start (docs/rfc/planner.md §15.14 ②, D113;
+// §15.24 ③, D146). The conversation shows the turns you started — your
+// message, a session you handed over, your answer to a question — with the
+// Planner's whole reply. Every other turn is one 动态 entry: a receipt (a
+// report, a dispatch's outcome, custody's), a session's SendMessage, a due
+// reminder, the receipt of blocks not run or refused, a scout run, a
+// pre-meeting brief, a web lookup's answer, a session you opened ending a
+// turn (§15.22 ①, D138), which is an entry only when the Planner had
+// something to say. The entries between two of yours fold into one row
 // "▸ HH:MM–HH:MM · N 条动态（…）", which unfolds to one line each (time, task
 // or source, the Planner's first sentence, "→ 等你" when the turn asked you
 // or notified you), a line to the turn's whole reply. A shift change is one
-// separator line whose fold holds the handoff, never your bubble. 含动态 is
-// the timeline with those turns unfolded too, for looking into things (not
-// called 原始记录: that is a session's tool calls): all but a watch turn the
-// Planner had nothing to say on, which shows in neither layer (§15.24
-// 第 0 期: one comes every ten minutes). The choice is this device's
-// (localStorage). The page, the Alt+P drawer and a phone share the one
-// stream (#pl-center), so all three have both.
+// separator line whose fold holds the handoff, never your bubble.
+//
+// 完整时间线, a switch in the header's "⋯" menu, shows those turns unfolded
+// too, for looking into things (not called 原始记录: that is a session's
+// tool calls): all but a watch turn the Planner had nothing to say on,
+// which shows neither way (§15.24 第 0 期: one comes every ten minutes). The
+// choice is this device's (localStorage). The page, the Alt+P drawer and a
+// phone share the one stream (#pl-center), so it holds for all three.
 //
 // A turn is told by what started it, never by the model: its user entry's
 // source (planner/agent Source.Entry, contract.js PLANNER_TURN_*), a
-// SendMessage by its entry type, the gateway's report, reminder and 单独聊
-// lines by their own format. An entry with no source is yours, a merge of requests
+// SendMessage by its entry type, the gateway's report and reminder lines by
+// their own format. An entry with no source is yours, a merge of requests
 // of different sources, or older than the field: it is read part by part by
-// the gateway's markers, and what cannot be told stays in 对话.
+// the gateway's markers, and what cannot be told stays in the conversation.
 //
 // planner_view.js puts an invisible marker (.pl-turn, markerHtml) before
 // each turn's first element and one (.pl-end, endHtml) where a turn's result
@@ -82,9 +82,6 @@ const COALESCE_SPLIT_RE = /\n\[\d\d:\d\d\] /;
 // (wireup PromiseReminder), SEND_ERROR_RE the page's own line for a message
 // of yours that did not go out, which stays in view whatever turn it lands in.
 const REPORT_NOTE_RE = /^📨 (\S+) 汇报：/;
-// ASIDE_NOTE_RE is its line for a 单独聊 you opened (planner/agent
-// AsideNote, §15.14 ⑥): an entry whose line opens that session.
-const ASIDE_NOTE_RE = /^💬 (\S+) 你开了单独聊：([\s\S]*)$/;
 const REMINDER_NOTE_RE = /^到点提醒（/;
 const SEND_ERROR_RE = /^没有发出：/;
 // KEY_RE finds the session a receipt is about: a dispatched session's key,
@@ -103,7 +100,7 @@ const BY_SOURCE = new Set(['scout', 'briefing', 'lookup', 'morning', 'patrol']);
 // SOURCE_NAME names an entry by where it came from when no session does.
 const SOURCE_NAME = {
   receipt: '网关回执', unrun: '没执行的动作', refusal: '被拒的动作', scout: '巡检', briefing: '会前简报',
-  lookup: '网页查询', reminder: '到点提醒', morning: '晨间整理', peer: '会话消息', report: '汇报', aside: '单独聊',
+  lookup: '网页查询', reminder: '到点提醒', morning: '晨间整理', peer: '会话消息', report: '汇报',
   watch: '你开的会话', patrol: '项目巡查',
 };
 // MAX_NAMED is how many tasks or sources a row's parentheses name.
@@ -111,6 +108,8 @@ const MAX_NAMED = 3;
 const MODE_KEY = 'plannerLayer';
 
 const lay = {
+  // mode is 'talk' (the turns you did not start folded), or 'all' with
+  // 完整时间线 on.
   mode: lsGet(MODE_KEY, 'talk') === 'all' ? 'all' : 'talk',
   // running is whether the Planner is on a turn as the server last said
   // (GET /api/planner, a session_state frame), null when it has not: a
@@ -121,7 +120,6 @@ const lay = {
   lines: new Set(), // the entries unfolded to their whole reply
   shifts: new Set(), // the shift changes unfolded to their handoff
   handoffs: new Map(), // shift entry ID → the handoff as its message held it
-  onChange: null, // planner_view.js's repaint after a mode change
 };
 
 const hm = (t) => {
@@ -166,7 +164,7 @@ export function answerOf(text) {
 
 // plannerHead is what an event starts, null for one that starts nothing:
 // a turn (a user entry, a SendMessage) or an entry of its own (the
-// gateway's report, reminder and 单独聊 lines, the page's send error).
+// gateway's report and reminder lines, the page's send error).
 export function plannerHead(e) {
   if (!e) return null;
   const at = e.time || 0;
@@ -177,8 +175,6 @@ export function plannerHead(e) {
     const m = REPORT_NOTE_RE.exec(text);
     if (m) return { id, at, kind: 'report', layer: 'dyn', alone: true, key: m[1] };
     if (REMINDER_NOTE_RE.test(text)) return { id, at, kind: 'reminder', layer: 'dyn', alone: true };
-    const a = ASIDE_NOTE_RE.exec(text);
-    if (a) return { id, at, kind: 'aside', layer: 'dyn', alone: true, key: a[1], title: a[2].trim() };
     if (SEND_ERROR_RE.test(text)) return { id, at, kind: 'note', layer: 'talk', alone: true };
     return null;
   }
@@ -213,7 +209,7 @@ export function markerHtml(h) {
     '" data-pl-layer="' + h.layer + '" data-time="' + (h.at || 0) + '"' +
     (h.alone ? ' data-pl-alone="1"' : '') + (h.key ? ' data-pl-key="' + escAttr(h.key) + '"' : '') +
     (h.name ? ' data-pl-name="' + escAttr(h.name) + '"' : '') + (h.day ? ' data-pl-day="' + escAttr(h.day) + '"' : '') +
-    (h.ask ? ' data-pl-ask="1"' : '') + (h.title ? ' data-pl-title="' + escAttr(h.title) + '"' : '') + '></div>';
+    (h.ask ? ' data-pl-ask="1"' : '') + '></div>';
 }
 
 // endHtml is the invisible element where a turn's result came, for a
@@ -232,14 +228,20 @@ export function noteRunning(on) {
 // (处理汇报中), as the last layerStream saw it.
 export const plannerBusy = () => lay.busy;
 
-export const layerMode = () => lay.mode;
+// fullTimeline reports whether 完整时间线 is on; setFullTimeline switches
+// it, for this device. The caller folds the stream again.
+export const fullTimeline = () => lay.mode === 'all';
+export function setFullTimeline(on) {
+  lay.mode = on ? 'all' : 'talk';
+  lsSet(MODE_KEY, lay.mode);
+}
 
 // ---- reading the stream ----
 
 function itemOf(m) {
   const d = m.dataset;
   return { id: d.plId || '', kind: d.plKind || '', layer: d.plLayer || 'talk', alone: !!d.plAlone, at: Number(d.time || 0),
-    key: d.plKey || '', name: d.plName || '', day: d.plDay || '', ask: !!d.plAsk, title: d.plTitle || '', marker: m, els: [], run: null };
+    key: d.plKey || '', name: d.plName || '', day: d.plDay || '', ask: !!d.plAsk, marker: m, els: [], run: null };
 }
 
 // shows reports whether an element of a turn you started is something to
@@ -247,8 +249,8 @@ function itemOf(m) {
 // 动态 whole.
 const shows = (c) => !c.matches('.pl-ev-empty, .event-time-divider, .pl-turn, .pl-end');
 
-// layerStream folds the stream (#pl-stream) as the mode says and works out
-// whether the Planner is on a turn you did not start.
+// layerStream folds the stream (#pl-stream), unless 完整时间线 is on, and
+// works out whether the Planner is on a turn you did not start.
 export function layerStream(box) {
   if (!box) return;
   // A row built again as events stream in: its button holding the focus
@@ -304,13 +306,13 @@ export function layerStream(box) {
   }
   close();
   lay.busy = !!last && last.layer !== 'talk' && open && lay.running !== false;
-  // A watch turn the Planner had nothing to say on shows in neither layer
-  // (.pl-nothing): no entry under 对话 (a row of nothing else is no row),
-  // its bubbles hidden under 含动态.
+  // A watch turn the Planner had nothing to say on never shows
+  // (.pl-nothing): no entry of a row (a row of nothing else is no row), its
+  // bubbles hidden under 完整时间线.
   const under = (it) => it === last && open && lay.running !== false;
   const nothing = new Set();
   // timeless are those of them whose time nothing in view tells: all under
-  // 含动态; under 对话 a row tells its entries' span, so the ones after a
+  // 完整时间线; folded, a row tells its entries' span, so the ones after a
   // run's last entry.
   const timeless = [];
   for (const r of runs) {
@@ -426,7 +428,6 @@ function mergeReports(items) {
 
 // entryName is the task or source an entry is about.
 function entryName(it) {
-  if (it.kind === 'aside') return SOURCE_NAME.aside;
   if (it.key) return sessionTitle(it.key);
   if (it.kind === 'peer' && it.name) return it.name;
   return SOURCE_NAME[it.kind] || '动态';
@@ -508,21 +509,15 @@ function rowEl(items, last) {
 function lineHtml(it, name, last) {
   const open = lay.lines.has(it.id);
   const one = entryLine(it, last);
-  // A 单独聊's line is the way back into it, not a reply to unfold; its
-  // title names it once it ended and the list no longer does.
-  const act = it.kind === 'aside' && it.key
-    ? 'data-action="planner-open-session" data-key="' + escAttr(it.key) + '"' + (it.title ? ' data-title="单独聊：' + escAttr(it.title) + '"' : '')
-    : 'data-action="planner-dyn-line" aria-expanded="' + open + '"';
   return '<div class="pl-dyn-item" data-id="' + escAttr(it.id) + '" data-n="' + it.els.length + '">' +
-    '<button type="button" class="pl-dyn-line" ' + act + ' title="' + escAttr(formatAbsTime(it.at)) + '">' +
+    '<button type="button" class="pl-dyn-line" data-action="planner-dyn-line" aria-expanded="' + open + '" title="' + escAttr(formatAbsTime(it.at)) + '">' +
       '<span class="pl-dyn-t">' + esc(hm(it.at)) + '</span><span class="pl-dyn-src">' + esc(name) + '</span>' +
       (one ? '<span class="pl-dyn-one">' + esc(one) + '</span>' : '') +
-      (asksYou(it) ? '<span class="pl-dyn-wait">→ 等你</span>' : '') +
-      (it.kind === 'aside' ? '<span class="pl-dyn-go" aria-hidden="true">▸</span>' : '') + '</button></div>';
+      (asksYou(it) ? '<span class="pl-dyn-wait">→ 等你</span>' : '') + '</button></div>';
 }
 
-// fillLine unfolds an entry to its whole reply: its bubbles as the 含动态
-// view shows them, copied, cards and all (their buttons act by data-action).
+// fillLine unfolds an entry to its whole reply: its bubbles as 完整时间线
+// shows them, copied, cards and all (their buttons act by data-action).
 function fillLine(box, it) {
   if (!box || box.querySelector('.pl-dyn-full')) return;
   const full = document.createElement('div');
@@ -582,24 +577,7 @@ function fillShift(el) {
   runPendingAsync();
 }
 
-// paintLayerSwitch writes 对话 | 含动态 as the mode is.
-export function paintLayerSwitch() {
-  document.querySelectorAll('.pl-layer [data-layer]').forEach((b) => {
-    b.setAttribute('aria-pressed', String(b.dataset.layer === lay.mode));
-  });
-}
-
-export function setOnLayerChange(fn) { lay.onChange = fn; }
-
 registerActions({
-  'planner-layer': (el) => {
-    const mode = el.dataset.layer === 'all' ? 'all' : 'talk';
-    if (mode === lay.mode) return;
-    lay.mode = mode;
-    lsSet(MODE_KEY, mode);
-    paintLayerSwitch();
-    if (lay.onChange) lay.onChange();
-  },
   'planner-dyn': (el) => {
     const row = el.closest('.pl-dyn');
     const list = row?.querySelector('.pl-dyn-list');

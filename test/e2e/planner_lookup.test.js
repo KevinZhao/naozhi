@@ -4,10 +4,11 @@
 // question and the answer's first sentence, the source sites as links, the
 // whole answer and each fact's quote in the fold. A failed lookup says why.
 // Under 对话 the answers are 动态 (§15.14 ②): one row, 网页查询 3 条; the
-// cards are what 含动态 shows.
+// cards are what 完整时间线 shows.
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
+const { fullTimeline } = require('./planner_left');
 
 const PLANNER = 'planner:main';
 const now = Date.now();
@@ -51,7 +52,7 @@ test('lookup line and query card', async ({ page }) => {
     await expect(stream.locator('.pl-act-lookup')).toHaveText('查一下 · M4 Max 内存带宽');
     await expect(stream.locator('.pl-dyn-who')).toHaveText('（网页查询 3 条）');
     await expect(stream.locator('details.pl-lookup[data-run="' + RUN + '"]')).toBeHidden();
-    await page.click('.pl-head > .pl-layer [data-layer="all"]');
+    await fullTimeline(page, true);
     await expect(stream.locator('.pl-dyn')).toHaveCount(0);
     // The answer is no bubble of yours, nor raw JSON.
     await expect(stream.locator('.event.user')).toHaveCount(0);

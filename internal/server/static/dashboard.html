@@ -222,9 +222,10 @@
        shown under body.nz-view-system. renderSystemView() in dashboard.js
        paints the read-only daemon status list (GET /api/system/daemons). -->
   <main class="system-main" id="system-main" aria-label="系统" hidden></main>
-  <!-- Planner page (planner_view.js): left 要你处理 / 进行中的事 / 其他, the
-       Planner conversation in the middle. The workbench (#fv-drawer) docks
-       on the right as in the chat view. -->
+  <!-- Planner page (planner_view.js): left 要你处理 / 进行中的事 / 其他; in
+       the middle the conversation of what is chosen there, the Planner's
+       own or a line of work's, which has its panel beside it. The workbench
+       (#fv-drawer) docks on the right as in the chat view. -->
   <main class="planner-main" id="planner-main" aria-label="Planner" hidden>
     <aside class="pl-left" id="pl-left" aria-label="要你处理、进行中的事与其他">
       <button type="button" class="pl-left-toggle" id="pl-left-toggle" aria-expanded="false" aria-controls="pl-left-body">
@@ -274,10 +275,6 @@
              that have one into view; page only, the drawer has no left
              column. -->
         <span class="pl-news pl-page-only" id="pl-news" hidden><button type="button" class="pl-link" data-action="tasks-show-new" title="看下一件新结果"></button><span class="pl-news-sep" aria-hidden="true">·</span><button type="button" class="pl-link pl-news-all" data-action="tasks-seen-all">全部已读</button></span>
-        <!-- 对话 | 含动态 (planner_layers.js, §15.14 ②): the turns you
-             started with the rest folded into 动态 rows, or those unfolded
-             too. -->
-        <span class="pl-layer" role="group" aria-label="时间线"><button type="button" class="pl-layer-b" data-action="planner-layer" data-layer="talk" aria-pressed="true" title="只看你和 Planner 的对话，其余折成动态">对话</button><button type="button" class="pl-layer-b" data-action="planner-layer" data-layer="all" aria-pressed="false" title="回执、巡检、观察这些机器触发的回合也逐条展开">含动态</button></span>
         <span class="pl-head-sp"></span>
         <button type="button" class="files-dl-btn pl-page-only" data-action="workbench-toggle" title="工作台（预览 · 产出 · 文件 · 详情）">工作台</button>
         <details class="pl-more pl-page-only" id="pl-more">
@@ -293,29 +290,64 @@
         <!-- The Planner's open questions with options. -->
         <div class="pl-cards" id="pl-cards" role="list" aria-label="待你回答" hidden></div>
       </div>
-      <!-- A session card opened in the middle column (planner_chat.js): the
-           breadcrumb back to the conversation, 停止 while it is a dispatched
-           session in progress, its status line, its events. -->
+      <!-- A line of work chosen in the left column (planner_thing.js,
+           §15.24 ③): its name with where it stands, 停止 while one of its
+           sessions runs, the switch of its panel, and its conversation: the
+           milestones of its sessions, merged by time. -->
+      <div class="pl-thing" id="pl-thing" hidden>
+        <header class="pl-head">
+          <div class="pl-thing-title"><b id="pl-thing-name"></b><span class="pl-thing-where" id="pl-thing-where"></span></div>
+          <button type="button" class="pl-pin" id="pl-thing-pin" data-action="planner-jump-ask" hidden></button>
+          <span class="pl-head-sp"></span>
+          <button type="button" class="files-dl-btn" id="pl-thing-stop" data-action="task-stop" hidden>停止</button>
+          <button type="button" class="files-dl-btn pl-panel-b" id="pl-panel-b" data-action="thing-panel" aria-pressed="false" aria-controls="pl-panel" title="这件事的未了事项、会话与产出">面板</button>
+          <details class="pl-more" id="pl-thing-more">
+            <summary class="files-dl-btn" title="更多" aria-label="更多">⋯</summary>
+            <div class="pl-tools" id="pl-thing-tools"></div>
+          </details>
+        </header>
+        <div class="events pl-events" id="pl-thing-events" role="log" aria-live="off"><div id="pl-thing-stream"></div></div>
+      </div>
+      <!-- A session opened by itself in the middle column (planner_chat.js),
+           the expert's view: the breadcrumb back to the conversation it was
+           opened from, 停止 while it is a dispatched session in progress,
+           its status line, its events. -->
       <div class="pl-sess" id="pl-sess" hidden>
         <header class="pl-head">
-          <nav class="pl-crumb" aria-label="位置"><button type="button" class="pl-link" data-action="planner-close-session">Planner</button><span aria-hidden="true">›</span><span class="pl-crumb-thing" id="pl-sess-thing" hidden></span><b id="pl-sess-name"></b><button type="button" class="pl-sess-rename" id="pl-sess-rename" data-action="planner-aside-rename" title="改标题" aria-label="改标题" hidden>✎</button></nav>
+          <nav class="pl-crumb" aria-label="位置"><button type="button" class="pl-link" data-action="planner-close-session">Planner</button><span aria-hidden="true">›</span><button type="button" class="pl-link pl-crumb-thing" id="pl-sess-thing" data-action="planner-back-thing" title="回到这件事的对话" hidden></button><b id="pl-sess-name"></b></nav>
           <!-- The conversation's header is hidden under the opened session:
                its 要你决定 N stays here, and goes back to the questions. -->
           <button type="button" class="pl-pin" id="pl-sess-pin" data-action="planner-jump-ask" hidden></button>
           <span class="pl-head-sp"></span>
           <button type="button" class="files-dl-btn" data-action="workbench-toggle" title="工作台（预览 · 产出 · 文件 · 详情）">工作台</button>
           <button type="button" class="files-dl-btn" id="pl-sess-stop" data-action="task-stop" title="停止这个会话正在做的事" hidden>停止</button>
-          <!-- A 单独聊's close (§15.14 ⑥): neither is required, it is put
-               away 24 hours idle as any session you opened. -->
-          <button type="button" class="files-dl-btn" id="pl-sess-hand" data-action="planner-aside-handoff" title="把这次单独聊交给 Planner，可以补一句话" hidden>交给<span class="pl-hand-to"> Planner</span></button>
-          <button type="button" class="files-dl-btn" id="pl-sess-end" data-action="planner-aside-end" title="结束这次单独聊，移到历史" hidden>结束</button>
         </header>
         <div class="pl-sess-status"><span class="pl-sess-line" id="pl-sess-line"></span><button type="button" class="pl-link" id="pl-sess-raw" data-action="planner-sess-raw" aria-pressed="false">原始记录</button></div>
         <div class="events pl-events" id="pl-sess-events" role="log" aria-live="off"><div id="pl-sess-stream"></div></div>
       </div>
-      <!-- The input box (planner_chat.js): to the Planner, or to the opened session. -->
+      <!-- The input box (planner_chat.js): to the Planner, to the line of
+           work shown, or to the session opened by itself. -->
       <div class="pl-composer" id="pl-composer" hidden></div>
     </section>
+    <!-- The panel of the line of work shown (planner_thing.js): 未了 and 会话
+         filled from the ledger (fronts.js), 产出 from its sessions' outputs.
+         It stays on the page when the drawer takes #pl-center; on a phone
+         it opens over the page from the line's "⋯". -->
+    <aside class="pl-panel" id="pl-panel" aria-label="这件事的未了事项、会话与产出" hidden>
+      <header class="pl-panel-head">
+        <div class="pl-panel-tabs" role="tablist" aria-label="这件事">
+          <button type="button" class="pl-panel-tab" role="tab" id="pl-tab-items" data-action="thing-tab" data-tab="items" aria-selected="true" aria-controls="pl-panel-items">未了<span class="tk-n"></span></button>
+          <button type="button" class="pl-panel-tab" role="tab" id="pl-tab-sess" data-action="thing-tab" data-tab="sess" aria-selected="false" aria-controls="pl-panel-sess">会话<span class="tk-n"></span></button>
+          <button type="button" class="pl-panel-tab" role="tab" id="pl-tab-out" data-action="thing-tab" data-tab="out" aria-selected="false" aria-controls="pl-panel-out">产出<span class="tk-n"></span></button>
+        </div>
+        <button type="button" class="btn-close" data-action="thing-panel" title="收起面板" aria-label="收起面板">&times;</button>
+      </header>
+      <div class="pl-panel-body">
+        <div class="pl-panel-pane" id="pl-panel-items" role="tabpanel" aria-labelledby="pl-tab-items"></div>
+        <div class="pl-panel-pane" id="pl-panel-sess" role="tabpanel" aria-labelledby="pl-tab-sess" hidden></div>
+        <div class="pl-panel-pane" id="pl-panel-out" role="tabpanel" aria-labelledby="pl-tab-out" hidden></div>
+      </div>
+    </aside>
   </main>
   <!-- Planner drawer (planner_drawer.js, docs/rfc/planner.md §15.3 ②):
        desktop Alt+P from any view; holds #pl-center while open. -->
@@ -381,8 +413,6 @@
       <span class="ad-agent" id="ad-agent"></span>
     </div>
     <div class="ad-actions">
-      <!-- An aside on a Planner reply becomes a 单独聊 (planner_chat.js, §15.14 ⑥). -->
-      <button type="button" class="ad-to-aside" id="ad-aside" data-action="scratch-aside" hidden disabled>转成单独聊</button>
       <button type="button" class="ad-close btn-close" id="ad-close" title="关闭" aria-label="关闭追问窗口">&times;</button>
     </div>
   </header>

@@ -111,9 +111,9 @@ const red = (page) => page.evaluate(() => {
   return c;
 });
 
-// openPlanner opens the page on the whole timeline (含动态): the lines and
+// openPlanner opens the page on the whole timeline (完整时间线): the lines and
 // cards here are how it shows every turn, and how a 动态 entry unfolds
-// (planner_layers.test.js: 对话 folds the reports and messages).
+// (planner_layers.test.js: folded, the reports and messages are 动态 rows).
 async function openPlanner(page, mock) {
   await page.addInitScript(() => localStorage.setItem('nz:plannerLayer', '"all"'));
   await page.goto(mock.url + '/dashboard');

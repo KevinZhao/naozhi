@@ -6,10 +6,8 @@
 //     a chat opened from 会话 open;
 //   - a 等你 whose first read failed is read again;
 //   - the one input box keeps each target's draft (each node's Planner its
-//     own): a 单独聊's half-written text does not ride to the Planner or to
-//     another session;
-//   - an ended 单独聊's line opens it under its title, saying it ended;
-//   - 结束's toast is a success, not an error's red;
+//     own): a session's half-written text does not ride to the Planner or
+//     to another session;
 //   - filtered to the new results, 全部已读 shows once.
 // Screenshots go to test-results, and to $NZ_SHOTS_DIR when set.
 const fs = require('fs');
@@ -163,31 +161,20 @@ test('要你处理 whose first read failed is read again with the socket up', as
   }
 });
 
-test('the input box keeps each target\'s draft: a 单独聊\'s, a task\'s, the Planner\'s', async ({ browser }) => {
+test('the input box keeps each target\'s draft: the Planner\'s, a task\'s, another task\'s', async ({ browser }) => {
   test.setTimeout(90000);
   const ctx = await browser.newContext(DESK);
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const mock = await startMockServer({ ws: true, sessions: sessionsWithTasks(), tasks: taskData(), plannerEvents: plannerEvents(), planner, sendCreates: true,
+  const mock = await startMockServer({ ws: true, sessions: sessionsWithTasks(), tasks: taskData(), plannerEvents: plannerEvents(), planner,
     inbox: { open: [], closed: [], counts: { open: 0, badge: 0 } }, custody: { paused: false, sessions: [] } });
   try {
     await openPlanner(page, mock);
     const input = page.locator('#pl-input');
+    // The box has no "发给": what the middle column shows is its target.
+    await expect(page.locator('#pl-composer select, #pl-to')).toHaveCount(0);
     await input.fill('iso 给 Planner 的半句');
-    await page.locator('#pl-to').selectOption('new');
-    // 发给 新对话 is picked with the text typed: it sends it.
-    await input.fill('iso 第一句');
-    await input.press('Enter');
-    await expect(page.locator('#pl-sess-name')).toHaveText('单独聊：iso 第一句');
-    await expect(input).toHaveValue('');
-    await input.fill('iso 写到一半的话');
-    await page.click('#pl-sess .pl-crumb [data-action="planner-close-session"]');
-    await expect(page.locator('#pl-sess')).toBeHidden();
-    await expect(input).toHaveValue('');
-    await shot(page, 'draft-back-planner');
-    await input.press('Enter');
-    expect(mock.plannerSendCalls).toEqual([]);
 
     // Task A, then task B straight from it: each its own.
     await openTask(page, TASK_A);
@@ -200,55 +187,17 @@ test('the input box keeps each target\'s draft: a 单独聊\'s, a task\'s, the P
     await openTask(page, TASK_A);
     await expect(input).toHaveValue('iso 给 A 的话');
 
-    // The 单独聊's comes back with it.
+    // The Planner's comes back with it.
     await page.click('#pl-sess .pl-crumb [data-action="planner-close-session"]');
-    await expect(page.locator('#pl-stream .pl-dyn')).not.toHaveCount(0, { timeout: 15000 });
-    await page.locator('#pl-stream .pl-dyn-h').click();
-    await page.locator('#pl-stream .pl-dyn-line').first().click();
-    await expect(page.locator('#pl-sess-name')).toHaveText('单独聊：iso 第一句');
-    await expect(input).toHaveValue('iso 写到一半的话');
+    await expect(page.locator('#pl-sess')).toBeHidden();
+    await expect(input).toHaveValue('iso 给 Planner 的半句');
+    await shot(page, 'draft-back-planner');
     expect(mock.plannerSendCalls).toEqual([]);
+    expect(mock.sendCalls).toEqual([]);
     expect(errors).toEqual([]);
   } finally {
     await ctx.close();
     mock.server.close();
-  }
-});
-
-test('an ended 单独聊\'s line opens it under its title, saying it ended; 结束\'s toast is a success', async ({ browser }) => {
-  test.setTimeout(60000);
-  for (const [name, opts] of [['desk-light', Object.assign({ colorScheme: 'light' }, DESK)], ['phone-dark', Object.assign({ colorScheme: 'dark' }, PHONE)]]) {
-    const ctx = await browser.newContext(opts);
-    const page = await ctx.newPage();
-    const errors = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    const mock = await startMockServer({ ws: true, plannerEvents: plannerEvents(), planner, sendCreates: true });
-    try {
-      await openPlanner(page, mock);
-      await page.locator('#pl-to').selectOption('new');
-      await page.fill('#pl-input', 'iso 今天几号？顺便看看天气');
-      await page.locator('#pl-send').click();
-      await expect(page.locator('#pl-sess-end')).toBeVisible();
-      await page.click('#pl-sess-end');
-      const toast = page.locator('#toast');
-      await expect(toast).toHaveText('单独聊已结束，移到了历史');
-      await expect(toast).toHaveClass(/\bsuccess\b/);
-      await shot(page, 'aside-ended-toast-' + name);
-
-      await expect(page.locator('#pl-stream .pl-dyn')).not.toHaveCount(0, { timeout: 15000 });
-      await page.locator('#pl-stream .pl-dyn-h').click();
-      await page.locator('#pl-stream .pl-dyn-line').first().click();
-      await expect(page.locator('#pl-sess')).toBeVisible();
-      await expect(page.locator('#pl-sess-name')).toHaveText('单独聊：iso 今天几号？');
-      await expect(page.locator('#pl-target-to')).toHaveText('→ 单独聊：iso 今天几号？');
-      await expect(page.locator('#pl-target-note')).toHaveText('已结束，在历史里');
-      await expect(page.locator('#pl-input')).toBeDisabled();
-      await shot(page, 'aside-ended-reopen-' + name);
-      expect(errors).toEqual([]);
-    } finally {
-      await ctx.close();
-      mock.server.close();
-    }
   }
 });
 

@@ -13,21 +13,25 @@
 // menu holds the seldom used controls — browser notifications (only while
 // the browser has not asked yet), the one pause of pushes and custody (D94:
 // no push goes out and no session is replied for while it holds) and 停用
-// Planner — and while paused the header says so, with 恢复. Middle: the planner:main event
+// Planner — and while paused the header says so, with 恢复. Middle, what the
+// left column's 进行中的事 has chosen. "Planner 总览" is the planner:main event
 // stream with the morning briefs of GET /api/planner/briefs placed in it by
-// the time they were made (D91), its action blocks and the sessions it names
-// as cards (planner_cards.js), and the input box and the opened session card
-// (planner_chat.js). Right: the workbench, on planner:main or the opened
-// session (workbench_panes.js); it opens only from its button and leaves the
-// left column as it is (D91). On a phone the left column is a block above
-// the stream that, unfolded, takes the stream's place.
+// the time they were made (D91), its action blocks and the sessions and
+// lines of work it names as cards (planner_cards.js); a line of work is its
+// own conversation with its panel beside it (planner_thing.js); a session
+// opens by itself over either (planner_chat.js, which also owns the one
+// input box). Right: the workbench, on planner:main or the opened session
+// (workbench_panes.js); it opens only from its button and leaves the left
+// column as it is (D91). On a phone the left column is a block above the
+// stream that, unfolded, takes the stream's place.
 //
 // The stream follows a WS subscription to planner:main; GET
 // /api/sessions/events loads the first page, the older ones as the stream is
 // scrolled to its top, and polls while the subscription is not live. What the gateway writes for the Planner (its receipts) is not
 // shown, but for your answer to a question, which is your bubble; its
-// "收到，正在看" to subscribers is the input box's note (D91). Under 对话
-// the turns you did not start fold into 动态 rows (planner_layers.js, D113). The gateway's notes in the conversation (due reminders, dispatch
+// "收到，正在看" to subscribers is the input box's note (D91). The turns
+// you did not start fold into 动态 rows (planner_layers.js, D113) unless
+// the "⋯" menu's 完整时间线 is on. The gateway's notes in the conversation (due reminders, dispatch
 // outcomes) live in its in-memory history, which a restart drops: the first
 // page merges in the journaled ones from GET /api/planner/notes by time.
 //
@@ -49,7 +53,9 @@
 // The middle column (#pl-center) is one component with two hosts: the page
 // and the Planner drawer (planner_drawer.js, §15.3 ②), which gets the very
 // nodes moved in. pl.host says which one runs it, so every id and handler
-// here serves both; opening the page takes it back from the drawer.
+// here serves both; opening the page takes it back from the drawer. The
+// drawer shows the Planner's own conversation only: a line of work chosen
+// on the page stays the page's (pl.kept), with its panel.
 // Layering: never import dashboard.js back; setActivityView is a shell slot.
 import { NZ_CONTRACT } from './contract.js';
 import { sessionList, ui } from './state.js';
@@ -61,7 +67,8 @@ import { renderMd, runPendingAsync } from './render_md.js';
 import { inbox, isLit, light, notifySupported, onInboxCount, onNotify, requestNotifyPermission, revealFocus } from './notify.js';
 import { followWorkbenchSubject, noteWorkbenchEvent } from './workbench_panes.js';
 import { decisionActsHtml, decorateEvents, noteWorkspaces, paintSessionCards, refreshHealth, tidyEmpty, unitName, webLinkHtml, workspaceName } from './planner_cards.js';
-import { clearAck, clearPending, closePlannerSession, mountComposer, noteAck, notePlannerStatus, openPlannerSession, showPlannerLeft } from './planner_chat.js';
+import { clearAck, clearPending, mountComposer, noteAck, notePlannerStatus, openPlannerSession, showPlannerHome, showPlannerLeft } from './planner_chat.js';
+import './planner_thing.js';
 import { onSessionsApplied } from './session_list.js';
 import { countHeadHtml, ensureTasks, inProgress, mountTasks, newResultIds, newResults, refreshTasks, revealTask, taskCounts, taskOf } from './tasks.js';
 import { frontCounts, frontsRead, frontsWritable, mountFronts, openThing, paintFronts, refreshFronts, revealFixer, shownThing, thingName, thingOf } from './fronts.js';
@@ -73,7 +80,7 @@ import { WS_STATES, wsm } from './ws_manager.js';
 import { shell } from './shell.js';
 import { followPane, notePane, placedPane, settlePane } from './scroll_follow.js';
 import { EARLIER_PAGE_LIMIT, EVENT_DIVIDER_GAP_MS, formatAbsTime, formatMonthDayTime, lastDividerTime, timeAgo, timeDividerHtml } from './utilities.js';
-import { answerOf, endHtml, layerMode, layerStream, markerHtml, noteRunning, paintLayerSwitch, plannerBusy, plannerHead, setOnLayerChange } from './planner_layers.js';
+import { answerOf, endHtml, fullTimeline, layerStream, markerHtml, noteRunning, plannerBusy, plannerHead, setFullTimeline } from './planner_layers.js';
 
 const PLANNER_KEY = 'planner:main';
 // EVENTS_LIMIT is the first page of the conversation; later events come in
@@ -595,8 +602,9 @@ function paintInlineCards(items) {
   paintPin(mine.length);
 }
 
-// paintPin writes "要你决定 N" in the conversation's header and in the opened
-// session's (§15.12 ⑤, D103), N the questions at the conversation's end:
+// paintPin writes "要你决定 N" in the conversation's header, a line of
+// work's and the opened session's (§15.12 ⑤, D103), N the questions at the
+// Planner's conversation's end:
 // not red (the badge is the one red count, D91), none with none. A phone's
 // header with the machine switch or N 件新结果 says "决定 N" (responsive.css).
 function paintPin(n) {
@@ -608,15 +616,16 @@ function paintPin(n) {
   }
 }
 
-// jumpToAsk brings the questions at the conversation's end into view and
-// lights them (one, given its ref): from the opened session's header back to
-// the conversation, from a phone's unfolded left block onto it.
+// jumpToAsk brings the questions at the Planner's conversation's end into
+// view and lights them (one, given its ref): from the header of a line of
+// work or an opened session back to that conversation, from a phone's
+// unfolded left block onto it.
 //
 // The focus goes to the question's first answer (the first question's for
 // the pin): the button pressed scrolled away, and Tab from it would cross
 // the whole left column and the conversation to get there.
 function jumpToAsk(ref) {
-  closePlannerSession(false);
+  showPlannerHome();
   showPlannerLeft(false);
   const box = $('pl-cards');
   if (!box || box.hidden) return;
@@ -628,9 +637,10 @@ function jumpToAsk(ref) {
 }
 
 // showSession shows session key where the left column has it: the line of
-// work it is one of opens on it in the middle column; else 其他 opens (on a
-// phone the left block too) around the finding it was dispatched to fix, or
-// its card, which expand opens on its digest.
+// work it is one of opens in the middle column, its conversation brought to
+// that session; else 其他 opens (on a phone the left block too) around the
+// finding it was dispatched to fix, or its card, which expand opens on its
+// digest.
 function showSession(key, expand) {
   const line = thingOf(key);
   if (line) {
@@ -920,18 +930,17 @@ function paintTools() {
   // Repainting under the custom-pause input would drop what is typed; only
   // the input holding focus counts (Chromium focuses the clicked 自定义).
   if (pl.customPause && document.activeElement?.id === 'pl-pause-hours') return;
-  box.innerHTML = layerToolHtml() + newsToolHtml() + notifyToolHtml() +
+  box.innerHTML = timelineToolHtml() + newsToolHtml() + notifyToolHtml() +
     '<div class="pl-tool" title="暂停期间不推送，也不替任何会话回话；正在跑的回合不受影响"><span class="pl-tool-l">暂停推送与托管</span><div class="pl-tool-btns">' + pauseToolHtml() + '</div></div>' +
     '<div class="pl-tool">' + stopToolHtml() + '</div>' +
     '<div class="pl-tool"><button type="button" class="pl-link" data-action="memory-open" data-node="' + escAttr(plannerHost.node) + '" title="这台机器的 Planner 和各项目会话记住的事">懂你（记忆）›</button></div>';
 }
 
-// layerToolHtml is 对话 | 含动态 in the "⋯" menu, where a phone has it: its
-// header has no room (responsive.css).
-function layerToolHtml() {
-  const mode = layerMode();
-  const b = (m, label) => '<button type="button" class="pl-layer-b" data-action="planner-layer" data-layer="' + m + '" aria-pressed="' + (mode === m) + '">' + label + '</button>';
-  return '<div class="pl-tool pl-layer-tool"><span class="pl-tool-l">时间线</span><span class="pl-layer" role="group" aria-label="时间线">' + b('talk', '对话') + b('all', '含动态') + '</span></div>';
+// timelineToolHtml is the "⋯" menu's 完整时间线: off, the turns you did not
+// start fold into 动态 rows; on, they show one by one (planner_layers.js).
+function timelineToolHtml() {
+  return '<div class="pl-tool" title="回执、巡检、观察这些机器触发的回合也逐条展开；关掉时它们折成动态行"><label class="pl-switch">' +
+    '<input type="checkbox" id="pl-timeline" data-action-change="planner-timeline"' + (fullTimeline() ? ' checked' : '') + '><span>完整时间线</span></label></div>';
 }
 
 // newsToolHtml is 全部已读 in the "⋯" menu, where a phone has it: its
@@ -1200,7 +1209,13 @@ const SNAPSHOT_RE = /^<naozhi-snapshot(?:\s[^>]*\/>|[\s>][\s\S]*?<\/naozhi-snaps
 const SNAPSHOT_CUT_RE = /^<naozhi-snapshot[\s>][\s\S]*$/;
 const SESSION_REF_RE = /^<naozhi-session-ref>(\{[^\n]*?\})<\/naozhi-session-ref>\s*/;
 const SESSION_REF_CUT_RE = /^<naozhi-session-ref>[\s\S]*$/;
-const GATEWAY_HEAD_RE = /^<naozhi-(?:snapshot[\s>]|session-ref>)/;
+// FRONT_REF_RE is the line of work a message was said in, leading it as a
+// session's reference does (planner/agent SendFront: none of the line's
+// sessions could take it, so the Planner did). It becomes a fence that
+// planner_cards.js turns into the card that jumps to that line.
+const FRONT_REF_RE = /^<naozhi-front-ref>(\{[^\n]*?\})<\/naozhi-front-ref>\s*/;
+const FRONT_REF_CUT_RE = /^<naozhi-front-ref>[\s\S]*$/;
+const GATEWAY_HEAD_RE = /^<naozhi-(?:snapshot[\s>]|session-ref>|front-ref>)/;
 const IMAGES_ONLY_RE = /^\[\+\d+ image\(s\)\]$/;
 // RECEIPT_RE is a gateway receipt to the Planner (planner/agent Tell: a
 // dispatch's outcome, your answer to its question, a task you stopped):
@@ -1256,6 +1271,10 @@ function plannerEvents(e) {
 // CLI_NOISE are the CLI's own system lines (its API retries), which say
 // nothing to you about the Planner's work.
 const CLI_NOISE = new Set(['api_retry']);
+// ASIDE_NOTE_RE is the line a 单独聊 left in the conversation before v0.11
+// ("💬 <key> 你开了单独聊：<title>"): those sessions are ordinary ones now,
+// listed under 其他, and the line is not shown.
+const ASIDE_NOTE_RE = /^💬 \S+ 你开了单独聊：/;
 
 // withoutSnapshot is e as the conversation shows it, null for a receipt, CLI
 // noise or a permission the Planner's own tool was refused (nothing for you
@@ -1263,7 +1282,7 @@ const CLI_NOISE = new Set(['api_retry']);
 function withoutSnapshot(e) {
   if (e.type === 'user' && RECEIPT_RE.test(e.detail || e.summary || '')) return answerBubble(e);
   if (e.type === 'user' && WATCH_RE.test(e.detail || e.summary || '')) return null;
-  if (e.type === 'system' && CLI_NOISE.has(e.summary)) return null;
+  if (e.type === 'system' && (CLI_NOISE.has(e.summary) || ASIDE_NOTE_RE.test(e.summary || ''))) return null;
   if (e.type === 'permission_denied') return null;
   const sc = e.type === 'user' && SCOUT_RE.exec(e.detail || e.summary || '');
   if (sc) return Object.assign({}, e, { type: 'system', summary: '来自巡检：' + sc[1] + ' 条新发现', detail: '' });
@@ -1275,13 +1294,15 @@ function withoutSnapshot(e) {
   if (lk) return Object.assign({}, e, { type: 'system', summary: '🔎 ' + lk[2] + ' ' + unescapeAttr(lk[1]), detail: '' });
   if (e.type !== 'user' || !GATEWAY_HEAD_RE.test(e.detail || e.summary || '')) return e;
   let ref = '';
-  let detail = (e.detail || '').replace(SESSION_REF_RE, (_, r) => { ref = r; return ''; });
+  let front = '';
+  let detail = (e.detail || '').replace(SESSION_REF_RE, (_, r) => { ref = r; return ''; }).replace(FRONT_REF_RE, (_, r) => { front = r; return ''; });
   const cut = SNAPSHOT_CUT_RE.test(detail.replace(SNAPSHOT_RE, ''));
-  detail = detail.replace(SNAPSHOT_RE, '').replace(SNAPSHOT_CUT_RE, '').replace(SESSION_REF_CUT_RE, '');
+  detail = detail.replace(SNAPSHOT_RE, '').replace(SNAPSHOT_CUT_RE, '').replace(SESSION_REF_CUT_RE, '').replace(FRONT_REF_CUT_RE, '');
   if (cut) detail = '（消息过长，气泡里显示不下）';
   if (ref) detail = '```naozhi-session-ref\n' + ref + '\n```\n' + detail;
+  if (front) detail = '```naozhi-front-ref\n' + front + '\n```\n' + detail;
   const handed = /^<naozhi-session-ref>/.test(e.summary || '');
-  let summary = (e.summary || '').replace(SESSION_REF_RE, '').replace(SESSION_REF_CUT_RE, '');
+  let summary = (e.summary || '').replace(SESSION_REF_RE, '').replace(SESSION_REF_CUT_RE, '').replace(FRONT_REF_RE, '').replace(FRONT_REF_CUT_RE, '');
   summary = summary.replace(SNAPSHOT_RE, '').replace(SNAPSHOT_CUT_RE, '');
   // Pictures with no text: the snapshot took the space before the summary's
   // " [+N image(s)]", which the bubble drops only after one.
@@ -1301,7 +1322,7 @@ function answerBubble(e) {
 }
 
 // renderOpts: a reply of this node's Planner offers ↗ 追问 (the drawer runs
-// on this node; §15.14 ⑥ makes it a 单独聊).
+// on this node).
 const renderOpts = () => ({ key: PLANNER_KEY, ask: isLocalNode(plannerHost.node) });
 
 // renderPlanner renders events as the conversation shows them, a time
@@ -1328,8 +1349,8 @@ function renderPlanner(events, prevTime) {
   return html;
 }
 
-// relayer folds the stream as the 对话 | 含动态 switch says, and repaints
-// what follows from it: the empty conversation's text, which goes by what
+// relayer folds the stream, unless 完整时间线 is on, and repaints what
+// follows from it: the empty conversation's text, which goes by what
 // the fold left to read, and the status, which says 处理汇报中 while a turn
 // you did not start runs.
 function relayer() {
@@ -1593,7 +1614,6 @@ function revealedTop() {
 
 function startConversation() {
   mountComposer();
-  paintLayerSwitch();
   paintHost();
   paintStatus();
   paintWaiting();
@@ -1630,7 +1650,8 @@ function startConversation() {
 function stopConversation() {
   if (pl.timer) { clearInterval(pl.timer); pl.timer = 0; }
   unsubscribe();
-  closePlannerSession(false);
+  // The next host starts on the Planner's own conversation.
+  showPlannerHome();
   pl.host = '';
 }
 
@@ -1641,7 +1662,8 @@ function hostConversation(host, box) {
   if (!center || !box) return;
   const prev = pl.host;
   if (prev) stopConversation();
-  if (center.parentElement !== box) box.appendChild(center);
+  // On the page it stands before the panel of the line shown (#pl-panel).
+  if (center.parentElement !== box) box.insertBefore(center, box === $('planner-main') ? $('pl-panel') : null);
   pl.host = host;
   if (prev && prev !== host) nzBus.dispatchEvent(new CustomEvent('planner:host', { detail: { host } }));
   startConversation();
@@ -1657,7 +1679,7 @@ export function detachPlannerConversation() {
   if (pl.host !== 'drawer') return;
   stopConversation();
   const center = $('pl-center');
-  if (center) $('planner-main')?.appendChild(center);
+  if (center) $('planner-main')?.insertBefore(center, $('pl-panel'));
 }
 
 // ---- page lifecycle ----
@@ -1670,11 +1692,24 @@ export function openPlannerPanel() {
   paintOther();
   paintTools();
   followWorkbenchSubject();
-  // The line of work the page showed when it was left is shown again: the
-  // drawer, and the other views, do not change what the page has chosen.
+  // The line of work the page showed when it was left is shown again, with
+  // the session of it that was opened over it: the drawer, and the other
+  // views, do not change what the page has chosen.
   const kept = pl.kept;
   pl.kept = null;
-  if (kept) openThing(kept.id, kept.key);
+  if (!kept) return;
+  openThing(kept.id);
+  if (kept.key) openPlannerSession(kept.key, { thing: kept.id, thingName: thingName(kept.id) });
+}
+
+// showThingOnPage opens line id's conversation on the Planner page: from
+// the drawer, which shows the Planner's own conversation only, a card that
+// jumps to a line goes to the page for it.
+export async function showThingOnPage(id) {
+  if (pl.host !== 'page') shell.setActivityView('planner');
+  // The page just opened is still reading the ledger.
+  await frontsRead();
+  if (ui.activeView === 'planner') openThing(id);
 }
 
 // closePlannerPanel runs on leaving the page (ui.activeView already moved):
@@ -1743,7 +1778,7 @@ nzBus.addEventListener('tasks:changed', () => { if (pl.host === 'page') paintToo
 nzBus.addEventListener('inbox:focus', () => {
   if (!inbox.focus && ui.activeView === 'planner') {
     showPlannerLeft(false);
-    closePlannerSession(false);
+    showPlannerHome();
   }
   // A notice the focus names is listed only once it is (waitListHtml).
   if (inbox.focus) paintWaiting();
@@ -1811,14 +1846,6 @@ wsm.on(NZ_CONTRACT.WS.session_state, (msg) => {
   else if (pl.sub && (msg.state === 'dead' || msg.reason === 'subscription_timeout')) pl.sub = '';
 }, ours);
 
-// 对话 | 含动态 changed: the reader goes on at the end of the conversation,
-// where what changed under them is newest.
-setOnLayerChange(() => {
-  if (!pl.host) return;
-  relayer();
-  followPane($('pl-events'));
-});
-
 registerActions({
   'planner-open-task': (el) => openReport(el.dataset.key || ''),
   'planner-jump-ask': (el) => jumpToAsk(el.dataset.id || ''),
@@ -1863,6 +1890,14 @@ registerActions({
       }
     }
     h.done();
+  },
+  // 完整时间线 switched: the reader goes on at the end of the conversation,
+  // where what changed under them is newest.
+  'planner-timeline': (el) => {
+    setFullTimeline(el.checked);
+    if (!pl.host) return;
+    relayer();
+    followPane($('pl-events'));
   },
   'planner-other-fold': () => {
     pl.otherOpen = !pl.otherOpen;
@@ -1929,22 +1964,24 @@ document.addEventListener('DOMContentLoaded', () => {
     // After the focus has landed: on another reply box the cards still wait.
     setTimeout(() => { if (pl.waitStale && pl.host) paintWaiting(); });
   });
-  // The "⋯" menu closes on a click outside it. The path is the one at
-  // dispatch: a menu button repaints itself away before this runs.
+  // A "⋯" menu (the conversation's, a line of work's) closes on a click
+  // outside it. The path is the one at dispatch: a menu button repaints
+  // itself away before this runs.
   document.addEventListener('click', (e) => {
-    const more = $('pl-more');
-    if (more?.open && !e.composedPath().includes(more)) more.open = false;
+    for (const more of document.querySelectorAll('.pl-more[open]')) {
+      if (!e.composedPath().includes(more)) more.open = false;
+    }
   });
   // Esc closes it as every other popover here, before the workbench under
   // it takes the key; focus inside it goes back onto "⋯".
   window.addEventListener('keydown', (e) => {
-    const more = $('pl-more');
-    if (e.key !== 'Escape' || !more?.open) return;
+    const more = document.querySelector('.pl-more[open]');
+    if (e.key !== 'Escape' || !more) return;
     // A dialog or lightbox above the menu takes its Esc first.
     if (document.querySelector('.modal-overlay, .cmd-palette-overlay, .lightbox-overlay.active')) return;
     e.stopPropagation();
     const inside = more.contains(document.activeElement);
-    closeMenu();
+    more.open = false;
     if (inside) more.querySelector('summary')?.focus();
   }, true);
 });

@@ -1163,8 +1163,7 @@ function createQuickSession(initialText, onTextStranded) {
 }
 
 // quickSessionKey is a new session's key on the default agent, named after
-// workspace (session.cwd's folder for the quick ask and the Planner page's
-// 单独聊; '' names it "quick").
+// workspace (session.cwd's folder for the quick ask; '' names it "quick").
 function quickSessionKey(workspace) {
   const folderName = workspace ? (workspace.replace(/\/+$/, '').split('/').pop() || 'quick') : 'quick';
   sessionList.sessionCounter++;
@@ -1276,7 +1275,6 @@ export {
   keyTailDisplay,
   openProjectPalette,
   pickPaletteCustom,
-  quickSessionKey,
   renderNodePicker,
   saveToken,
   startWSAuthRetryCountdown,

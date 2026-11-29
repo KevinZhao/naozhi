@@ -1,11 +1,12 @@
 // E2E: the project patrol's weekly deep check (planner RFC §15.23 ②③, D142).
 // A turn its findings started is not your bubble: in 对话 it folds into 动态
-// as 项目巡查, in 含动态 it is the line 来自项目巡查 · 工作区名, and the findings'
+// as 项目巡查, in 完整时间线 it is the line 来自项目巡查 · 工作区名, and the findings'
 // JSON is never shown. The blocks that name a finding (dispatch, ask,
 // notify) carry the 巡查 tag. Desktop and phone width.
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
+const { fullTimeline } = require('./planner_left');
 
 const PLANNER = 'planner:main';
 const WS = 'ws_ab12cd34';
@@ -55,10 +56,8 @@ for (const vp of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phone'
       await page.evaluate(() => document.getElementById('abnav-planner').click());
       await expect(page.locator('body')).toHaveClass(/nz-view-planner/);
       const stream = page.locator('#pl-stream');
-      const phone = vp.name === 'phone';
-      const sw = phone ? page.locator('#pl-tools .pl-layer') : page.locator('.pl-head > .pl-layer');
 
-      // 对话: only what you typed is a bubble; the patrol's turn is one row.
+      // Folded: only what you typed is a bubble; the patrol's turn is one row.
       await expect(stream.locator('.event.user:visible')).toHaveCount(2);
       await expect(stream.getByText('iso 巡查发现两处', { exact: false }).first()).toBeHidden();
       const rows = stream.locator('.pl-dyn');
@@ -71,10 +70,9 @@ for (const vp of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phone'
       await expect(line.locator('.pl-dyn-src')).toHaveText('项目巡查');
       await expect(line.locator('.pl-dyn-wait')).toHaveText('→ 等你');
 
-      // 含动态: the turn is marked by its source and workspace, never your
-      // bubble, and the findings' data is not shown.
-      if (phone) await page.click('#pl-more > summary');
-      await sw.locator('[data-layer="all"]').click();
+      // 完整时间线: the turn is marked by its source and workspace, never
+      // your bubble, and the findings' data is not shown.
+      await fullTimeline(page, true);
       await expect(stream.locator('.pl-dyn')).toHaveCount(0);
       await expect(stream.getByText('来自项目巡查 · iso 网关仓库：2 条新发现')).toBeVisible();
       await expect(stream.locator('.event.user')).toHaveCount(2);

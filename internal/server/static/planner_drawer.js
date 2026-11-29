@@ -8,14 +8,17 @@
 // (planner_view.js attachPlannerConversation): the same stream, cards and
 // input box, sends through /api/planner/send with the snapshot and the
 // receipt, and the explanation when planner.enabled is off or the Planner is
-// stopped. A session card leaves the drawer for that session in the chat
-// view. The rail's Planner icon still opens the full page, which takes the
+// stopped. It shows the Planner's own conversation only ("Planner 总览",
+// §15.24 ③): a line of work chosen on the page stays the page's, and comes
+// back with it. A session card leaves the drawer for that session in the
+// chat view, a card that jumps to a line of work for the page, on that
+// line. The rail's Planner icon still opens the full page, which takes the
 // conversation back. The drawer and the workbench never show together:
 // opening one puts the other away.
 import { sessionList, ui } from './state.js';
 import { nzBus, registerActions, typingOutside } from './nz_util.js';
 import { sid } from './session_ident.js';
-import { attachPlannerConversation, detachPlannerConversation } from './planner_view.js';
+import { attachPlannerConversation, detachPlannerConversation, showThingOnPage } from './planner_view.js';
 import { openPlannerSession } from './planner_chat.js';
 import { workbench } from './workbench.js';
 import { shell } from './shell.js';
@@ -121,10 +124,13 @@ registerActions({
 
 document.addEventListener('DOMContentLoaded', () => {
   // Ahead of the delegated actions: a session card here leaves the drawer
-  // rather than opening in a middle column it does not have.
+  // rather than opening in a middle column it does not have, and a line of
+  // work's card goes to the page, which has its conversation.
   $('planner-drawer')?.addEventListener('click', (e) => {
     const card = e.target instanceof Element ? e.target.closest('[data-action="planner-open-session"]') : null;
     if (card) { e.stopPropagation(); openSession(card.dataset.key); return; }
+    const line = e.target instanceof Element ? e.target.closest('[data-action="thing-open"][data-id]') : null;
+    if (line && line.dataset.id) { e.stopPropagation(); showThingOnPage(line.dataset.id); return; }
     if (e.target instanceof Element && e.target.closest('[data-action="session-select"]')) closePlannerDrawer();
   });
 });

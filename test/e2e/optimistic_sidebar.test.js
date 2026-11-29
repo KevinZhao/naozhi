@@ -12,13 +12,10 @@
 //   任务 标为已完成 / 停止: the card moves at once; a session the gateway
 //     puts away right after (nothing of it runs, D137) leaves the sidebar at
 //     once, one still running stays; a refused POST puts both back.
-//   单独聊 结束: the view closes, its sidebar and 你开的 cards go at once; a
-//     refused end opens it again, one failed after it ended reads the lists
-//     again.
 //   A read of 任务 sent before a POST answered, landing after it, keeps the
 //     change shown.
-//   重命名 (the session header's, a 单独聊's): the title shows at once, a
-//     refused PATCH puts the old one back.
+//   重命名 (the session header's): the title shows at once, a refused PATCH
+//     puts the old one back.
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
 const { openOther } = require('./planner_left');
@@ -376,143 +373,6 @@ test('a session\'s card: a read sent before the POST answered and landing after 
     await gets.pass();
     await expect(page.locator('#pl-task .tk-sec-done .tk-card[data-id="' + IDLE_TASK + '"]')).toHaveCount(1);
     await expect(other).toHaveText('其他 会话 1 · 已完成 1');
-    expect(errors).toEqual([]);
-  } finally {
-    mock.server.close();
-  }
-});
-
-const sent = (mock) => mock.sendCalls.map((b) => JSON.parse(b));
-
-async function openAside(page, mock, text) {
-  await page.locator('#pl-to').selectOption('new');
-  await page.fill('#pl-input', text);
-  await page.press('#pl-input', 'Enter');
-  await expect.poll(() => sent(mock).length).toBeGreaterThan(0);
-  const key = sent(mock).at(-1).key;
-  await expect(page.locator('#pl-sess')).toBeVisible();
-  await expect(card(page, key)).toHaveCount(1);
-  await expect.poll(() => mock.labelCalls.filter((c) => c.key === key && c.status === 200).length).toBe(1);
-  return key;
-}
-
-test('单独聊: 结束 closes it and drops its card at once; refused, it comes back open. Its rename shows at once, refused it goes back', async ({ page }) => {
-  test.setTimeout(90000);
-  const data = sessionsOf([row(BETA1, 'beta', 'iso 乙一')]);
-  const mock = await startMockServer({ ws: true, sessions: data, plannerEvents: [], planner, sendCreates: true });
-  const errors = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  try {
-    await page.setViewportSize(DESKTOP.viewport);
-    await page.goto(mock.url + '/dashboard');
-    await waitForWs(page, 'CONNECTED');
-    await page.click('#abnav-planner');
-    const key = await openAside(page, mock, 'iso 先问一个问题');
-    const name = page.locator('#pl-sess-name');
-    await expect(name).toHaveText('单独聊：iso 先问一个问题');
-
-    // Rename: the breadcrumb and the sidebar at once; refused, back.
-    const label = await hold(page, '**/api/sessions/label', 'PATCH');
-    await page.click('#pl-sess-rename');
-    await page.fill('.prompt-input', 'iso 新标题');
-    await page.click('.prompt-ok');
-    await expect(name).toHaveText('单独聊：iso 新标题');
-    await expect(card(page, key)).toContainText('单独聊：iso 新标题');
-    await expect.poll(() => label.held.length).toBe(1);
-    await stalePoll(page, data);
-    await expect(name).toHaveText('单独聊：iso 新标题');
-    await label.release(500);
-    await expect(name).toHaveText('单独聊：iso 先问一个问题');
-    await expect(card(page, key)).toContainText('单独聊：iso 先问一个问题');
-    await expect(page.locator('#toast')).toHaveText('没有改成标题');
-
-    // 结束 refused: the view is gone at once, then back with its card.
-    const end = await hold(page, '**/api/planner/aside/end', 'POST');
-    await page.click('#pl-sess-end');
-    await expect(page.locator('#pl-sess')).toBeHidden();
-    await expect(card(page, key)).toHaveCount(0);
-    await expect.poll(() => end.held.length).toBe(1);
-    await end.release(500);
-    await expect(card(page, key)).toHaveCount(1);
-    await expect(page.locator('#pl-sess')).toBeVisible();
-    await expect(name).toHaveText('单独聊：iso 先问一个问题');
-    await expect(page.locator('#toast')).toContainText('没有结束单独聊');
-
-    // 结束 for real: gone at once, a read answering before the end keeps it
-    // gone, and it stays gone once it ended.
-    end.on();
-    await page.click('#pl-sess-end');
-    await expect(page.locator('#pl-sess')).toBeHidden();
-    await expect(card(page, key)).toHaveCount(0);
-    await expect.poll(() => end.held.length).toBe(1);
-    await stalePoll(page, data);
-    await expect(card(page, key)).toHaveCount(0);
-    await end.release();
-    await expect.poll(() => mock.plannerAsideEndCalls).toEqual([{ key }]);
-    await expect(page.locator('#toast')).toHaveText('单独聊已结束，移到了历史');
-    await expect(card(page, key)).toHaveCount(0);
-    expect(errors).toEqual([]);
-  } finally {
-    mock.server.close();
-  }
-});
-
-test('单独聊: 结束 drops its 你开的 card at once too; refused, it comes back; failed after it ended, the lists are read again', async ({ page }) => {
-  test.setTimeout(90000);
-  const data = sessionsOf([row(BETA1, 'beta', 'iso 乙一')]);
-  const tasks = { tasks: [] };
-  const mock = await startMockServer({
-    ws: true, sessions: data, tasks, plannerEvents: [], inbox: { open: [], closed: [], counts: { open: 0, badge: 0 } }, planner, sendCreates: true,
-  });
-  const errors = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  let taskReads = 0;
-  page.on('response', (r) => { if (new URL(r.url()).pathname === '/api/tasks') taskReads++; });
-  // A session_state frame of a dispatched session has 任务 read again.
-  const readTasks = async () => {
-    const before = taskReads;
-    for (const c of mock.wsConnections) c.send({ type: 'session_state', key: 'task:other0000009', state: 'ready' });
-    await expect.poll(() => taskReads, { timeout: 8000 }).toBeGreaterThan(before);
-  };
-  try {
-    await page.setViewportSize(DESKTOP.viewport);
-    await page.goto(mock.url + '/dashboard');
-    await waitForWs(page, 'CONNECTED');
-    await page.click('#abnav-planner');
-    const key = await openAside(page, mock, 'iso 问个事');
-    tasks.tasks.push({ id: key, kind: 'session', group: 'yours', title: '单独聊：iso 问个事', state: 'doing', at: iso(now - M), created: iso(now - M),
-      health: 'idle', live: { running: false, last_active: iso(now - M) } });
-    await readTasks();
-    await openOther(page, 'sess');
-    await expect(tkCard(page, key)).toHaveCount(1);
-
-    // Refused: the 你开的 card goes with the view at once, a read of the tasks
-    // answering meanwhile keeps it gone, and it is back once refused.
-    const end = await hold(page, '**/api/planner/aside/end', 'POST');
-    await page.click('#pl-sess-end');
-    await expect(tkCard(page, key)).toHaveCount(0);
-    await expect(card(page, key)).toHaveCount(0);
-    await expect.poll(() => end.held.length).toBe(1);
-    await readTasks();
-    await expect(tkCard(page, key)).toHaveCount(0);
-    await end.release(500);
-    await expect(tkCard(page, key)).toHaveCount(1);
-    await expect(card(page, key)).toHaveCount(1);
-    await expect(page.locator('#toast')).toContainText('没有结束单独聊');
-
-    // The end went through but its answer did not come back: refused as far
-    // as the page knows, so it puts the cards back, then reads both lists and
-    // the session ended there is gone from them.
-    await page.route('**/api/planner/aside/end', async (route) => {
-      await route.fetch();
-      await route.fulfill({ status: 504, contentType: 'application/json', body: JSON.stringify({ error: 'iso 网关超时' }) });
-    });
-    await expect(page.locator('#pl-sess')).toBeVisible();
-    await page.click('#pl-sess-end');
-    await expect.poll(() => mock.plannerAsideEndCalls).toEqual([{ key }]);
-    await expect(page.locator('#toast')).toContainText('没有结束单独聊');
-    await expect(card(page, key)).toHaveCount(0, { timeout: 5000 });
-    await expect(tkCard(page, key)).toHaveCount(0, { timeout: 5000 });
     expect(errors).toEqual([]);
   } finally {
     mock.server.close();

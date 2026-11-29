@@ -243,7 +243,7 @@ test('phone: the left column is a collapsible block above the stream', async ({ 
     await expect(page.locator('#pl-sess')).toBeVisible();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await page.screenshot({ path: test.info().outputPath('planner-mobile-task-session.png') });
-    await page.locator('.pl-crumb .pl-link').tap();
+    await page.locator('.pl-crumb [data-action="planner-close-session"]').tap();
     await expect(page.locator('#pl-events')).toBeVisible();
     // A session opened from a card: ← and the system back both go back to
     // the Planner page, not to the session list.

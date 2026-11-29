@@ -395,7 +395,7 @@ test('phone: input box, an opened session card and 交给 Planner fit', async ({
     await expect(page.locator('#pl-sess-stream')).toContainText('登录页改好了');
     await expect(page.locator('#pl-input')).toBeInViewport();
     await page.screenshot({ path: test.info().outputPath('planner-chat-session-mobile.png') });
-    await page.locator('.pl-crumb .pl-link').tap();
+    await page.locator('.pl-crumb [data-action="planner-close-session"]').tap();
     await expect(page.locator('#pl-events')).toBeVisible();
 
     await page.locator('#abnav-chat').click();

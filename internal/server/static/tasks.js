@@ -219,7 +219,7 @@ const sessRank = (t) => (isFresh(t) ? 0 : isYours(t) ? 2 : 1);
 const STATES = ['doing', 'waiting', 'failed', 'done', 'remind'];
 // REPORT_WORD names a report's state before its conclusion (the words of
 // the conversation's 📨 line).
-const REPORT_WORD = { done: '完成', blocked: '卡住', need_user: '要你决定', progress: '进度' };
+export const REPORT_WORD = { done: '完成', blocked: '卡住', need_user: '要你决定', progress: '进度' };
 
 // inProgress reports whether task t is a dispatched session not done: what
 // the phone's folded left block counts as 任务 for a node whose lines of
@@ -1019,38 +1019,6 @@ async function settle(id, mark) {
   mark.settled = readSeq;
   await refreshTasks();
   if (pending.get(id) === mark) pending.delete(id);
-}
-
-// dropTask takes task id off the list at once, for a request about to end
-// it (a 单独聊's 结束: 你开的 lists it until the gateway archived it), and
-// keeps it off reads answering before the request did. It returns done(ok)
-// for when the request answered: ok refreshes, else the task is put back
-// where it was and the list read again (a request failed late may have ended
-// it all the same). null when the list does not have it.
-export function dropTask(id) {
-  const t = byId.get(id);
-  if (!t || !last || !Array.isArray(last.tasks)) return null;
-  const at = last.tasks.findIndex((x) => x.id === id);
-  const mark = { gone: true };
-  pending.set(id, mark);
-  byId.delete(id);
-  last = { ...last, tasks: last.tasks.filter((x) => x.id !== id) };
-  if (actsOpen === id) actsOpen = '';
-  if (digestOpen === id) digestOpen = '';
-  repaintChanged(id);
-  return (ok) => {
-    if (pending.get(id) !== mark) return;
-    if (ok) { settle(id, mark); return; }
-    pending.delete(id);
-    if (!byId.has(id) && last && Array.isArray(last.tasks)) {
-      const tasks = last.tasks.slice();
-      tasks.splice(at < 0 ? tasks.length : Math.min(at, tasks.length), 0, t);
-      last = { ...last, tasks };
-      byId.set(id, t);
-    }
-    repaintChanged(id);
-    refreshTasks();
-  };
 }
 
 // post sends a change to task body.id from control el, then refreshes every
