@@ -176,6 +176,10 @@ for (const vp of VIEWPORTS) {
       await expect(page.locator('#pl-front .th-row .th-name')).toHaveText(['Planner 总览']);
       await expect(page.locator('#pl-front .th-row')).toHaveClass(/sel/);
       await expect(page.locator('#pl-other-toggle')).toHaveText('其他 会话 1');
+      // With that one row the part is no taller than it, 其他 right under.
+      const part = await page.locator('.pl-g-things').boundingBox();
+      const home = await page.locator('#pl-front .th-row').boundingBox();
+      expect(part.y + part.height - (home.y + home.height)).toBeLessThanOrEqual(2);
       await openOther(page, 'sess');
       await expect(page.locator('#pl-task .tk-card[data-id="' + OLD_TASK + '"]')).toContainText('iso 整理 README');
       // No reply box on another node's card: this page cannot send for it.

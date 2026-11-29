@@ -43,6 +43,8 @@
      the rows of 进行中的事. */
   .fr-fold{min-height:32px}
   .th-main{height:40px}
+  .th-member{min-height:32px}
+  .th-member>.tk-more{width:32px;height:32px}
   .pl-reply input,.pl-reply .pl-btn{min-height:36px}
   /* The session header's custody switch and custody's 撤回. */
   button.custody-chip,.watch-chip{min-height:32px}

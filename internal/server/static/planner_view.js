@@ -63,8 +63,8 @@ import { followWorkbenchSubject, noteWorkbenchEvent } from './workbench_panes.js
 import { decisionActsHtml, decorateEvents, noteWorkspaces, paintSessionCards, refreshHealth, tidyEmpty, unitName, webLinkHtml, workspaceName } from './planner_cards.js';
 import { clearAck, clearPending, closePlannerSession, mountComposer, noteAck, notePlannerStatus, openPlannerSession, showPlannerLeft } from './planner_chat.js';
 import { onSessionsApplied } from './session_list.js';
-import { countHeadHtml, ensureTasks, inProgress, mountTasks, newResults, refreshTasks, revealTask, taskCounts, taskOf } from './tasks.js';
-import { frontCounts, frontsWritable, mountFronts, openThing, paintFronts, refreshFronts, shownThing, thingOf } from './fronts.js';
+import { countHeadHtml, ensureTasks, inProgress, mountTasks, newResultIds, newResults, refreshTasks, revealTask, taskCounts, taskOf } from './tasks.js';
+import { frontCounts, frontsRead, frontsWritable, mountFronts, openThing, paintFronts, refreshFronts, revealFixer, shownThing, thingName, thingOf } from './fronts.js';
 import { initPlannerResize } from './planner_resize.js';
 import { custody, holdCustodyPaused, refreshCustody, setCustodyPaused } from './custody.js';
 import { workbench } from './workbench.js';
@@ -274,13 +274,17 @@ function replyHtml(it, ref) {
     '<button type="submit" class="pl-btn pri" aria-label="发送回复">发送</button></form>';
 }
 
+// lineOf is the line of work the session item it is about is one of, '' for
+// none (the Planner's own, another node's, a session of no line).
+const lineOf = (it) => (it.unit && it.unit !== PLANNER_KEY && (it.node || 'local') === plannerHost.node ? thingOf(it.unit) : '');
+
 // titleHtml is a card's title. In the left column (page) the title of a
 // card about a session opens it in the middle column: the line of work it
 // is one of, else the session itself.
 function titleHtml(it, page) {
   const title = esc(it.title || '');
   const key = page && it.unit && it.unit !== PLANNER_KEY && (it.node || 'local') === plannerHost.node ? it.unit : '';
-  const line = key ? thingOf(key) : '';
+  const line = key ? lineOf(it) : '';
   if (line) return '<button type="button" class="pl-link pl-card-title" data-action="thing-open" data-id="' + escAttr(line) + '" data-key="' + escAttr(key) + '" title="在中栏打开这件事">' + title + '</button>';
   if (key && taskOf(key)) return '<button type="button" class="pl-link pl-card-title" data-action="planner-open-session" data-key="' + escAttr(key) + '" title="在中栏打开这个会话">' + title + '</button>';
   return '<div class="pl-card-title">' + title + '</div>';
@@ -305,21 +309,27 @@ function itemHtml(it, opts = {}) {
 }
 
 // cardBodyHtml is a card's content: its kind and age, title, reason, source
-// and answers, or the reply box of one that takes a typed reply.
+// and answers, or the reply box of one that takes a typed reply. In the left
+// column (page) a card about a session of a line of work names the line
+// beside its kind, and one that takes a reply leaves out the reason: that a
+// dispatched session waits on your word is what the box under it says.
 function cardBodyHtml(it, kind, ref, page) {
   const meta = metaHtml(it);
   const link = webLinkHtml(it.link);
   const acts = decisionActsHtml(Object.assign({}, it, { id: ref }));
-  const why = itemWhy(it, unitTarget(it.unit, it.node));
+  const takes = page && repliable(it);
+  const why = takes ? '' : itemWhy(it, unitTarget(it.unit, it.node));
+  const of = page && KIND_LABEL[kind] ? thingName(lineOf(it)) : '';
   return '<div class="pl-card-top">' +
       (KIND_LABEL[kind] ? '<span class="pl-kind">' + esc(KIND_LABEL[kind]) + '</span>' : '') +
+      (of ? '<span class="pl-kind-of" title="' + escAttr('这件事：' + of) + '">' + esc(of) + '</span>' : '') +
       timeHtml(it, kind) +
       '<button type="button" class="pl-close btn-close" data-action="planner-inbox-close" data-id="' + escAttr(ref) + '" title="关闭" aria-label="关闭这一条">&times;</button>' +
     '</div>' +
     titleHtml(it, page) +
     (why ? '<div class="pl-card-why" title="' + escAttr(why) + '">' + esc(why) + '</div>' : '') +
     (meta || link ? '<div class="pl-card-meta">' + [meta, link].filter(Boolean).join(' · ') + '</div>' : '') +
-    acts + (page && repliable(it) ? replyHtml(it, ref) : '');
+    acts + (takes ? replyHtml(it, ref) : '');
 }
 
 // sortedOpen orders the open items: decisions first, then questions,
@@ -477,7 +487,13 @@ async function sendReply(form) {
   const input = form.querySelector('input');
   const text = input.value.trim();
   const it = pl.open.find((x) => itemRef(x) === ref);
-  if (!text || !it || replies.has(ref)) return;
+  if (!text || replies.has(ref)) return;
+  // Closed while it was being typed (the card stays under a focused input):
+  // the words are kept, and said not to have gone.
+  if (!it) {
+    showToast('这个提问已经关了，没有发出', 'warning');
+    return;
+  }
   const mark = { text, title: it.title || '', at: Date.now() };
   replies.set(ref, mark);
   replyDrafts.delete(ref);
@@ -524,7 +540,9 @@ function paintOther() {
   const t = taskCounts();
   const parts = [['巡查', f.patrol], ['未归', f.loose], ['会话', t.sess], ['待办', t.promise], ['已完成', t.done]]
     .filter((p) => p[1] > 0).map((p) => p[0] + ' ' + p[1]);
-  const html = esc(parts.join(' · ')) + (t.news ? '<span class="tk-new" role="img" aria-label="里面有新结果" title="里面有新结果"></span>' : '');
+  // No list of the tasks could be read: said, not left out as none.
+  if (t.failed) parts.push('任务没读到');
+  const html = esc(parts.join(' · ')) + (t.news || f.news ? '<span class="tk-new" role="img" aria-label="里面有新结果" title="里面有新结果"></span>' : '');
   if (sum.innerHTML !== html) sum.innerHTML = html;
   sec.hidden = !parts.length;
   const open = pl.otherOpen && parts.length > 0;
@@ -609,6 +627,21 @@ function jumpToAsk(ref) {
   el.querySelector('.pl-card-acts button')?.focus({ preventScroll: true });
 }
 
+// showSession shows session key where the left column has it: the line of
+// work it is one of opens on it in the middle column; else 其他 opens (on a
+// phone the left block too) around the finding it was dispatched to fix, or
+// its card, which expand opens on its digest.
+function showSession(key, expand) {
+  const line = thingOf(key);
+  if (line) {
+    openThing(line, key);
+    return;
+  }
+  openOther();
+  showPlannerLeft(true);
+  if (!revealFixer(key)) revealTask(key, { expand });
+}
+
 // openReport opens what a report line is about: the line of work its
 // session is one of, in the middle column; else the session's card under
 // 其他, expanded on its digest and lit (on a phone in the unfolded left
@@ -621,18 +654,15 @@ async function openReport(key) {
   // The drawer may show the conversation with the tasks never read.
   if (!taskOf(key)) await ensureTasks();
   if (pl.host !== 'page') shell.setActivityView('planner');
-  const line = thingOf(key);
-  if (line) {
-    openThing(line, key);
-    return;
-  }
-  if (!taskOf(key)) {
+  // The page just opened is still reading the ledger: which line the
+  // session is of is known once it has.
+  await frontsRead();
+  if (ui.activeView !== 'planner') return;
+  if (!thingOf(key) && !taskOf(key)) {
     openPlannerSession(key);
     return;
   }
-  openOther();
-  showPlannerLeft(true);
-  revealTask(key, { expand: true });
+  showSession(key, true);
 }
 
 // fetchInbox lists the inbox of the node the Planner shown runs on: each
@@ -1689,21 +1719,20 @@ nzBus.addEventListener('fronts:list', () => {
   if (pl.host && pl.open.length) paintWaiting();
 });
 // 在 Planner 中查看 from a dispatched session's header (tasks.js, with the
-// session's id) opens the page on it: the line of work it is one of in the
-// middle column, else its card under 其他 (tasks.js lights it), on a phone
-// in the left block, unfolded. "N 件新结果" (news) brings into view what has
-// a new result: the first row or card that says so.
-nzBus.addEventListener('tasks:reveal', (e) => {
+// session's id) opens the page on it (showSession). "N 件新结果" (news)
+// goes to the next new result: a line's session before a card of 其他, so
+// each press shows one more of them. Either may come as the page opens:
+// which line a session is of is known once the ledger is read.
+nzBus.addEventListener('tasks:reveal', async (e) => {
   const d = e.detail || {};
-  const line = d.id ? thingOf(d.id) : '';
-  if (line) {
-    openThing(line, d.id);
-    return;
-  }
-  if (d.id || d.other) openOther();
-  showPlannerLeft(true);
-  if (d.news) document.querySelector('#pl-front .th-row[data-status="new"], #pl-task .tk-card.tk-has-new')?.scrollIntoView({ block: 'nearest' });
+  await frontsRead();
+  if (ui.activeView !== 'planner') return;
+  const ids = d.news ? newResultIds() : [];
+  const key = d.id || ids.find((id) => thingOf(id)) || ids[0] || '';
+  if (key) showSession(key, false);
 });
+// No list of the tasks could be read: 其他 says so.
+nzBus.addEventListener('tasks:failed', paintOther);
 // The health table names the units no list holds.
 nzBus.addEventListener('planner:health', () => { if (pl.host) { paintWaiting(); relayer(); } });
 nzBus.addEventListener('custody:changed', () => { if (pl.host) paintTools(); });

@@ -6,8 +6,10 @@
 //   - 会话: the sessions on no line of work in progress — the ones the
 //     Planner dispatched, 等你 and 失败 first, then the ones you opened that
 //     the gateway observes (§15.12 ⑥, D104; marked 你开的). A session of a
-//     line (fronts.js says which: noteLineSessions) is not listed here; its
-//     line's row stands for it.
+//     line is not listed here; its line's row stands for it, and its "⋯"
+//     lists it with these controls (sessionActsHtml). Nor is the session
+//     fixing a patrol finding: it is under its finding in 巡查 (fronts.js
+//     says which sessions those are: noteLineSessions).
 //   - 你的待办与提醒: the promises, what is yet to be done before what is
 //     yet to remind you. Most are your own to-dos a meeting left, not work
 //     the Planner has out.
@@ -65,10 +67,11 @@
 // user has not looked at is the task's new: a blue dot at the card's start
 // (a dot, not the left edge that says 在跑), on its fold's heading while
 // the fold hides it, and the Planner page's header says "N 件新结果" (text,
-// not a count of 等你: never red, never pushed), which brings the ones with
-// a new result into view — the lines' rows that say 新结果, and the cards
-// here, their folds opened; 全部已读 beside it marks the ones the page
-// shows new. Opening the session, expanding its card or 全部已读 marks it
+// not a count of 等你: never red, never pushed), which goes to the next of
+// them — a line's session opens in the middle column, a card here is
+// brought into view and lit, its fold opened; 全部已读 beside it marks the
+// ones the page shows new. Opening the session, expanding its card or
+// 全部已读 marks it
 // read (POST /api/tasks/seen with the IDs; the gateway also marks this
 // node's from the viewing frame, a node's session opened in the 会话 view
 // is posted to its node, and again as each turn it ends there while you
@@ -84,8 +87,8 @@
 // badge and 在 Planner 中查看 (UX review 10): paintTaskHeader fills
 // #header-task from the last list, which ensureTasks reads without the page
 // mounted; the link opens the page on the session — the line it is one of,
-// else its card, unfolded and lit. A report line in the Planner
-// conversation opens it so too, a card's digest expanded.
+// else its finding or its card, unfolded and lit. A report line in the
+// Planner conversation opens it so too, a card's digest expanded.
 import { NZ_CONTRACT } from './contract.js';
 import { selection, ui } from './state.js';
 import { HEALTH_STATES, backgroundTasksText, esc, escAttr, fetchJSON, nzBus, registerActions, showToast } from './nz_util.js';
@@ -99,18 +102,23 @@ import { renderMd, runPendingAsync } from './render_md.js';
 // Mounted containers; detached ones are dropped at the next refresh.
 const mounts = new Set();
 // byId is the last list read, for isRunningTask; last is its answer, for a
-// repaint when custody changes.
+// repaint when custody changes, and lastGen the gen it was read under (the
+// Planner shown then).
 let byId = new Map();
 let last = null;
+let lastGen = 0;
 // load is the GET /api/tasks in flight ({gen, p, next}), shared by the
 // readers that take a list already asked for; next is the one read after it
 // that every reader needing a list asked after now shares. gen moves with
 // the Planner shown: a read for the node it showed before is dropped. readAt
-// and failedAt are when one last answered and last failed (ensureTasks).
+// and failedAt are when one last answered and last failed (ensureTasks);
+// noRoute is that failure being the route not there (the Planner off): no
+// tasks to list, which is not a list that could not be read.
 let load = null;
 let gen = 0;
 let readAt = 0;
 let failedAt = 0;
+let noRoute = false;
 // actsOpen is the card whose "⋯" is open, kept across repaints.
 let actsOpen = '';
 // digestOpen is the card whose digest is expanded; digests holds what was
@@ -120,10 +128,11 @@ let actsOpen = '';
 let digestOpen = '';
 const digests = new Map();
 let digestSeq = 0;
-// lines are the sessions of the lines of work in progress, as fronts.js
-// last read the ledger: their lines' rows stand for them, so no fold lists
-// them. Empty before that read, and for another node's Planner, whose
-// ledger this page cannot read: every session lists then.
+// lines are the sessions the ledger's part of the column stands for, as
+// fronts.js last read it: those of the lines of work in progress (their
+// lines' rows) and the ones fixing a patrol finding (under the finding), so
+// no fold lists them. Empty before that read, and for another node's
+// Planner, whose ledger this page cannot read: every session lists then.
 let lines = new Set();
 // openFolds are the folds the user opened (FOLDS' ids). Kept here, not in
 // the DOM: the group is repainted whole on every read.
@@ -196,7 +205,8 @@ const isFresh = (t) => t.state === 'done' && (!!t.new || freshKept.has(t.id));
 // isYours reports whether task t is a session you opened (你开的).
 export const isYours = (t) => !!t && t.group === 'yours';
 const isPromise = (t) => t.kind === 'promise';
-// foldOf is the fold task t lists in, '' for a session of a line of work.
+// foldOf is the fold task t lists in, '' for a session the ledger's part of
+// the column stands for (lines).
 function foldOf(t) {
   if (isPromise(t)) return t.state === 'done' ? 'done' : 'promise';
   if (lines.has(t.id)) return '';
@@ -370,7 +380,7 @@ function actsHtml(t) {
   // One the Planner marked is only listed as done; nothing stops one.
   if (isYours(t)) {
     if (t.state !== 'done') return btn('task-done', '标为已完成', CLOSES_TIP) + raw;
-    return (t.reap ? btn('task-reopen', '重新打开', REOPENS_TIP) : btn('task-doing', '标为进行中', '放回「你开的」')) + raw;
+    return (t.reap ? btn('task-reopen', '重新打开', REOPENS_TIP) : btn('task-doing', '标为进行中', '还没做完：放回进行中的会话里')) + raw;
   }
   if (t.state === 'done') return btn('task-reopen', '重新打开', t.reap ? REOPENS_TIP : '') + raw;
   return (running(t) ? btn('task-stop', '停止', '停止这个会话正在做的事，并把会话收进历史') : '') +
@@ -389,6 +399,11 @@ const REOPENS_TIP = '放回会话列表，下一条消息接着上下文继续';
 function rawHtml(t, cls, label) {
   return '<button type="button" class="' + cls + '" data-action="planner-open-session" data-key="' + escAttr(t.id) + '" data-raw="1" title="打开这个会话，连工具调用一起看">' + label + '</button>';
 }
+
+// sessionActsHtml is the controls of session key's task as last read (what
+// its card's "⋯" opens), '' when the list has no row of it: for where a
+// session is listed without its card (a line's sessions, fronts.js).
+export const sessionActsHtml = (key) => { const t = byId.get(key); return t ? actsHtml(t) : ''; };
 
 // closeTaskActs folds the "⋯" open on a card, once what was picked from it
 // does its work elsewhere.
@@ -428,7 +443,7 @@ function metaHtml(t, state) {
 }
 
 // NEW_DOT marks a new result: a card's, and the 已完成 fold holding one.
-const NEW_DOT = '<span class="tk-new" role="img" aria-label="新结果" title="新结果"></span>';
+export const NEW_DOT = '<span class="tk-new" role="img" aria-label="新结果" title="新结果"></span>';
 
 // reportHtml is the card's "最新结论": the latest report's first sentence,
 // after its state's word; with a digest it expands it, as the chevron does.
@@ -541,9 +556,10 @@ export function tasksHtml(data) {
 
 // taskCounts is what the last list holds, for the folded 其他 line and the
 // phone's folded left block: the cards of each fold, whether one of them
-// has a new result, and every task listed (known false before a list).
+// has a new result, and every task listed (known false before a list;
+// failed when there is none because the read failed).
 export function taskCounts() {
-  const c = { known: !!last, sess: 0, promise: 0, done: 0, news: false, all: 0 };
+  const c = { known: !!last, failed: !(last && lastGen === gen) && failedAt > 0 && !noRoute, sess: 0, promise: 0, done: 0, news: false, all: 0 };
   for (const t of listed(last)) {
     c.all++;
     const f = foldOf(t);
@@ -554,8 +570,8 @@ export function taskCounts() {
   return c;
 }
 
-// noteLineSessions takes the sessions of the lines of work in progress
-// (fronts.js, on each change of the ledger it read).
+// noteLineSessions takes the sessions the ledger's part of the column
+// stands for (fronts.js, on each change of the ledger it read).
 export function noteLineSessions(keys) {
   lines = new Set(keys);
   repaintAll();
@@ -626,6 +642,7 @@ function fetchTasks(fresh = false) {
       if (load && load.p === p) load = null;
       if (g !== gen) return fetchTasks();
       failedAt = Date.now();
+      noRoute = !!e && e.status === 404;
       throw e;
     }
     if (load && load.p === p) load = null;
@@ -639,13 +656,15 @@ function fetchTasks(fresh = false) {
     if (actsOpen && !byId.has(actsOpen)) actsOpen = '';
     if (digestOpen && !byId.has(digestOpen)) digestOpen = '';
     last = data;
-    // What is listed new now stays under 做完了，等你看 once looked at.
+    lastGen = g;
+    // What is listed new now stays in 会话 once looked at.
     for (const t of list) if (t.state === 'done' && t.new) freshKept.add(t.id);
     for (const id of freshKept) if (!byId.has(id)) freshKept.delete(id);
     paintNews();
     refreshDigest();
     readAt = Date.now();
     failedAt = 0;
+    noRoute = false;
     nzBus.dispatchEvent(new CustomEvent('tasks:changed'));
     // The Planner conversation's cards name tasks by these titles.
     nzBus.dispatchEvent(new CustomEvent('tasks:list', { detail: data }));
@@ -655,13 +674,20 @@ function fetchTasks(fresh = false) {
   return p;
 }
 
+// NOT_READ stands where the folds would be while no list could be read.
+const NOT_READ = '<div class="pl-none">任务没读到，稍后重试</div>';
+
 async function render(el, read) {
   try {
     paint(el, await read);
   } catch {
-    // Nothing to list: the lines' rows and 要你处理 stand without it.
-    el._tkHtml = '';
-    el.innerHTML = '';
+    // A read that failed leaves what the last one listed: a blip must not
+    // empty the folds under counts that still stand. With none read yet of
+    // the Planner shown it says so, and 其他 shows the line ('tasks:failed').
+    const html = noRoute ? '' : NOT_READ;
+    if (last && lastGen === gen) paint(el, last);
+    else if (el._tkHtml !== html) el.innerHTML = el._tkHtml = html;
+    nzBus.dispatchEvent(new CustomEvent('tasks:failed'));
   }
 }
 
@@ -787,17 +813,16 @@ export function paintTaskHeader() {
 }
 
 // revealTask brings task id's card on the Planner page into view and lights
-// it, its fold opened (the page opens 其他 around it, on 'tasks:reveal');
-// the page may still be painting the list, so it looks again for a while.
-// expand also expands its digest (a report line opens the card on what it
-// reported) and looks at its result, a digest not written yet or open
-// already too. A session of a line of work has no card: its line's row
-// stands for it.
+// it, its fold opened (the page opens 其他 around it); the page may still be
+// painting the list, so it looks again for a while. expand also expands its
+// digest (a report line opens the card on what it reported) and looks at
+// its result, a digest not written yet or open already too. A session the
+// ledger's part of the column stands for has no card.
 export function revealTask(id, { expand = false } = {}) {
-  if (lines.has(id)) return;
   const sel = '#pl-task .tk-card[data-id="' + CSS.escape(id) + '"]';
   let tries = 0;
   const look = () => {
+    if (lines.has(id)) return;
     const t = byId.get(id);
     const fold = t ? foldOf(t) : '';
     if (fold && !openFolds.has(fold)) {
@@ -829,8 +854,10 @@ export function revealTask(id, { expand = false } = {}) {
 const newIds = () => [...byId.values()].filter((t) => t.new).map((t) => t.id);
 const newCount = () => newIds().length;
 // newResults is how many tasks, as last read, have a new result: the
-// header's count, and the "⋯" menu's 全部已读 on a phone.
+// header's count, and the "⋯" menu's 全部已读 on a phone. newResultIds
+// lists them, in the list's order.
 export const newResults = () => newCount();
+export const newResultIds = () => newIds();
 
 // paintNews writes the Planner page header's "N 件新结果 · 全部已读",
 // hidden while none is new.
@@ -956,7 +983,7 @@ nzBus.addEventListener('session:select', () => {
 // Another node's Planner: its tasks, read afresh; a read in flight for the
 // node before is dropped (fetchTasks).
 nzBus.addEventListener('planner:node', () => {
-  gen++; readAt = 0; failedAt = 0;
+  gen++; readAt = 0; failedAt = 0; noRoute = false;
   digestOpen = ''; digests.clear();
   // The lines were the node before's; its own ledger, if this page can
   // read it, says them anew.
@@ -1175,20 +1202,17 @@ registerActions({
     repaintAll();
     if (digestOpen) seenTask(id);
   },
-  // "N 件新结果" brings what has a new result into view: the folds holding
-  // such a card open, and the page (planner_view.js, 'tasks:reveal') opens
-  // 其他 around them, unfolds a phone's left block and scrolls to the first
-  // — a line's row saying 新结果, or a card here.
+  // "N 件新结果" goes to the next new result: the folds holding a card
+  // with one open, and the page (planner_view.js, 'tasks:reveal') shows the
+  // first — a line's session in the middle column, else a card here, 其他
+  // opened around it.
   'tasks-show-new': () => {
-    let other = false;
     for (const t of byId.values()) {
       const f = t.new ? foldOf(t) : '';
-      if (!f) continue;
-      other = true;
-      openFolds.add(f);
+      if (f) openFolds.add(f);
     }
     repaintAll();
-    nzBus.dispatchEvent(new CustomEvent('tasks:reveal', { detail: { news: true, other } }));
+    nzBus.dispatchEvent(new CustomEvent('tasks:reveal', { detail: { news: true } }));
   },
   // 全部已读 marks what the list shows new (a result since its last read
   // stays new).
@@ -1202,12 +1226,12 @@ registerActions({
   'task-stop': (el) => el.dataset.id && post(el, plannerAPI(NZ_CONTRACT.API.tasks_stop), { id: el.dataset.id }, '没有停下：', { state: 'done', why: STOPPED_WHY }),
   // The Planner page opens on the session: planner_view.js shows the line
   // of work it is one of, else opens 其他 (and a phone's left block) around
-  // its card ('tasks:reveal').
+  // its finding or its card ('tasks:reveal'), once the ledger just asked
+  // for says which.
   'task-reveal': (el) => {
     const id = el.dataset.id || '';
     if (!id) return;
     if (shell.setActivityView) shell.setActivityView('planner');
     nzBus.dispatchEvent(new CustomEvent('tasks:reveal', { detail: { id } }));
-    revealTask(id);
   },
 });

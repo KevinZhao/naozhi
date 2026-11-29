@@ -273,7 +273,7 @@
         <!-- New results (tasks.js, §15.12 ④): brings the rows and cards
              that have one into view; page only, the drawer has no left
              column. -->
-        <span class="pl-news pl-page-only" id="pl-news" hidden><button type="button" class="pl-link" data-action="tasks-show-new" title="看哪些有新结果"></button><span class="pl-news-sep" aria-hidden="true">·</span><button type="button" class="pl-link pl-news-all" data-action="tasks-seen-all">全部已读</button></span>
+        <span class="pl-news pl-page-only" id="pl-news" hidden><button type="button" class="pl-link" data-action="tasks-show-new" title="看下一件新结果"></button><span class="pl-news-sep" aria-hidden="true">·</span><button type="button" class="pl-link pl-news-all" data-action="tasks-seen-all">全部已读</button></span>
         <!-- 对话 | 含动态 (planner_layers.js, §15.14 ②): the turns you
              started with the rest folded into 动态 rows, or those unfolded
              too. -->
@@ -298,7 +298,7 @@
            session in progress, its status line, its events. -->
       <div class="pl-sess" id="pl-sess" hidden>
         <header class="pl-head">
-          <nav class="pl-crumb" aria-label="位置"><button type="button" class="pl-link" data-action="planner-close-session">Planner</button><span aria-hidden="true">›</span><b id="pl-sess-name"></b><button type="button" class="pl-sess-rename" id="pl-sess-rename" data-action="planner-aside-rename" title="改标题" aria-label="改标题" hidden>✎</button></nav>
+          <nav class="pl-crumb" aria-label="位置"><button type="button" class="pl-link" data-action="planner-close-session">Planner</button><span aria-hidden="true">›</span><span class="pl-crumb-thing" id="pl-sess-thing" hidden></span><b id="pl-sess-name"></b><button type="button" class="pl-sess-rename" id="pl-sess-rename" data-action="planner-aside-rename" title="改标题" aria-label="改标题" hidden>✎</button></nav>
           <!-- The conversation's header is hidden under the opened session:
                its 要你决定 N stays here, and goes back to the questions. -->
           <button type="button" class="pl-pin" id="pl-sess-pin" data-action="planner-jump-ask" hidden></button>

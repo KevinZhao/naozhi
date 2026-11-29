@@ -549,6 +549,12 @@ function paintSessionStatus() {
   if (!p) return;
   const name = $('pl-sess-name');
   if (name) name.textContent = titleOf(p.key);
+  // Opened as a line of work, the breadcrumb names the line before it.
+  const of = $('pl-sess-thing');
+  if (of) {
+    of.textContent = p.thingName;
+    of.hidden = !p.thingName;
+  }
   const line = $('pl-sess-line');
   if (line) {
     // The breadcrumb names it. A session put away says so, with the way
@@ -597,7 +603,7 @@ async function loadSession(reset) {
     if (st.sess === p && gen === p.gen && !p.events.length) {
       const box = $('pl-sess-stream');
       if (box && box.querySelector(':scope > .pl-empty') && !p.pending) {
-        box.innerHTML = '<div class="pl-empty">读不到这个会话的记录<span>它不在会话列表里了；在左栏“其他”里重新打开，或到历史里找它</span></div>';
+        box.innerHTML = '<div class="pl-empty">读不到这个会话的记录<span>它不在会话列表里了；在左栏它的“⋯”里重新打开，或到历史里找它</span></div>';
       }
     }
   } finally {
@@ -633,11 +639,13 @@ function noteShown() {
 // 原始记录, its digest's 看原始记录), scrolled to the latest, also when it is
 // open already. Every other opening starts on its milestones: the switch is
 // not remembered, or a title clicked later would open raw too. opts.thing
-// is the line of work it is opened as (showThing).
+// is the line of work it is opened as and opts.thingName its name
+// (showThing).
 export function openPlannerSession(key, pending, opts) {
   if (!key || key === PLANNER_KEY) return;
   const raw = !!(opts && opts.raw);
   const thing = (opts && opts.thing) || '';
+  const thingName = (thing && opts.thingName) || '';
   showPlannerLeft(false, true);
   pushEntry(ENTRY_SESS);
   // Opening it looks at its new result (§15.12 ④), also a remote node's,
@@ -646,6 +654,8 @@ export function openPlannerSession(key, pending, opts) {
   if (st.sess && st.sess.key === key) {
     if (thing && st.sess.thing !== thing) {
       st.sess.thing = thing;
+      st.sess.thingName = thingName;
+      paintSessionStatus();
       noteShown();
     }
     // Switched or on its raw record already, it lands on the latest.
@@ -660,7 +670,7 @@ export function openPlannerSession(key, pending, opts) {
   // title: what the 单独聊 line it was opened from calls it, for once the
   // list no longer does (ended).
   st.sess = { key, node: plannerHost.node, events: [], uuids: new Set(), lastTime: 0, raw, loading: false, gen: 0, timer: 0, pending: pending || '',
-    title: (opts && opts.title) || '', thing };
+    title: (opts && opts.title) || '', thing, thingName };
   noteShown();
   restoreDraft();
   $('planner-main')?.classList.add('pl-sess-open');
@@ -715,19 +725,41 @@ export function closePlannerSession(quiet, fromBack) {
 // line shows as its most recently active session, in the session view that
 // was here; a line with no session yet goes to the Planner's conversation
 // with "继续「名称」" in the input box for you to send, which is how the
-// Planner takes it up.
+// Planner takes it up. Those words stand for the line chosen: another row
+// chosen takes them away again (dropPrefill), unless you changed them.
 function showThing({ id, name, key }) {
   if (id && key) {
-    openPlannerSession(key, '', { thing: id });
+    dropPrefill();
+    openPlannerSession(key, '', { thing: id, thingName: name });
     return;
   }
   closePlannerSession(false);
   showPlannerLeft(false);
+  dropPrefill();
   const input = $('pl-input');
   if (!id || !input || input.disabled || input.value) return;
-  input.value = '继续「' + name + '」';
+  prefilled = '继续「' + name + '」';
+  input.value = prefilled;
   fitInput(input);
   input.focus();
+}
+
+// prefilled is what showThing last wrote into the Planner's input box, ''
+// once it is gone from there.
+let prefilled = '';
+
+// dropPrefill empties the Planner's input box when it still holds what
+// showThing wrote for a line chosen before. While a session is open the box
+// holds that session's draft and the words are in the Planner's stashed
+// one: they stay remembered until the box shows it again.
+function dropPrefill() {
+  const input = $('pl-input');
+  if (!prefilled || !input || st.sess) return;
+  if (input.value === prefilled) {
+    input.value = '';
+    fitInput(input);
+  }
+  prefilled = '';
 }
 nzBus.addEventListener('planner:thing', (e) => showThing(e.detail || {}));
 
