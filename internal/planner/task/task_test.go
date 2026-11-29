@@ -358,6 +358,45 @@ func TestOnStateAndReap(t *testing.T) {
 	}
 }
 
+// A session's own done report marks a task that is not done, and leaves a
+// done one as it was marked: the user's stop stays the user's, and nobody
+// is told of a state that did not change.
+func TestSetByReportKeepsDone(t *testing.T) {
+	now := t0
+	sc := sidecar.Open(t.TempDir(), func() time.Time { return now })
+	const key = "task:aaaaaaaaaaaa"
+	if err := sc.Put(sidecar.Meta{Key: key, Purpose: sidecar.PurposeTask, Title: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	var told []string
+	b := New(Config{Sessions: sc, Now: func() time.Time { return now }, OnState: func(k string, s State) { told = append(told, string(s)) }})
+	if err := b.Set(key, Done, ByReport, "会话汇报完成"); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := sc.Get(key); m.Mark == nil || m.Mark.By != string(ByReport) || !slices.Equal(told, []string{"done"}) {
+		t.Fatalf("a task not done: mark %+v, told %q", m.Mark, told)
+	}
+	if err := b.Stop(key); err != nil {
+		t.Fatal(err)
+	}
+	stopped, _ := sc.Get(key)
+	now = now.Add(time.Minute)
+	told = nil
+	if err := b.Set(key, Done, ByReport, "会话汇报完成"); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := sc.Get(key); *m.Mark != *stopped.Mark || len(told) != 0 {
+		t.Errorf("after a report on a task the user stopped: mark %+v, told %q; want the stop kept and nothing told", m.Mark, told)
+	}
+	// Anyone else's done is theirs to set.
+	if err := b.Set(key, Done, ByPlanner, "核实过了"); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := sc.Get(key); m.Mark.By != string(ByPlanner) {
+		t.Errorf("the Planner's done over the user's: %+v", m.Mark)
+	}
+}
+
 // A dispatched session in the router lists what it is doing now, each text
 // folded to one capped line, and when it entered its health state; one gone
 // from the router, or retired, lists none.

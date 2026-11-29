@@ -4,10 +4,12 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/naozhi/naozhi/internal/planner/custody"
 	"github.com/naozhi/naozhi/internal/planner/front"
 	"github.com/naozhi/naozhi/internal/planner/promise"
 	"github.com/naozhi/naozhi/internal/planner/sidecar"
@@ -68,14 +70,23 @@ func TestDispatchWithFront(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id, want := range map[string]string{"nope": "没有 id 为 nope 的工作线", "docs": "工作线「文档」已经结束"} {
+	// An ID no line has is the block's fault; a line that is over is not,
+	// the block was written right. Neither receipt offers leaving front out:
+	// sent again in the receipt's turn, such a dispatch goes on no line.
+	for id, c := range map[string]struct{ want, lead string }{
+		"nope": {"没有 id 为 nope 的工作线", malformedLead},
+		"docs": {"工作线「文档」已经结束", unrunLead},
+	} {
 		g.notes, g.unrun = nil, nil
 		r.Handle(dispatchBlock(ws, "补文档", `,"front":"`+id+`"`))
 		if len(g.spawned) != 1 || len(side.List()) != 1 {
 			t.Fatalf("front %s: spawned %q, %d sidecars; want nothing started", id, g.spawned, len(side.List()))
 		}
-		if len(g.notes) != 1 || !strings.Contains(g.notes[0], want) || len(g.unrun) != 1 || !strings.Contains(g.unrun[0], want) {
-			t.Errorf("front %s: notes %q, unrun %q, want %q", id, g.notes, g.unrun, want)
+		if len(g.notes) != 1 || !strings.HasPrefix(g.notes[0], c.lead) || !strings.Contains(g.notes[0], c.want) || len(g.unrun) != 1 || !strings.Contains(g.unrun[0], c.want) {
+			t.Errorf("front %s: notes %q, unrun %q, want %q led by %q", id, g.notes, g.unrun, c.want, c.lead)
+		}
+		if strings.Contains(g.unrun[0], "不填") || !strings.Contains(g.unrun[0], "先用 front 块") {
+			t.Errorf("front %s: unrun %q, want the way out to be a line made first", id, g.unrun)
 		}
 	}
 	if f, _ := s.Get("docs"); f.Open() || !f.Closed.Equal(closed.Closed) || len(f.Sessions) != 0 {
@@ -185,19 +196,23 @@ func TestDispatchMakesNoFront(t *testing.T) {
 		}
 		assertNoFront(t, s, pt.side, pt.g.spawned[0])
 	})
-	// A finding the Planner files under a line it names goes on that line:
-	// naming it is not making one.
-	t.Run("a patrol finding naming a line", func(t *testing.T) {
-		pt := newPatrolTurn(t)
-		s := ledger(t, pt.r)
-		pt.run(pt.dispatch(`,"finding":"` + refA + `","front":"gateway-refactor"`))
-		if len(pt.g.spawned) != 1 {
-			t.Fatalf("spawned = %q, notes %q", pt.g.spawned, pt.g.notes)
-		}
-		if f, _ := s.Get("gateway-refactor"); !slices.Contains(f.Sessions, pt.g.spawned[0]) || len(s.Open()) != 1 {
-			t.Errorf("lines = %+v", s.Open())
-		}
-	})
+	// Nor does it go on a line the block names: the patrol's tasks are
+	// listed apart. The dispatch goes all the same, whatever the line is,
+	// and the receipt says the front was not used.
+	for name, id := range map[string]string{"an open line": "gateway-refactor", "a line the ledger lacks": "nope"} {
+		t.Run("a patrol finding naming "+name, func(t *testing.T) {
+			pt := newPatrolTurn(t)
+			s := ledger(t, pt.r)
+			pt.run(pt.dispatch(`,"finding":"` + refA + `","front":"` + id + `"`))
+			if len(pt.g.spawned) != 1 || len(pt.g.unrun) != 0 {
+				t.Fatalf("spawned = %q, notes %q, unrun %q", pt.g.spawned, pt.g.notes, pt.g.unrun)
+			}
+			assertNoFront(t, s, pt.side, pt.g.spawned[0])
+			if len(pt.g.told) != 1 || !strings.Contains(pt.g.told[0], "巡查发现的任务不挂工作线") {
+				t.Errorf("told = %q, want the receipt to say the front was not used", pt.g.told)
+			}
+		})
+	}
 	// A receipt, a reminder, a turn the CLI started by itself: none of the
 	// user's words.
 	t.Run("a turn the user did not start", func(t *testing.T) {
@@ -271,11 +286,25 @@ func TestLateReportKeepsFrontClosed(t *testing.T) {
 	s := ledger(t, r)
 	r.Handle(dispatchBlock(filepath.Base(dir), "迁移调用点", `,"front":"gateway-refactor"`))
 	e.key = g.spawned[0]
+	// The line has since taken more sessions than it keeps: the item is the
+	// line's by the session's sidecar, not by the line's sessions.
+	for i := range front.MaxSessions {
+		if _, err := s.Attach("gateway-refactor", "task:later"+strconv.Itoa(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok := s.ByKey(e.key); ok {
+		t.Fatal("the session is still among the line's sessions")
+	}
 
 	e.wait(time.Minute)
+	g.told = nil
 	e.end(leftReply("progress", "迁完 internal/b 的调用点"))
 	if got := s.Items(); len(got) != 1 || got[0].Front != "gateway-refactor" || got[0].Source != e.key {
 		t.Fatalf("filed %+v, want it under the session's line", got)
+	}
+	if len(g.told) != 1 || strings.Contains(g.told[0], "已经结束") {
+		t.Fatalf("told = %q, want nothing said of an open line", g.told)
 	}
 
 	// The user ends the line; the session, still at it, reports later.
@@ -285,7 +314,13 @@ func TestLateReportKeepsFrontClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.wait(time.Hour)
+	g.told = nil
 	e.end(leftReply("done", "迁完 internal/b 的调用点", "更新 README"))
+	// The line is not in the snapshot any more: the report's line says it
+	// is over, so the reply does not write to it.
+	if len(g.told) != 1 || !strings.Contains(g.told[0], "它所在的工作线「网关重构」已经结束（不用 front 块更新那条线）") {
+		t.Errorf("told = %q, want the line said to be over", g.told)
+	}
 	f, _ := s.Get("gateway-refactor")
 	if f.Open() || !f.Closed.Equal(closed.Closed) || !f.Updated.Equal(closed.Updated) || len(s.Open()) != 0 {
 		t.Fatalf("the line after a late report: %+v, want it left as the user closed it", f)
@@ -310,6 +345,49 @@ func TestLateReportKeepsFrontClosed(t *testing.T) {
 }
 
 func ptrTo(s string) *string { return &s }
+
+// A line that is over comes back on the user's word only (§15.24 ①): a
+// front block of a turn the user did not start — the reply to a late
+// report, a receipt, the morning tidy — that would update it, or file an
+// item under it, is not run and the receipt says why; the same block in a
+// turn the user started reopens it, and closing it again is always taken.
+func TestFrontBlockLeavesClosedLine(t *testing.T) {
+	r, g, _, _, _ := newRunner(t)
+	s := ledger(t, r)
+	closed, err := s.Apply(front.Update{ID: "gateway-refactor", Close: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := block(`{"type":"front","id":"gateway-refactor","state":"调用点迁完了","sessions":["task:ab12"]}`)
+	item := block(`{"type":"front","id":"gateway-refactor","item":{"text":"补 README","source":"11-29 汇报"}}`)
+
+	userTurn(r) // none of the user's words
+	for name, reply := range map[string]string{"an update": update, "an item": item} {
+		g.notes, g.unrun = nil, nil
+		plannerReply(r, "它做完了。\n"+reply)
+		f, _ := s.Get("gateway-refactor")
+		if f.Open() || !f.Closed.Equal(closed.Closed) || f.State != "" || len(f.Sessions) != 0 || len(s.Items()) != 0 {
+			t.Fatalf("%s in a turn the user did not start: line %+v, items %+v; want the line left over and nothing filed", name, f, s.Items())
+		}
+		if len(g.unrun) != 1 || !strings.Contains(g.unrun[0], "工作线「网关重构」已经结束，这一轮不是用户发起的，没有重新打开") ||
+			len(g.notes) != 1 || !strings.HasPrefix(g.notes[0], unrunLead) {
+			t.Errorf("%s: unrun %q, notes %q", name, g.unrun, g.notes)
+		}
+	}
+	// Closing it again, and an item under no line, are no reopening.
+	g.unrun = nil
+	plannerReply(r, block(`{"type":"front","id":"gateway-refactor","close":true}`)+"\n"+block(`{"type":"front","item":{"text":"补 README","source":"11-29 汇报"}}`))
+	if f, _ := s.Get("gateway-refactor"); f.Open() || len(g.unrun) != 0 || len(s.Items()) != 1 {
+		t.Fatalf("after closing again: line %+v, unrun %q, items %+v", f, g.unrun, s.Items())
+	}
+
+	userTurn(r, said)
+	g.unrun = nil
+	plannerReply(r, "好，接着做。\n"+update)
+	if f, _ := s.Get("gateway-refactor"); !f.Open() || f.State != "调用点迁完了" || !slices.Equal(f.Sessions, []string{"task:ab12"}) || len(g.unrun) != 0 {
+		t.Errorf("in the user's turn: line %+v, unrun %q; want it reopened", f, g.unrun)
+	}
+}
 
 // A dispatched session reporting done is its task done, marked by the
 // gateway as the report's (§15.24 ①): the Planner writes no status block
@@ -441,5 +519,131 @@ func TestReportDonePromiseReminder(t *testing.T) {
 	e.planner("再说一句。")
 	if len(e.g.told) != 0 {
 		t.Errorf("reminded again: %q", e.g.told)
+	}
+}
+
+// The Planner, having checked a done report, sends the session on through
+// custody without a status block before it: the task its own report marked
+// done goes back to 进行中 and the message is delivered, where the mark
+// alone would have custody read off. What custody would refuse anyway
+// leaves the task done; a task the user stopped is not the report's, and is
+// not set back.
+func TestCustodyAfterDoneReport(t *testing.T) {
+	say := func(e *endRig, text string) {
+		e.planner("核实了一下，文档还没更新。\n" + block(`{"type":"custody","key":"`+e.key+`","text":"`+text+`"}`))
+	}
+	rig := func(t *testing.T, fc *fakeCustody) *endRig {
+		e := endedRunner(t)
+		e.r.cfg.Custody = fc
+		e.wait(time.Minute)
+		e.end(reportReply("done", "测试全部通过"))
+		if st := e.r.cfg.Tasks.List()[0]; st.State != task.Done || st.By != task.ByReport {
+			t.Fatalf("task = %+v, want done by its report", st)
+		}
+		e.g.unrun, e.g.notes = nil, nil
+		e.wait(time.Minute)
+		return e
+	}
+	t.Run("sent on", func(t *testing.T) {
+		fc := &fakeCustody{on: map[string]bool{}}
+		e := rig(t, fc)
+		say(e, "把文档也更新了")
+		if len(fc.delivered) != 1 || !strings.HasPrefix(fc.delivered[0], e.key+"|Planner 继续|把文档也更新了") {
+			t.Fatalf("delivered = %q, notes %q", fc.delivered, e.g.notes)
+		}
+		if st := e.r.cfg.Tasks.List()[0]; st.State != task.Doing || st.By != task.ByPlanner {
+			t.Errorf("task = %+v, want back to doing as the Planner's", st)
+		}
+		if len(e.g.unrun) != 1 || !strings.Contains(e.g.unrun[0], "网关已改回进行中并送到") || len(e.g.notes) != 0 {
+			t.Errorf("unrun %q, notes %q, want the receipt to say the task was set back", e.g.unrun, e.g.notes)
+		}
+	})
+	for name, c := range map[string]struct {
+		blocked error
+		text    string
+		why     string
+	}{
+		"paused":       {custody.ErrPaused, "把文档也更新了", "用户暂停了托管"},
+		"switched off": {custody.ErrOff, "把文档也更新了", "不在托管中"},
+		"irreversible": {nil, "文档更新后合并 PR 并发版", "托管不替用户说"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fc := &fakeCustody{on: map[string]bool{}, blocked: c.blocked}
+			e := rig(t, fc)
+			say(e, c.text)
+			if st := e.r.cfg.Tasks.List()[0]; len(fc.delivered) != 0 || st.State != task.Done || st.By != task.ByReport {
+				t.Fatalf("delivered %q, task %+v; want nothing sent and the task left done", fc.delivered, st)
+			}
+			if len(e.g.unrun) != 1 || !strings.Contains(e.g.unrun[0], c.why) {
+				t.Errorf("unrun = %q, want %q", e.g.unrun, c.why)
+			}
+		})
+	}
+	t.Run("stopped by the user", func(t *testing.T) {
+		fc := &fakeCustody{on: map[string]bool{}, deliverErr: custody.ErrOff}
+		e := endedRunner(t)
+		e.r.cfg.Custody = fc
+		if err := e.r.cfg.Tasks.Stop(e.key); err != nil {
+			t.Fatal(err)
+		}
+		e.wait(time.Minute)
+		e.end(reportReply("done", "停之前已经做完了"))
+		say(e, "把文档也更新了")
+		if m := mustMeta(t, e.side, e.key); m.Mark.By != string(task.ByUser) || m.Mark.State != string(task.Done) {
+			t.Errorf("mark = %+v, want the user's stop left", m.Mark)
+		}
+	})
+}
+
+// A done report whose mark was never made — a restart between the report
+// kept and the mark — is marked when the turn end is checked by the next
+// run, so the line that tells the Planner the gateway marked it is true. A
+// state someone set after the report is their answer to it, and stands.
+func TestReportDoneMarkedAcrossRestart(t *testing.T) {
+	for name, after := range map[string]*sidecar.Mark{
+		"no mark":           nil,
+		"set back to doing": {State: string(task.Doing), By: string(task.ByUser), Why: "还没完"},
+		"doing from before": {State: string(task.Doing), By: string(task.ByPlanner), Why: "先前标的", At: time.Now().Add(-time.Hour)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, g, _, side, dir := newRunner(t)
+			r.cfg.Tasks = task.New(task.Config{Sessions: side})
+			r.cfg.Reports = func(time.Time, time.Time) []string { return nil }
+			r.Handle(block(`{"type":"dispatch","workspace":"` + filepath.Base(dir) + `","title":"iso 写 hello","model":"","message":"写一个 hello.md"}`))
+			key := g.spawned[0]
+			g.told = nil
+			r.Result(key, reportReply("done", "hello.md 写好了")) // the restart comes before its check
+			// The mark as the restart found it.
+			if _, err := side.Update(key, func(m *sidecar.Meta) bool {
+				m.Mark = after
+				if after != nil && after.At.IsZero() {
+					m.Mark.At = m.Report.At.Add(time.Second)
+				}
+				return true
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			cfg := r.cfg
+			cfg.Sessions = sidecar.Open(g.sideDir, nil)
+			cfg.Tasks = task.New(task.Config{Sessions: cfg.Sessions})
+			r2 := New(cfg)
+			r2.grace = 0
+			r2.recheck()
+			select {
+			case e := <-r2.endCh:
+				r2.checkEnded(e)
+			case <-time.After(5 * time.Second):
+				t.Fatal("the turn end the restart cut short was never checked")
+			}
+			st := cfg.Tasks.List()[0]
+			marked := st.State == task.Done && st.By == task.ByReport
+			if want := name != "set back to doing"; marked != want {
+				t.Fatalf("task = %+v, marked done by the report = %v, want %v", st, marked, want)
+			}
+			if len(g.told) != 1 || strings.Contains(g.told[0], "（网关已标完成）") != marked {
+				t.Errorf("told = %q", g.told)
+			}
+		})
 	}
 }

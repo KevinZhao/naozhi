@@ -190,6 +190,43 @@ func TestAskExpiresOnDoneOrPutAway(t *testing.T) {
 	a.wantExpired(later.ID, expiredDone)
 }
 
+// The session saying it is done is not the user's answer: the task its own
+// report marked done (§15.24 ①) keeps the Planner's question open, and the
+// put-away held on it, until the user answers or the Planner, having
+// checked, marks the task itself.
+func TestAskOutlivesDoneReport(t *testing.T) {
+	a := newAskRig(t)
+	a.now = at1114(15, 25)
+	it := a.ask(a.key, "PR 要不要合并？", `"合并","先不合"`)
+	other := a.ask(a.key, "文档要不要补？", `"补","不补"`)
+
+	// A background task's end woke it: nobody said a word.
+	a.now = at1114(15, 40)
+	a.end(reportReply("done", "CI 通过了，PR 等合并"))
+	if st := a.r.cfg.Tasks.List()[0]; st.State != task.Done || st.By != task.ByReport {
+		t.Fatalf("task = %+v, want done by its report", st)
+	}
+	if got := a.item(it.ID); got.State != notify.StateOpen || !AskOpen(a.inbox, a.key) {
+		t.Fatalf("ask = state %s by %s why %q, want it open after the session's own done report", got.State, got.ClosedBy, got.ClosedWhy)
+	}
+
+	// The user's answer still reaches the session.
+	a.now = at1114(15, 50)
+	if err := a.inbox.Decide(it.ID, "合并"); err != nil {
+		t.Fatal(err)
+	}
+	if len(*a.relayed) != 1 || (*a.relayed)[0].key != a.key {
+		t.Fatalf("relayed = %q", *a.relayed)
+	}
+
+	// The Planner's own mark settles what is still open.
+	a.now = at1114(16, 0)
+	if err := a.r.cfg.Tasks.Set(a.key, task.Done, task.ByPlanner, "核实过了"); err != nil {
+		t.Fatal(err)
+	}
+	a.wantExpired(other.ID, expiredDone)
+}
+
 // What came before the ask does not close it, nor a word to another
 // session; an ask about a done task is answered, relayed, and leaves the
 // task done.

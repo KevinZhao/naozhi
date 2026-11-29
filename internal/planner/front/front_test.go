@@ -222,6 +222,29 @@ func TestAttach(t *testing.T) {
 	}
 }
 
+// The write an attach makes drops the lines closed too long ago; the line
+// it returns is still the one the session went on, not the one that moved
+// into its place.
+func TestAttachAfterPrune(t *testing.T) {
+	now := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	s := New("", func() time.Time { return now })
+	for _, u := range []Update{{ID: "old", Name: "旧线", Close: true}, {ID: "a", Name: "线甲"}, {ID: "b", Name: "线乙"}} {
+		if _, err := s.Apply(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now = now.Add(closedRetention + 24*time.Hour)
+	for _, c := range []struct{ id, name, key string }{{"a", "线甲", "task:1"}, {"b", "线乙", "task:2"}} {
+		f, err := s.Attach(c.id, c.key)
+		if err != nil || f.ID != c.id || f.Name != c.name || !slices.Equal(f.Sessions, []string{c.key}) {
+			t.Errorf("Attach(%s) = %+v, %v, want line %s with the session on it", c.id, f, err, c.name)
+		}
+	}
+	if s.Has("old") {
+		t.Error("the line closed 31 days ago is still kept")
+	}
+}
+
 // A line keeps 30 sessions (§15.24 ①); the one past that pushes the oldest
 // out, and what the oldest left stays under the line.
 func TestAttachPastTheCap(t *testing.T) {

@@ -135,6 +135,14 @@ func TestSystemPrompt(t *testing.T) {
 		"并在回复里写出反引号括起的 front:<id>（如 `front:cost-tracking`",
 		"界面会据此给出跳到那条对话的卡片",
 		"一条线最多记 30 个",
+		// What the gateway does about a line is said where the Planner would
+		// trip on it: several sessions of one new thing, a line that is over,
+		// a task of the patrol's, a session sent on after its done report.
+		"一件新的事要派几个会话时，先写 front 块建线（放在 dispatch 前面）",
+		"已结束的线只在用户发起的回合里才能重新打开",
+		"带 finding 的巡查任务不挂工作线",
+		"要它接着做就用 custody 给它发消息（这时网关会先把任务改回进行中",
+		"旧会话用 <cross-session-message> 汇报做完的，网关读不出状态、不会标",
 		"同一类问题用户问到第三次",
 		`没有新变化时整条回复只写"没有变化"`,
 		`{"type":"routine","id":"<快照里方括号中的 id>","off":true}`,

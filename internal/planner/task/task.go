@@ -616,6 +616,12 @@ func (b *Board) Title(id string) (string, bool) {
 // Set sets task id to state (doing, done or failed; a promise is never
 // failed) for by, with the reason why, and journals it. Setting a state the
 // task is in already is no change.
+//
+// A session's own report (ByReport) says nothing over a mark that has its
+// task done already: whose that mark is (the user's own puts the session
+// away at once, and keeps the Planner from reopening it) and since when
+// stay. Judged under the sidecar's lock, so a stop the user makes while the
+// report is being handled is not written over.
 func (b *Board) Set(id string, state State, by By, why string) error {
 	if state != Doing && state != Done && state != Failed {
 		return ErrState
@@ -626,12 +632,22 @@ func (b *Board) Set(id string, state State, by By, why string) error {
 		if _, ok := b.Title(id); !ok {
 			return ErrNotFound
 		}
-		ok, err := b.cfg.Sessions.SetMark(id, sidecar.Mark{State: string(state), By: string(by), Why: why, At: b.cfg.Now()})
+		mark := sidecar.Mark{State: string(state), By: string(by), Why: why, At: b.cfg.Now()}
+		kept := false
+		ok, err := b.cfg.Sessions.Update(id, func(m *sidecar.Meta) bool {
+			if kept = by == ByReport && m.Mark != nil && State(m.Mark.State) == Done; kept {
+				return false
+			}
+			m.Mark = &mark
+			return true
+		})
 		switch {
 		case !ok:
 			return ErrNotFound
 		case err != nil:
 			return err
+		case kept:
+			return nil
 		}
 	} else if b.yoursKey(id) {
 		// A session the user opened has a sidecar once a mark needs one.

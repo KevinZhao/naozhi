@@ -280,12 +280,16 @@ func (s *Store) Attach(id, key string) (Front, error) {
 		return s.fronts[i], ErrClosed
 	}
 	f := &s.fronts[i]
-	if !slices.Contains(f.Sessions, key) {
-		s.putSessionsLocked(f, []string{key})
-		f.Updated = now
-		s.saveLocked(now)
+	if slices.Contains(f.Sessions, key) {
+		return *f, nil
 	}
-	return *f, nil
+	s.putSessionsLocked(f, []string{key})
+	f.Updated = now
+	// Copied before the save: it drops the lines closed too long ago, and f
+	// then points at another.
+	out := *f
+	s.saveLocked(now)
+	return out, nil
 }
 
 // Ensure returns the open line named name, the one updated last when
@@ -357,7 +361,9 @@ func (s *Store) Get(id string) (Front, bool) {
 
 // ByKey returns the line whose sessions hold session key: an open one
 // before one that is over, and of those the one updated last, as Items
-// resolves an item's line.
+// resolves an item's line. A line keeps its newest MaxSessions only: a
+// dispatched session it no longer keeps is found by its sidecar's front
+// instead, which a caller asking for a session's line reads first.
 func (s *Store) ByKey(key string) (Front, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
