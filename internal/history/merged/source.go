@@ -120,6 +120,24 @@ func contentKey(e clievent.EventEntry) string {
 	return b.String()
 }
 
+// loggedKey is the contentKey of a fallback user entry as the live tier logs
+// a message to the Planner: its snapshot bodies left out before the cap
+// (cli.loggedText), where the transcript has the message whole. "" when e
+// has no snapshot to leave out. An entry the live tier logged as sent — any
+// other session's, and the Planner's before it left the bodies out — pairs
+// by contentKey, which is tried first.
+func loggedKey(e clievent.EventEntry) string {
+	if e.Type != clievent.KindUser {
+		return ""
+	}
+	d := textutil.ElideSnapshots(e.Detail)
+	if d == e.Detail {
+		return ""
+	}
+	e.Detail = d
+	return contentKey(e)
+}
+
 // Skew bounds: how far apart the two tiers' timestamps for the SAME turn may
 // sit and still be recognised as duplicates. The skew is directional and
 // causal — whichever side RECEIVES the message stamps it later:
@@ -205,10 +223,13 @@ func pairContent(local, fallback []clievent.EventEntry, beforeMS int64, localUUI
 				continue
 			}
 		}
-		if k := contentKey(e); k != "" {
-			if _, ok := localBuckets[k]; ok {
-				fbBuckets[k] = append(fbBuckets[k], slot{idx: i, time: e.Time})
-			}
+		// localBuckets holds no "" key, so an abstaining key pairs with nothing.
+		k := contentKey(e)
+		if _, ok := localBuckets[k]; !ok {
+			k = loggedKey(e)
+		}
+		if _, ok := localBuckets[k]; ok {
+			fbBuckets[k] = append(fbBuckets[k], slot{idx: i, time: e.Time})
 		}
 	}
 	if len(fbBuckets) == 0 {

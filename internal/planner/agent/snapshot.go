@@ -231,8 +231,10 @@ func renderSnapshotKey(in snapshotInput) (full, key string) {
 		times, tails = append(times, at), append(tails, tail)
 	}
 
-	head := "<naozhi-snapshot at=\"" + in.Now.Format("2006-01-02 15:04 MST") + "\">"
-	const tail = "</naozhi-snapshot>"
+	// The frame is textutil's: the session's log entry leaves the body out
+	// by it (textutil.ElideSnapshots).
+	head := textutil.SnapshotOpen + in.Now.Format("2006-01-02 15:04 MST") + "\">"
+	const tail = textutil.SnapshotClose
 	budget := snapshotMaxRunes - utf8.RuneCountInString(head) - utf8.RuneCountInString(tail) - 2
 	// The promise lines are kept, the rest share what they leave.
 	for _, line := range lines[keepFrom:keepTo] {

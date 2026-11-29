@@ -958,8 +958,9 @@ function admitEvent(e) {
 // last one said; the bubble shows what you wrote.
 // A session handed over with it (<naozhi-session-ref>) leads the message and
 // becomes a fence that planner_cards.js turns into its card. The logged
-// bubble keeps only the message's head (detail 2000 runes, summary 120), so
-// either block may arrive cut.
+// bubble keeps only the message's head (detail 2000 runes, summary 120). The
+// gateway logs the snapshot without its body so what you wrote fits, but a
+// summary, or an entry logged with the body, may arrive with either block cut.
 const SNAPSHOT_RE = /^<naozhi-snapshot(?:\s[^>]*\/>|[\s>][\s\S]*?<\/naozhi-snapshot>)\s*/;
 const SNAPSHOT_CUT_RE = /^<naozhi-snapshot[\s>][\s\S]*$/;
 const SESSION_REF_RE = /^<naozhi-session-ref>(\{[^\n]*?\})<\/naozhi-session-ref>\s*/;

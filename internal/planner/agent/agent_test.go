@@ -23,6 +23,7 @@ import (
 	"github.com/naozhi/naozhi/internal/planner/workspace"
 	"github.com/naozhi/naozhi/internal/session"
 	"github.com/naozhi/naozhi/internal/session/sessionview"
+	"github.com/naozhi/naozhi/internal/textutil"
 )
 
 type fakeSessions struct {
@@ -686,6 +687,27 @@ func TestSnapshotListsEveryPromise(t *testing.T) {
 				t.Errorf("sessions header cut with room left:\n%s", got)
 			}
 		})
+	}
+}
+
+// TestSnapshotElidedInLog: the session's log entry leaves a snapshot's body
+// out by its frame (textutil.ElideSnapshots), so the user's words after one
+// past the entry's cap are still in the entry.
+func TestSnapshotElidedInLog(t *testing.T) {
+	now := time.Date(2026, 11, 4, 10, 0, 0, 0, time.UTC)
+	in := snapshotInput{Now: now, Promises: []Promise{}}
+	for i := range 40 {
+		in.Promises = append(in.Promises, Promise{ID: fmt.Sprintf("pr_%010d", i), Text: strings.Repeat("长", 120)})
+		in.Units = append(in.Units, health.Unit{ID: fmt.Sprintf("dashboard:direct:%03d:general", i), Kind: health.KindSession, State: health.Active, LastActive: now})
+	}
+	snap := renderSnapshot(in)
+	if n := utf8.RuneCountInString(snap); n <= clievent.EventDetailMaxRunes {
+		t.Fatalf("snapshot is %d runes, want one past the entry's cap", n)
+	}
+	const words = "现在都在干什么？"
+	logged := textutil.ElideSnapshots(snap + "\n\n" + words)
+	if n := utf8.RuneCountInString(logged); n > 200 || !strings.HasSuffix(logged, "\n\n"+words) || !strings.HasPrefix(logged, `<naozhi-snapshot at="2026-11-04 10:00 UTC">`) {
+		t.Errorf("logged message = %d runes: %q", n, textutil.TruncateRunes(logged, 300))
 	}
 }
 
