@@ -184,7 +184,7 @@ const BADGES = {
   done: { label: '已完成', cls: 'done' },
   stopped: { label: '已停止', cls: 'done' },
 };
-const BY_LABEL = { planner: 'Planner 判断', user: '你标记', auto: '自动完成', health: '按健康状态', ended: '会话已结束' };
+const BY_LABEL = { planner: 'Planner 判断', user: '你标记', auto: '自动完成', health: '按健康状态', ended: '会话已结束', report: '会话汇报完成' };
 // STOPPED_WHY is the reason the gateway gives a task you stopped
 // (task.StoppedWhy): done as yours, said as 已停止 · 你停的.
 const STOPPED_WHY = '已停止';
@@ -310,7 +310,10 @@ export function taskStatus(t, now = Date.now()) {
   const progress = progressText(t);
   const ago = (at, pre = '') => (at ? { time: pre + timeAgo(at), tip: formatAbsTime(at) } : {});
   if (t.state === 'done') {
-    const by = stopped(t) ? '你停的' : (t.by && BY_LABEL[t.by] ? BY_LABEL[t.by] + (t.why ? '：' + t.why : '') : t.why || '');
+    // A reason that only says who again (the gateway's own for a report's
+    // done, action.ReportDoneWhy) is not said twice.
+    const who = (t.by && BY_LABEL[t.by]) || '';
+    const by = stopped(t) ? '你停的' : (who ? who + (t.why && t.why !== who ? '：' + t.why : '') : t.why || '');
     // 已完成 · 约 X 后收起 · who and why (D105).
     const eta = reapEta(t, now);
     return { badge: stopped(t) ? BADGES.stopped : BADGES.done, text: eta ? eta + (by ? ' · ' + by : '') : by, ...ago(ms(t.at)) };
