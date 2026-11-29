@@ -13,9 +13,7 @@
 //     emptied bubble hidden), done / failed one line "✓ X 已完成 / ✗ X 失败",
 //     the reason in its tooltip.
 //   - the gateway's report line ("📨 <key> 汇报：<状态> · <summary>", §15.12
-//     ③ ⑤) reads by the session's name and opens its 任务 card; the line a
-//     单独聊 leaves ("💬 <key> 你开了单独聊：<title>", §15.14 ⑥) opens that
-//     session in the middle column; a message a
+//     ③ ⑤) reads by the session's name and opens its 任务 card; a message a
 //     session sent by SendMessage (peer_message) folds to its sender and first
 //     sentence. The 会话 view renders both as before (event_render.js).
 //   - sessions the conversation names — a handed-over session
@@ -23,6 +21,11 @@
 //     `task:` key or a listed session's key in the Planner's text, the sender
 //     of a report — become one-line cards (名字 · 健康状态 · 最后活动) that
 //     open the session in the page's middle column, once per turn.
+//   - a line of work the Planner names as `front:<id>` in its reply
+//     (§15.24 ④), and the one a message of yours was said in when none of
+//     its sessions could take it (<naozhi-front-ref>, rewritten to a fence
+//     by planner_view.js), become a card that jumps to that line's
+//     conversation.
 //
 // Health comes from GET /api/system/health, refetched at most every
 // HEALTH_MIN_MS; a session the table does not hold yet falls back to its
@@ -32,7 +35,7 @@ import { sessionList } from './state.js';
 import { HEALTH_STATES, backgroundTasksText, esc, escAttr, evidenceText, fetchJSON, nzBus, registerActions, sessionHealthState, sessionTitleText, showToast } from './nz_util.js';
 import { sid } from './session_ident.js';
 import { formatAbsTime, formatMonthDayTime, timeAgo } from './utilities.js';
-import { plannerAPI, plannerHost } from './planner_host.js';
+import { isLocalNode, plannerAPI, plannerHost } from './planner_host.js';
 
 const PLANNER_KEY = 'planner:main';
 const HEALTH_MIN_MS = 20000;
@@ -57,6 +60,10 @@ const pc = {
   healthLoading: false,
   tasks: new Map(), // task id → title, as 任务 last listed them
   workspaces: {}, // workspace ID → name, GET /api/planner's
+  // fronts are the lines of work in progress, id → name, as the ledger last
+  // read lists them (fronts.js); null before a read and where the page
+  // cannot read one.
+  fronts: null,
 };
 
 // ---- session cards ----
@@ -106,6 +113,49 @@ export function noteWorkspaces(names) {
   pc.workspaces = next;
   paintSessionCards(document);
   return true;
+}
+
+// ---- line of work cards ----
+
+// FRONT_CODE_RE is a line of work as the Planner names it in a reply:
+// "front:" and the line's ID (front.ValidID), in backticks.
+const FRONT_CODE_RE = /^front:([a-z0-9][a-z0-9_-]{0,39})$/;
+
+// frontLine is what a line's card says of it: its name, or its ID while
+// the ledger has not been read; gone, the ledger read no longer lists it
+// (ended); away, the page shows another node's Planner, whose ledger this
+// page cannot read: the line is that machine's.
+function frontLine(id) {
+  if (!isLocalNode(plannerHost.node)) return { name: id, gone: false, away: true };
+  const name = pc.fronts ? pc.fronts.get(id) : '';
+  return { name: name || id, gone: !!pc.fronts && !name, away: false };
+}
+
+// frontCardHtml is the card that jumps to line id's conversation
+// (fronts.js thing-open). One the ledger no longer lists has nowhere to go,
+// and one of another machine opens on that machine's page.
+function frontCardHtml(id) {
+  const { name, gone, away } = frontLine(id);
+  const off = gone || away;
+  return '<button type="button" class="pl-scard pl-fcard" data-action="thing-open" data-id="' + escAttr(id) + '"' + (off ? ' disabled' : '') +
+    ' title="' + (away ? '这件事记在那台机器的台账里：在那台机器上打开页面看它的对话' : gone ? '这件事已经结束，或不在台账里' : '跳到这件事的对话') + '">' +
+    '<span class="pl-scard-line"><span class="pl-fcard-k">事</span><span class="pl-scard-name">' + esc(name) + '</span></span>' +
+    '<span class="pl-fcard-go">' + (away ? '在那台机器的页面上看' : gone ? '已结束' : '跳到这件事的对话') + '</span>' +
+    '<span class="pl-scard-open" aria-hidden="true">›</span></button>';
+}
+
+// noteFronts takes the lines in progress from the ledger just read ([id,
+// name] pairs, null where none can be read) and names the cards waiting.
+export function noteFronts(pairs) {
+  pc.fronts = pairs ? new Map(pairs) : null;
+  document.querySelectorAll('.pl-fcard[data-id]').forEach((el) => {
+    const html = frontCardHtml(el.dataset.id);
+    if (el.outerHTML !== html) el.outerHTML = html;
+  });
+  document.querySelectorAll('.pl-fname[data-id]').forEach((el) => {
+    const text = '「' + frontLine(el.dataset.id).name + '」';
+    if (el.textContent !== text) el.textContent = text;
+  });
 }
 
 // taskName is a task's title (a dispatched session's name, a promise's
@@ -573,10 +623,12 @@ function decorateEvent(ev, turn) {
   ev.dataset.plDec = '1';
   // Fences become cards only in the bubbles they are the gateway's in: an
   // action block in the Planner's own reply (the one planner/action runs),
-  // a session ref in your message (withoutSnapshot builds it). The same
-  // fence in a session's message to the Planner (peer_message) is its text:
-  // as a card it would claim what was never done, its buttons live.
+  // a session ref or a line's in your message (withoutSnapshot builds
+  // them). The same fence in a session's message to the Planner
+  // (peer_message) is its text: as a card it would claim what was never
+  // done, its buttons live.
   const refs = ev.matches('.text, .user') ? ev.querySelectorAll('code[data-lang="naozhi-session-ref"]') : [];
+  const fronts = ev.matches('.user') ? ev.querySelectorAll('code[data-lang="naozhi-front-ref"]') : [];
   const acts = ev.matches('.text') ? ev.querySelectorAll('code[data-lang="naozhi-action"]') : [];
   refs.forEach((code) => {
     let ref = null;
@@ -585,6 +637,29 @@ function decorateEvent(ev, turn) {
     if (!wrap || !ref || !isStr(ref.key) || !ref.key) return;
     wrap.outerHTML = '<div class="pl-handoff"><span class="pl-handoff-l">交给 Planner</span>' + sessionCardHtml(ref.key) + '</div>';
   });
+  fronts.forEach((code) => {
+    let ref = null;
+    try { ref = JSON.parse(code.textContent); } catch { /* left as code */ }
+    const wrap = code.closest('.md-code-wrap');
+    if (!wrap || !ref || !isStr(ref.id) || !FRONT_CODE_RE.test('front:' + ref.id)) return;
+    wrap.outerHTML = '<div class="pl-handoff"><span class="pl-handoff-l">在这件事里说的</span>' + frontCardHtml(ref.id) + '</div>';
+  });
+  // A line the Planner's reply names in backticks is the way into its
+  // conversation: the text reads by the line's name, and its card stands
+  // under the reply, above the bubble's own buttons.
+  const lines = [];
+  if (ev.matches('.text')) {
+    ev.querySelectorAll('.event-content code').forEach((code) => {
+      const m = code.closest('pre, .pl-act') ? null : FRONT_CODE_RE.exec(code.textContent.trim());
+      if (!m) return;
+      const name = document.createElement('span');
+      name.className = 'pl-fname';
+      name.dataset.id = m[1];
+      name.textContent = '「' + frontLine(m[1]).name + '」';
+      code.replaceWith(name);
+      if (!lines.includes(m[1])) lines.push(m[1]);
+    });
+  }
   acts.forEach((code) => {
     const wrap = code.closest('.md-code-wrap');
     // A block with no line in the conversation (status 进行中) leaves a
@@ -597,7 +672,13 @@ function decorateEvent(ev, turn) {
     m.remove();
   });
   const content = ev.querySelector('.event-content');
-  if (ev.matches('.system') && content && (reportLine(ev, content) || asideLine(ev, content) || lookupLine(ev, content))) return;
+  if (lines.length && content) {
+    const html = '<div class="pl-scards pl-fcards">' + lines.slice(0, MAX_CARDS).map(frontCardHtml).join('') + '</div>';
+    const own = content.querySelector(':scope > .event-copy-btn, :scope > .event-ask-btn');
+    if (own) own.insertAdjacentHTML('beforebegin', html);
+    else content.insertAdjacentHTML('beforeend', html);
+  }
+  if (ev.matches('.system') && content && (reportLine(ev, content) || lookupLine(ev, content))) return;
   if (!ev.matches('.text, .peer_message, .system')) return;
   const carded = new Set([...ev.querySelectorAll('.pl-scard[data-key]')].map((b) => b.dataset.key));
   const named = mentionedKeys(ev);
@@ -716,22 +797,6 @@ function reportLine(ev, content) {
   content.innerHTML = '<button type="button" class="pl-report" data-action="planner-open-task" data-key="' + escAttr(key) + '" title="打开任务卡">' +
     '<span aria-hidden="true">📨</span> <b class="pl-report-name" data-key="' + escAttr(key) + '">' + esc(sessionTitle(key)) + '</b> 汇报：' +
     '<span class="pl-report-t">' + esc(rest) + '</span></button>';
-  return true;
-}
-
-// ASIDE_NOTE_RE is the gateway's line for a 单独聊 you opened (planner/agent
-// AsideNote: "💬 <key> 你开了单独聊：<title>", §15.14 ⑥).
-const ASIDE_NOTE_RE = /^💬 (\S+) 你开了单独聊：([\s\S]*)$/;
-
-// asideLine renders a 单独聊's line as the way back into it, and reports
-// whether the line was one.
-function asideLine(ev, content) {
-  const m = ASIDE_NOTE_RE.exec(content.textContent.trim());
-  if (!m) return false;
-  ev.classList.add('pl-report-ev', 'pl-aside-ev');
-  content.innerHTML = '<button type="button" class="pl-report pl-aside" data-action="planner-open-session" data-key="' + escAttr(m[1]) +
-    '" data-title="单独聊：' + escAttr(m[2].trim()) + '" title="回到这次单独聊">' +
-    '<span aria-hidden="true">💬</span> 你开了单独聊：<span class="pl-report-t">' + esc(m[2].trim()) + '</span> <span aria-hidden="true">▸</span></button>';
   return true;
 }
 

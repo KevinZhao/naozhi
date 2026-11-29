@@ -10,18 +10,23 @@
 // its sessions waits on your answer, or the ledger says it waits on you),
 // else 新结果 (one finished and you have not looked), else 在跑 N — and the
 // count of its open items (未了事项, §15.23). A row is chosen with a click
-// (openThing): the middle column shows it, and the row it shows is lit. The
-// rows scroll among themselves when there are more than fit, so the parts
-// above and below keep their place.
+// (openThing): the middle column shows the line's conversation
+// (planner_thing.js), and the row it shows is lit. The rows scroll among
+// themselves when there are more than fit, so the parts above and below
+// keep their place.
 //
 // A row's "⋯" opens what the ledger holds of the line under it: where it
 // stands, the next step, who it waits on, what was decided (the latest
-// three), its sessions — each with what it is doing, opened with a click,
-// its own "⋯" the controls 其他's cards have (停止, 标为已完成, 重新打开) —
-// its open items — the oldest first, five shown and the rest behind
-// "另有 N 条", each with where it came from, its source and "×" — an input
-// for one more, and 编辑 and 结束: the user's own change to the ledger,
-// which the Planner sees in its next snapshot.
+// three), and 编辑 and 结束: the user's own change to the ledger, which the
+// Planner sees in its next snapshot.
+//
+// The line shown has a panel beside its conversation (planner_thing.js owns
+// it, mountThingPanel gives this module two of its tabs to fill): 未了, the
+// line's open items — the oldest first, five shown and the rest behind
+// "另有 N 条", each with where it came from, its source and "×" — with an
+// input for one more; 会话, its sessions — each with what it is doing, its
+// title opening it by itself (its raw record a click further), its own "⋯"
+// the controls 其他's cards have (停止, 标为已完成, 重新打开).
 //
 // The items under no line (未归事项) and what the project patrol filed,
 // under a line or not (巡查), are two folds of "其他", each by workspace,
@@ -54,7 +59,7 @@ import { NZ_CONTRACT } from './contract.js';
 import { esc, escAttr, fetchJSON, nzBus, registerActions, showToast } from './nz_util.js';
 import { formatAbsTime, timeAgo } from './utilities.js';
 import { isLocalNode, plannerHost } from './planner_host.js';
-import { sessionTitle, workspaceName } from './planner_cards.js';
+import { noteFronts, sessionTitle, workspaceName } from './planner_cards.js';
 import { NEW_DOT, noteLineSessions, sessionActsHtml } from './tasks.js';
 import { isLit, light } from './notify.js';
 import { ui } from './state.js';
@@ -84,6 +89,10 @@ const RESTORE = '要恢复，从 planner/patrol/declined.json 里删掉它';
 // mount holds 进行中的事, itemsMount the two folds of 其他.
 let mount = null;
 let itemsMount = null;
+// panel is the two tabs of the shown line's panel this module fills
+// (mountThingPanel): {items, sess, onPaint}; panelId is the line they are of.
+let panel = null;
+let panelId = '';
 let last = null; // { fronts, items, loose, findings, writable }
 // reading is the read of the ledger in flight, null with none (frontsRead).
 let reading = null;
@@ -310,14 +319,6 @@ const WAITS_ON_YOU = /^(你|用户)/;
 // row says of its line; an idle one says how its task stands instead.
 const WORD = { waiting: '等你', new: '新结果', running: '在跑' };
 
-// pickOf is the session of line f its row opens: the one the row's word is
-// about — one that waits on you, else one with a result you have not looked
-// at — else the most recently active; null with none.
-function pickOf(f) {
-  const ms = membersOf(f);
-  return ms.find((m) => m.status === 'waiting') || ms.find((m) => m.status === 'new') || ms[0] || null;
-}
-
 // fixers are the sessions dispatched to fix a patrol finding, by the
 // finding's ref, as the ledger read (of) lists them under no line.
 let fixersBy = { of: null, by: new Map() };
@@ -339,8 +340,9 @@ function fixerOf(it) {
 }
 
 // memberHtml is one session in a list of them: what it is doing, its title
-// (which opens it in the middle column: as line's, or by itself), when it
-// was last active, and behind its "⋯" the controls its task has.
+// (which opens it by itself in the middle column, under line's name when it
+// is one of a line's), when it was last active, and behind its "⋯" the
+// controls its task has.
 function memberHtml(m, line) {
   const key = str(m.key);
   const title = str(m.title) || sessionTitle(key);
@@ -350,7 +352,7 @@ function memberHtml(m, line) {
   const open = !!acts && openMember === key;
   return '<li class="th-member' + (open ? ' th-member-open' : '') + '" data-key="' + escAttr(key) + '" data-status="' + escAttr(WORD[m.status] ? m.status : 'idle') + '">' +
     '<span class="th-member-w">' + word + '</span>' +
-    '<button type="button" class="pl-link th-member-t" data-action="' + (line ? 'thing-open" data-id="' + escAttr(line) : 'planner-open-session') + '" data-key="' + escAttr(key) + '" title="' + escAttr('在中栏打开：' + title) + '">' + esc(title) + '</button>' +
+    '<button type="button" class="pl-link th-member-t" data-action="planner-open-session"' + (line ? ' data-thing="' + escAttr(line) + '" data-raw="1"' : '') + ' data-key="' + escAttr(key) + '" title="' + escAttr((line ? '打开这个会话，连工具调用一起看：' : '打开这个会话：') + title) + '">' + esc(title) + '</button>' +
     (isNaN(at) ? '' : '<span class="th-member-at" title="' + escAttr('最后活动 ' + formatAbsTime(at)) + '">' + esc(timeAgo(at)) + '</span>') +
     (acts ? '<button type="button" class="tk-more" data-action="front-member-more" data-key="' + escAttr(key) + '" aria-expanded="' + open + '" aria-label="' + escAttr('「' + title + '」的操作') + '" title="停止、标为已完成、原始记录">⋯</button>' : '') +
     (open ? '<div class="tk-acts">' + acts + '</div>' : '') + '</li>';
@@ -389,6 +391,16 @@ export function thingName(id) {
   return f ? str(f.name) || str(f.id) : '';
 }
 
+// thingInfo is what the ledger last read says of line id, for its
+// conversation's header and input box: its name, where it stands and what
+// comes next, its sessions as the gateway lists them, and whether this page
+// may speak to it; null for a line the ledger does not list.
+export function thingInfo(id) {
+  const f = id ? byId(id) : null;
+  if (!f) return null;
+  return { id: str(f.id), name: str(f.name) || str(f.id), state: str(f.state), next: str(f.next), members: membersOf(f), writable: frontsWritable() };
+}
+
 // shownLine is the line the middle column shows, '' for none.
 const shownLine = () => shown.thing || lineOfSession(shown.key);
 
@@ -402,18 +414,15 @@ export function shownThing() {
 
 // lineHtml is what a row's "⋯" opens: the ledger's record of the line and
 // the user's controls over it.
-function lineHtml(f, items, writable, now) {
+function lineHtml(f, writable, now) {
   const id = str(f.id);
-  const name = str(f.name) || id;
   if (writable && editId === id) return '<div class="th-detail">' + editHtml(f) + '</div>';
-  const body = (str(f.state) ? '<div class="fr-state">' + esc(str(f.state)) + '</div>' : '') + metaHtml(f, now) + decisionsHtml(f) +
-    membersHtml(f) + itemsHtml(items, listKey(id, ''), writable);
+  const body = (str(f.state) ? '<div class="fr-state">' + esc(str(f.state)) + '</div>' : '') + metaHtml(f, now) + decisionsHtml(f);
   const acts = writable
     ? '<button type="button" class="pl-btn tk-act" data-action="front-edit" data-id="' + escAttr(id) + '">编辑</button>' +
       '<button type="button" class="pl-btn tk-act" data-action="front-close" data-id="' + escAttr(id) + '" title="这件事结束了；以后再提到它会重新打开">结束</button>'
     : '';
   return '<div class="th-detail">' + (body || '<div class="pl-none">台账里还没有记下它的现状</div>') +
-    (writable ? addHtml(id, '', '给「' + name + '」加一条未了事项') : '') +
     (acts ? '<div class="tk-acts">' + acts + '</div>' : '') + '</div>';
 }
 
@@ -432,9 +441,9 @@ function thingHtml(f, items, writable, now) {
         (st.word ? '<span class="th-word">' + st.word + '</span>' : '') +
         (items.length ? '<span class="th-left" title="' + items.length + ' 条未了事项">未了 <span class="tk-n">' + items.length + '</span></span>' : '') +
       '</button>' +
-      '<button type="button" class="tk-more" data-action="front-more" data-id="' + escAttr(id) + '" aria-expanded="' + open + '" aria-label="' + escAttr(name + ' 的记录与操作') + '" title="现状、决定、会话、未了事项' + (writable ? '，编辑与结束' : '') + '">⋯</button>' +
+      '<button type="button" class="tk-more" data-action="front-more" data-id="' + escAttr(id) + '" aria-expanded="' + open + '" aria-label="' + escAttr(name + ' 的记录与操作') + '" title="现状与决定' + (writable ? '，编辑与结束' : '') + '">⋯</button>' +
     '</div>' +
-    (open ? lineHtml(f, items, writable, now) : '') + '</div>';
+    (open ? lineHtml(f, writable, now) : '') + '</div>';
 }
 
 // homeHtml is the first row, the Planner's own conversation: lit while the
@@ -562,16 +571,54 @@ function tell() {
   const keys = last ? last.fronts.flatMap((f) => membersOf(f).map((m) => m.key)) : [];
   if (last) for (const it of split(last).patrol) { const m = fixerOf(it); if (m) keys.push(m.key); }
   const c = frontCounts();
-  const sig = JSON.stringify([c, frontsWritable(), keys]);
+  const names = last ? last.fronts.map((f) => [str(f.id), str(f.name) || str(f.id)]) : null;
+  const sig = JSON.stringify([c, frontsWritable(), keys, names]);
   if (sig === told) return;
   told = sig;
   noteLineSessions(keys);
+  // A card that jumps to a line (planner_cards.js) reads by its name.
+  noteFronts(names);
   nzBus.dispatchEvent(new CustomEvent('fronts:list'));
 }
 
 // paintFronts repaints from the last read: the workspaces' names may come
 // after it.
 export function paintFronts() { paint(); }
+
+// panelItemsHtml is the shown line's 未了 tab: its open items (the patrol's
+// are 其他's) and the input for one more.
+function panelItemsHtml(f, items, writable) {
+  const id = str(f.id);
+  return (itemsHtml(items, listKey(id, ''), writable) || '<div class="pl-none">这件事没有未了事项</div>') +
+    (writable ? addHtml(id, '', '给「' + (str(f.name) || id) + '」加一条未了事项') : '');
+}
+
+// paintPanel fills the two tabs of the shown line's panel, and tells its
+// owner how many each holds.
+function paintPanel() {
+  if (!panel) return;
+  const f = panelId ? byId(panelId) : null;
+  const items = f ? split(last).by.get(f.id) || [] : [];
+  put(panel.items, f ? panelItemsHtml(f, items, frontsWritable()) : '');
+  put(panel.sess, f ? membersHtml(f) || '<div class="pl-none">这件事还没有会话</div>' : '');
+  panel.onPaint({ items: items.length, sessions: f ? membersOf(f).length : 0 });
+}
+
+// mountThingPanel gives this module the two tabs of the shown line's panel
+// to fill: its open items into itemsEl, its sessions into sessEl. onPaint
+// hears how many each holds after every paint. showThingPanel says which
+// line they are of ('' for none).
+export function mountThingPanel(itemsEl, sessEl, onPaint) {
+  if (!itemsEl || !sessEl || (panel && panel.items === itemsEl)) return;
+  panel = { items: itemsEl, sess: sessEl, onPaint };
+  itemsEl.addEventListener('submit', onSubmit);
+  follow(itemsEl);
+}
+
+export function showThingPanel(id) {
+  panelId = id || '';
+  paintPanel();
+}
 
 // put writes html into el unless it is what el shows. What was typed (an
 // edit in progress, an item half typed) is kept through the repaint, as are
@@ -628,6 +675,7 @@ function paint() {
   // How many rows the part keeps in view whatever 其他 takes (views.css).
   mount?.parentElement?.style.setProperty('--th-rows', String(Math.min(last ? last.fronts.length : 0, FLOOR_ROWS)));
   put(itemsMount, otherItemsHtml(last));
+  paintPanel();
   tell();
 }
 
@@ -730,16 +778,17 @@ export function mountFronts(el, itemsEl) {
   return refreshFronts();
 }
 
-// openThing shows line id in the middle column, '' the Planner's own
-// conversation. It only says which ('planner:thing' on nzBus, with the
-// line's name and key: the session asked for, else the one its row's word
-// is about (pickOf), '' when it has none); planner_chat.js, which owns the
-// middle column, does the showing and says what it shows ('planner:shown').
+// openThing shows line id's conversation in the middle column, '' the
+// Planner's own. It only says which ('planner:thing' on nzBus, with the
+// line's name and key, the session of it to bring into view, '' for its
+// latest); planner_thing.js does the showing, and planner_chat.js, which
+// owns the input box, says what the column shows ('planner:shown'). A line
+// the ledger does not list (ended, or never there) is said as such (gone)
+// rather than shown as the Planner's conversation.
 export function openThing(id, key = '') {
   const f = id ? byId(id) : null;
-  const pick = f ? pickOf(f) : null;
   nzBus.dispatchEvent(new CustomEvent('planner:thing', {
-    detail: { id: f ? f.id : '', name: f ? str(f.name) || f.id : '', key: f ? key || (pick ? pick.key : '') : '' },
+    detail: { id: f ? f.id : '', name: f ? str(f.name) || f.id : '', key: f ? key : '', gone: !!id && !f },
   }));
 }
 
@@ -776,7 +825,7 @@ nzBus.addEventListener('tasks:list', (e) => {
   const tasks = e.detail && Array.isArray(e.detail.tasks) ? e.detail.tasks : [];
   const sig = tasks.filter((t) => t.kind === 'session').map((t) => [t.id, t.state, t.health, !!t.new, !!(t.live && t.live.running), !!(t.live && t.live.background && t.live.background.count)].join(',')).join('|');
   // A listed session's controls (memberHtml) are its task's as just read.
-  if (openId || openItem) paint();
+  if (panelId || openItem) paint();
   if (sig === tasksSig) return;
   const first = !tasksSig;
   tasksSig = sig;
@@ -983,13 +1032,18 @@ async function decide(id, choice) {
 }
 
 const byId = (id) => (last && Array.isArray(last.fronts) ? last.fronts.find((f) => f.id === id) : null);
-// find is the first match of sel in either mount.
-const find = (sel) => mount?.querySelector(sel) || itemsMount?.querySelector(sel) || null;
+// find is the first match of sel in what this module paints.
+const find = (sel) => mount?.querySelector(sel) || itemsMount?.querySelector(sel) || panel?.items.querySelector(sel) || panel?.sess.querySelector(sel) || null;
 
 registerActions({
   // A row chosen: its line in the middle column ('' is Planner 总览); a
   // card of 要你处理 names the session of the line it is about (data-key).
-  'thing-open': (el) => openThing(el.dataset.id || '', el.dataset.key || ''),
+  // Asked right after the page opened (a card in the conversation), the
+  // ledger still being read says which lines there are once it is in.
+  'thing-open': async (el) => {
+    await frontsRead();
+    openThing(el.dataset.id || '', el.dataset.key || '');
+  },
   'front-more': (el) => {
     const id = el.dataset.id || '';
     openId = openId === id ? '' : id;

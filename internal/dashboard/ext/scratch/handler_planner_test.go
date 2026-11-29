@@ -19,12 +19,12 @@ type noBroadcast struct{}
 
 func (noBroadcast) BroadcastSessionsUpdate() {}
 
-// An aside on a Planner reply (§15.14 ⑥) is an ordinary chat: the default
+// An aside on a Planner reply is an ordinary chat: the default
 // agent's opts, its own account and backend included, on the default
 // workspace, as a sidebar new session gets, not the Planner's, and only the
 // quote goes in, not the turns around it, which carry the gateway's
-// snapshot. Promoted it becomes a dashboard session on the default agent (a
-// 单独聊), where a 2-segment source key used to make the promote fail.
+// snapshot. Promoted it becomes a dashboard session on the default agent,
+// where a 2-segment source key used to make the promote fail.
 func TestPlannerSourceAsideIsOrdinaryChat(t *testing.T) {
 	r := session.NewRouter(session.RouterConfig{
 		MaxProcs: 3,

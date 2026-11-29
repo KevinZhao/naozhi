@@ -1,63 +1,53 @@
 // planner_chat.js — talking from the Planner page and handing work to it
-// (docs/rfc/planner.md §10 D77, §10.1 输入 / 先回执 / 状态三层; §15.1 PR ⑬):
+// (docs/rfc/planner.md §10 D77, §10.1 输入 / 先回执 / 状态三层; §15.1 PR ⑬;
+// §15.24 ③, D145 / D146):
 //
-//   - the page's input box (#pl-composer) sends to the Planner through
-//     POST /api/planner/send, the images and PDFs pasted, dropped or picked
-//     into it going along as file_ids (composer_files.js's upload tray, with
-//     the chat view's limits). The gateway adds the snapshot and pushes its
+//   - the page's one input box (#pl-composer) sends to what the middle
+//     column shows. On "Planner 总览" that is the Planner, through POST
+//     /api/planner/send: the gateway adds the snapshot and pushes its
 //     "收到，正在看" to the planner:main stream; that receipt (D63) shows as
-//     the box's note until the answer comes (D91). With a session card
-//     opened in the middle column it sends to that session (POST
-//     /api/sessions/send).
-//   - a session card opens in the middle column under the breadcrumb
-//     "Planner › 会话名" (the only place it is named, besides the input box's
-//     "→ 会话名"), with 停止 while it is a dispatched session in progress
+//     the box's note until the answer comes (D91). On a line of work
+//     (planner_thing.js, setThingTarget) the box reads "对「名字」说…" and
+//     the line's own sender takes the words (POST /api/planner/fronts/send:
+//     the gateway picks the session). With a session opened by itself it
+//     sends to that session (POST /api/sessions/send). The images and PDFs
+//     pasted, dropped or picked into the box go along as file_ids
+//     (composer_files.js's upload tray, with the chat view's limits). What
+//     is typed and not sent is kept per target.
+//   - a session opens by itself in the middle column — the expert's view —
+//     under the breadcrumb "Planner › 会话名", or "Planner › 事 › 会话名"
+//     when it was opened from a line's conversation, which closing it goes
+//     back to; with 停止 while it is a dispatched session in progress
 //     (tasks.js's task-stop): its status line, then its milestones (the
 //     bubbles the chat view shows), and 原始记录 adds the tool calls. Its
 //     events are polled while the page is visible; the workbench follows it.
-//   - a line of work chosen in the left column (fronts.js) shows here
-//     (showThing): for now as its most recently active session.
 //   - 交给 Planner, beside the chat view's input, sends the session's
 //     reference with what is typed and the attachments in that input. A
 //     session opened here is already in front of the Planner, so its input
 //     box has no 交给 Planner.
-//   - 单独聊 (§15.14 ⑥, D117): the box's "发给 [Planner ▾]" set to 新对话
-//     sends that one message to a new ordinary session (the sidebar's quick
-//     session: session.cwd, the default agent and model; no snapshot, none
-//     of the Planner's tools), labelled "单独聊：<its first sentence>", and
-//     opens it here; the switch goes back to Planner. A ↗ 追问 on a Planner
-//     reply becomes one too (aside_drawer.js, 转成单独聊). Either leaves a
-//     line in the Planner conversation (POST /api/planner/aside, a 动态 that
-//     opens it again; it never reaches planner:main's context) and is one
-//     of 任务's 你开的. Its header has 交给 Planner (its card with a line you
-//     add: a turn you started) and 结束 (the sidebar's 移除, so it goes to
-//     the history); the title is renamed from the breadcrumb. A session is a
-//     单独聊 by its label's "单独聊：".
 //
 // The switch (GET /api/planner) is read once the socket is up and whenever
 // the Planner page reads it; with planner.enabled off the chat view's button
 // is hidden, and stopped it is disabled.
 // Layering: never import dashboard.js back; setActivityView is a shell slot.
 import { NZ_CONTRACT } from './contract.js';
-import { composer, selection, serverInfo, sessionList, ui } from './state.js';
+import { composer, selection, sessionList, ui } from './state.js';
 import { esc, escAttr, fetchJSON, isComposingKey, nzBus, registerActions, showToast } from './nz_util.js';
 import { isDiscoveredKey, sid } from './session_ident.js';
-import { onSessionsApplied } from './session_list.js';
 import { eventHtml } from './event_render.js';
 import { hydrateAskAnsweredFromHistory, lockRenderedAskCards } from './ask_card.js';
 import { runPendingAsync } from './render_md.js';
 import { ICONS } from './icons.js';
-import { firstSentence, refreshHealth, sessionStatusHtml, sessionTitle } from './planner_cards.js';
-import { closeTaskActs, dropTask, isRunningTask, refreshTasks, seenTask, taskOf } from './tasks.js';
+import { refreshHealth, sessionStatusHtml, sessionTitle } from './planner_cards.js';
+import { closeTaskActs, isRunningTask, seenTask, taskOf } from './tasks.js';
 import { followPlannerSubject, noteWorkbenchEvent } from './workbench_panes.js';
+import { closePlannerScratch } from './aside_drawer.js';
 import { wsm } from './ws_manager.js';
 import { shell } from './shell.js';
 import { followPane, notePane, settlePane } from './scroll_follow.js';
-import { dropSidebarRow, getMsgValue, isMobile, promptDialog, pushView, repaintSidebar, replaceView, restoreSidebarRow, setMsgValue, setPendingLabel } from './utilities.js';
+import { getMsgValue, isMobile, pushView, replaceView, setMsgValue } from './utilities.js';
 import { awaitPendingOrients, clearFiles, createFileTray, filesBlockSend, handleFiles, renderFilePreviews } from './composer_files.js';
-import { eventsURL, hostOnline, hostRemote, isLocalNode, nodeAPI, plannerAPI, plannerHost } from './planner_host.js';
-import { quickSessionKey } from './auth_modal.js';
-import { asideFromScratch, closePlannerScratch } from './aside_drawer.js';
+import { eventsURL, hostOnline, hostRemote, isLocalNode, plannerAPI, plannerHost } from './planner_host.js';
 
 const PLANNER_KEY = 'planner:main';
 // SESS_LIMIT is the opened session's first page; SESS_KEEP the events kept
@@ -67,19 +57,6 @@ const SESS_KEEP = 500;
 const SESS_POLL_MS = 2000;
 // NOTE_MS is how long the chat view's "已交给 Planner" note stays.
 const NOTE_MS = 8000;
-// ASIDE is a 单独聊's label prefix; ASIDE_TITLE_RUNES caps the title after it
-// and LABEL_BYTES the whole label (sessionview.MaxUserLabelBytes). The label
-// is what makes the session a 单独聊 after a reload, so a new session is
-// waited for up to LABEL_WAIT_MS (the send answers before its spawn puts the
-// key in the list, and a backend's handshake or a node can take a while),
-// asking again after LABEL_RETRY_MS, doubled up to LABEL_RETRY_MAX_MS.
-const ASIDE = '单独聊：';
-const ASIDE_TITLE_RUNES = 30;
-const LABEL_BYTES = 128;
-const LABEL_WAIT_MS = 90000;
-const LABEL_RETRY_MS = 500;
-const LABEL_RETRY_MAX_MS = 5000;
-
 const st = {
   status: null, // GET /api/planner; null until read
   statusLoading: false,
@@ -87,14 +64,12 @@ const st = {
   // acked: the gateway took a message to the Planner whose answer has not
   // come yet.
   acked: false,
-  // sess is the session opened in the middle column, or null.
+  // sess is the session opened by itself in the middle column, or null.
   sess: null,
-  // to is where the box sends with no session opened: 'planner', or 'new'
-  // for a 单独聊.
-  to: 'planner',
-  // asides are the 单独聊 this tab opened, key → title: one until the list
-  // has its label.
-  asides: new Map(),
+  // thing is the line of work whose conversation the middle column shows,
+  // or null (setThingTarget): a session of it opened over it leaves it set,
+  // to come back to.
+  thing: null,
   noteTimer: 0,
 };
 
@@ -106,15 +81,16 @@ const TRAY = 'planner';
 const tray = createFileTray(TRAY, 'pl-file-preview', 'pl-file-input');
 
 // drafts keeps the unsent text and attachments of each target the one box
-// left (a node's Planner, or a session by node and key), so they come back
-// with it and never go to the next one.
+// left (a node's Planner, a line of work, or a session by node and key), so
+// they come back with it and never go to the next one.
 const drafts = new Map();
 
 // draftOf is the box's target as drafts keys it: the session opened, else
-// the Planner shown (发给 新对话 is picked with the text typed, so it shares
-// it). planner:main is the same key on every node, so the node goes in.
+// the line of work shown, else the Planner. planner:main is the same key on
+// every node, so the node goes in.
 const draftKey = (node, key) => node + ' ' + key;
-const draftOf = () => (st.sess ? draftKey(st.sess.node, st.sess.key) : draftKey(plannerHost.node, PLANNER_KEY));
+const draftOf = () => (st.sess ? draftKey(st.sess.node, st.sess.key)
+  : draftKey(plannerHost.node, st.thing ? 'front:' + st.thing.id : PLANNER_KEY));
 
 // boxOf is the target the box's text was written for: once the node
 // switched, draftOf already names the next one.
@@ -156,27 +132,31 @@ function dropDraftFiles(files) {
 
 // ---- the phone's back ----
 //
-// On a phone the session opened in the middle column and the unfolded left
-// block each push a history entry (as mobileEnterChat does for the chat
-// view), so the system back (Android's key, the browser's back, iOS's swipe)
-// closes them as the breadcrumb does instead of leaving the dashboard. The
-// block unfolded over an open session stacks on the session's entry (over),
-// so folding it shows the session again; a session opened from the block
-// takes the block's place.
+// On a phone the line of work shown, the session opened and the unfolded
+// left block each push a history entry (as mobileEnterChat does for the
+// chat view), so the system back (Android's key, the browser's back, iOS's
+// swipe) closes them as the page's own controls do instead of leaving the
+// dashboard. A line's session stacks on the line's entry, so back shows the
+// line again; the block unfolded over either stacks on that one's (over
+// names it), so folding it shows what was under it; what is opened from the
+// block takes the block's place.
 const ENTRY_SESS = 'pl-sess';
+const ENTRY_THING = 'pl-thing';
 const ENTRY_LEFT = 'pl-left';
 
 function ownEntry() {
   const v = history.state && history.state.view;
-  return v === ENTRY_SESS || v === ENTRY_LEFT ? v : '';
+  return v === ENTRY_SESS || v === ENTRY_THING || v === ENTRY_LEFT ? v : '';
 }
 
-function pushEntry(view) {
+// pushEntry gives view its history entry; stack puts it on the entry there
+// is rather than in its place.
+function pushEntry(view, stack) {
   const cur = ownEntry();
   if (!isMobile() || cur === view) return;
-  if (view === ENTRY_LEFT && cur === ENTRY_SESS) pushView({ view, over: true });
-  // Back onto the session's entry, which the session opening now takes.
-  else if (cur === ENTRY_LEFT && history.state.over) history.back();
+  if (cur && cur !== ENTRY_LEFT && (view === ENTRY_LEFT || stack)) pushView({ view, over: cur });
+  // Back onto the entry under the block, when it is one of what opens now.
+  else if (cur === ENTRY_LEFT && history.state.over === view) history.back();
   else if (cur) replaceView({ view });
   else pushView({ view });
 }
@@ -191,7 +171,13 @@ window.addEventListener('popstate', () => {
   if (!isMobile()) return;
   const v = ownEntry();
   if (st.sess && v !== ENTRY_SESS) closePlannerSession(false, true);
+  if (st.thing && !st.sess && v !== ENTRY_THING && v !== ENTRY_LEFT) st.thing.close(false, true);
   if (v !== ENTRY_LEFT) showPlannerLeft(false, true);
+  // An entry whose line or session the page closed itself while another
+  // entry lay on it (popEntry drops the top one only) shows nothing: on to
+  // the one before it, or this back would change nothing on screen. Not
+  // while the page is not shown: coming back to it shows the line again.
+  if (ui.activeView === 'planner' && ((v === ENTRY_THING && !st.thing) || (v === ENTRY_SESS && !st.sess))) history.back();
 });
 
 // apiError is the user-facing text of a failed fetchJSON: the JSON error a
@@ -281,10 +267,6 @@ export function clearAck() {
 
 // ---- the Planner page's input box ----
 
-function composerTarget() {
-  return st.sess ? st.sess.key : PLANNER_KEY;
-}
-
 // putAway reports whether key is a done task's session that was put away
 // (planner/reap): out of the session list, its record kept, which the pane
 // still shows; 重新打开 puts it back (D136).
@@ -296,22 +278,37 @@ function putAway(key) {
 // sessionListed reports whether key is listed on the Planner's node, the
 // node every session it names runs on.
 function sessionListed(key) {
-  return st.asides.has(key) || !!sessionList.sessionsData[sid(key, plannerHost.node)];
+  return !!sessionList.sessionsData[sid(key, plannerHost.node)];
 }
 
-// titleOf names a session for the breadcrumb and the box: a 单独聊 this tab
-// just opened by its title until its label is set.
-function titleOf(key) {
-  const row = sessionList.sessionsData[sid(key, plannerHost.node)];
-  if (st.asides.has(key) && !(row && row.user_label)) return ASIDE + st.asides.get(key);
-  if (!row && st.sess && st.sess.key === key && st.sess.title) return st.sess.title;
-  return sessionTitle(key);
+// setThingTarget points the middle column's input box at a line of work
+// (planner_thing.js, which shows its conversation), or with null back at
+// the Planner. t is {id, name, box() the stream a message just sent shows
+// in, send(text, fileIDs) which resolves once the gateway took it,
+// blocked() why this page may not speak to it ('' when it may), has(key)
+// whether a session is one of its, close(quiet, fromBack) which stops
+// showing it}. What was typed for the target left is kept for it. quiet
+// says nothing of the change (another line or a session takes the column
+// next); fromBack: a back closed it, its history entry is gone.
+export function setThingTarget(t, quiet, fromBack) {
+  const was = st.thing;
+  if (was === t) return;
+  if (!st.sess) stashDraft();
+  st.thing = t;
+  if (!st.sess) restoreDraft();
+  if (t) pushEntry(ENTRY_THING);
+  else if (!quiet && !fromBack) popEntry(ENTRY_THING);
+  if (quiet) return;
+  paintComposer();
+  followPlannerSubject(PLANNER_KEY);
+  noteShown();
 }
 
-// endedAside reports whether the session opened is a 单独聊 that ended: its
-// line opened it, and the list no longer has it (结束 put it in the history).
-function endedAside() {
-  return !!(st.sess && st.sess.title && !sessionListed(st.sess.key));
+// showPlannerHome goes back to the Planner's own conversation: the session
+// opened and the line of work shown both close.
+export function showPlannerHome() {
+  closePlannerSession(false);
+  if (st.thing) st.thing.close(false);
 }
 
 // mountComposer fills #pl-composer once.
@@ -327,8 +324,6 @@ export function mountComposer() {
     '<div class="file-preview" id="pl-file-preview"></div>' +
     '<input type="file" id="pl-file-input" accept="image/*,application/pdf" multiple class="nz-hidden" data-action-change="file-input-change">' +
     '<div class="pl-input-row">' +
-      '<label class="pl-to" id="pl-to-wrap" title="新对话开一个单独聊：普通会话，不进 Planner 的上下文"><span class="pl-to-k">发给</span>' +
-        '<select id="pl-to" aria-label="发给"><option value="planner">Planner</option><option value="new">新对话</option></select></label>' +
       '<button type="button" class="btn-icon" id="pl-attach" data-action="file-picker" title="上传图片或 PDF" aria-label="上传图片或 PDF">' + ICONS.attach + '</button>' +
       '<textarea id="pl-input" rows="1" aria-label="消息输入框"></textarea>' +
       '<button type="button" class="btn-icon btn-send" id="pl-send" data-action="planner-composer-send" title="发送" aria-label="发送消息">' + ICONS.send + '</button>' +
@@ -339,11 +334,6 @@ export function mountComposer() {
     if (e.key === 'Enter' && !e.shiftKey && !isComposingKey(e)) { e.preventDefault(); sendFromComposer(); }
   });
   input.addEventListener('input', () => fitInput(input));
-  $('pl-to').addEventListener('change', (e) => {
-    st.to = e.target.value === 'new' ? 'new' : 'planner';
-    paintComposer();
-    input.focus();
-  });
   // Dropped files join the box's attachments, as in the chat view's input.
   box.addEventListener('dragover', (e) => { e.preventDefault(); box.classList.add('pl-drop'); });
   box.addEventListener('dragleave', () => box.classList.remove('pl-drop'));
@@ -363,6 +353,14 @@ function fitInput(el) {
   el.style.height = Math.min(el.scrollHeight, 160) + 'px';
 }
 
+// shortName is a line's name as the input box's placeholder holds it: cut
+// to what one row of the box shows (the header over it has the whole).
+function shortName(name) {
+  const cps = Array.from(String(name || ''));
+  const max = isMobile() ? 6 : 24;
+  return cps.length > max ? cps.slice(0, max).join('') + '…' : cps.join('');
+}
+
 function paintComposer() {
   const to = $('pl-target-to');
   const input = $('pl-input');
@@ -371,17 +369,12 @@ function paintComposer() {
   const note = $('pl-target-note');
   // The row above the input takes room only while it says something.
   const row = () => { const r = $('pl-target'); if (r) r.hidden = !to.textContent && !(note && note.textContent); };
-  // "发给" picks the target only with no session opened.
-  const pick = $('pl-to');
-  const wrap = $('pl-to-wrap');
-  if (wrap) wrap.hidden = !!st.sess;
-  if (pick) pick.value = st.to;
   if (st.sess) {
     // A card may name a session that does not exist (yet): a send would
     // create it as an ordinary session under that key.
     const listed = sessionListed(st.sess.key);
-    to.textContent = '→ ' + titleOf(st.sess.key);
-    if (note) note.textContent = listed ? '' : endedAside() ? '已结束，在历史里' : putAway(st.sess.key) ? '已收起，记录还在；要接着做先点上面的“重新打开”' : '不在会话列表里，不能发消息';
+    to.textContent = '→ ' + sessionTitle(st.sess.key);
+    if (note) note.textContent = listed ? '' : putAway(st.sess.key) ? '已收起，记录还在；要接着做先点上面的“重新打开”' : '不在会话列表里，不能发消息';
     input.placeholder = listed ? '追问或调整方向…' : '';
     input.disabled = !listed;
     $('pl-attach').disabled = input.disabled || hostRemote();
@@ -389,23 +382,20 @@ function paintComposer() {
     row();
     return;
   }
-  // The Planner's own page needs no "→ Planner".
+  // The header over the conversation names what the box speaks to.
   to.textContent = '';
-  if (st.to === 'new') {
-    // A 单独聊 does not need the Planner running, only its page (the line
-    // it leaves) and the node.
-    const ok = !!(st.status && st.status.enabled) && hostOnline();
-    // Offline is said once, by the header and the note over the stream.
-    if (note) note.textContent = !hostOnline() ? '' : st.sending ? '发送中…' : '开一个单独聊：普通会话，不进 Planner 的上下文';
-    input.placeholder = ok ? '问点别的…' : '';
-    input.disabled = !ok;
-    $('pl-attach').disabled = input.disabled || hostRemote();
-    if (pick) pick.disabled = st.sending;
-    send.disabled = st.sending || !ok;
+  if (st.thing) {
+    // Which session takes the words is the gateway's to pick; the Planner
+    // takes them when none can, so the box needs neither to be there.
+    const why = st.thing.blocked();
+    if (note) note.textContent = why || (st.sending ? '发送中…' : '');
+    input.placeholder = why ? '' : '对「' + shortName(st.thing.name) + '」说…';
+    input.disabled = !!why;
+    $('pl-attach').disabled = input.disabled;
+    send.disabled = st.sending || !!why;
     row();
     return;
   }
-  if (pick) pick.disabled = st.sending || !hostOnline() || !(st.status && st.status.enabled);
   const usable = plannerUsable();
   // Offline, off and stopped are said once, by the header's chip and the
   // note over the stream (paintStatus); the input is disabled besides.
@@ -419,18 +409,24 @@ function paintComposer() {
   row();
 }
 
+// repaintComposer repaints the input box for a target whose state moved (a
+// line of work that may now be spoken to, or no longer, or was renamed),
+// and with it the breadcrumb of a session opened over the line.
+export const repaintComposer = () => (st.sess ? paintSessionStatus() : paintComposer());
+
 async function sendFromComposer() {
   const input = $('pl-input');
   if (!input || st.sending) return;
   const text = input.value.trim();
   if (!text && !tray.files.length) return;
-  const aside = !st.sess && st.to === 'new';
-  const key = aside ? '' : composerTarget();
-  if (key && key !== PLANNER_KEY && !sessionListed(key)) return;
+  const thing = st.sess ? null : st.thing;
+  const key = st.sess ? st.sess.key : PLANNER_KEY;
+  if (st.sess && !sessionListed(key)) return;
+  if (thing && thing.blocked()) return;
   if (filesBlockSend(tray)) return;
   st.sending = true;
   paintComposer();
-  const box = aside ? null : key === PLANNER_KEY ? $('pl-stream') : $('pl-sess-stream');
+  const box = thing ? thing.box() : key === PLANNER_KEY ? $('pl-stream') : $('pl-sess-stream');
   const target = boxTarget();
   addPending(box, text);
   input.value = '';
@@ -441,8 +437,8 @@ async function sendFromComposer() {
     const files = tray.files.slice();
     const fileIDs = files.map((f) => f.id).filter(Boolean);
     try {
-      if (aside) {
-        await startAside(text, fileIDs);
+      if (thing) {
+        await thing.send(text, fileIDs);
       } else if (key === PLANNER_KEY) {
         await sendToPlanner(text, '', fileIDs);
         st.acked = true;
@@ -519,11 +515,8 @@ function paintSessionPane(reset, fresh) {
   // An AskUserQuestion followed by a user event was answered: its card
   // renders locked (answering it posts to #pl-sess's key, ask_card.js).
   hydrateAskAnsweredFromHistory(p.events);
-  if (p.pending && p.events.some((e) => e.type === 'user')) p.pending = '';
   if (reset) {
-    box.innerHTML = sessHtml(p.events) || (p.pending ? '' : '<div class="pl-empty">还没有记录</div>');
-    // A 单独聊 just started: its first message until the log has it.
-    if (p.pending) addPending(box, p.pending);
+    box.innerHTML = sessHtml(p.events) || '<div class="pl-empty">还没有记录</div>';
   } else if (fresh.length) {
     const html = sessHtml(fresh);
     if (html) {
@@ -548,12 +541,15 @@ function paintSessionStatus() {
   const p = st.sess;
   if (!p) return;
   const name = $('pl-sess-name');
-  if (name) name.textContent = titleOf(p.key);
-  // Opened as a line of work, the breadcrumb names the line before it.
+  if (name) name.textContent = sessionTitle(p.key);
+  // Opened from a line of work, the breadcrumb names the line before it:
+  // the way back to its conversation.
   const of = $('pl-sess-thing');
   if (of) {
-    of.textContent = p.thingName;
-    of.hidden = !p.thingName;
+    // The line it was opened over says its own name, as it is now.
+    const name = st.thing && st.thing.id === p.thing ? st.thing.name : p.thingName;
+    if (of.textContent !== name) of.textContent = name;
+    of.hidden = !name;
   }
   const line = $('pl-sess-line');
   if (line) {
@@ -566,7 +562,6 @@ function paintSessionStatus() {
     if (line.innerHTML !== html) line.innerHTML = html;
   }
   paintStop();
-  paintAsideActs();
   const raw = $('pl-sess-raw');
   if (raw) {
     raw.setAttribute('aria-pressed', p.raw ? 'true' : 'false');
@@ -602,8 +597,8 @@ async function loadSession(reset) {
     // left standing reads as a session that cannot be found.
     if (st.sess === p && gen === p.gen && !p.events.length) {
       const box = $('pl-sess-stream');
-      if (box && box.querySelector(':scope > .pl-empty') && !p.pending) {
-        box.innerHTML = '<div class="pl-empty">读不到这个会话的记录<span>它不在会话列表里了；在左栏它的“⋯”里重新打开，或到历史里找它</span></div>';
+      if (box && box.querySelector(':scope > .pl-empty')) {
+        box.innerHTML = '<div class="pl-empty">读不到这个会话的记录<span>它不在会话列表里了；在它的“⋯”里重新打开，或到历史里找它</span></div>';
       }
     }
   } finally {
@@ -625,29 +620,28 @@ export function showPlannerLeft(open, keepEntry) {
 }
 
 // noteShown says what the middle column shows now on nzBus
-// ('planner:shown'): the session opened and the line of work it was opened
-// as (thing, '' for a session opened by itself), or neither for the
-// Planner's own conversation. The left column lights the row it names.
+// ('planner:shown'): the line of work (thing) and, when one is opened by
+// itself, the session (key); neither for the Planner's own conversation.
+// The left column lights the row it names.
 function noteShown() {
-  nzBus.dispatchEvent(new CustomEvent('planner:shown', { detail: { thing: st.sess ? st.sess.thing : '', key: st.sess ? st.sess.key : '' } }));
+  const thing = st.sess ? st.sess.thing : st.thing ? st.thing.id : '';
+  nzBus.dispatchEvent(new CustomEvent('planner:shown', { detail: { thing, key: st.sess ? st.sess.key : '' } }));
 }
 
-// openPlannerSession opens key in the middle column, folding the phone's left
-// block a title was tapped in, and marks its new result read. pending
-// is a message just sent to it, shown until its log has a user event.
+// openPlannerSession opens key by itself in the middle column, folding the
+// phone's left block a title was tapped in, and marks its new result read.
 // opts.raw opens it on its raw record, tool calls and all (D124: a card's
 // 原始记录, its digest's 看原始记录), scrolled to the latest, also when it is
 // open already. Every other opening starts on its milestones: the switch is
 // not remembered, or a title clicked later would open raw too. opts.thing
-// is the line of work it is opened as and opts.thingName its name
-// (showThing).
-export function openPlannerSession(key, pending, opts) {
+// is the line of work it is opened from and opts.thingName its name: the
+// line shown stays under it, any other closes.
+export function openPlannerSession(key, opts) {
   if (!key || key === PLANNER_KEY) return;
   const raw = !!(opts && opts.raw);
-  const thing = (opts && opts.thing) || '';
-  const thingName = (thing && opts.thingName) || '';
+  const thing = (opts && opts.thing) || (st.thing && st.thing.has(key) ? st.thing.id : '');
+  const thingName = thing ? (opts && opts.thingName) || (st.thing && st.thing.id === thing ? st.thing.name : '') : '';
   showPlannerLeft(false, true);
-  pushEntry(ENTRY_SESS);
   // Opening it looks at its new result (§15.12 ④), also a remote node's,
   // which no viewing frame reaches.
   seenTask(key);
@@ -665,12 +659,11 @@ export function openPlannerSession(key, pending, opts) {
     }
     return;
   }
+  if (st.thing && st.thing.id !== thing) st.thing.close(true);
+  pushEntry(ENTRY_SESS, !!st.thing);
   if (st.sess) closePlannerSession(true);
   else stashDraft();
-  // title: what the 单独聊 line it was opened from calls it, for once the
-  // list no longer does (ended).
-  st.sess = { key, node: plannerHost.node, events: [], uuids: new Set(), lastTime: 0, raw, loading: false, gen: 0, timer: 0, pending: pending || '',
-    title: (opts && opts.title) || '', thing, thingName };
+  st.sess = { key, node: plannerHost.node, events: [], uuids: new Set(), lastTime: 0, raw, loading: false, gen: 0, timer: 0, thing, thingName };
   noteShown();
   restoreDraft();
   $('planner-main')?.classList.add('pl-sess-open');
@@ -678,7 +671,6 @@ export function openPlannerSession(key, pending, opts) {
   if (pane) { pane.hidden = false; pane.dataset.key = key; pane.dataset.node = plannerHost.node; }
   const box = $('pl-sess-stream');
   if (box) box.innerHTML = '<div class="pl-empty">正在加载…</div>';
-  if (pending) addPending(box, pending);
   paintSessionStatus();
   followPlannerSubject(key);
   loadSession(true);
@@ -689,9 +681,11 @@ export function openPlannerSession(key, pending, opts) {
   }, SESS_POLL_MS);
 }
 
-// closePlannerSession goes back to the Planner conversation; quiet keeps the
-// workbench on its subject (another session is about to open, and takes its
-// history entry and the box). fromBack: a back closed it, its entry is gone.
+// closePlannerSession closes the session opened by itself: back to the line
+// of work it was opened over, else to the Planner's conversation. quiet
+// keeps the workbench on its subject (another session is about to open, and
+// takes its history entry and the box). fromBack: a back closed it, its
+// entry is gone.
 export function closePlannerSession(quiet, fromBack) {
   const p = st.sess;
   if (!p) return;
@@ -708,272 +702,11 @@ export function closePlannerSession(quiet, fromBack) {
   const box = $('pl-sess-stream');
   if (box) box.innerHTML = '';
   paintStop();
-  paintAsideActs();
   if (!quiet) {
     paintComposer();
     followPlannerSubject(PLANNER_KEY);
     noteShown();
   }
-}
-
-// showThing shows a line of work chosen in the left column (fronts.js
-// openThing, 'planner:thing': its id, name and the session to show of it),
-// id '' the Planner's own conversation.
-//
-// This is where the line's own conversation goes (§15.24 ③ 中栏, the
-// gateway's GET /api/planner/fronts/talk). Until the middle column has it, a
-// line shows as its most recently active session, in the session view that
-// was here; a line with no session yet goes to the Planner's conversation
-// with "继续「名称」" in the input box for you to send, which is how the
-// Planner takes it up. Those words stand for the line chosen: another row
-// chosen takes them away again (dropPrefill), unless you changed them.
-function showThing({ id, name, key }) {
-  if (id && key) {
-    dropPrefill();
-    openPlannerSession(key, '', { thing: id, thingName: name });
-    return;
-  }
-  closePlannerSession(false);
-  showPlannerLeft(false);
-  dropPrefill();
-  const input = $('pl-input');
-  if (!id || !input || input.disabled || input.value) return;
-  prefilled = '继续「' + name + '」';
-  input.value = prefilled;
-  fitInput(input);
-  input.focus();
-}
-
-// prefilled is what showThing last wrote into the Planner's input box, ''
-// once it is gone from there.
-let prefilled = '';
-
-// dropPrefill empties the Planner's input box when it still holds what
-// showThing wrote for a line chosen before. While a session is open the box
-// holds that session's draft and the words are in the Planner's stashed
-// one: they stay remembered until the box shows it again.
-function dropPrefill() {
-  const input = $('pl-input');
-  if (!prefilled || !input || st.sess) return;
-  if (input.value === prefilled) {
-    input.value = '';
-    fitInput(input);
-  }
-  prefilled = '';
-}
-nzBus.addEventListener('planner:thing', (e) => showThing(e.detail || {}));
-
-// ---- 单独聊 ----
-
-// isAside reports whether key, on the Planner's node, is a 单独聊: its label
-// says so, or this tab just opened it.
-function isAside(key) {
-  if (!key) return false;
-  if (st.asides.has(key)) return true;
-  const row = sessionList.sessionsData[sid(key, plannerHost.node)];
-  return !!row && String(row.user_label || '').startsWith(ASIDE);
-}
-
-// asideTitle is a 单独聊's title from what it was opened with: its first
-// sentence, cut to fit a label.
-function asideTitle(text) {
-  return fitTitle(firstSentence(String(text || '').replace(/\s+/g, ' ').trim())) || '新对话';
-}
-
-// fitTitle cuts title to ASIDE_TITLE_RUNES and, with the prefix, to a
-// label's LABEL_BYTES, marking a cut with "…".
-function fitTitle(title) {
-  const chars = [...title];
-  let t = chars.length > ASIDE_TITLE_RUNES ? chars.slice(0, ASIDE_TITLE_RUNES).join('') + '…' : title;
-  const enc = new TextEncoder();
-  while (t && enc.encode(ASIDE + t).length > LABEL_BYTES) t = [...t].slice(0, -2).join('') + '…';
-  return t;
-}
-
-// labelAside names key's session "单独聊：<title>", asking again while the
-// session is not there yet (404) until LABEL_WAIT_MS has passed. The title
-// shows at once, its sidebar card's too, and is kept over the polls that
-// answer before the PATCH, a new session's first listing included
-// (setPendingLabel); a label that did not go puts the one before back.
-async function labelAside(key, node, title) {
-  const body = { key, label: ASIDE + title };
-  if (!isLocalNode(node)) body.node = node;
-  const settle = setPendingLabel(key, node, body.label);
-  const repaint = () => { if (st.sess && st.sess.key === key) paintSessionStatus(); };
-  repaint();
-  const until = Date.now() + LABEL_WAIT_MS;
-  for (let wait = LABEL_RETRY_MS; ; wait = Math.min(wait * 2, LABEL_RETRY_MAX_MS)) {
-    try {
-      await fetchJSON(NZ_CONTRACT.API.sessions_label, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeoutMs: 8000,
-      });
-      settle(true);
-      repaint();
-      return true;
-    } catch (e) {
-      if (!e || e.status !== 404 || Date.now() + wait > until) {
-        settle(false);
-        repaint();
-        return false;
-      }
-      await new Promise((r) => setTimeout(r, wait));
-    }
-  }
-}
-
-// registerAside labels a new 单独聊 and leaves its line in the Planner
-// conversation (on the Planner's node), then opens it here.
-async function registerAside(key, title, pending) {
-  const node = plannerHost.node;
-  st.asides.set(key, title);
-  sessionList.lastVersion = 0;
-  shell.debouncedFetchSessions();
-  // The Alt+P drawer has no middle column: there the 单独聊 would stack
-  // under the Planner conversation and take its input box. It opens on the
-  // page, as the drawer's session cards do.
-  if (!$('planner-main')?.contains($('pl-center'))) shell.setActivityView('planner');
-  openPlannerSession(key, pending);
-  const [labeled, noted] = await Promise.all([
-    labelAside(key, node, title),
-    fetchJSON(plannerAPI(NZ_CONTRACT.API.planner_aside), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, title }), timeoutMs: 8000,
-    }).then(() => true, () => false),
-  ]);
-  if (!labeled) showToast('单独聊已开，但没能标上标题，刷新后它会显示成普通会话', 'warning');
-  else if (!noted) showToast('单独聊已开，但没能记进 Planner 的动态', 'warning');
-}
-
-// startAside sends text (and fileIDs) to a new ordinary session, the
-// sidebar's quick session: session.cwd, the default agent and model. The
-// switch goes back to Planner once it went out.
-async function startAside(text, fileIDs) {
-  const local = isLocalNode(plannerHost.node);
-  const workspace = local ? (serverInfo.defaultWorkspace || '') : '';
-  const key = quickSessionKey(workspace);
-  const body = { key, text };
-  if (workspace) body.workspace = workspace;
-  if (!local) body.node = plannerHost.node;
-  if (fileIDs.length) body.file_ids = fileIDs;
-  await fetchJSON(NZ_CONTRACT.API.sessions_send, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeoutMs: 15000,
-  });
-  st.to = 'planner';
-  registerAside(key, asideTitle(text || (fileIDs.length ? '图片' : '')), text);
-}
-
-// paintAsideActs shows the opened 单独聊's 交给 Planner, 结束 and title edit.
-function paintAsideActs() {
-  const key = st.sess ? st.sess.key : '';
-  const aside = isAside(key);
-  for (const id of ['pl-sess-hand', 'pl-sess-end', 'pl-sess-rename']) {
-    const b = $(id);
-    if (b) { b.hidden = !aside; b.dataset.key = key; }
-  }
-  const hand = $('pl-sess-hand');
-  if (hand) hand.disabled = !aside || st.sending || !plannerUsable() || !sessionListed(key);
-  $('planner-main')?.classList.toggle('pl-aside-open', aside);
-}
-
-// renameAside edits the opened 单独聊's title, the label after "单独聊：".
-async function renameAside() {
-  const p = st.sess;
-  if (!p || !isAside(p.key)) return;
-  const row = sessionList.sessionsData[sid(p.key, p.node)] || {};
-  const label = String(row.user_label || '');
-  const current = label.startsWith(ASIDE) ? label.slice(ASIDE.length) : label;
-  const next = await promptDialog({ title: '改标题', defaultValue: current, placeholder: '单独聊的标题', confirmText: '保存', maxLength: ASIDE_TITLE_RUNES });
-  if (next === null) return;
-  const title = fitTitle(next.replace(/\s+/g, ' ').trim());
-  if (!title || title === current) return;
-  if (!(await labelAside(p.key, p.node, title))) showToast('没有改成标题', 'error');
-}
-
-// handAside hands the opened 单独聊 to the Planner: its card and a line you
-// add (none is fine), a turn you started; the page goes back to the
-// conversation, where the answer comes.
-async function handAside() {
-  const p = st.sess;
-  if (!p || !isAside(p.key) || st.sending) return;
-  const line = await promptDialog({ title: '交给 Planner', message: '会附上这次单独聊，可以补一句话（可不填）', placeholder: '比如：记下结论', confirmText: '交给' });
-  if (line === null || !st.sess || st.sess.key !== p.key) return;
-  st.sending = true;
-  paintAsideActs();
-  try {
-    await sendToPlanner(line.trim(), p.key, []);
-    st.acked = true;
-    closePlannerSession(false);
-  } catch (e) {
-    showToast('没有交给 Planner：' + apiError(e), 'error');
-  } finally {
-    st.sending = false;
-    paintAsideActs();
-    paintComposer();
-  }
-}
-
-// endAside ends the opened 单独聊: put away to the history (the server's
-// Router.Archive, as a done task is put away), not removed as the sidebar's
-// 移除 does, so its images and question cards stay and the history reopens
-// it under its key. The view closes and the sidebar card goes at once, as
-// does its 你开的 card in 任务 (dropTask), kept off the lists while the
-// request is in flight (optimisticDeleteKeys: the archive is synchronous, a
-// poll answering before it still lists the key); what was typed there is
-// dropped only once it ended. A refused end puts the cards back and opens the
-// 单独聊 again, unless another session took the middle column meanwhile, and
-// reads the list again: a request that failed late (a timeout, a lost relay)
-// may have ended it all the same. 404 is a session no longer listed: ended.
-async function endAside() {
-  const p = st.sess;
-  if (!p || !isAside(p.key) || p.ending) return;
-  p.ending = true;
-  const skey = sid(p.key, p.node);
-  const title = st.asides.get(p.key);
-  sessionList.optimisticDeleteKeys.add(skey);
-  const row = dropSidebarRow(p.key, p.node);
-  st.asides.delete(p.key);
-  if (st.sess === p) closePlannerSession(false);
-  repaintSidebar();
-  const taskDone = plannerHost.node === p.node ? dropTask(p.key) : null;
-  try {
-    await fetchJSON(nodeAPI(p.node, NZ_CONTRACT.API.planner_aside_end), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: p.key }), timeoutMs: 20000,
-    });
-  } catch (e) {
-    if (!e || e.status !== 404) {
-      sessionList.optimisticDeleteKeys.delete(skey);
-      restoreSidebarRow(row);
-      if (title !== undefined) st.asides.set(p.key, title);
-      repaintSidebar();
-      taskDone?.(false);
-      if (!st.sess && plannerHost.node === p.node) openPlannerSession(p.key);
-      showToast('没有结束单独聊：' + apiError(e), 'error');
-      sessionList.lastVersion = 0;
-      shell.debouncedFetchSessions();
-      return;
-    }
-  }
-  sessionList.optimisticDeleteKeys.delete(skey);
-  // What was typed there has nowhere to go now.
-  const dk = draftKey(p.node, p.key);
-  drafts.get(dk)?.files.forEach((f) => { if (f.blobUrl) URL.revokeObjectURL(f.blobUrl); });
-  drafts.delete(dk);
-  sessionList.lastVersion = 0;
-  shell.debouncedFetchSessions();
-  // No frame says it was put away, and with no turn running 你开的 would
-  // keep its card until the next read.
-  if (taskDone) taskDone(true);
-  else refreshTasks();
-  showToast('单独聊已结束，移到了历史', 'success');
-}
-
-// fromScratch makes the ↗ 追问 on a Planner reply a 单独聊: the drawer's
-// scratch, with its exchange, becomes the session. The scratch runs on this
-// node, so only this node's Planner takes it.
-async function fromScratch() {
-  if (!isLocalNode(plannerHost.node)) return;
-  const r = await asideFromScratch();
-  if (!r) return;
-  await registerAside(r.key, asideTitle(r.ask || r.quote), '');
 }
 
 // ---- 交给 Planner ----
@@ -1061,13 +794,23 @@ registerActions({
     const raw = el.dataset.raw === '1';
     // A card's "⋯" it was picked from has done its part.
     if (raw) closeTaskActs();
-    openPlannerSession(el.dataset.key, '', { raw, title: el.dataset.title || '' });
+    openPlannerSession(el.dataset.key, { raw, thing: el.dataset.thing || '' });
   },
-  'planner-close-session': () => closePlannerSession(false),
-  'planner-aside-handoff': () => handAside(),
-  'planner-aside-end': () => endAside(),
-  'planner-aside-rename': () => renameAside(),
-  'scratch-aside': () => fromScratch(),
+  // The breadcrumb's "Planner": the Planner's own conversation.
+  'planner-close-session': () => showPlannerHome(),
+  // The breadcrumb's line of work: its conversation, which the session was
+  // opened over; shown anew when the column no longer holds it.
+  'planner-back-thing': () => {
+    const p = st.sess;
+    if (!p) return;
+    if (p.thing && !(st.thing && st.thing.id === p.thing)) {
+      // Showing the line closes the session; a line that ended since is
+      // not shown (planner_thing.js says so), and the session stays.
+      nzBus.dispatchEvent(new CustomEvent('planner:thing', { detail: { id: p.thing, name: p.thingName, key: '' } }));
+      return;
+    }
+    closePlannerSession(false);
+  },
   'planner-sess-raw': () => {
     const p = st.sess;
     if (!p) return;
@@ -1108,16 +851,13 @@ wsm.onReady(fetchPlannerStatus);
 // Another node's Planner: its switch, its sessions.
 nzBus.addEventListener('planner:node', () => {
   st.status = null;
-  st.to = 'planner';
-  // The box goes with the Planner it was written for.
-  if (st.sess) closePlannerSession(false);
-  else { stashDraft(); restoreDraft(); }
-  // An aside on the last node's Planner reply: its 转成单独聊 has no Planner here.
+  // A 追问 on a reply of the Planner the page no longer shows goes with it.
   closePlannerScratch();
+  // The box goes with the Planner it was written for.
+  if (st.sess || st.thing) showPlannerHome();
+  else { stashDraft(); restoreDraft(); }
   fetchPlannerStatus();
 });
 nzBus.addEventListener('session:select', () => paintHandoffButton());
 // 重新打开 put it back: the status line and the input box follow.
 nzBus.addEventListener('tasks:changed', () => { paintStop(); if (st.sess) paintSessionStatus(); });
-// A 单独聊 opened elsewhere is one once the list has its label.
-onSessionsApplied(paintAsideActs);

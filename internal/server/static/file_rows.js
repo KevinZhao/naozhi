@@ -86,7 +86,9 @@ export function outputRowsHtml(outputs, sessionLabel) {
     }
     const hm = String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
     const who = sessionLabel ? sessionLabel(o) : '';
-    const meta = esc((who ? who + ' · ' : '') + hm);
+    // The session in an element of its own: a narrow column cuts it short
+    // and keeps the time (views.css).
+    const meta = (who ? '<span class="files-who">' + esc(who) + '</span> · ' : '') + esc(hm);
     if (!o.path) {
       const label = o.state === 'merged' || o.type === 'pr_merge' ? 'PR 已合并' : 'PR';
       html += '<a class="files-row wb-out wb-out-pr" role="listitem" href="' + escAttr(o.url) +

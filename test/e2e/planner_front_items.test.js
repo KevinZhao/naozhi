@@ -1,8 +1,8 @@
 // E2E: the open items of the ledger on the Planner page (planner RFC
-// §15.23, D143; the left column §15.24 ③). A line's row counts the things
-// left undone on it ("未了 N"); its "⋯" lists them, five until unfolded
-// further; each says where it came from, opens its source and can be
-// struck, and one more can be typed in. The items under no line (未归事项)
+// §15.23, D143; §15.24 ③). A line's row counts the things left undone on it
+// ("未了 N"); the line chosen, its panel's 未了 tab lists them, five until
+// unfolded further; each says where it came from, opens its source and can
+// be struck, and one more can be typed in. The items under no line (未归事项)
 // and what the patrol filed, under a line or not (巡查), are two folds of
 // 其他, by workspace: folded until asked for, and what was unfolded stays so
 // through a repaint. A read from another machine offers neither the strike
@@ -10,7 +10,7 @@
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
-const { openOther } = require('./planner_left');
+const { openOther, openPanel } = require('./planner_left');
 
 const PLANNER = 'planner:main';
 const WS = 'ws_ab12cd34';
@@ -56,28 +56,41 @@ async function open(page, fronts) {
   return mock;
 }
 
+// openLine chooses a line of work and opens its panel on 未了.
+async function openLine(page, id) {
+  await page.locator('#pl-front .th-row[data-id="' + id + '"] .th-main').click();
+  await expect(page.locator('#pl-thing')).toBeVisible();
+  await openPanel(page, 'items');
+}
+
 // more opens (or closes) the "⋯" of a line's row.
 async function more(row) {
   await row.hover();
   await row.locator('.th-line .tk-more').click();
 }
 
-test('a line counts its open items; its "⋯" lists five until unfolded further, each with where it came from and its source', async ({ page }) => {
+test('a line counts its open items; its panel lists five until unfolded further, each with where it came from and its source', async ({ page }) => {
   const mock = await open(page, ledger(true));
   try {
     const group = page.locator('#pl-front');
     await expect(group.locator('.pl-group-h')).toHaveText('进行中的事 2');
     const row = group.locator('.th-row[data-id="gateway-refactor"]');
-    const items = row.locator('.fr-item');
+    const items = page.locator('#pl-panel-items .fr-item');
     // The row: the count alone, the patrol's item not in it. A line with
-    // nothing left has no count.
+    // nothing left has no count. Its "⋯" holds the ledger's record of the
+    // line, not its items.
     const left = row.locator('.th-left');
     await expect(left).toHaveText('未了 7');
-    await expect(group.locator('.fr-item')).toHaveCount(0);
     await expect(group.locator('.th-row[data-id="docs"] .th-left')).toHaveCount(0);
     await more(row);
     await expect(row.locator('.th-line .tk-more')).toHaveAttribute('aria-expanded', 'true');
     await expect(row.locator('.th-line .tk-more')).toBeFocused();
+    await expect(row.locator('.th-detail .fr-state')).toHaveText('迁了一半');
+    await expect(group.locator('.fr-item, .fr-add')).toHaveCount(0);
+    // The line chosen: the panel beside its conversation lists them.
+    await openLine(page, 'gateway-refactor');
+    await expect(page.locator('#pl-tab-items')).toHaveText('未了7');
+    await expect(page.locator('#pl-tab-items')).toHaveAttribute('aria-selected', 'true');
     await expect(items).toHaveCount(5);
     await expect(items.nth(0).locator('.fr-item-t')).toHaveText('第 1 件没做完的事');
     await expect(items.nth(0).locator('.fr-from')).toHaveText('汇报');
@@ -95,29 +108,35 @@ test('a line counts its open items; its "⋯" lists five until unfolded further,
     await expect(items.nth(2).locator('.fr-item-t')).toHaveAttribute('title', '第 3 件没做完的事\n出处：11-22 用户说');
     await expect(items.nth(3).locator('.fr-src')).toHaveCount(0);
 
-    // "另有 2 条" unfolds the rest, and folds them again; a repaint keeps it.
-    const rest = row.locator('[data-action="front-items-more"]');
+    // "另有 2 条" unfolds the rest, and folds them again; the panel closed
+    // and opened keeps it.
+    const rest = page.locator('#pl-panel-items [data-action="front-items-more"]');
     await expect(rest).toHaveText('另有 2 条');
     await rest.click();
     await expect(items).toHaveCount(7);
     await expect(rest).toHaveText('收起');
-    await more(row);
-    await expect(items).toHaveCount(0);
-    await more(row);
+    await page.locator('#pl-panel-b').click();
+    await expect(page.locator('#pl-panel')).toBeHidden();
+    await expect(page.locator('#pl-panel-b')).toHaveAttribute('aria-pressed', 'false');
+    await page.locator('#pl-panel-b').click();
     await expect(items).toHaveCount(7);
     await rest.click();
     await expect(items).toHaveCount(5);
-    await expect(row.locator('.fr-item', { hasText: 'feat/x' })).toHaveCount(0);
+    await expect(page.locator('#pl-panel .fr-item', { hasText: 'feat/x' })).toHaveCount(0);
 
-    // A session that is the source opens in the middle column; it is the
-    // line's own, so the line's row is the one lit.
+    // A session that is the source opens by itself in the middle column;
+    // it is the line's own, so the line's row is the one lit and the panel
+    // stays.
     await items.nth(0).locator('button.fr-src').click();
     await expect(page.locator('#pl-sess')).toBeVisible();
     await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', TASK);
     await expect(group.locator('.th-row.sel')).toHaveAttribute('data-id', 'gateway-refactor');
-    // Closed again, the list goes and the count stays.
-    await more(row);
+    await expect(items).toHaveCount(5);
+    // Another line chosen: its own items, none; the first's count stays.
+    await openLine(page, 'docs');
     await expect(items).toHaveCount(0);
+    await expect(page.locator('#pl-panel-items .pl-none')).toHaveText('这件事没有未了事项');
+    await expect(page.locator('#pl-tab-items')).toHaveText('未了');
     await expect(left).toHaveText('未了 7');
   } finally {
     mock.server.close();
@@ -189,10 +208,12 @@ test('what the patrol filed is its own fold, whatever line it is under; a repain
 
     // The ledger moves on and is read again (as the page's tick and each
     // Planner turn do): what was unfolded stays unfolded, what was not
-    // stays folded — 其他, its folds, a row's "⋯".
+    // stays folded — 其他, its folds, a row's "⋯", the panel's list.
     const row = page.locator('#pl-front .th-row[data-id="gateway-refactor"]');
     await more(row);
-    await expect(row.locator('.fr-item')).toHaveCount(5);
+    await openLine(page, 'gateway-refactor');
+    const shown = page.locator('#pl-panel-items .fr-item');
+    await expect(shown).toHaveCount(5);
     const created = new Date().toISOString();
     fronts.items.push({ id: 'i0000011', text: '2 处改动没提交', from: 'patrol', source: 'check:dirty:/srv/gateway', workspace: WS, created },
       { id: 'i0000012', text: '第 12 件没做完的事', from: 'report', front: 'gateway-refactor', created });
@@ -202,7 +223,9 @@ test('what the patrol filed is its own fold, whatever line it is under; a repain
     await expect(page.locator('#pl-other-toggle')).toHaveAttribute('aria-expanded', 'true');
     await expect(row.locator('.th-left')).toHaveText('未了 8');
     await expect(row.locator('.th-line .tk-more')).toHaveAttribute('aria-expanded', 'true');
-    await expect(row.locator('.fr-item')).toHaveCount(5);
+    await expect(shown).toHaveCount(5);
+    await expect(page.locator('#pl-tab-items')).toHaveText('未了8');
+    await expect(page.locator('#pl-panel-items [data-action="front-items-more"]')).toHaveText('另有 3 条');
     await expect(block.locator('.fr-item')).toHaveCount(2);
     await expect(block.locator('.fr-detail')).toHaveCount(1);
     await expect(group.locator('.fr-loose-h button')).toHaveAttribute('aria-expanded', 'false');
@@ -222,14 +245,16 @@ test('an item is struck at once, and comes back when the ledger refuses', async 
   const mock = await open(page, fronts);
   try {
     const row = page.locator('#pl-front .th-row[data-id="gateway-refactor"]');
-    const items = row.locator('.fr-item');
-    await more(row);
+    const panel = page.locator('#pl-panel-items');
+    const items = panel.locator('.fr-item');
+    await openLine(page, 'gateway-refactor');
     await expect(items).toHaveCount(5);
     await items.nth(1).locator('.fr-item-x').click();
-    await expect(row.locator('.fr-item[data-id="i0000002"]')).toHaveCount(0);
-    await expect(row.locator('[data-action="front-items-more"]')).toHaveText('另有 1 条');
-    // The list stays open, the row's count follows.
+    await expect(panel.locator('.fr-item[data-id="i0000002"]')).toHaveCount(0);
+    await expect(panel.locator('[data-action="front-items-more"]')).toHaveText('另有 1 条');
+    // The row's count and the tab's follow.
     await expect(row.locator('.th-left')).toHaveText('未了 6');
+    await expect(page.locator('#pl-tab-items')).toHaveText('未了6');
     await expect.poll(() => mock.frontsCalls).toEqual([{ item_done: 'i0000002' }]);
     expect(fronts.items.some((it) => it.id === 'i0000002')).toBe(false);
 
@@ -238,14 +263,14 @@ test('an item is struck at once, and comes back when the ledger refuses', async 
     await items.nth(0).locator('.fr-item-x').click();
     await expect(page.locator('#toast')).toContainText('没有划掉：台账写不进去');
     await expect(items.nth(0)).toHaveAttribute('data-id', 'i0000001');
-    await expect(row.locator('[data-action="front-items-more"]')).toHaveText('另有 1 条');
+    await expect(panel.locator('[data-action="front-items-more"]')).toHaveText('另有 1 条');
     expect(mock.frontsCalls[1]).toEqual({ item_done: 'i0000001' });
 
     // One the ledger no longer has is struck already.
     fronts.itemsFail = false;
     fronts.items = fronts.items.filter((it) => it.id !== 'i0000001');
     await items.nth(0).locator('.fr-item-x').click();
-    await expect(row.locator('.fr-item[data-id="i0000001"]')).toHaveCount(0);
+    await expect(panel.locator('.fr-item[data-id="i0000001"]')).toHaveCount(0);
     await expect(items.nth(0)).toHaveAttribute('data-id', 'i0000003');
   } finally {
     mock.server.close();
@@ -257,20 +282,21 @@ test('an item typed under a line or a workspace is added as yours', async ({ pag
   const mock = await open(page, fronts);
   try {
     const row = page.locator('#pl-front .th-row[data-id="docs"]');
-    await expect(row.locator('.fr-add')).toHaveCount(0);
-    await more(row);
-    const input = row.locator('.fr-add input');
+    const panel = page.locator('#pl-panel-items');
+    await openLine(page, 'docs');
+    const input = panel.locator('.fr-add input');
+    await expect(input).toHaveAttribute('aria-label', '给「文档」加一条未了事项');
     await input.fill('  给 README 补上   安装步骤 ');
     await input.press('Enter');
-    // What was typed shows under the line, and its row counts it.
-    await expect(row.locator('.fr-item-t')).toHaveText('给 README 补上 安装步骤');
-    await expect(row.locator('.fr-from')).toHaveText('你');
+    // What was typed shows in the line's list, and its row counts it.
+    await expect(panel.locator('.fr-item-t')).toHaveText('给 README 补上 安装步骤');
+    await expect(panel.locator('.fr-from')).toHaveText('你');
     await expect(row.locator('.th-left')).toHaveText('未了 1');
     await expect(input).toHaveValue('');
     await expect.poll(() => mock.frontsCalls).toEqual([{ item: { text: '给 README 补上 安装步骤', front: 'docs' } }]);
     // The ledger's item took the typed one's place: it can be struck.
-    await expect(row.locator('.fr-item-x')).toHaveCount(1);
-    await expect(row.locator('.fr-item')).toHaveAttribute('data-id', /^i\d{7}$/);
+    await expect(panel.locator('.fr-item-x')).toHaveCount(1);
+    await expect(panel.locator('.fr-item')).toHaveAttribute('data-id', /^i\d{7}$/);
 
     // Among a workspace's loose ones, 未归事项 unfolded.
     await openOther(page, 'loose');
@@ -286,7 +312,7 @@ test('an item typed under a line or a workspace is added as yours', async ({ pag
     await input.fill('写不进去的一条');
     await input.press('Enter');
     await expect(page.locator('#toast')).toContainText('没有记下：台账写不进去');
-    await expect(row.locator('.fr-item')).toHaveCount(1);
+    await expect(panel.locator('.fr-item')).toHaveCount(1);
     await expect(input).toHaveValue('写不进去的一条');
 
     // Half typed among the loose ones, 未归事项 folded over it and opened
@@ -321,12 +347,17 @@ test('a read from another machine offers no strike and no input; items alone sti
   try {
     const row = page.locator('#pl-front .th-row[data-id="gateway-refactor"]');
     await more(row);
-    await expect(row.locator('.fr-item')).toHaveCount(5);
-    await openOther(page, 'loose', 'patrol');
-    await expect(page.locator('#pl-left-body .fr-item')).toHaveCount(8);
-    await expect(page.locator('#pl-left-body .fr-item-x')).toHaveCount(0);
-    await expect(page.locator('#pl-left-body .fr-add')).toHaveCount(0);
+    await expect(row.locator('.th-detail')).toBeVisible();
     await expect(row.locator('.tk-act')).toHaveCount(0);
+    await openLine(page, 'gateway-refactor');
+    await expect(page.locator('#pl-panel-items .fr-item')).toHaveCount(5);
+    await openOther(page, 'loose', 'patrol');
+    await expect(page.locator('#pl-left-body .fr-item')).toHaveCount(3);
+    await expect(page.locator('#pl-left-body .fr-item-x, #pl-panel .fr-item-x')).toHaveCount(0);
+    await expect(page.locator('#pl-left-body .fr-add, #pl-panel .fr-add')).toHaveCount(0);
+    // Nor does this page speak to the line: the box says why.
+    await expect(page.locator('#pl-input')).toBeDisabled();
+    await expect(page.locator('#pl-target-note')).toContainText('这个页面只能看这件事的对话');
   } finally {
     mock.server.close();
   }

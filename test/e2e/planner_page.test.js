@@ -103,7 +103,7 @@ test('desktop: badge, 要你处理 cards, stream, controls, and the workbench co
     // The user bubble shows what was typed, not the gateway's snapshot; a
     // long reply has 复制 and a short one none (only a long passage does);
     // the long one's 追问 asks about the Planner's reply, not the selected
-    // session (§15.14 ⑥: it can become a 单独聊).
+    // session.
     await expect(page.locator('#pl-stream .event.user')).toHaveText(/现在都在干什么？/);
     await expect(page.locator('#pl-stream')).not.toContainText('naozhi-snapshot');
     await expect(page.locator('#pl-stream .event.text[data-uuid="pl-t0"] .event-copy-btn')).toHaveCount(1);
@@ -243,7 +243,7 @@ test('phone: the left column is a collapsible block above the stream', async ({ 
     await expect(page.locator('#pl-sess')).toBeVisible();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await page.screenshot({ path: test.info().outputPath('planner-mobile-task-session.png') });
-    await page.locator('.pl-crumb .pl-link').tap();
+    await page.locator('.pl-crumb [data-action="planner-close-session"]').tap();
     await expect(page.locator('#pl-events')).toBeVisible();
     // A session opened from a card: ← and the system back both go back to
     // the Planner page, not to the session list.

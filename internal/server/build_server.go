@@ -229,12 +229,6 @@ func buildServerWithHandlers(opts ServerOptions) (*Server, *handlerSet) {
 	hs.plannerH.SetNotes(opts.Notes)
 	hs.plannerH.SetSessions(frontSessions{s: s, putAway: opts.PutAway})
 	hs.plannerH.SetReopen(opts.Reopen)
-	if router != nil {
-		hs.plannerH.SetArchive(func(key string) bool {
-			_, ok := router.Archive(key)
-			return ok
-		})
-	}
 
 	// Retired-store load is best-effort (parse error ⇒ empty store); it is
 	// persisted only when StateDir is configured.

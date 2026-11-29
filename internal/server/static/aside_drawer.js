@@ -1,10 +1,9 @@
 // aside_drawer.js — the 追问 (scratch) drawer. The ↗ button on an AI bubble
 // opens it: it creates a scratch session on the server, polls its events,
 // sends messages, and can promote it into a sidebar-visible session. Opened
-// on a Planner reply (the Planner page, §15.14 ⑥) it is an ordinary chat on
-// the quote alone, and 转成单独聊 at its top right promotes it into a 单独聊
-// instead (planner_chat.js, asideFromScratch). Drawer DOM lives in
-// dashboard.html; dashboard's module body runs initAsideDrawer().
+// on a Planner reply (the Planner page) it is an ordinary chat on the quote
+// alone. Drawer DOM lives in dashboard.html; dashboard's module body runs
+// initAsideDrawer().
 import { NZ_CONTRACT } from './contract.js';
 import { selection, sessionList } from './state.js';
 import { isComposingKey, showToast } from './nz_util.js';
@@ -23,13 +22,12 @@ import { sid } from './session_ident.js';
 // session is still empty/unreachable, and snap back to POLL_BASE_MS the
 // moment a real poll succeeds.
 const POLL_BASE_MS = 1000;
-const PLANNER_KEY = 'planner:main';
 const POLL_MAX_MS = 8000;
 
 // ad: the drawer's elements (looked up by initAsideDrawer) and the open
 // scratch session. state is written only through setScratch.
 const ad = {
-  drawer: null, elMsgs: null, elEmpty: null, elInput: null, elSend: null, elClose: null, elSave: null, elAside: null,
+  drawer: null, elMsgs: null, elEmpty: null, elInput: null, elSend: null, elClose: null, elSave: null,
   elQuoteChip: null, elQuotePreview: null, elQuoteTrunc: null, elQuoteCtx: null, elLoading: null, elAgent: null,
   layer: null,            // mobileLayer: the phone back closes it
   state: null,            // {scratchId, key, agentId, sourceKey, sourceMsgTime, quote, firstAsk, lastEventTime, pendingUserEchoes}
@@ -86,7 +84,6 @@ async function closeScratch(silent) {
   const id = ad.state.scratchId;
   setScratch(null);
   ad.elSave.classList.remove('visible');
-  paintAsideButton(false);
   clearMessages();
   ad.elInput.value = '';
   if (ad.drawer.classList.contains('ad-opening')) setOpening(false);
@@ -264,10 +261,7 @@ function renderNewEvents(events, local) {
   if (sawUser) stickBottom();
   else if (wasBottom) ad.elMsgs.scrollTop = ad.elMsgs.scrollHeight;
   // Save button appears once there's at least one AI reply.
-  if (events.some(e => e.type === 'text' || e.type === 'result')) {
-    ad.elSave.classList.add('visible');
-    paintAsideButton(true);
-  }
+  if (events.some(e => e.type === 'text' || e.type === 'result')) ad.elSave.classList.add('visible');
 }
 
 async function pollOnce() {
@@ -370,7 +364,6 @@ async function openScratch(quote, agentId, sourceKey, sourceMsgTime) {
   ad.elQuoteChip.dataset.full = quote;
   clearMessages();
   ad.elSave.classList.remove('visible');
-  paintAsideButton(false);
   setOpening(true);
   // Collapse first: the split sizes itself against the sidebar it sees.
   collapseSidebarForDrawer();
@@ -514,19 +507,6 @@ async function sendInScratch() {
   }
 }
 
-// paintAsideButton shows 转成单独聊 for an aside on a Planner reply, which
-// "保存为正式会话" does not serve: there is something to take along once a
-// reply came (the scratch's process, which promoting moves, exists only
-// after the first send).
-function paintAsideButton(replied) {
-  if (!ad.elAside || !ad.drawer) return;
-  const fromPlanner = !!ad.state && ad.state.sourceKey === PLANNER_KEY;
-  ad.drawer.classList.toggle('ad-from-planner', fromPlanner);
-  ad.elAside.hidden = !fromPlanner;
-  if (replied !== undefined) ad.elAside.disabled = !replied;
-  ad.elAside.title = ad.elAside.disabled ? '先在这里问一句，有了回答就能转成单独聊' : '带着这里的往来，开一个持久的单独聊';
-}
-
 // promoteScratch turns the open scratch into a sidebar session (the
 // 'scratch-promote' action on #ad-save) and resolves, as soon as the server
 // names the new key, to {key, workspace, last_prompt}: dashboard opens it at
@@ -566,37 +546,6 @@ export async function promoteScratch() {
   }
 }
 
-// asideFromScratch promotes the open aside on a Planner reply into a
-// persistent session (the server gives it a dashboard key on the default
-// agent) and closes the drawer; it resolves to {key, ask, quote} — the
-// first thing asked in the drawer and the quoted reply, for its title — or
-// to null when it did not go.
-export async function asideFromScratch() {
-  const st = ad.state;
-  if (!st || st.sourceKey !== PLANNER_KEY) return null;
-  try {
-    const r = await fetch(NZ_CONTRACT.API.scratch_id_promote.replace('{id}', encodeURIComponent(st.scratchId)), { method: 'POST' });
-    if (!r.ok) {
-      const txt = await r.text().catch(() => '');
-      showAPIError('转成单独聊', r.status, txt);
-      return null;
-    }
-    const data = await r.json();
-    if (ad.state !== st) return null;
-    setScratch(null);
-    stopPolling();
-    hideDrawer();
-    clearMessages();
-    ad.elSave.classList.remove('visible');
-    paintAsideButton(false);
-    ad.elInput.value = '';
-    return { key: data.key, ask: st.firstAsk || '', quote: st.quote || '' };
-  } catch (e) {
-    showNetworkError('转成单独聊', e);
-    return null;
-  }
-}
-
 // closeScratchDrawer lets the view-router (setActivityView) tear the 追问
 // drawer down when leaving the chat view — the drawer is position:fixed and
 // would otherwise float over assets/cron/settings. closeScratch handles the
@@ -608,7 +557,7 @@ export function closeScratchDrawer() {
 // closePlannerScratch closes the drawer when it is an aside on a Planner
 // reply, whose Planner the page no longer shows.
 export function closePlannerScratch() {
-  if (ad.drawer && ad.state && ad.state.sourceKey === PLANNER_KEY) closeScratch(true);
+  if (ad.drawer && ad.state && ad.state.sourceKey === 'planner:main') closeScratch(true);
 }
 
 // askAside opens the drawer on an AI bubble's text (the ↗ 'ask-aside' action).
@@ -644,7 +593,6 @@ export function initAsideDrawer() {
   ad.elSend = $('ad-send');
   ad.elClose = $('ad-close');
   ad.elSave = $('ad-save');
-  ad.elAside = $('ad-aside');
   ad.elQuoteChip = $('ad-quote-chip');
   ad.elQuotePreview = $('ad-quote-preview');
   ad.elQuoteTrunc = $('ad-quote-trunc');

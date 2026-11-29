@@ -8,7 +8,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/naozhi/naozhi/internal/cli/clievent"
+	"github.com/naozhi/naozhi/internal/history"
 	"github.com/naozhi/naozhi/internal/planner/action"
+	"github.com/naozhi/naozhi/internal/planner/custody"
 	"github.com/naozhi/naozhi/internal/planner/note"
 	"github.com/naozhi/naozhi/internal/sessionkey"
 )
@@ -35,6 +37,10 @@ const (
 	TalkReport = "report"
 	// TalkAsk is a question card the session put to the user.
 	TalkAsk = "ask"
+	// TalkAnswer is the answer custody gave a question card by its
+	// recommended option, on the user's behalf: the card then says what
+	// was picked, with the way to take it back.
+	TalkAnswer = "answer"
 	// TalkNote is a side note the Planner wrote on the session.
 	TalkNote = "note"
 )
@@ -120,19 +126,28 @@ func reply(e clievent.EventEntry, closed int64, dispatched bool) Milestone {
 // cutMark is what a text cut to its cap ends in (textutil.TruncateRunes).
 const cutMark = "..."
 
-// cut reports whether the record kept only the head of e's text.
+// cut reports whether the record kept only the head of e's text: it ends
+// in the mark right at a cap. A reply is kept to history.DetailMaxRunes
+// (clievent.EventDetailMaxRunes where an older reader wrote it), anything
+// else to clievent.EventDetailMaxRunes; a text under its cap that happens
+// to end in "..." is whole.
 func cut(e clievent.EventEntry) bool {
-	return strings.HasSuffix(e.Detail, cutMark) && utf8.RuneCountInString(e.Detail) > clievent.EventDetailMaxRunes
+	if !strings.HasSuffix(e.Detail, cutMark) {
+		return false
+	}
+	n := utf8.RuneCountInString(e.Detail) - utf8.RuneCountInString(cutMark)
+	return n == clievent.EventDetailMaxRunes || (e.Type == clievent.KindText && n == history.DetailMaxRunes)
 }
 
 // Milestones picks from entries, one session's record oldest first, what a
 // line's conversation shows of it:
 //
 //   - what the user said (a "user" entry of no source), the first message of
-//     a dispatched session (source planner, TalkBrief) and a decision the
-//     Planner relayed (source relay); a message custody sent for the user
-//     and text injected into the transcript are no one's words and are left
-//     out;
+//     a dispatched session (source planner, TalkBrief), a decision the
+//     Planner relayed (source relay) and the answer custody gave a question
+//     card by its recommended option (TalkAnswer: the user sees what was
+//     picked for them); custody's other messages and text injected into
+//     the transcript are no one's words and are left out;
 //   - the last reply of each turn: the last "text" entry before the turn's
 //     "result", or before the next "user" entry when the turn left no
 //     result; a report when it carries the report block of a session the
@@ -181,6 +196,10 @@ func Milestones(entries []clievent.EventEntry, open, dispatched bool) (out []Mil
 				ms = append(ms, picked{i, Milestone{Kind: TalkBrief, Entry: e}})
 			case clievent.SourceRelay:
 				ms = append(ms, picked{i, Milestone{Kind: TalkRelay, Entry: e}})
+			case clievent.SourceCustody:
+				if e.CustodyReason == string(custody.ReasonSuggested) {
+					ms = append(ms, picked{i, Milestone{Kind: TalkAnswer, Entry: e}})
+				}
 			}
 		}
 	}

@@ -5,11 +5,12 @@
 // option, whose message then shows no bubble of its own. event_render.js
 // imports the renderer; dashboard.js registers the two data-action handlers.
 import { NZ_CONTRACT } from './contract.js';
-import { selection, transcript } from './state.js';
+import { selection, sessionList, transcript } from './state.js';
 import { esc, escAttr } from './nz_util.js';
 import { featureForCurrent } from './features.js';
 import { formatTimeFull } from './utilities.js';
 import { custodyMessage, isSuggestedMessage, optionText, suggestedChoice, undoHtml } from './custody.js';
+import { sid } from './session_ident.js';
 
 // answers holds what answered each card (tool_use_id → {text, custody, id,
 // header: a single question's header, which its line leaves out}),
@@ -78,9 +79,14 @@ function answeredHtml(tuid, sk) {
 }
 
 // cardSession is the session a card belongs to, from its DOM ancestry: the
-// scratch drawer's, the Planner page's opened session, else the selection.
+// scratch drawer's; the one a card names itself (data-ask-key: a line of
+// work's conversation on the Planner page lists the cards of several
+// sessions, planner_thing.js); the Planner page's opened session; else the
+// selection.
 function cardSession(card) {
   if (card && card.closest && card.closest('#aside-drawer')) return { key: selection.scratchKey || '', node: 'local' };
+  const own = card && card.closest && card.closest('[data-ask-key]');
+  if (own) return { key: own.dataset.askKey, node: 'local' };
   if (card && card.closest && card.closest('#pl-sess')) return { key: card.closest('#pl-sess').dataset.key || '', node: card.closest('#pl-sess').dataset.node || 'local' };
   return { key: selection.key, node: selection.node };
 }
@@ -129,12 +135,14 @@ export function hydrateAskAnsweredFromHistory(events) {
 // stale card stayed submittable and pushed an out-of-date answer into the
 // next turn. Idempotent: cards onAskSubmit already locked are skipped
 // via the existing .ask-status marker. ev is the user event answering them,
-// when the caller has it: a card it answers folds to its line.
-export function lockRenderedAskCards(scrollEl, ev) {
+// when the caller has it: a card it answers folds to its line. only, when
+// given, picks the cards the event answers: a pane that holds several
+// sessions' cards locks those of the session that got the message.
+export function lockRenderedAskCards(scrollEl, ev, only) {
   if (!scrollEl) return;
   scrollEl.querySelectorAll('.event.ask_question[data-tool-use-id]').forEach(card => {
     const tuid = card.getAttribute('data-tool-use-id') || '';
-    if (!tuid) return;
+    if (!tuid || (only && !only(card))) return;
     const fresh = !card.classList.contains('ask-done');
     transcript.askAnswered.add(tuid);
     const heads = card.querySelectorAll('.ask-q-group');
@@ -336,32 +344,26 @@ export function onAskSubmit(btn) {
 
 // sendAskAnswerViaAPI routes the composed answer text to the session that
 // rendered the AskUserQuestion card. The renderer (eventHtml →
-// renderAskQuestionCard) is shared between the main transcript and the
-// scratch (aside) drawer and the Planner page's opened session, so we MUST
-// pick the route from the card's DOM
-// ancestry rather than the global selectedKey — otherwise an answer chosen
-// inside the drawer would land in the parent session and silently bypass
-// the scratch CLI process.
+// renderAskQuestionCard) is shared between the main transcript, the scratch
+// (aside) drawer, the Planner page's opened session and a line of work's
+// conversation there, so we MUST pick the route from the card's DOM
+// ancestry (cardSession) rather than the global selectedKey — otherwise an
+// answer chosen inside the drawer would land in the parent session and
+// silently bypass the scratch CLI process.
 async function sendAskAnswerViaAPI(text, card) {
-  let key = selection.key;
-  let node = selection.node;
-  if (card && card.closest && card.closest('#aside-drawer')) {
-    const scratchKey = selection.scratchKey;
-    if (!scratchKey) throw new Error('no active scratch session');
-    key = scratchKey;
-    // Scratch sessions are always local — never forward to a remote node.
-    node = 'local';
-  } else if (card && card.closest && card.closest('#pl-sess')) {
-    // The Planner page's opened session card (planner_chat.js), on the
-    // Planner's node.
-    key = card.closest('#pl-sess').dataset.key || '';
-    node = card.closest('#pl-sess').dataset.node || 'local';
-  }
-  if (!key) throw new Error('no active session');
+  const inScratch = !!(card && card.closest && card.closest('#aside-drawer'));
+  // Scratch sessions are always local — never forward to a remote node.
+  const { key, node } = cardSession(card);
+  if (!key) throw new Error(inScratch ? 'no active scratch session' : 'no active session');
   const headers = { 'Content-Type': 'application/json' };
   const payload = { key: key, text: text };
   if (node && node !== 'local') payload.node = node;
-  const r = await fetch(NZ_CONTRACT.API.sessions_send, { method: 'POST', headers, body: JSON.stringify(payload) });
+  // A card of a line's conversation may be of a session put away: a session
+  // send would start a new one under its key, so the answer goes the way
+  // the line's messages do, which reopens it first (POST
+  // /api/planner/fronts/send by key).
+  const viaLine = !!(card && card.closest && card.closest('[data-ask-key]')) && !sessionList.sessionsData[sid(key, 'local')];
+  const r = await fetch(viaLine ? NZ_CONTRACT.API.planner_fronts_send : NZ_CONTRACT.API.sessions_send, { method: 'POST', headers, body: JSON.stringify(payload) });
   if (!r.ok) {
     const raw = await r.text().catch(() => '');
     throw new Error('send failed: ' + r.status + ' ' + raw.slice(0, 200));

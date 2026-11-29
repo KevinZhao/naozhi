@@ -136,13 +136,15 @@ function pairs() {
 }
 
 // plannerNoteHtml is a note the Planner wrote: its words in full, what it
-// goes by behind 依据 (a native <details>, so no handler), and 没用. A
-// remote node's session shows no 没用: the mark goes to the journal of the
-// node the note was written on.
-function plannerNoteHtml(n) {
+// goes by behind 依据 (a native <details>, so no handler), and 没用 when
+// act gives it one: {action, key} is the control's data-action and, for a
+// pane that holds several sessions' notes (planner_thing.js), the session.
+// A remote node's session shows no 没用: the mark goes to the journal of
+// the node the note was written on.
+export function plannerNoteHtml(n, act) {
   const mark = n.useless ? '<span class="gw-note-done">已标没用</span>'
-    : isLocalNode(notes.node) ? '<button type="button" class="gw-note-btn" data-action="session-note-useless" data-id="' + escAttr(n.id) +
-      '" title="告诉 Planner 这条旁注没有帮助；同一会话一天点 3 次，当天不再给它写">没用</button>' : '';
+    : act ? '<button type="button" class="gw-note-btn" data-action="' + escAttr(act.action) + '"' + (act.key ? ' data-key="' + escAttr(act.key) + '"' : '') +
+      ' data-id="' + escAttr(n.id) + '" title="告诉 Planner 这条旁注没有帮助；同一会话一天点 3 次，当天不再给它写">没用</button>' : '';
   return '<div class="gw-note gw-planner gw-note-pl' + (n.useless ? ' gw-note-off' : '') + '" role="note" data-note-id="' + escAttr(n.id) +
     '" data-note-time="' + n.ms + '" title="' + escAttr(formatTimeFull(n.ms)) + '">' +
     '<span class="gw-note-icon" aria-hidden="true">✎</span>' +
@@ -157,7 +159,7 @@ function plannerNoteHtml(n) {
 // session its item is about, which the item's card on the Planner page only
 // opens again. data-inbox-item keeps a notification's deep link landing here.
 function noteHtml(n, paired) {
-  if (n.kind === 'planner') return plannerNoteHtml(n);
+  if (n.kind === 'planner') return plannerNoteHtml(n, isLocalNode(notes.node) ? { action: 'session-note-useless' } : null);
   const b = noteBody(n, paired);
   if (!b) return '';
   const h = paired || n;

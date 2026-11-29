@@ -81,8 +81,6 @@ export const NZ_CONTRACT = Object.freeze({
     memories_file: '/api/memories/file',
     memory_slug: '/api/memory/{slug}',
     planner: '/api/planner',
-    planner_aside: '/api/planner/aside',
-    planner_aside_end: '/api/planner/aside/end',
     planner_briefs: '/api/planner/briefs',
     planner_fronts: '/api/planner/fronts',
     planner_fronts_send: '/api/planner/fronts/send',

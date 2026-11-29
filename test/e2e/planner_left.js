@@ -1,5 +1,7 @@
-// Getting at the Planner page's left column (planner RFC §15.24 ③): 其他 is
-// one line until unfolded, and each fold inside it is folded too.
+// Getting at the Planner page (planner RFC §15.24 ③): the left column's 其他
+// is one line until unfolded, and each fold inside it is folded too; the
+// Planner's whole timeline is a switch in its "⋯" menu; a line of work's
+// open items, sessions and outputs are the tabs of its panel.
 const { expect } = require('@playwright/test');
 
 /**
@@ -22,4 +24,30 @@ async function openOther(page, ...folds) {
   }
 }
 
-module.exports = { openOther };
+/**
+ * Switches 完整时间线 on or off: the switch in the "⋯" menu of the Planner's
+ * own conversation (planner RFC §15.24 ③; off, the turns you did not start
+ * fold into 动态 rows). The menu is closed again after.
+ */
+async function fullTimeline(page, on) {
+  await page.locator('#pl-more > summary').click();
+  const sw = page.locator('#pl-timeline');
+  await expect(sw).toBeVisible();
+  await sw.setChecked(on);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#pl-tools')).toBeHidden();
+}
+
+/**
+ * Opens the panel of the line of work shown on tab ('items' 未了, 'sess'
+ * 会话, 'out' 产出), unfolding it first when it is closed.
+ */
+async function openPanel(page, tab) {
+  const panel = page.locator('#pl-panel');
+  if (await panel.isHidden()) await page.locator('#pl-panel-b').click();
+  await expect(panel).toBeVisible();
+  await page.locator('#pl-tab-' + tab).click();
+  await expect(page.locator('#pl-panel-' + tab)).toBeVisible();
+}
+
+module.exports = { openOther, fullTimeline, openPanel };

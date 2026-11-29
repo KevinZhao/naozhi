@@ -1,9 +1,9 @@
 // E2E: the Planner page's left column in three parts (planner RFC §15.24 ③,
 // D146): 要你处理, 进行中的事 — "Planner 总览" and a row per line of work,
 // each with one word for where it stands — and 其他, one line until
-// unfolded. A row chosen shows in the middle column (for now the session
-// its word is about, else its most recently active one) and is lit; its
-// "⋯" lists every session of the line; "Planner 总览" goes back. A
+// unfolded. A row chosen shows its conversation in the middle column
+// (planner_thread.test.js has what that holds) and is lit; "Planner 总览"
+// goes back. The line's sessions are a tab of its panel. A
 // dispatched session's question with no answers to pick from takes a reply
 // on its card, sent to that session. The session fixing a patrol finding is
 // under its finding. The column does not scroll as a whole; a phone folds
@@ -12,7 +12,7 @@
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
-const { openOther } = require('./planner_left');
+const { openOther, openPanel } = require('./planner_left');
 const { openSessionCard } = require('./session_nav');
 
 const PLANNER = 'planner:main';
@@ -176,20 +176,19 @@ test('a row chosen shows in the middle column and is lit; Planner 总览 goes ba
     await expect(sel.locator('.th-main')).toHaveAttribute('aria-current', 'true');
     await expect(page.locator('#pl-stream')).toContainText('早上好，今天有三件事在跑。');
 
-    // A line: the session its word is about opens in the middle column —
-    // the one that waits on you, not the one active since. The breadcrumb
-    // names the line before the session.
+    // A line: its own conversation takes the middle column, headed by its
+    // name and where it stands; no session is opened by itself.
     await row(page, 'cost').locator('.th-main').click();
-    await expect(page.locator('#pl-sess')).toBeVisible();
-    await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', COST_A);
-    await expect(page.locator('#pl-sess-stream')).toContainText('金额核对到第三页');
-    await expect(page.locator('#pl-sess-thing')).toHaveText('费用跟踪');
-    await expect(page.locator('#pl-sess-name')).toHaveText('更新并分析');
+    await expect(page.locator('#pl-thing')).toBeVisible();
+    await expect(page.locator('#pl-thing-name')).toHaveText('费用跟踪');
+    await expect(page.locator('#pl-thing-where')).toHaveText('账单核到一半 → 复核金额');
+    await expect(page.locator('#pl-events')).toBeHidden();
+    await expect(page.locator('#pl-sess')).toBeHidden();
     await expect(sel).toHaveCount(1);
     await expect(sel).toHaveAttribute('data-id', 'cost');
     await expect(row(page, 'cost').locator('.th-main')).toHaveAttribute('aria-current', 'true');
     await expect(row(page, 'cost').locator('.th-main')).toBeFocused();
-    expect(await told()).toEqual([{ id: 'cost', name: '费用跟踪', key: COST_A }]);
+    expect(await told()).toEqual([{ id: 'cost', name: '费用跟踪', key: '', gone: false }]);
     // Lit with the selection tokens, as every selected row is.
     const lit = await row(page, 'cost').locator('.th-line').evaluate((el) => { const s = getComputedStyle(el); return [s.backgroundColor, s.borderLeftColor]; });
     const want = await page.evaluate(() => {
@@ -205,43 +204,45 @@ test('a row chosen shows in the middle column and is lit; Planner 总览 goes ba
 
     // Another line takes its place.
     await row(page, 'trip').locator('.th-main').click();
-    await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', TRIP_A);
+    await expect(page.locator('#pl-thing-name')).toHaveText('出差安排');
     await expect(sel).toHaveAttribute('data-id', 'trip');
 
     // Planner 总览 goes back to the Planner's conversation.
     await row(page, '').locator('.th-main').click();
-    await expect(page.locator('#pl-sess')).toBeHidden();
+    await expect(page.locator('#pl-thing')).toBeHidden();
     await expect(page.locator('#pl-events')).toBeVisible();
     await expect(sel).toHaveAttribute('data-id', '');
-    expect((await told()).at(-1)).toEqual({ id: '', name: '', key: '' });
+    expect((await told()).at(-1)).toEqual({ id: '', name: '', key: '', gone: false });
 
-    // A line with no session yet: the Planner takes it up, on your word.
+    // A line with no session yet is a line all the same: its own, empty,
+    // conversation, its row lit, nothing written into the input.
     await row(page, 'hire').locator('.th-main').click();
-    await expect(page.locator('#pl-sess')).toBeHidden();
-    await expect(page.locator('#pl-input')).toHaveValue('继续「招聘面试」');
-    await expect(page.locator('#pl-input')).toBeFocused();
-    await expect(sel).toHaveAttribute('data-id', '');
-    expect((await told()).at(-1)).toEqual({ id: 'hire', name: '招聘面试', key: '' });
-    expect(mock.plannerSendCalls).toEqual([]);
-    // Those words stood for that line: Planner 总览 chosen takes them away.
-    await row(page, '').locator('.th-main').click();
+    await expect(page.locator('#pl-thing-name')).toHaveText('招聘面试');
+    await expect(page.locator('#pl-thing-stream .pl-empty')).toHaveText('还没有会话；在下面说一句，Planner 会接着办');
     await expect(page.locator('#pl-input')).toHaveValue('');
+    await expect(sel).toHaveAttribute('data-id', 'hire');
+    expect((await told()).at(-1)).toEqual({ id: 'hire', name: '招聘面试', key: '', gone: false });
+    expect(mock.plannerSendCalls).toEqual([]);
 
-    // A line's session opened from elsewhere lights its line; the
-    // breadcrumb back to the Planner lights Planner 总览 again.
-    await row(page, 'cost').hover();
-    await row(page, 'cost').locator('.tk-more').click();
-    await row(page, 'cost').locator('button.fr-src').click();
+    // A session of the line opened by itself (where one of its items came
+    // from) keeps the line lit, and the breadcrumb names the line before
+    // it; "Planner" there lights Planner 总览 again.
+    await row(page, 'cost').locator('.th-main').click();
+    await openPanel(page, 'items');
+    await page.locator('#pl-panel-items button.fr-src').click();
     await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', COST_A);
+    await expect(page.locator('#pl-sess-thing')).toHaveText('费用跟踪');
     await expect(sel).toHaveAttribute('data-id', 'cost');
-    // Opened by itself, not as its line: the breadcrumb names it alone.
-    await expect(page.locator('#pl-sess-thing')).toBeHidden();
     await page.click('#pl-sess .pl-crumb [data-action="planner-close-session"]');
+    await expect(page.locator('#pl-sess')).toBeHidden();
+    await expect(page.locator('#pl-thing')).toBeHidden();
+    await expect(page.locator('#pl-events')).toBeVisible();
     await expect(sel).toHaveAttribute('data-id', '');
     // A session of no line lights no row.
     await openOther(page, 'sess');
     await page.locator('#pl-task .tk-card[data-id="' + LOOSE + '"] .tk-open').click();
     await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', LOOSE);
+    await expect(page.locator('#pl-sess-thing')).toBeHidden();
     await expect(sel).toHaveCount(0);
   } finally {
     mock.server.close();
@@ -257,10 +258,10 @@ test('a row\'s word follows its sessions: a result looked at, a turn started', a
     await expect(word('dev')).toHaveText('新结果');
     // The gateway's next word on the line once its result was looked at.
     fronts.fronts[1].members[1].status = 'idle';
-    // Choosing the line opens the session with the result, not the one
-    // active since: that looks at it.
+    // Choosing the line shows its conversation, each turn's last reply in
+    // it: that looks at the result.
     await row(page, 'dev').locator('.th-main').click();
-    await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', DEV_A);
+    await expect(page.locator('#pl-thing-name')).toHaveText('某项开发');
     await expect.poll(() => mock.tasksSeenCalls).toContainEqual({ ids: [DEV_A] });
     await expect(word('dev')).toHaveText('在跑 1');
     // A session of an idle line starts a turn: its frame has the tasks,
@@ -283,7 +284,7 @@ test('what was unfolded stays so through a repaint, and a reload starts folded a
     await openOther(page, 'sess', 'patrol');
     await row(page, 'cost').hover();
     await row(page, 'cost').locator('.tk-more').click();
-    await expect(row(page, 'cost').locator('.fr-item')).toHaveCount(2);
+    await expect(row(page, 'cost').locator('.th-detail .fr-state')).toHaveText('账单核到一半');
     const expanded = page.locator('#pl-left-body [aria-expanded="true"]');
     await expect(expanded).toHaveCount(4);
 
@@ -296,7 +297,7 @@ test('what was unfolded stays so through a repaint, and a reload starts folded a
     await expect(expanded).toHaveCount(4);
     await expect(page.locator('#pl-task .tk-sec-sess .tk-card')).toHaveCount(2);
     await expect(page.locator('#pl-items .fr-patrol .fr-item')).toHaveCount(2);
-    await expect(row(page, 'cost').locator('.fr-item')).toHaveCount(2);
+    await expect(row(page, 'cost').locator('.th-detail .fr-state')).toHaveText('账单核到一半');
     // The folds left folded stay folded.
     await expect(page.locator('#pl-task .tk-sec-promise .tk-card, #pl-task .tk-sec-done .tk-card, #pl-items .fr-loose')).toHaveCount(0);
 
@@ -386,9 +387,9 @@ test('a dispatched session\'s question takes a reply on its card, sent to that s
     await expect(card.locator('.pl-reply input')).toHaveValue('');
     await expect(card.locator('.pl-replied')).toHaveCount(0);
 
-    // The card's title opens the line of work it is about, on that session.
+    // The card's title opens the line of work it is about.
     await card.locator('button.pl-card-title').click();
-    await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', COST_A);
+    await expect(page.locator('#pl-thing-name')).toHaveText('费用跟踪');
     await expect(page.locator('#pl-front .th-row.sel')).toHaveAttribute('data-id', 'cost');
 
     // The gateway closes the question (that session ended a turn) while a
@@ -578,12 +579,11 @@ test('phone: the folded row is there with lines of work alone; a row chosen fold
     // returns to the Planner's conversation.
     await row(page, 'cost').locator('.th-main').tap();
     await expect(page.locator('#planner-main')).not.toHaveClass(/pl-left-open/);
-    await expect(page.locator('#pl-sess')).toBeVisible();
-    await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', COST_A);
+    await expect(page.locator('#pl-thing')).toBeVisible();
     // The header says which line this is, the left block folded away.
-    await expect(page.locator('#pl-sess-thing')).toHaveText('费用跟踪');
+    await expect(page.locator('#pl-thing-name')).toHaveText('费用跟踪');
     await page.goBack();
-    await expect(page.locator('#pl-sess')).toBeHidden();
+    await expect(page.locator('#pl-thing')).toBeHidden();
     await expect(page.locator('#pl-events')).toBeVisible();
     // Planner 总览 folds it too.
     await toggle.tap();
@@ -602,8 +602,9 @@ test('the drawer shows the Planner\'s own conversation and leaves the page\'s ch
   const mock = await open(page);
   try {
     await row(page, 'trip').locator('.th-main').click();
-    await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', TRIP_A);
+    await expect(page.locator('#pl-thing-name')).toHaveText('出差安排');
     await expect(page.locator('#pl-front .th-row.sel')).toHaveAttribute('data-id', 'trip');
+    await expect(page.locator('#pl-panel')).toBeVisible();
 
     // From another view the drawer is the Planner's conversation, not the
     // line the page had chosen; its input sends to the Planner.
@@ -614,47 +615,68 @@ test('the drawer shows the Planner\'s own conversation and leaves the page\'s ch
     await expect(drawer.locator('#pl-stream')).toContainText('早上好，今天有三件事在跑。');
     await expect(drawer.locator('#pl-events')).toBeVisible();
     await expect(drawer.locator('#pl-sess')).toBeHidden();
-    await expect(drawer.locator('#pl-left, .th-row')).toHaveCount(0);
+    await expect(drawer.locator('#pl-thing')).toBeHidden();
+    await expect(drawer.locator('#pl-left, .th-row, #pl-panel')).toHaveCount(0);
+    await expect(page.locator('#pl-panel')).toBeHidden();
     await expect(drawer.locator('#pl-target-to')).toHaveText('');
+    await expect(drawer.locator('#pl-input')).toHaveAttribute('placeholder', '交代、追问…');
     await page.keyboard.press('Escape');
     await expect(drawer).toBeHidden();
 
     // Back on the page: the line it had chosen, shown again.
     await page.click('#abnav-planner');
     await expect(page.locator('#pl-front .th-row.sel')).toHaveAttribute('data-id', 'trip');
-    await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', TRIP_A);
+    await expect(page.locator('#pl-thing-name')).toHaveText('出差安排');
+    await expect(page.locator('#pl-panel')).toBeVisible();
     // Planner 总览 chosen stays chosen across the same trip.
     await row(page, '').locator('.th-main').click();
     await page.click('#abnav-chat');
     await page.click('#abnav-planner');
     await expect(page.locator('#pl-front .th-row.sel')).toHaveAttribute('data-id', '');
-    await expect(page.locator('#pl-sess')).toBeHidden();
+    await expect(page.locator('#pl-thing')).toBeHidden();
+    await expect(page.locator('#pl-events')).toBeVisible();
   } finally {
     await ctx.close();
     mock.server.close();
   }
 });
 
-test('a line\'s "⋯" lists its sessions: each opens as the line\'s, with the controls its task has', async ({ page }) => {
+test('the panel\'s 会话 lists the line\'s sessions: each opens by itself over the line, with the controls its task has', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
   const data = tasks();
   const mock = await open(page, { tasks: data });
   try {
+    // The row's own "⋯" holds the ledger's record of the line, not its
+    // sessions.
     await row(page, 'cost').hover();
     await row(page, 'cost').locator('.th-line .tk-more').click();
-    const members = row(page, 'cost').locator('.th-member');
+    await expect(row(page, 'cost').locator('.th-member, .fr-item, .fr-add')).toHaveCount(0);
+    await row(page, 'cost').locator('.th-main').click();
+    await openPanel(page, 'sess');
+    await expect(page.locator('#pl-tab-sess')).toHaveText('会话3');
+    const members = page.locator('#pl-panel-sess .th-member');
     // The most recently active first, each with what it is doing.
     await expect(members.locator('.th-member-t')).toHaveText(['复核', '更新并分析', '导出']);
     await expect(members.locator('.th-member-w')).toHaveText(['新结果', '等你', '在跑']);
     await expect(members.nth(0)).toHaveAttribute('data-status', 'new');
     await expect(members.nth(0).locator('.th-member-at')).toHaveText('2 分钟前');
+    // The line's conversation in view looked at its new result.
+    await expect.poll(() => mock.tasksSeenCalls).toContainEqual({ ids: [COST_B] });
 
-    // One that is not the row's own pick opens from here, as the line's:
-    // its result is looked at.
+    // A title opens that session by itself, on its raw record: the
+    // expert's view, the line still lit and named before it.
     await members.nth(0).locator('.th-member-t').click();
     await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', COST_B);
+    await expect(page.locator('#pl-sess-raw')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#pl-sess-thing')).toHaveText('费用跟踪');
+    await expect(page.locator('#pl-thing')).toBeHidden();
     await expect(page.locator('#pl-front .th-row.sel')).toHaveAttribute('data-id', 'cost');
-    await expect.poll(() => mock.tasksSeenCalls).toContainEqual({ ids: [COST_B] });
+    // The line's name in the breadcrumb goes back to its conversation.
+    await page.locator('#pl-sess-thing').click();
+    await expect(page.locator('#pl-sess')).toBeHidden();
+    await expect(page.locator('#pl-thing')).toBeVisible();
+    await expect(page.locator('#pl-front .th-row.sel')).toHaveAttribute('data-id', 'cost');
 
     // Its own "⋯": what its card under 其他 would offer. A session the
     // list has no row of has none.
@@ -665,16 +687,17 @@ test('a line\'s "⋯" lists its sessions: each opens as the line\'s, with the co
     await expect.poll(() => mock.tasksCalls).toContainEqual({ id: COST_A, state: 'done' });
     // Its controls follow the task: done, it can be reopened.
     await expect(members.nth(1).locator('.tk-acts .tk-act')).toHaveText(['重新打开', '原始记录']);
-    // A read of the lists leaves both "⋯" open.
+    // A read of the lists leaves the "⋯" open.
     mock.wsConnections.at(-1).send({ type: 'event', key: PLANNER, event: { type: 'result', time: Date.now(), uuid: 'th-m1' } });
     await page.waitForTimeout(TASK_REFRESH_WAIT);
     await expect(members.nth(1).locator('.tk-acts .tk-act')).toHaveText(['重新打开', '原始记录']);
   } finally {
+    await ctx.close();
     mock.server.close();
   }
 });
 
-test('N 件新结果 goes to the next new result: a line\'s session, then a card under 其他', async ({ page }) => {
+test('N 件新结果 goes to the next new result: a line\'s conversation, then a card under 其他', async ({ page }) => {
   const fronts = ledger();
   const data = tasks();
   // A result on a session of no line too, and one on a line whose word
@@ -685,17 +708,17 @@ test('N 件新结果 goes to the next new result: a line\'s session, then a card
     const news = page.locator('#pl-news [data-action="tasks-show-new"]');
     await expect(news).toHaveText('3 件新结果');
     await expect(row(page, 'cost').locator('.th-word')).toHaveText('等你');
-    // The first is the line's whose row says 等你: its session with the
-    // result opens, not the one that waits.
+    // The first is on the line whose row says 等你: that line's
+    // conversation opens, which looks at it.
     await news.click();
-    await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', COST_B);
+    await expect(page.locator('#pl-thing-name')).toHaveText('费用跟踪');
     await expect(page.locator('#pl-front .th-row.sel')).toHaveAttribute('data-id', 'cost');
     // The count is in the Planner's own header: back there, the next
     // line's.
     await row(page, '').locator('.th-main').click();
     await expect(news).toHaveText('2 件新结果');
     await news.click();
-    await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', DEV_A);
+    await expect(page.locator('#pl-thing-name')).toHaveText('某项开发');
     await expect(page.locator('#pl-front .th-row.sel')).toHaveAttribute('data-id', 'dev');
     await row(page, '').locator('.th-main').click();
     await expect(news).toHaveText('1 件新结果');
@@ -739,11 +762,11 @@ for (const from of ['header', 'drawer']) {
         await page.locator('#planner-drawer .pl-report').first().click();
       }
       await expect(page.locator('body')).toHaveClass(/nz-view-planner/);
-      // The line it is one of, on that session, its row lit.
-      await expect(page.locator('#pl-sess')).toBeVisible();
-      await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', DEV_B);
+      // The line it is one of, its row lit.
+      await expect(page.locator('#pl-thing')).toBeVisible();
+      await expect(page.locator('#pl-thing-name')).toHaveText('某项开发');
       await expect(page.locator('#pl-front .th-row.sel')).toHaveAttribute('data-id', 'dev');
-      await expect(page.locator('#pl-sess-thing')).toHaveText('某项开发');
+      await expect(page.locator('#pl-sess')).toBeHidden();
       // Not listed among 其他's sessions, before the ledger came or after.
       await openOther(page, 'sess');
       await expect(page.locator('#pl-task .tk-sec-sess .tk-title')).toHaveText(['没挂到事上的会话']);
@@ -779,8 +802,8 @@ test('with the page never opened before, a session that moved on since its heade
     t.live.running = false;
     await page.locator('#header-task .tk-reveal').click();
     await expect(page.locator('body')).toHaveClass(/nz-view-planner/);
-    await expect(page.locator('#pl-sess')).toBeVisible();
-    await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', DEV_B);
+    await expect(page.locator('#pl-thing')).toBeVisible();
+    await expect(page.locator('#pl-thing-name')).toHaveText('某项开发');
     await expect(page.locator('#pl-front .th-row.sel')).toHaveAttribute('data-id', 'dev');
   } finally {
     await ctx.close();
@@ -843,37 +866,35 @@ test('the session fixing a patrol finding is under its finding, not among 其他
   }
 });
 
-test('lines with no session yet: each chosen puts its own words in the input, yours are left alone', async ({ page }) => {
+test('lines with no session yet: each is its own empty conversation, and keeps what you typed for it', async ({ page }) => {
   const fronts = ledger();
   fronts.fronts.push(line('move', '迁移评估'));
   const mock = await open(page, { fronts });
   try {
     const input = page.locator('#pl-input');
+    await expect(input).toHaveAttribute('placeholder', '交代、追问…');
     await row(page, 'hire').locator('.th-main').click();
-    await expect(input).toHaveValue('继续「招聘面试」');
-    // Another one: its words, not the first's.
+    await expect(page.locator('#pl-thing-stream .pl-empty')).toHaveText('还没有会话；在下面说一句，Planner 会接着办');
+    // The box speaks to the line, and starts empty: nothing is written
+    // for you.
+    await expect(input).toHaveAttribute('placeholder', '对「招聘面试」说…');
+    await expect(input).toHaveValue('');
+    await input.fill('约下周面试');
+    // Another one: its own box.
     await row(page, 'move').locator('.th-main').click();
-    await expect(input).toHaveValue('继续「迁移评估」');
-    await expect(input).toBeFocused();
-    // A line with a session, then back: the words do not come back as a
-    // draft of the Planner's.
-    await row(page, 'trip').locator('.th-main').click();
-    await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', TRIP_A);
+    await expect(input).toHaveAttribute('placeholder', '对「迁移评估」说…');
     await expect(input).toHaveValue('');
+    // The Planner's own, and back: each kept what was typed for it.
     await row(page, '').locator('.th-main').click();
+    await expect(input).toHaveAttribute('placeholder', '交代、追问…');
     await expect(input).toHaveValue('');
-    // What you typed yourself is yours: a line chosen leaves it.
     await input.fill('先别动招聘的事');
     await row(page, 'hire').locator('.th-main').click();
+    await expect(input).toHaveValue('约下周面试');
+    await row(page, '').locator('.th-main').click();
     await expect(input).toHaveValue('先别动招聘的事');
-    // And what was put there, once you changed it.
-    await input.fill('');
-    await row(page, 'hire').locator('.th-main').click();
-    await expect(input).toHaveValue('继续「招聘面试」');
-    await input.pressSequentially('，约下周');
-    await row(page, 'move').locator('.th-main').click();
-    await expect(input).toHaveValue('继续「招聘面试」，约下周');
     expect(mock.plannerSendCalls).toEqual([]);
+    expect(mock.frontSendCalls).toEqual([]);
   } finally {
     mock.server.close();
   }

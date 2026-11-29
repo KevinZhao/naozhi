@@ -246,8 +246,9 @@ for (const theme of ['light', 'dark']) {
       await expect(news).toBeVisible();
       expect(await h(news)).toBeGreaterThanOrEqual(32);
       await page.locator('#pl-more > summary').click();
-      for (const b of await page.locator('#pl-tools .pl-layer-b').all()) expect(await h(b)).toBeGreaterThanOrEqual(32);
-      expect(await h(page.locator('#pl-tools .pl-switch'))).toBeGreaterThanOrEqual(44);
+      // 完整时间线 and 停用 Planner: the whole label is the target.
+      await expect(page.locator('#pl-tools .pl-switch')).toHaveText(['完整时间线', '停用 Planner']);
+      for (const sw of await page.locator('#pl-tools .pl-switch').all()) expect(await h(sw)).toBeGreaterThanOrEqual(44);
       expect(await h(page.locator('#pl-tools [data-action="memory-open"]'))).toBeGreaterThanOrEqual(44);
       await shot(page, `planner-more-${theme}`);
     } finally {

@@ -153,7 +153,7 @@ export function custodyChipHtml(key, toggle) {
 // watchChipHtml is key's 观察 switch, beside the custody chip.
 export function watchChipHtml(key) {
   const on = watchOf(key);
-  const title = on ? '观察开着：网关看着它、写摘要、列进 Planner 页的「其他 · 会话」；不发任何消息\n点一下关掉' : '观察关着：不列进 Planner 页、不写摘要\n点一下打开';
+  const title = on ? '观察开着：网关看着它、写摘要、列进 Planner 页（它所属的那件事，没有就在「其他 · 会话」）；不发任何消息\n点一下关掉' : '观察关着：不列进 Planner 页、不写摘要\n点一下打开';
   return '<button type="button" class="watch-chip watch-' + (on ? 'on' : 'off') + '" data-action="watch-toggle" data-key="' + escAttr(key) +
     '" aria-pressed="' + (on ? 'true' : 'false') + '" title="' + escAttr(title) + '" aria-label="' + (on ? '观察：开' : '观察：关') + '">' +
     '<span class="custody-chip-l">观察</span><span class="custody-chip-s">' + (on ? '开' : '关') + '</span></button>';
@@ -377,7 +377,7 @@ function toggle(el) {
 
 // watchToast says what a click on 观察 just did (no title to hover on a
 // phone).
-export const watchToast = (on) => on ? '观察已开：写摘要、列进 Planner 页的「其他 · 会话」；不发任何消息' : '观察已关：不列进 Planner 页、不写摘要（托管不受影响）';
+export const watchToast = (on) => on ? '观察已开：写摘要、列进 Planner 页（它所属的那件事，没有就在「其他 · 会话」）；不发任何消息' : '观察已关：不列进 Planner 页、不写摘要（托管不受影响）';
 
 function toggleWatch(el) {
   const key = el.dataset.key;
@@ -417,11 +417,27 @@ function viewedKey() {
   return key && !isDiscoveredKey(key) ? key : '';
 }
 
+// lineAskKey is the session you are at in the conversation of a line of
+// work the Planner page shows (planner_thing.js), '' for none. The
+// conversation holds several sessions and a tab views one: it is the one
+// whose question card waits for your answer there — custody would answer
+// it for you otherwise — the lowest such card on screen, else the latest.
+function lineAskKey() {
+  const pane = document.getElementById('pl-thing-events');
+  if (!pane || !pane.getClientRects().length) return '';
+  const cards = [...pane.querySelectorAll('.event.ask_question[data-ask-key][data-tool-use-id]:not(.ask-done)')];
+  if (!cards.length) return '';
+  const box = pane.getBoundingClientRect();
+  const seen = cards.filter((c) => { const r = c.getBoundingClientRect(); return r.bottom > box.top && r.top < box.bottom; });
+  return (seen[seen.length - 1] || cards[cards.length - 1]).dataset.askKey || '';
+}
+
 // shownSession is the session this tab shows you now, {key, node}, null
 // when it shows none or you are not at the tab: the 会话 view's selection
 // (the session list on a phone shows none), or the one open on the Planner
-// page beside its conversation, of the node whose Planner it shows. One
-// judgment for both ends: viewedKey's viewing frame tells this node's
+// page beside its conversation, of the node whose Planner it shows, or the
+// one whose question waits in the line of work shown there (lineAskKey).
+// One judgment for both ends: viewedKey's viewing frame tells this node's
 // gateway, and another node's, which no frame reaches, hears of the
 // results you saw from tasks.js (sessionShown).
 export function shownSession() {
@@ -434,7 +450,10 @@ export function shownSession() {
     const pane = document.getElementById('pl-sess');
     const key = pane && !pane.hidden ? pane.dataset.key || '' : '';
     const node = (pane && pane.dataset.node) || 'local';
-    return key && node === plannerHost.node ? { key, node } : null;
+    if (key) return node === plannerHost.node ? { key, node } : null;
+    // A line of work is this machine's.
+    const ask = isLocalNode(plannerHost.node) ? lineAskKey() : '';
+    return ask ? { key: ask, node: 'local' } : null;
   }
   return null;
 }

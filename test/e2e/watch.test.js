@@ -167,7 +167,7 @@ for (const [name, opts] of VIEWPORTS) {
       await expect(chips).toHaveText(['托管关', '观察开']);
       const watch = page.locator('#header-custody .watch-chip');
       await expect(watch).toHaveAttribute('aria-pressed', 'true');
-      await expect(watch).toHaveAttribute('title', /网关看着它、写摘要、列进 Planner 页的「其他 · 会话」；不发任何消息/);
+      await expect(watch).toHaveAttribute('title', /网关看着它、写摘要、列进 Planner 页（它所属的那件事，没有就在「其他 · 会话」）；不发任何消息/);
       // Beside the custody chip, on one row.
       const [c1, c2] = await Promise.all([chips.nth(0).boundingBox(), watch.boundingBox()]);
       expect(Math.abs(c1.y - c2.y)).toBeLessThan(4);

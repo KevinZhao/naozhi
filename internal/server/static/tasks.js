@@ -141,12 +141,12 @@ const openFolds = new Set();
 // (→ a mark of that switch): 你开的 leaves them out meanwhile.
 const unwatched = new Map();
 // pending holds the changes made here ahead of their request: id → {patch}
-// (the fields the change set) or {gone} (a task taken off the list), and
-// settled, readSeq when the request answered (unset before). A read that
-// started before then (refreshTasks, the live tick, a session_state frame)
-// may have the task as it was, even one landing after the answer, so
-// fetchTasks lays the mark over it and the card does not flip back; a read
-// started after is the server's, and drops the mark.
+// (the fields the change set) and settled, readSeq when the request
+// answered (unset before). A read that started before then (refreshTasks,
+// the live tick, a session_state frame) may have the task as it was, even
+// one landing after the answer, so fetchTasks lays the mark over it and the
+// card does not flip back; a read started after is the server's, and drops
+// the mark.
 const pending = new Map();
 // readSeq numbers the reads of the list as they start.
 let readSeq = 0;
@@ -219,7 +219,7 @@ const sessRank = (t) => (isFresh(t) ? 0 : isYours(t) ? 2 : 1);
 const STATES = ['doing', 'waiting', 'failed', 'done', 'remind'];
 // REPORT_WORD names a report's state before its conclusion (the words of
 // the conversation's 📨 line).
-const REPORT_WORD = { done: '完成', blocked: '卡住', need_user: '要你决定', progress: '进度' };
+export const REPORT_WORD = { done: '完成', blocked: '卡住', need_user: '要你决定', progress: '进度' };
 
 // inProgress reports whether task t is a dispatched session not done: what
 // the phone's folded left block counts as 任务 for a node whose lines of
@@ -998,16 +998,16 @@ nzBus.addEventListener('planner:node', () => {
   paintTaskHeader();
 });
 
-// overlay lays the pending marks over list, a read started as seq: a task
-// taken off stays off, a changed one keeps the change. A mark whose request
-// answered before this read started is done with.
+// overlay lays the pending marks over list, a read started as seq: a
+// changed task keeps the change. A mark whose request answered before this
+// read started is done with.
 function overlay(list, seq) {
   const out = [];
   for (const t of list) {
     const m = pending.get(t.id);
     if (!m) out.push(t);
     else if (m.settled != null && seq > m.settled) { pending.delete(t.id); out.push(t); }
-    else if (!m.gone) out.push({ ...t, ...m.patch });
+    else out.push({ ...t, ...m.patch });
   }
   for (const [id, m] of pending) if (m.settled != null && seq > m.settled) pending.delete(id);
   return out;
@@ -1019,38 +1019,6 @@ async function settle(id, mark) {
   mark.settled = readSeq;
   await refreshTasks();
   if (pending.get(id) === mark) pending.delete(id);
-}
-
-// dropTask takes task id off the list at once, for a request about to end
-// it (a 单独聊's 结束: 你开的 lists it until the gateway archived it), and
-// keeps it off reads answering before the request did. It returns done(ok)
-// for when the request answered: ok refreshes, else the task is put back
-// where it was and the list read again (a request failed late may have ended
-// it all the same). null when the list does not have it.
-export function dropTask(id) {
-  const t = byId.get(id);
-  if (!t || !last || !Array.isArray(last.tasks)) return null;
-  const at = last.tasks.findIndex((x) => x.id === id);
-  const mark = { gone: true };
-  pending.set(id, mark);
-  byId.delete(id);
-  last = { ...last, tasks: last.tasks.filter((x) => x.id !== id) };
-  if (actsOpen === id) actsOpen = '';
-  if (digestOpen === id) digestOpen = '';
-  repaintChanged(id);
-  return (ok) => {
-    if (pending.get(id) !== mark) return;
-    if (ok) { settle(id, mark); return; }
-    pending.delete(id);
-    if (!byId.has(id) && last && Array.isArray(last.tasks)) {
-      const tasks = last.tasks.slice();
-      tasks.splice(at < 0 ? tasks.length : Math.min(at, tasks.length), 0, t);
-      last = { ...last, tasks };
-      byId.set(id, t);
-    }
-    repaintChanged(id);
-    refreshTasks();
-  };
 }
 
 // post sends a change to task body.id from control el, then refreshes every
