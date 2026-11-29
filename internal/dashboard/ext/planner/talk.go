@@ -5,10 +5,12 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/naozhi/naozhi/internal/cli/clievent"
 	"github.com/naozhi/naozhi/internal/planner/action"
 	"github.com/naozhi/naozhi/internal/planner/note"
+	"github.com/naozhi/naozhi/internal/sessionkey"
 )
 
 // talk.go — what the conversation of a line of work is made of (planner RFC
@@ -27,8 +29,9 @@ const (
 	TalkRelay = "relay"
 	// TalkReply is the last reply of a turn.
 	TalkReply = "reply"
-	// TalkReport is the last reply of a turn that ends in the session's
-	// report block.
+	// TalkReport is the last reply of a dispatched session's turn that ends
+	// in its report block. A reply too long for the record to keep whole
+	// (TalkEntry.Cut) loses the block with its tail and reads as TalkReply.
 	TalkReport = "report"
 	// TalkAsk is a question card the session put to the user.
 	TalkAsk = "ask"
@@ -47,11 +50,19 @@ type TalkEntry struct {
 	Time int64 `json:"time"`
 	// Event is the record's entry, for every kind but TalkNote.
 	Event *clievent.EventEntry `json:"event,omitempty"`
+	// Cut says the record kept only the head of the entry's text
+	// (clievent.EventDetailMaxRunes): what is shown is not all that was
+	// said, and a report block at the end of a long reply is gone with the
+	// rest. The session's digest and its own view have the whole.
+	Cut bool `json:"cut,omitempty"`
 	// Report is the report a TalkReport's block reads as; nil when the
 	// record kept too little of the reply for the block to parse.
 	Report *action.Report `json:"report,omitempty"`
 	// Note is the Planner's note of a TalkNote.
 	Note *note.Note `json:"note,omitempty"`
+
+	// closed is Milestone.Closed.
+	closed int64
 }
 
 // Milestone is one entry of a session's record that a line's conversation
@@ -60,6 +71,12 @@ type Milestone struct {
 	Kind   string
 	Entry  clievent.EventEntry
 	Report *action.Report
+	// Closed (unix ms) is, for a turn's last reply, the time of what made
+	// it so: the turn's result, or the message that came next. Until then
+	// the text was no milestone, so a reader who has everything up to a
+	// time after the reply's own may still not have it. 0 for a reply the
+	// record's end closed, and for every other kind.
+	Closed int64
 }
 
 // injectedUserRE is a "user" entry the CLI or the gateway wrote into the
@@ -80,19 +97,32 @@ func injected(e clievent.EventEntry) bool {
 // reportFenceRE is the line a report block opens with.
 var reportFenceRE = regexp.MustCompile("(?m)^\\s*```+\\s*" + action.ReportFence + "\\s*$")
 
-// reply is text entry e as a turn's last reply: a report when it carries
-// the session's report block. The record keeps only the head of a long
-// reply (clievent.EventDetailMaxRunes), so a block may be cut short: it is
-// still a report, with nothing parsed of it.
-func reply(e clievent.EventEntry) Milestone {
+// reply is text entry e as a turn's last reply, closed at closed: a report
+// when the session is one the Planner dispatched and the reply carries its
+// report block. The record keeps only the head of a long reply
+// (clievent.EventDetailMaxRunes), so a block may be cut short: it is still
+// a report, with nothing parsed of it. Any other session writes no report;
+// one that quotes the block is talking about it.
+func reply(e clievent.EventEntry, closed int64, dispatched bool) Milestone {
+	m := Milestone{Kind: TalkReply, Entry: e, Closed: closed}
+	if !dispatched {
+		return m
+	}
 	text := said(e)
 	if rep, _, ok, _ := action.ParseReport(text); ok {
-		return Milestone{Kind: TalkReport, Entry: e, Report: &rep}
+		m.Kind, m.Report = TalkReport, &rep
+	} else if strings.Contains(text, action.ReportFence) && reportFenceRE.MatchString(text) {
+		m.Kind = TalkReport
 	}
-	if strings.Contains(text, action.ReportFence) && reportFenceRE.MatchString(text) {
-		return Milestone{Kind: TalkReport, Entry: e}
-	}
-	return Milestone{Kind: TalkReply, Entry: e}
+	return m
+}
+
+// cutMark is what a text cut to its cap ends in (textutil.TruncateRunes).
+const cutMark = "..."
+
+// cut reports whether the record kept only the head of e's text.
+func cut(e clievent.EventEntry) bool {
+	return strings.HasSuffix(e.Detail, cutMark) && utf8.RuneCountInString(e.Detail) > clievent.EventDetailMaxRunes
 }
 
 // Milestones picks from entries, one session's record oldest first, what a
@@ -105,7 +135,8 @@ func reply(e clievent.EventEntry) Milestone {
 //     out;
 //   - the last reply of each turn: the last "text" entry before the turn's
 //     "result", or before the next "user" entry when the turn left no
-//     result; a report when it carries the report block;
+//     result; a report when it carries the report block of a session the
+//     Planner dispatched (dispatched);
 //   - each question card.
 //
 // Tool calls, thinking, the replies before a turn's last and the system
@@ -117,16 +148,16 @@ func reply(e clievent.EventEntry) Milestone {
 //
 // What an entry is depends only on the entries after it, so a record read
 // from any point on gives the same milestones for the part read.
-func Milestones(entries []clievent.EventEntry, open bool) (out []Milestone, pending int64) {
+func Milestones(entries []clievent.EventEntry, open, dispatched bool) (out []Milestone, pending int64) {
 	type picked struct {
 		at int
 		m  Milestone
 	}
 	var ms []picked
 	last := -1 // the latest text since the last turn boundary
-	flush := func() {
+	flush := func(closed int64) {
 		if last >= 0 {
-			ms = append(ms, picked{last, reply(entries[last])})
+			ms = append(ms, picked{last, reply(entries[last], closed, dispatched)})
 			last = -1
 		}
 	}
@@ -135,11 +166,11 @@ func Milestones(entries []clievent.EventEntry, open bool) (out []Milestone, pend
 		case clievent.KindText:
 			last = i
 		case clievent.KindResult:
-			flush()
+			flush(e.Time)
 		case clievent.KindAskQuestion:
 			ms = append(ms, picked{i, Milestone{Kind: TalkAsk, Entry: e}})
 		case clievent.KindUser:
-			flush()
+			flush(e.Time)
 			if injected(e) {
 				continue
 			}
@@ -157,7 +188,7 @@ func Milestones(entries []clievent.EventEntry, open bool) (out []Milestone, pend
 		if open {
 			pending = entries[last].Time
 		} else {
-			flush()
+			flush(0)
 		}
 	}
 	// A question card comes before the reply that ends its turn.
@@ -200,13 +231,13 @@ func mergeTalk(recs []talkRecord, notes []note.Note) talkView {
 		if rec.More && len(rec.Entries) > 0 {
 			v.floor = max(v.floor, rec.Entries[0].Time)
 		}
-		ms, pending := Milestones(rec.Entries, rec.Running)
+		ms, pending := Milestones(rec.Entries, rec.Running, sessionkey.IsTaskKey(rec.key))
 		if pending > 0 && (v.pending == 0 || pending < v.pending) {
 			v.pending = pending
 		}
 		for _, m := range ms {
 			e := m.Entry
-			v.entries = append(v.entries, TalkEntry{Key: rec.key, Title: rec.title, Kind: m.Kind, Time: e.Time, Event: &e, Report: m.Report})
+			v.entries = append(v.entries, TalkEntry{Key: rec.key, Title: rec.title, Kind: m.Kind, Time: e.Time, Event: &e, Cut: cut(e), Report: m.Report, closed: m.Closed})
 		}
 	}
 	for _, n := range notes {
@@ -284,4 +315,23 @@ func pageAfter(v talkView, after int64, limit int) (entries []TalkEntry, more bo
 		return es, false, 0
 	}
 	return es[:cut], true, es[cut-1].Time
+}
+
+// lateReplies are the replies of v written before after that a reader with
+// everything up to after may not have: the ones whose turn ended at after or
+// later, and the ones the record's end closed (a session that stopped with
+// no result). They are found only in records read from before after, which
+// is what a caller's hold is for (fronts_talk.go). At most one per record: a
+// turn's last reply before after whose turn ended since.
+func lateReplies(v talkView, after int64) []TalkEntry {
+	var out []TalkEntry
+	for _, e := range v.entries {
+		if e.Time >= after {
+			break
+		}
+		if (e.Kind == TalkReply || e.Kind == TalkReport) && (e.closed == 0 || e.closed >= after) {
+			out = append(out, e)
+		}
+	}
+	return out
 }

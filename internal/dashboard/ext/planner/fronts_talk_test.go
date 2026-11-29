@@ -338,9 +338,11 @@ func TestHandleFrontTalk(t *testing.T) {
 	if e := resp.Entries[4]; e.Title != "查账单" {
 		t.Errorf("title of the user's own session = %q", e.Title)
 	}
-	// The reply not judged yet holds the mark before it.
-	if resp.Mark != r.ms(10*time.Minute)-1 {
-		t.Errorf("mark = %d, want just before the running turn's last text (%d)", resp.Mark, r.ms(10*time.Minute)-1)
+	// The mark is the slack behind now; the reply not judged yet, written
+	// before it, is what the answer says to hold.
+	held := r.ms(10 * time.Minute)
+	if resp.Mark != r.now.Add(-talkSlack).UnixMilli() || resp.Hold != held {
+		t.Errorf("mark %d hold %d, want the slack behind now and the running turn's last text (%d)", resp.Mark, resp.Hold, held)
 	}
 	if resp.Front.ID != "cost" || resp.Front.Name != "费用跟踪" {
 		t.Errorf("front = %+v", resp.Front)
@@ -361,30 +363,44 @@ func TestHandleFrontTalk(t *testing.T) {
 		t.Errorf("sessions = %q\nwant %q", sess, wantSess)
 	}
 
-	// News from the mark: the turn ended, its last reply comes at the time
-	// it was written; the session put away a day ago is not read again.
+	// The turn runs on: asked from the mark with the hold, nothing is given
+	// again, and the hold stands.
+	r.now = r.now.Add(time.Minute)
+	still, code := r.talk(t, fmt.Sprintf("id=cost&after=%d&hold=%d", resp.Mark, resp.Hold))
+	if code != http.StatusOK || len(still.Entries) != 0 || still.Hold != held || still.Mark != r.now.Add(-talkSlack).UnixMilli() {
+		t.Fatalf("turn still running: %q hold %d mark %d (status %d)", lines(still.Entries), still.Hold, still.Mark, code)
+	}
+
+	// The turn ends with nothing more said: its last text is the turn's
+	// reply, at the time it was written — before the mark, and given for
+	// the hold brought back. The session put away a day ago is not read.
+	r.now = r.now.Add(time.Minute)
 	r.router.reads = nil
 	rec := r.router.records[kLive]
 	rec.Running = false
-	rec.Entries = append(rec.Entries, ev(r.ms(5*time.Minute), clievent.KindText, "三台都还在"), ev(r.ms(5*time.Minute)+1, clievent.KindResult, ""))
+	rec.Entries = append(rec.Entries, ev(r.now.Add(-10*time.Second).UnixMilli(), clievent.KindResult, ""))
 	r.router.records[kLive] = rec
-	news, code := r.talk(t, fmt.Sprintf("id=cost&after=%d", resp.Mark))
-	if got := lines(news.Entries); code != http.StatusOK || !slices.Equal(got, []string{"reply " + kLive + " 三台都还在"}) {
+	news, code := r.talk(t, fmt.Sprintf("id=cost&after=%d&hold=%d", still.Mark, still.Hold))
+	if got := lines(news.Entries); code != http.StatusOK || !slices.Equal(got, []string{"reply " + kLive + " 在查"}) || news.Entries[0].Time != held {
 		t.Fatalf("news = %q (status %d)", got, code)
 	}
 	if news.Sessions != nil {
 		t.Errorf("news carry the line's sessions: %+v", news.Sessions)
 	}
-	if news.Mark != r.now.Add(-talkSlack).UnixMilli() || news.HasMore {
-		t.Errorf("mark after the news = %d more %v, want the slack behind now", news.Mark, news.HasMore)
+	if news.Mark != r.now.Add(-talkSlack).UnixMilli() || news.HasMore || news.Hold != 0 {
+		t.Errorf("after the news: mark %d more %v hold %d, want the slack behind now and nothing held", news.Mark, news.HasMore, news.Hold)
 	}
 	if slices.ContainsFunc(r.router.reads, func(s string) bool { return strings.HasPrefix(s, kAway) }) {
 		t.Errorf("reads for the news = %q, want the session put away left alone", r.router.reads)
 	}
-	if !slices.Contains(r.router.reads, fmt.Sprintf("%s %d %d", kLive, resp.Mark, talkDepth)) {
-		t.Errorf("reads for the news = %q, want the live one read from the mark", r.router.reads)
+	if !slices.Contains(r.router.reads, fmt.Sprintf("%s %d %d", kLive, held, talkDepth)) {
+		t.Errorf("reads for the news = %q, want the live one read from the reply held", r.router.reads)
 	}
-	// Nothing new: nothing, the mark not behind the one asked with.
+	// From the new mark the reply is not given again; nothing new leaves
+	// the mark no further back than the one asked with.
+	if again, _ := r.talk(t, fmt.Sprintf("id=cost&after=%d", news.Mark)); len(again.Entries) != 0 || again.Mark != news.Mark {
+		t.Errorf("asked again: %q mark %d", lines(again.Entries), again.Mark)
+	}
 	again, _ := r.talk(t, fmt.Sprintf("id=cost&after=%d", r.now.UnixMilli()))
 	if len(again.Entries) != 0 || again.Mark != r.now.UnixMilli() {
 		t.Errorf("nothing new: %q mark %d", lines(again.Entries), again.Mark)
@@ -407,18 +423,20 @@ func TestHandleFrontTalk(t *testing.T) {
 		}
 		q = fmt.Sprintf("id=cost&limit=3&before=%d", p.Before)
 	}
-	if !slices.Equal(all, append(slices.Clone(want), "reply "+kLive+" 三台都还在")) {
+	if !slices.Equal(all, append(slices.Clone(want), "reply "+kLive+" 在查")) {
 		t.Errorf("pages joined = %q", all)
 	}
 
 	for q, status := range map[string]int{
-		"id=nope":             http.StatusNotFound,
-		"id=Bad%20ID":         http.StatusBadRequest,
-		"":                    http.StatusBadRequest,
-		"id=cost&before=x":    http.StatusBadRequest,
-		"id=cost&after=-1":    http.StatusBadRequest,
-		"id=cost&limit=0":     http.StatusBadRequest,
-		"id=cost&limit=99999": http.StatusOK,
+		"id=nope":                http.StatusNotFound,
+		"id=Bad%20ID":            http.StatusBadRequest,
+		"":                       http.StatusBadRequest,
+		"id=cost&before=x":       http.StatusBadRequest,
+		"id=cost&after=-1":       http.StatusBadRequest,
+		"id=cost&after=0":        http.StatusBadRequest,
+		"id=cost&after=5&hold=x": http.StatusBadRequest,
+		"id=cost&limit=0":        http.StatusBadRequest,
+		"id=cost&limit=99999":    http.StatusOK,
 	} {
 		if _, code := r.talk(t, q); code != status {
 			t.Errorf("?%s: status %d, want %d", q, code, status)
@@ -428,6 +446,73 @@ func TestHandleFrontTalk(t *testing.T) {
 	New(nil, nil, nil, nil).HandleFrontTalk(w, httptest.NewRequest("GET", "/api/planner/fronts/talk?id=cost", nil))
 	if w.Code != http.StatusNotFound {
 		t.Errorf("no ledger: status %d", w.Code)
+	}
+}
+
+// A turn's last text so far sits far behind while another session of the
+// line fills page after page of news: the marks move on past it, and when
+// the turn ends with nothing more said the reply still comes, once, for the
+// hold the caller brings back.
+func TestHandleFrontTalkHeldReply(t *testing.T) {
+	r := newLineRig(t)
+	start := r.now
+	r.router.records[kLive] = Record{Running: true, Entries: []clievent.EventEntry{
+		from(ev(start.Add(-time.Hour).UnixMilli(), clievent.KindUser, "更新十月账单并分析"), clievent.SourcePlanner),
+		ev(start.Add(-50*time.Minute).UnixMilli(), clievent.KindText, "数据拉好了，在跑对比"),
+		ev(start.Add(-49*time.Minute).UnixMilli(), clievent.KindToolUse, "Bash"),
+	}}
+	first, code := r.talk(t, "id=cost")
+	if code != http.StatusOK || first.Hold != start.Add(-50*time.Minute).UnixMilli() {
+		t.Fatalf("first read: status %d hold %d", code, first.Hold)
+	}
+
+	// Eight things said in the other session, a minute apart.
+	var said []clievent.EventEntry
+	for i := range 8 {
+		said = append(said, ev(start.Add(time.Duration(i+1)*time.Minute).UnixMilli(), clievent.KindUser, fmt.Sprintf("第 %d 句", i+1)))
+	}
+	r.router.records[kYours] = Record{Entries: said}
+	r.now = start.Add(10 * time.Minute)
+
+	got := map[string]int{}
+	mark, hold := first.Mark, first.Hold
+	for n := 0; ; n++ {
+		if n == 2 {
+			// The turn ends here, between two asks, with no closing text.
+			rec := r.router.records[kLive]
+			rec.Running = false
+			rec.Entries = append(rec.Entries, ev(r.now.Add(-time.Minute).UnixMilli(), clievent.KindResult, ""))
+			r.router.records[kLive] = rec
+		}
+		p, code := r.talk(t, fmt.Sprintf("id=cost&limit=3&after=%d&hold=%d", mark, hold))
+		if code != http.StatusOK || n > 10 {
+			t.Fatalf("ask %d: status %d", n, code)
+		}
+		if p.Mark <= mark && p.HasMore {
+			t.Fatalf("ask %d: mark %d did not move on from %d", n, p.Mark, mark)
+		}
+		for _, e := range p.Entries {
+			got[e.Kind+" "+e.Event.Summary]++
+		}
+		mark, hold = p.Mark, p.Hold
+		if !p.HasMore && n >= 2 {
+			break
+		}
+	}
+	if n := got["reply 数据拉好了，在跑对比"]; n == 0 {
+		t.Errorf("the reply of the turn that ended never came: %v", got)
+	}
+	for i := range 8 {
+		if got[fmt.Sprintf("user 第 %d 句", i+1)] == 0 {
+			t.Errorf("news miss 第 %d 句: %v", i+1, got)
+		}
+	}
+	if mark != r.now.Add(-talkSlack).UnixMilli() || hold != 0 {
+		t.Errorf("at the end: mark %d hold %d, want the slack behind now and nothing held", mark, hold)
+	}
+	// Once past the turn's end, the reply is not given again.
+	if p, _ := r.talk(t, fmt.Sprintf("id=cost&after=%d&hold=%d", mark, hold)); len(p.Entries) != 0 {
+		t.Errorf("asked again: %q", lines(p.Entries))
 	}
 }
 

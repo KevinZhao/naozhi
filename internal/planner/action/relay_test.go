@@ -345,6 +345,29 @@ func TestRelayReopenFails(t *testing.T) {
 	}
 }
 
+// A session put away that something else put back while the relay waited to
+// reopen it (the user's message to its line) takes the relay as a session in
+// the router does: the reopening's "nothing to put back" is no failure.
+func TestRelayReopenedMeanwhile(t *testing.T) {
+	r, g, _, key, live := putAwayRunner(t)
+	out := userTurn(r, said)
+	reopen := r.cfg.Reopen
+	r.cfg.Reopen = func(k string) error {
+		if err := reopen(k); err != nil {
+			t.Fatal(err)
+		}
+		return reopen(k)
+	}
+	r.Result(r.cfg.Planner, block(`{"type":"relay","key":"`+key+`","text":"用户确认拆除"}`))
+	r.handle(<-r.ch)
+	if len(*out) != 1 || (*out)[0].key != key || !live[key] {
+		t.Fatalf("relayed = %q live = %v, want it sent", *out, live)
+	}
+	if s := strings.Join(append(g.unrun, g.notes...), "\n"); strings.Contains(s, "没成功") || strings.Contains(s, "没有执行") {
+		t.Errorf("receipts = %q, want no failure said", s)
+	}
+}
+
 // An ask naming a session put away opens its card without reopening it; the
 // user's answer reopens it and is delivered, its task left done, and the
 // Planner is told so.

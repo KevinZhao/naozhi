@@ -16,7 +16,7 @@ import (
 
 // The conversation of one line of work (planner RFC §15.24 ②, D145):
 //
-//	GET /api/planner/fronts/talk?id=<line>&before=&after=&limit=
+//	GET /api/planner/fronts/talk?id=<line>&before=&after=&hold=&limit=
 //
 // the milestones of the line's sessions (talk.go: what the user said, a
 // dispatch's first message, each turn's last reply, the question cards, the
@@ -29,10 +29,18 @@ import (
 //   - before=<ms>: the page before that time ("before" of an earlier
 //     answer), has_more saying whether another remains;
 //   - after=<ms>: what came from that mark on, oldest first, with the next
-//     "mark". The mark itself is re-admitted and a reply shows only once
-//     its turn ended, at the time it was written: a caller drops the
-//     entries it has already (by key and the event's uuid, or the note's
-//     ID).
+//     "mark" (a mark is 1 at least: after=0 is no way to read from the
+//     start). The answer lists no sessions.
+//
+// A reply is a milestone only once its turn ended, and then at the time it
+// was written, which a mark may have passed by then. So an answer that read
+// a turn still running says where its last text so far is ("hold"), and the
+// caller gives the latest hold back with after (hold=<ms>): the records are
+// then read from there, and a reply before the mark whose turn ended since
+// is given with the news. Asked without it, such a reply shows only on a
+// fresh read. The mark itself is re-admitted and a late reply may come
+// twice: a caller drops the entries it has already (by key and the event's
+// uuid, or the note's ID).
 //
 // It reads like the ledger does: to any caller past the page's auth, and
 // not through a reverse node's `api` routes.
@@ -97,6 +105,10 @@ type talkResponse struct {
 	// Mark is what to ask the next news from (after=); 0 on a page asked
 	// with before, which moves no mark.
 	Mark int64 `json:"mark,omitempty"`
+	// Hold is the time of the earliest reply not judged yet, its turn still
+	// running; 0 for none. Given back with the next after (hold=), the
+	// reply comes once the turn ends though the mark has moved past it.
+	Hold int64 `json:"hold,omitempty"`
 }
 
 // msParam reads a unix-ms query parameter: its value, whether it was given,
@@ -116,6 +128,7 @@ func (h *Handler) HandleFrontTalk(w http.ResponseWriter, r *http.Request) {
 	id := q.Get("id")
 	before, _, okBefore := msParam(q, "before")
 	after, polling, okAfter := msParam(q, "after")
+	hold, _, okHold := msParam(q, "hold")
 	limit := talkLimit
 	if s := q.Get("limit"); s != "" {
 		n, err := strconv.Atoi(s)
@@ -125,8 +138,8 @@ func (h *Handler) HandleFrontTalk(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = min(n, talkLimitMax)
 	}
-	if !front.ValidID(id) || !okBefore || !okAfter {
-		httputil.WriteJSONStatus(w, http.StatusBadRequest, map[string]string{"error": "id、before 或 after 不对"})
+	if !front.ValidID(id) || !okBefore || !okAfter || !okHold || (polling && after == 0) {
+		httputil.WriteJSONStatus(w, http.StatusBadRequest, map[string]string{"error": "id、before、after 或 hold 不对"})
 		return
 	}
 	if h.fronts == nil {
@@ -158,24 +171,32 @@ func (h *Handler) HandleFrontTalk(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if polling {
+		// The records are read from the mark, or from the reply held for
+		// when that is earlier: what closes its turn comes after the mark,
+		// the reply itself before it.
+		from := after
+		if hold > 0 && hold < after {
+			from = hold
+		}
 		// News: the sessions in the router, and the ones that left it only
 		// just now.
 		var recs []talkRecord
-		recent := time.UnixMilli(after).Add(-talkRecent)
+		recent := time.UnixMilli(from).Add(-talkRecent)
 		for _, s := range sessions {
 			if !s.Live && s.LastActive.Before(recent) {
 				continue
 			}
-			if rec, ok := h.record(r.Context(), s.Key, after, talkDepth); ok {
+			if rec, ok := h.record(r.Context(), s.Key, from, talkDepth); ok {
 				recs = append(recs, talkRecord{key: s.Key, title: s.Title, Record: rec})
 			}
 		}
 		v := mergeTalk(recs, h.plannerNotes(keys, time.UnixMilli(after), now))
 		entries, more, next := pageAfter(v, after, limit)
-		resp.Entries, resp.HasMore = entries, more
+		resp.Entries, resp.HasMore = append(lateReplies(v, after), entries...), more
 		if resp.Mark = next; !more {
-			resp.Mark = talkMark(now, v.pending, after)
+			resp.Mark = talkMark(now, after)
 		}
+		resp.Hold = v.pending
 		h.writeTalk(w, resp)
 		return
 	}
@@ -224,22 +245,17 @@ func (h *Handler) HandleFrontTalk(w http.ResponseWriter, r *http.Request) {
 		resp.Before = p.before
 	}
 	if before == 0 {
-		resp.Mark = talkMark(now, v.pending, 0)
+		resp.Mark, resp.Hold = talkMark(now, 0), v.pending
 	}
 	h.writeTalk(w, resp)
 }
 
 // talkMark is what the next news is asked from, for an answer started at
 // now: everything earlier is in an answer already, the replies not judged
-// yet (pending, the earliest) excepted, so it stays before them; and it
-// never goes back behind the mark asked with, unless a pending reply is
-// there.
-func talkMark(now time.Time, pending, asked int64) int64 {
-	mark := max(now.Add(-talkSlack).UnixMilli(), asked)
-	if pending > 0 && pending-1 < mark {
-		mark = pending - 1
-	}
-	return max(mark, 1)
+// yet excepted, which the answer's hold is for. It never goes back behind
+// the mark asked with.
+func talkMark(now time.Time, asked int64) int64 {
+	return max(now.Add(-talkSlack).UnixMilli(), asked, 1)
 }
 
 // record reads key's record, none without the router wired.

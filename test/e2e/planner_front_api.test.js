@@ -79,9 +79,13 @@ test('the mock serves a line\'s sessions, its conversation by pages, and what is
   // from the mark on.
   let sent = await post({ id: 'cost', text: '那几台还在吗' });
   expect(sent).toEqual({ code: 202, body: { status: 'accepted', route: 'sent', key: TASK } });
-  const news = (await get('/api/planner/fronts/talk?id=cost&after=' + mark)).body;
+  const news = (await get('/api/planner/fronts/talk?id=cost&after=' + mark + '&hold=' + (fx.t0 + 5e3))).body;
   expect(news.entries.map(e => e.kind + ':' + (e.event.summary))).toEqual(['report:分析完了', 'user:那几台还在吗']);
   expect(news.mark).toBeGreaterThan(mark);
+  // As the gateway answers news: no sessions (the ledger's read has them),
+  // and a mark of 0 is no way to read from the start.
+  expect(news.sessions).toBeUndefined();
+  expect((await get('/api/planner/fronts/talk?id=cost&after=0')).code).toBe(400);
 
   // Handed to the Planner; to one session by key; refused.
   fx.frontSend.route = 'handed';
@@ -99,6 +103,7 @@ test('the mock serves a line\'s sessions, its conversation by pages, and what is
   expect(sent).toEqual({ code: 403, body: { error: 'fronts_readonly_remote' } });
 
   expect(mock.frontSendCalls.map(c => c.id || c.key)).toEqual(['cost', 'cost', YOURS, YOURS, 'cost']);
-  expect(mock.frontTalkCalls[0]).toEqual({ id: 'cost', before: 0, after: null, limit: 2 });
+  expect(mock.frontTalkCalls[0]).toEqual({ id: 'cost', before: 0, after: null, hold: null, limit: 2 });
+  expect(mock.frontTalkCalls.find(c => c.after === mark).hold).toBe(fx.t0 + 5e3);
   mock.server.close();
 });

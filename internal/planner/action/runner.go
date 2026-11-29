@@ -2378,6 +2378,12 @@ func (r *Runner) reachable(key string) (reopened bool, err error) {
 		return false, errors.New("这个会话已经收起，重新打开没有接通")
 	}
 	if err := r.cfg.Reopen(key); err != nil {
+		// Whether it was put away was read before the reopening waited its
+		// turn: something else (the user's message to its line) may have
+		// put it back meanwhile, and then it takes the relay as it is.
+		if r.cfg.RelayTarget(key) == nil {
+			return false, nil
+		}
 		return false, fmt.Errorf("这个会话已经收起，重新打开没成功（%v）", err)
 	}
 	r.reopen(key)

@@ -2,6 +2,7 @@ package planner
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,7 +79,7 @@ func TestMilestones(t *testing.T) {
 	}
 
 	// A turn still runs at the end: its last text so far is not judged.
-	ms, pending := Milestones(entries, true)
+	ms, pending := Milestones(entries, true, true)
 	if got := kinds(ms); !slices.Equal(got, want) {
 		t.Fatalf("milestones = %q\nwant %q", got, want)
 	}
@@ -88,15 +89,29 @@ func TestMilestones(t *testing.T) {
 	if rep := ms[8].Report; rep == nil || rep.State != "done" || rep.Summary != "对完了" {
 		t.Errorf("report = %+v", rep)
 	}
-	// The record ends there: the text is the last reply.
-	ms, pending = Milestones(entries, false)
-	if got := kinds(ms); !slices.Equal(got, append(slices.Clone(want), "reply:在看")) || pending != 0 {
+	// A reply is one from what closed its turn on: the result, or with none
+	// the message that came next. Nothing else is closed by anything.
+	var closed []int64
+	for _, m := range ms {
+		closed = append(closed, m.Closed)
+	}
+	if want := []int64{0, 0, 17, 22, 0, 40, 42, 0, 53, 0}; !slices.Equal(closed, want) {
+		t.Errorf("closed at %v, want %v", closed, want)
+	}
+	// The record ends there: the text is the last reply, closed by nothing
+	// in the record.
+	ms, pending = Milestones(entries, false, true)
+	if got := kinds(ms); !slices.Equal(got, append(slices.Clone(want), "reply:在看")) || pending != 0 || ms[len(ms)-1].Closed != 0 {
 		t.Errorf("closed record: milestones = %q, pending %d", got, pending)
+	}
+	// A session the user opened writes no report: the same reply is a reply.
+	if yours, _ := Milestones(entries, false, false); yours[8].Kind != TalkReply || yours[8].Report != nil {
+		t.Errorf("a quoted report block in the user's own session = %+v", yours[8])
 	}
 
 	// Read from any point on, the part read gives the same milestones.
 	for from := range entries {
-		got, _ := Milestones(entries[from:], true)
+		got, _ := Milestones(entries[from:], true, true)
 		var tail []string
 		for _, m := range ms[:len(ms)-1] {
 			if m.Entry.Time >= entries[from].Time {
@@ -110,11 +125,14 @@ func TestMilestones(t *testing.T) {
 
 	// A report block the record cut short is a report still, nothing
 	// parsed of it; a reply that only names the format is none.
-	cut, _ := Milestones([]clievent.EventEntry{ev(1, clievent.KindText, "做完了\n```naozhi-report\n{\"state\":\"do..."), ev(2, clievent.KindResult, "")}, false)
-	if len(cut) != 1 || cut[0].Kind != TalkReport || cut[0].Report != nil {
+	short := []clievent.EventEntry{ev(1, clievent.KindText, "做完了\n```naozhi-report\n{\"state\":\"do..."), ev(2, clievent.KindResult, "")}
+	if cut, _ := Milestones(short, false, true); len(cut) != 1 || cut[0].Kind != TalkReport || cut[0].Report != nil {
 		t.Errorf("cut report = %+v", cut)
 	}
-	named, _ := Milestones([]clievent.EventEntry{ev(1, clievent.KindText, "汇报块用 naozhi-report 这个名字"), ev(2, clievent.KindResult, "")}, false)
+	if cut, _ := Milestones(short, false, false); len(cut) != 1 || cut[0].Kind != TalkReply {
+		t.Errorf("an opened report block in the user's own session = %+v", cut)
+	}
+	named, _ := Milestones([]clievent.EventEntry{ev(1, clievent.KindText, "汇报块用 naozhi-report 这个名字"), ev(2, clievent.KindResult, "")}, false, true)
 	if len(named) != 1 || named[0].Kind != TalkReply {
 		t.Errorf("a reply naming the format = %+v", named)
 	}
@@ -123,11 +141,11 @@ func TestMilestones(t *testing.T) {
 	// started by itself has no "user" entry to close the one before).
 	ended, pending := Milestones([]clievent.EventEntry{
 		ev(1, clievent.KindUser, "查"), ev(2, clievent.KindText, "查完了"), ev(3, clievent.KindResult, ""), ev(4, clievent.KindToolUse, "Bash"),
-	}, true)
+	}, true, true)
 	if got := kinds(ended); !slices.Equal(got, []string{"user:查", "reply:查完了"}) || pending != 0 {
 		t.Errorf("ended turn in a running session = %q pending %d", got, pending)
 	}
-	if ms, pending := Milestones(nil, true); len(ms) != 0 || pending != 0 {
+	if ms, pending := Milestones(nil, true, true); len(ms) != 0 || pending != 0 {
 		t.Errorf("no record: %+v, %d", ms, pending)
 	}
 }
@@ -167,8 +185,47 @@ func TestMergeTalk(t *testing.T) {
 	if n := v.entries[4]; n.Kind != TalkNote || n.Note == nil || n.Note.ID != "n1" || n.Title != "对账" || n.Event != nil {
 		t.Errorf("note entry = %+v", n)
 	}
-	if e := v.entries[2]; e.Kind != TalkUser || e.Title != "复核" || e.Event == nil || e.Event.Summary != "二" {
+	if e := v.entries[2]; e.Kind != TalkUser || e.Title != "复核" || e.Event == nil || e.Event.Summary != "二" || e.Cut {
 		t.Errorf("entry = %+v", e)
+	}
+
+	// A reply the record kept only the head of says so: its report block
+	// went with the tail, and it reads as a reply.
+	long := strings.Repeat("长", clievent.EventDetailMaxRunes)
+	whole := ev(5001, clievent.KindText, long)
+	head := ev(6001, clievent.KindText, long+"...")
+	v = mergeTalk([]talkRecord{{key: "task:a", Record: Record{Entries: []clievent.EventEntry{
+		ev(5000, clievent.KindUser, "五"), whole, ev(5002, clievent.KindResult, ""),
+		ev(6000, clievent.KindUser, "六"), head, ev(6002, clievent.KindResult, ""),
+	}}}}, nil)
+	if len(v.entries) != 4 || v.entries[1].Cut || !v.entries[3].Cut || v.entries[3].Kind != TalkReply || v.entries[2].Cut {
+		t.Errorf("cut marks = %v %v %v %v, want only the reply cut to the cap", v.entries[0].Cut, v.entries[1].Cut, v.entries[2].Cut, v.entries[3].Cut)
+	}
+}
+
+// A reply written before a mark whose turn ended at the mark or later is
+// one a reader up to the mark does not have; so is one the record's end
+// closed. A reply closed before the mark, and what is no reply, are not.
+func TestLateReplies(t *testing.T) {
+	a := talkRecord{key: "task:a", Record: Record{Entries: []clievent.EventEntry{
+		ev(1000, clievent.KindUser, "一"), ev(1001, clievent.KindText, "早就答完"), ev(1002, clievent.KindResult, ""),
+		ev(2000, clievent.KindUser, "二"), ev(2001, clievent.KindText, "拖到后面才收尾"), ev(5000, clievent.KindResult, ""),
+		ev(6000, clievent.KindUser, "六"), ev(6001, clievent.KindText, "新的"), ev(6002, clievent.KindResult, ""),
+	}}}
+	b := talkRecord{key: "task:b", Record: Record{Entries: []clievent.EventEntry{
+		ev(1500, clievent.KindUser, "问"), ev(1501, clievent.KindAskQuestion, "哪个？"), ev(2500, clievent.KindText, "停在这里，没有结果"),
+	}}}
+	late := lateReplies(mergeTalk([]talkRecord{a, b}, nil), 4000)
+	if got := lines(late); !slices.Equal(got, []string{"reply task:a 拖到后面才收尾", "reply task:b 停在这里，没有结果"}) {
+		t.Errorf("late replies = %q", got)
+	}
+	// Still running, the last text is no reply yet and not late either.
+	b.Running = true
+	if got := lines(lateReplies(mergeTalk([]talkRecord{a, b}, nil), 4000)); !slices.Equal(got, []string{"reply task:a 拖到后面才收尾"}) {
+		t.Errorf("late replies with a turn running = %q", got)
+	}
+	if got := lateReplies(mergeTalk([]talkRecord{a}, nil), 5001); len(got) != 0 {
+		t.Errorf("late replies past the turn's end = %q", lines(got))
 	}
 }
 
@@ -258,20 +315,21 @@ func TestPageAfter(t *testing.T) {
 }
 
 // The mark stays behind the answer's start by the slack, never behind the
-// mark asked with, and always before a reply not judged yet.
+// mark asked with, and is a mark (1 at least).
 func TestTalkMark(t *testing.T) {
 	now := time.UnixMilli(100_000)
 	for _, tc := range []struct {
-		pending, asked, want int64
+		asked, want int64
 	}{
-		{0, 0, 98_000},
-		{0, 99_500, 99_500},
-		{97_000, 0, 96_999},
-		{97_000, 99_500, 96_999},
-		{99_900, 99_500, 99_500},
+		{0, 98_000},
+		{97_000, 98_000},
+		{99_500, 99_500},
 	} {
-		if got := talkMark(now, tc.pending, tc.asked); got != tc.want {
-			t.Errorf("talkMark(pending %d, asked %d) = %d, want %d", tc.pending, tc.asked, got, tc.want)
+		if got := talkMark(now, tc.asked); got != tc.want {
+			t.Errorf("talkMark(asked %d) = %d, want %d", tc.asked, got, tc.want)
 		}
+	}
+	if got := talkMark(time.UnixMilli(500), 0); got != 1 {
+		t.Errorf("talkMark at the start of time = %d, want 1", got)
 	}
 }

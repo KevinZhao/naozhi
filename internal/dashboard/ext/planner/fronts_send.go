@@ -142,6 +142,12 @@ func (h *Handler) HandleFrontSend(w http.ResponseWriter, r *http.Request) {
 // a message reaches, and says how: in the router (routeSent), or put away
 // and reopened for it (routeReopened). One whose reopening fails keeps its
 // record (planner/reap) and the next is tried. "" when none does.
+//
+// sessions were read before any of this: one listed as put away may be back
+// in the router by now, reopened for another message to the line while this
+// one waited its turn at the reaper. So a reopening that fails asks the
+// router once more before the session is passed over — two messages said
+// one after the other go to the same session.
 func (h *Handler) reach(ctx context.Context, sessions []task.FrontSession) (key, route string) {
 	if h.sessions == nil {
 		return "", ""
@@ -153,28 +159,35 @@ func (h *Handler) reach(ctx context.Context, sessions []task.FrontSession) (key,
 				return s.Key, routeSent
 			}
 		case s.Reopen && h.reopen != nil:
-			if err := h.reopen(ctx, s.Key); err != nil {
-				slog.Info("front send: put-away session not reopened", "key", sessionkey.SanitizeLogAttr(s.Key), "err", err)
-				continue
-			}
-			if h.sessions.Reach(s.Key) == nil {
+			// Not the request's context: the reopening checks the session's
+			// worktrees out again, and a page that gave up waiting must not
+			// leave them half made under a session that is back.
+			err := h.reopen(context.WithoutCancel(ctx), s.Key)
+			back := h.sessions.Reach(s.Key) == nil
+			switch {
+			case err == nil && back:
 				return s.Key, routeReopened
+			case back:
+				return s.Key, routeSent
+			case err != nil:
+				slog.Info("front send: put-away session not reopened", "key", sessionkey.SanitizeLogAttr(s.Key), "err", err)
 			}
 		}
 	}
 	return "", ""
 }
 
-// deliver sends the user's words to session key and answers by route. The
-// task goes back to 进行中 first: marked done, the session would be put
-// away again under the message.
+// deliver sends the user's words to session key and answers by route. A
+// task marked done goes back to 进行中 once the send is taken, not before:
+// a send refused (uploads that expired, a session too busy) leaves the task
+// as it was.
 func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, board *task.Board, key, route, text string, fileIDs []string) {
-	if err := board.Spoken(key); err != nil {
-		slog.Warn("front send: task not set back to doing", "key", sessionkey.SanitizeLogAttr(key), "err", err)
-	}
 	status, ok := h.sessions.Deliver(w, r, key, text, fileIDs)
 	if !ok {
 		return
+	}
+	if err := board.Spoken(key); err != nil {
+		slog.Warn("front send: task not set back to doing", "key", sessionkey.SanitizeLogAttr(key), "err", err)
 	}
 	httputil.WriteJSONStatus(w, http.StatusAccepted, map[string]string{"status": status, "route": route, "key": key})
 }

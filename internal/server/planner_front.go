@@ -18,8 +18,12 @@ import (
 	"github.com/naozhi/naozhi/internal/sessionkey"
 )
 
-// errFrontBusy answers a message a session of a line could not take.
-const errFrontBusy = "会话忙或服务正在关闭，消息没有送达"
+// What a message to a session of a line is refused with: the session could
+// not take it, or left the router after it was picked.
+const (
+	errFrontBusy = "会话忙或服务正在关闭，消息没有送达"
+	errFrontGone = "这个会话刚刚不在了，消息没有送达"
+)
 
 // frontSessions is dashplanner.Sessions: the sessions of a line of work read
 // from the router or, once put away, from the event log kept for them, and
@@ -80,8 +84,11 @@ func (f frontSessions) Deliver(w http.ResponseWriter, r *http.Request, key, text
 	e := s.hub.engine
 	// Before the uploads are taken: a send to a key the router does not
 	// hold would create an ordinary session under it, without its context.
+	// RelayTarget's own words are written for the Planner; the user is told
+	// in theirs.
 	if err := s.RelayTarget(key); err != nil {
-		writeJSONStatus(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		slog.Info("front send: session not in reach", "key", sessionkey.SanitizeLogAttr(key), "err", err)
+		writeJSONStatus(w, http.StatusConflict, map[string]string{"error": errFrontGone})
 		return "", false
 	}
 	consumed := len(fileIDs) > 0

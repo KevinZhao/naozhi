@@ -18,12 +18,13 @@ import (
 //	GET  /api/planner/fronts  the lines in progress, the latest updated
 //	                          first, each with its sessions and what they
 //	                          are doing ("members", §15.24 ②), the sessions
-//	                          on no line ("loose"), the open items (§15.23, D143) each
-//	                          with the line it shows under, oldest first,
-//	                          the project patrol's findings those items
-//	                          point at (by ref: kind, size, evidence with
-//	                          its links, impact, fix, pull request), and
-//	                          whether this request may edit them
+//	                          on no line ("loose"), the open items (§15.23,
+//	                          D143) each with the line it shows under,
+//	                          oldest first, the project patrol's findings
+//	                          those items point at (by ref: kind, size,
+//	                          evidence with its links, impact, fix, pull
+//	                          request), and whether this request may edit
+//	                          them
 //	POST /api/planner/fronts  {"id", "name", "state", "next", "waiting",
 //	                          "close"} — the user's own edit of one line
 //	                          (a field left out stays, "" clears it);

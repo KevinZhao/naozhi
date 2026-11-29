@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/naozhi/naozhi/internal/planner/agent"
 	"github.com/naozhi/naozhi/internal/planner/front"
@@ -109,6 +111,19 @@ func TestFrontSendSetsDoneBackToDoing(t *testing.T) {
 			t.Errorf("task = %s, want 进行中", tk.State)
 		}
 	}
+
+	// A send the session did not take leaves the task as it was: done, by
+	// whoever marked it.
+	if err := r.board.Set(kLive, task.Done, task.ByPlanner, "它汇报做完了"); err != nil {
+		t.Fatal(err)
+	}
+	r.states, r.router.refuse = nil, true
+	if a, code := r.say(t, local, nil, map[string]any{"id": "cost", "text": "还差一步", "file_ids": []string{"gone"}}); code != http.StatusForbidden || a.Route != "" {
+		t.Fatalf("refused send: %d %+v", code, a)
+	}
+	if mk := r.mark(t, kLive); mk == nil || task.State(mk.State) != task.Done || task.By(mk.By) != task.ByPlanner || len(r.states) != 0 {
+		t.Errorf("after a refused send: mark %+v, states %q, want the task left done", mk, r.states)
+	}
 }
 
 // With no session of the line in the router, the latest one put away is
@@ -133,6 +148,71 @@ func TestFrontSendReopensPutAway(t *testing.T) {
 	}
 	if texts, _, _ := r.turns.sent(); len(texts) != 0 {
 		t.Errorf("the Planner got a turn: %q", texts)
+	}
+}
+
+// Two messages said to a line one after the other go to the same session:
+// the second read the line's sessions while the first was reopening the one
+// put away, and finds it back in the router rather than going on to an
+// earlier session.
+func TestFrontSendReopenedMeanwhile(t *testing.T) {
+	r := newLineRig(t)
+	delete(r.router.live, kLive)
+	delete(r.router.live, kYours)
+	const kOlder = "task:eeeeeeeeeeee"
+	if err := r.side.Put(sidecar.Meta{Key: kOlder, Purpose: sidecar.PurposeTask, Title: "九月那次", Front: "cost", Created: r.now.Add(-60 * time.Hour),
+		Mark: &sidecar.Mark{State: string(task.Done), By: string(task.ByReport), At: r.now.Add(-50 * time.Hour)},
+		Turn: &sidecar.Turn{Ended: r.now.Add(-50 * time.Hour)},
+		Reap: &sidecar.Reap{At: r.now.Add(-48 * time.Hour), SessionID: "99999999-2222-3333-4444-555555555555", Workspace: "/w"}}); err != nil {
+		t.Fatal(err)
+	}
+	reopen := r.h.reopen
+	var asked []string
+	r.h.SetReopen(func(ctx context.Context, key string) error {
+		asked = append(asked, key)
+		if key == kAway {
+			// The message before this one gets there first.
+			if err := reopen(ctx, key); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return reopen(ctx, key)
+	})
+	a, code := r.say(t, local, nil, map[string]any{"id": "cost", "text": "还有一句"})
+	if code != http.StatusAccepted || a.Route != routeSent || a.Key != kAway {
+		t.Fatalf("answer %d %+v, want it sent to the session reopened meanwhile", code, a)
+	}
+	if !slices.Equal(asked, []string{kAway}) || r.reap(t, kOlder) == nil {
+		t.Errorf("reopenings asked = %q, record of the earlier session %+v: want the earlier one left put away", asked, r.reap(t, kOlder))
+	}
+	if !slices.Equal(r.router.delivered, []string{kAway + " 还有一句"}) {
+		t.Errorf("delivered = %q", r.router.delivered)
+	}
+	if texts, _, _ := r.turns.sent(); len(texts) != 0 {
+		t.Errorf("the Planner got a turn: %q", texts)
+	}
+}
+
+// A reopening checks the session's worktrees out again: it is not cut short
+// when the page that asked gives up waiting.
+func TestFrontSendReopenOutlivesRequest(t *testing.T) {
+	r := newLineRig(t)
+	delete(r.router.live, kLive)
+	delete(r.router.live, kYours)
+	reopen := r.h.reopen
+	ended := errors.New("not asked")
+	r.h.SetReopen(func(ctx context.Context, key string) error {
+		ended = ctx.Err()
+		return reopen(ctx, key)
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest("POST", "/api/planner/fronts/send", strings.NewReader(`{"id":"cost","text":"再核一遍"}`)).WithContext(ctx)
+	req.RemoteAddr = local
+	w := httptest.NewRecorder()
+	r.h.HandleFrontSend(w, req)
+	if w.Code != http.StatusAccepted || ended != nil {
+		t.Errorf("status %d, the reopening's context ended with %v: want it to outlive the request", w.Code, ended)
 	}
 }
 

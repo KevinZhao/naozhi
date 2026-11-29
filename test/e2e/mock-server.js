@@ -273,8 +273,10 @@ function defaultGitStates() {
  *   ask | note). The route pages them as the gateway does: no cursor is the latest `limit` (100)
  *   with has_more, `before` (the cursor to go back with) and `mark`; ?before= the page before it;
  *   ?after= what came from that mark on (the mark's own time included), oldest first, with the
- *   next mark. An id it does not have is a 404. Every read lands in frontTalkCalls ({id, before,
- *   after, limit}). Unset, the route 404s.
+ *   next mark and, as the gateway answers it, no `sessions`; after=0 is a 400. `hold` (a time, a
+ *   reply whose turn still runs) is given with the latest page and the news as it stands; the
+ *   ?hold= a page gives back is recorded, nothing more. An id it does not have is a 404. Every
+ *   read lands in frontTalkCalls ({id, before, after, hold, limit}). Unset, the route 404s.
  * @param {object} [overrides.frontSend] - POST /api/planner/fronts/send ({id | key, text, file_ids}):
  *   lands in frontSendCalls and answers 202 {status, route, key} — `route` (sent | reopened |
  *   handed, default sent) and `key` as given, else the key posted, else the line's first session in
@@ -1522,23 +1524,30 @@ function startMockServer(overrides = {}) {
       const id = q.get('id') || '';
       const before = Number(q.get('before') || 0);
       const limit = Math.min(Number(q.get('limit') || 100), 200);
-      frontTalkCalls.push({ id, before, after: q.has('after') ? Number(q.get('after')) : null, limit });
+      frontTalkCalls.push({ id, before, after: q.has('after') ? Number(q.get('after')) : null,
+        hold: q.has('hold') ? Number(q.get('hold')) : null, limit });
       const talk = overrides.frontTalk[id];
       if (!talk) { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '没有这条工作线' })); return; }
       const all = (talk.entries || []).slice().sort((a, b) => a.time - b.time);
-      const out = { front: talk.front || { id, name: id }, sessions: talk.sessions || [], entries: [], has_more: false };
+      const out = { front: talk.front || { id, name: id }, entries: [], has_more: false };
       if (q.has('after')) {
         const after = Number(q.get('after'));
+        if (!(after > 0)) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'id、before、after 或 hold 不对' })); return; }
         const news = all.filter(e => e.time >= after);
         out.entries = news.slice(0, limit);
         out.has_more = news.length > limit;
-        out.mark = out.entries.length ? out.entries[out.entries.length - 1].time : Math.max(after, 1);
+        out.mark = out.entries.length ? out.entries[out.entries.length - 1].time : after;
+        if (talk.hold) out.hold = talk.hold;
       } else {
+        out.sessions = talk.sessions || [];
         const older = before ? all.filter(e => e.time < before) : all;
         out.entries = older.slice(-limit);
         out.has_more = older.length > limit;
         if (out.has_more) out.before = out.entries[0].time;
-        if (!before) out.mark = all.length ? all[all.length - 1].time : 1;
+        if (!before) {
+          out.mark = all.length ? all[all.length - 1].time : 1;
+          if (talk.hold) out.hold = talk.hold;
+        }
       }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(out));

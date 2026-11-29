@@ -77,7 +77,7 @@ func TestFrontDeliverNeverCreates(t *testing.T) {
 			Error string `json:"error"`
 		}
 		_ = json.Unmarshal(w.Body.Bytes(), &body)
-		if ok || status != "" || w.Code != http.StatusConflict || body.Error == "" {
+		if ok || status != "" || w.Code != http.StatusConflict || body.Error != errFrontGone {
 			t.Errorf("Deliver to %s = %q %v: %d %s, want a 409", key, status, ok, w.Code, w.Body)
 		}
 		if h.router.SessionFor(key) != nil {
