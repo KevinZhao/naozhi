@@ -39,10 +39,11 @@
      menu's rows (停用 Planner's whole label, 懂你). */
   .pl-news>.pl-link,.pl-card .pl-link,.pl-layer-b{min-height:32px}
   .pl-tool .pl-switch,.pl-tool>.pl-link{min-height:44px}
-  /* The 工作线 group's folds: 未归线, 巡查, and a line's 未了 N, whose
-     taller hit-box does not grow its card's title row. */
+  /* The left column's folds (其他, 巡查, 未归事项, the tasks' three) and
+     the rows of 进行中的事. */
   .fr-fold{min-height:32px}
-  .fr-left{margin:-6px 0}
+  .th-main{height:40px}
+  .pl-reply input,.pl-reply .pl-btn{min-height:36px}
   /* The session header's custody switch and custody's 撤回. */
   button.custody-chip,.watch-chip{min-height:32px}
   .custody-undo{min-height:44px;padding:0 8px}

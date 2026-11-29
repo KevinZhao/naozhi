@@ -747,7 +747,7 @@ func (r *Runner) taskEnded(key, text string) {
 		Kind:   notify.KindQuestion,
 		Unit:   key,
 		Title:  title,
-		Why:    "派出的任务在等你决定，请在该会话里回复",
+		Why:    reportAskWhy,
 		Source: src,
 	}); !opened {
 		r.cfg.Inbox.Retitle(src, title)
@@ -799,6 +799,12 @@ const ReportDoneWhy = "会话汇报完成"
 // closed when a turn ends after the user answered, or its task is marked
 // done or failed.
 func ReportSource(key string) string { return "report:" + key }
+
+// reportAskWhy is why a need_user report's question reached the user. It
+// does not say where to answer: the Planner page's card takes the reply
+// itself and sends it to the session (POST /api/planner/fronts/send by
+// key, §15.24 ③), and a push or a card elsewhere opens that session.
+const reportAskWhy = "派出的任务在等你决定"
 
 // answered reports whether the user sent session key a message since its
 // open question src was last asked: opened, or asked again at asked (the

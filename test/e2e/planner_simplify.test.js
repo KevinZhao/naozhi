@@ -120,7 +120,10 @@ async function openPlanner(page, mock) {
   await waitForWs(page, 'CONNECTED');
   await page.click('#abnav-planner');
   await expect(page.locator('body')).toHaveClass(/nz-view-planner/);
-  await expect(page.locator('#pl-task .tk-card[data-id="' + HELLO + '"]')).toHaveCount(1);
+  // The tasks are read: 其他 counts the two sessions, one of them with a
+  // new result.
+  await expect(page.locator('#pl-other-toggle')).toHaveText('其他 会话 2');
+  await expect(page.locator('#pl-other-sum .tk-new')).toHaveCount(1);
 }
 
 test('desktop: a crowded conversation shows one line for each dispatch, status, report and message', async ({ browser }) => {
@@ -216,7 +219,7 @@ test('desktop: a crowded conversation shows one line for each dispatch, status, 
     // Another unit's item keeps its card.
     await expect(page.locator('#pl-wait .pl-card[data-id="in_e1"] .pl-card-title')).toBeVisible();
     await expect(page.locator('#pl-wait .pl-card')).toHaveCount(3);
-    await expect(page.locator('#pl-wait-h')).toHaveText('等你 3');
+    await expect(page.locator('#pl-wait-h')).toHaveText('要你处理 3');
     await page.locator('#pl-events').evaluate((el) => { el.scrollTop = el.scrollHeight; });
     await shot(page, 'simplify-desktop-1440');
     await page.locator('#pl-events').evaluate((el) => { el.scrollTop = 0; });
@@ -240,16 +243,19 @@ test('desktop: a crowded conversation shows one line for each dispatch, status, 
     await page.locator('#pl-wait .pl-card[data-id="in_a2"] [data-action="planner-jump-ask"]').click();
     await expect(page.locator('#pl-cards .pl-card[data-id="in_a2"] .pl-card-acts button').first()).toBeFocused();
 
-    // A report line opens its 任务 card, expanded on its digest and lit;
-    // expanding it looked at its new result.
+    // A report line opens its session's card, expanded on its digest and
+    // lit, 其他 and the fold it is in unfolded around it; expanding it
+    // looked at its new result.
+    await expect(page.locator('#pl-other')).toBeHidden();
     await reports.nth(0).click();
+    await expect(page.locator('#pl-other-toggle')).toHaveAttribute('aria-expanded', 'true');
     const card = page.locator('#pl-task .tk-card[data-id="' + HELLO + '"]');
     await expect(card).toHaveClass(/tk-expanded/);
     await expect(card).toHaveClass(/inbox-lit/);
     await expect(card).toBeInViewport();
     await expect(card.locator('.tk-digest')).toContainText('iso hello.md 写好了。');
     await expect.poll(() => mock.tasksSeenCalls).toEqual([{ ids: [HELLO] }]);
-    // One 任务 does not list opens in the middle column.
+    // One the tasks do not list opens in the middle column.
     await reports.nth(2).click();
     await expect(page.locator('#planner-main')).toHaveClass(/pl-sess-open/);
     await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', GONE);
@@ -401,7 +407,7 @@ test('a report line from the drawer: a put-away session opens on the page, never
   }
 });
 
-test('a report line ends "只看新结果" for a card it hides, and marks read a card with no digest yet', async ({ browser }) => {
+test('a report line opens the card of a session with nothing new, and marks read a card with no digest yet', async ({ browser }) => {
   test.setTimeout(60000);
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
@@ -411,14 +417,15 @@ test('a report line ends "只看新结果" for a card it hides, and marks read a
     report: { state: 'done', summary: 'iso 旧任务收尾', at: iso(now - 150000) } });
   const mock = await server({ tasks: list });
   try {
-    await openPlanner(page, mock);
-    await page.locator('#pl-news [data-action="tasks-only-new"]').click();
-    await expect(page.locator('#pl-task .tk-filter')).toContainText('只看新结果 2 件');
-    await expect(page.locator('#pl-task .tk-card[data-id="' + WEEKLY + '"]')).toHaveCount(0);
+    await page.addInitScript(() => localStorage.setItem('nz:plannerLayer', '"all"'));
+    await page.goto(mock.url + '/dashboard');
+    await waitForWs(page, 'CONNECTED');
+    await page.click('#abnav-planner');
+    await expect(page.locator('#pl-other-toggle')).toHaveText('其他 会话 3');
+    await expect(page.locator('#pl-task .tk-card')).toHaveCount(0);
     const reports = page.locator('#pl-stream .pl-report');
-    // WEEKLY has nothing new: its line shows all the cards again, on its own.
+    // WEEKLY has nothing new: its line unfolds 其他 and 会话 on its card.
     await reports.nth(1).click();
-    await expect(page.locator('#pl-task .tk-filter')).toHaveCount(0);
     const weekly = page.locator('#pl-task .tk-card[data-id="' + WEEKLY + '"]');
     await expect(weekly).toHaveClass(/inbox-lit/);
     await expect(weekly).toBeInViewport();

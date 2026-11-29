@@ -145,7 +145,7 @@ for (const vp of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phone'
       await expect(full.locator('.pl-act-ask')).toContainText('iso 发到 wiki 吗？');
       await expect(full.locator('.event.peer_message')).toHaveCount(1);
       await page.screenshot({ path: test.info().outputPath(`planner-layers-${vp.name}.png`), fullPage: false });
-      // The report's line, unfolded, opens its 任务 card as in 含动态.
+      // The report's line, unfolded, opens its session's card as in 含动态.
       if (!phone) {
         await lines.nth(0).click();
         const report = rows.locator('.pl-dyn-item').nth(0).locator('.pl-dyn-full .pl-report');

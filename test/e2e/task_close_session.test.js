@@ -1,10 +1,11 @@
-// E2E: marking a session done yourself in 任务 also closes it in 会话
+// E2E: marking a session done yourself on its card also closes it in 会话
 // (planner RFC D137). A session you opened says so on its 标为已完成, and
 // once put away its card stays in 已完成 saying 会话已收起, with 重新打开; one
 // the Planner marked done is only listed as done, with 标为进行中.
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
+const { openOther } = require('./planner_left');
 
 const now = Date.now();
 const M = 60000;
@@ -36,6 +37,7 @@ test('marking a session done yourself closes it, and it reopens from its card', 
     await page.click('#abnav-planner');
 
     // 你开的, in progress: 标为已完成 says it closes the session too.
+    await openOther(page, 'sess');
     await card(page, OPEN).hover();
     await card(page, OPEN).locator('.tk-more').click();
     const done = card(page, OPEN).locator('[data-action="task-done"]');
@@ -49,7 +51,7 @@ test('marking a session done yourself closes it, and it reopens from its card', 
     await expect(card(page, TASK).locator('[data-action="task-done"]')).toHaveAttribute('title', /关掉“会话”里的这个会话/);
 
     // Put away: listed in 已完成 as 会话已收起, reopened from the card.
-    await page.locator('#pl-task .tk-sec-done summary').click();
+    await openOther(page, 'done');
     await expect(card(page, AWAY).locator('.tk-meta')).toContainText('会话已收起');
     await card(page, AWAY).hover();
     await card(page, AWAY).locator('.tk-more').click();

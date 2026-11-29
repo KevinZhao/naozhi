@@ -21,6 +21,7 @@
 //     refused PATCH puts the old one back.
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
+const { openOther } = require('./planner_left');
 const { waitForWs } = require('./shim_wait');
 
 const now = Date.now();
@@ -211,7 +212,7 @@ const RUN_TASK = 'task:run000000002';
 const FAIL_TASK = 'task:fail00000003';
 const tkCard = (page, id) => page.locator('#pl-task .tk-card[data-id="' + id + '"]');
 
-test('任务: 标为已完成 and 停止 show at once, the session put away leaves the sidebar at once; a refused POST puts both back', async ({ page }) => {
+test('a session\'s card: 标为已完成 and 停止 show at once, the session put away leaves the sidebar at once; a refused POST puts both back', async ({ page }) => {
   test.setTimeout(60000);
   const taskRow = (key, project, prompt, extra) => row(key, project, prompt, Object.assign({ purpose: 'task', purpose_title: prompt }, extra));
   const sessions = sessionsOf([
@@ -240,28 +241,31 @@ test('任务: 标为已完成 and 停止 show at once, the session put away leav
     await waitForWs(page, 'CONNECTED');
     await expect(card(page, IDLE_TASK)).toHaveCount(1);
     await page.click('#abnav-planner');
-    await expect(page.locator('#pl-task .tk-head')).toHaveText('任务 3');
+    const other = page.locator('#pl-other-toggle');
+    await expect(other).toHaveText('其他 会话 3');
+    await openOther(page, 'sess');
 
     const post = await hold(page, '**/api/tasks/state', 'POST');
     await tkCard(page, IDLE_TASK).hover();
     await tkCard(page, IDLE_TASK).locator('.tk-more').click();
     await tkCard(page, IDLE_TASK).locator('[data-action="task-done"]').click();
     // The card, the counts and the sidebar, before the POST reached the gateway.
-    await expect(page.locator('#pl-task .tk-sec-doing .tk-card[data-id="' + IDLE_TASK + '"]')).toHaveCount(0);
+    await expect(page.locator('#pl-task .tk-sec-sess .tk-card[data-id="' + IDLE_TASK + '"]')).toHaveCount(0);
+    await expect(other).toHaveText('其他 会话 2 · 已完成 1');
+    await openOther(page, 'done');
     await expect(page.locator('#pl-task .tk-sec-done .tk-card[data-id="' + IDLE_TASK + '"]')).toHaveCount(1);
-    await expect(page.locator('#pl-task .tk-head')).toHaveText('任务 2');
     await expect(page.locator('#pl-task .tk-acts')).toHaveCount(0);
     await expect(card(page, IDLE_TASK)).toHaveCount(0);
     await expect(groupHead(page, 'alpha')).toHaveCount(0);
     expect(mock.tasksCalls).toEqual([]);
 
-    // A read of 任务 answering before the POST (still 进行中 there) does not flip it back,
+    // A read of the tasks answering before the POST (still in progress there) does not flip it back,
     // nor does a read of the list bring the card back.
     const before = taskReads;
     for (const c of mock.wsConnections) c.send({ type: 'session_state', key: RUN_TASK, state: 'running' });
     await expect.poll(() => taskReads, { timeout: 8000 }).toBeGreaterThan(before);
     await expect(page.locator('#pl-task .tk-sec-done .tk-card[data-id="' + IDLE_TASK + '"]')).toHaveCount(1);
-    await expect(page.locator('#pl-task .tk-head')).toHaveText('任务 2');
+    await expect(other).toHaveText('其他 会话 2 · 已完成 1');
     await stalePoll(page, sessions);
     await expect(card(page, IDLE_TASK)).toHaveCount(0);
     await post.release();
@@ -276,15 +280,15 @@ test('任务: 标为已完成 and 停止 show at once, the session put away leav
     await tkCard(page, RUN_TASK).locator('.tk-more').click();
     await tkCard(page, RUN_TASK).locator('[data-action="task-stop"]').click();
     await expect(tkCard(page, RUN_TASK).locator('.tk-badge')).toHaveText('已停止');
-    await expect(page.locator('#pl-task .tk-head')).toHaveText('任务 1');
+    await expect(other).toHaveText('其他 会话 1 · 已完成 2');
     await expect(card(page, RUN_TASK)).toHaveCount(1);
     await expect.poll(() => stop.held.length).toBe(1);
     await stop.release(500);
-    await expect(page.locator('#pl-task .tk-sec-doing .tk-card[data-id="' + RUN_TASK + '"] .tk-badge')).toHaveText('在跑');
+    await expect(page.locator('#pl-task .tk-sec-sess .tk-card[data-id="' + RUN_TASK + '"] .tk-badge')).toHaveText('在跑');
     await expect(page.locator('#toast')).toContainText('没有停下');
 
     // A refused 标为已完成 of one the gateway would put away: the card back
-    // in 进行中 and in the sidebar, its group too.
+    // under 会话 and in the sidebar, its group too.
     post.on();
     await tkCard(page, FAIL_TASK).hover();
     await tkCard(page, FAIL_TASK).locator('.tk-more').click();
@@ -295,7 +299,7 @@ test('任务: 标为已完成 and 停止 show at once, the session put away leav
     await post.release(500);
     await expect(card(page, FAIL_TASK)).toHaveCount(1);
     await expect(groupHead(page, 'gamma')).toHaveCount(1);
-    await expect(page.locator('#pl-task .tk-sec-doing .tk-card[data-id="' + FAIL_TASK + '"]')).toHaveCount(1);
+    await expect(page.locator('#pl-task .tk-sec-sess .tk-card[data-id="' + FAIL_TASK + '"]')).toHaveCount(1);
     await expect(page.locator('#toast')).toContainText('没有改成');
     expect(errors).toEqual([]);
   } finally {
@@ -323,7 +327,7 @@ async function holdGets(page) {
   };
 }
 
-test('任务: a read sent before the POST answered and landing after it does not flip the card back; the phone toggle counts at once', async ({ page }) => {
+test('a session\'s card: a read sent before the POST answered and landing after it does not flip the card back; the 其他 line counts at once', async ({ page }) => {
   test.setTimeout(60000);
   const tasks = { tasks: [
     { id: IDLE_TASK, kind: 'session', title: 'iso 查容量', state: 'doing', at: iso(now - 40 * M), created: iso(now - 40 * M), health: 'idle',
@@ -341,8 +345,9 @@ test('任务: a read sent before the POST answered and landing after it does not
     await page.goto(mock.url + '/dashboard');
     await waitForWs(page, 'CONNECTED');
     await page.click('#abnav-planner');
-    await expect(page.locator('#pl-task .tk-head')).toHaveText('任务 2');
-    await expect(page.locator('#pl-left-toggle span')).toHaveText('等你 0 · 任务 2');
+    const other = page.locator('#pl-other-toggle');
+    await expect(other).toHaveText('其他 会话 2');
+    await openOther(page, 'sess');
 
     // A read goes out (a session_state frame of a listed task) and is held:
     // the list as it is before the change.
@@ -355,8 +360,8 @@ test('任务: a read sent before the POST answered and landing after it does not
     await tkCard(page, IDLE_TASK).hover();
     await tkCard(page, IDLE_TASK).locator('.tk-more').click();
     await tkCard(page, IDLE_TASK).locator('[data-action="task-done"]').click();
-    await expect(page.locator('#pl-task .tk-head')).toHaveText('任务 1');
-    await expect(page.locator('#pl-left-toggle span')).toHaveText('等你 0 · 任务 1');
+    await expect(other).toHaveText('其他 会话 1 · 已完成 1');
+    await openOther(page, 'done');
     await expect.poll(() => post.held.length).toBe(1);
     await post.release();
     await expect.poll(() => mock.tasksCalls).toEqual([{ id: IDLE_TASK, state: 'done' }]);
@@ -367,11 +372,10 @@ test('任务: a read sent before the POST answered and landing after it does not
     await gets.answer(stale);
     await expect.poll(() => gets.held.length, { timeout: 8000 }).toBe(1);
     await expect(page.locator('#pl-task .tk-sec-done .tk-card[data-id="' + IDLE_TASK + '"]')).toHaveCount(1);
-    await expect(page.locator('#pl-task .tk-head')).toHaveText('任务 1');
-    await expect(page.locator('#pl-left-toggle span')).toHaveText('等你 0 · 任务 1');
+    await expect(other).toHaveText('其他 会话 1 · 已完成 1');
     await gets.pass();
     await expect(page.locator('#pl-task .tk-sec-done .tk-card[data-id="' + IDLE_TASK + '"]')).toHaveCount(1);
-    await expect(page.locator('#pl-task .tk-head')).toHaveText('任务 1');
+    await expect(other).toHaveText('其他 会话 1 · 已完成 1');
     expect(errors).toEqual([]);
   } finally {
     mock.server.close();
@@ -479,9 +483,10 @@ test('单独聊: 结束 drops its 你开的 card at once too; refused, it comes 
     tasks.tasks.push({ id: key, kind: 'session', group: 'yours', title: '单独聊：iso 问个事', state: 'doing', at: iso(now - M), created: iso(now - M),
       health: 'idle', live: { running: false, last_active: iso(now - M) } });
     await readTasks();
+    await openOther(page, 'sess');
     await expect(tkCard(page, key)).toHaveCount(1);
 
-    // Refused: the 你开的 card goes with the view at once, a read of 任务
+    // Refused: the 你开的 card goes with the view at once, a read of the tasks
     // answering meanwhile keeps it gone, and it is back once refused.
     const end = await hold(page, '**/api/planner/aside/end', 'POST');
     await page.click('#pl-sess-end');

@@ -1,36 +1,39 @@
-// tasks.js — the "任务" group of the Planner page's left column (planner RFC
-// §15.4, D85, §15.7): the sessions the Planner dispatched and its promises,
-// from GET /api/tasks, in four parts — 进行中 (the dispatched sessions, 等你
-// and 失败 first), 你开的, 你的待办与提醒 (the promises: what is yet to be
-// done and what is yet to remind you) and 已完成 under a fold (the gateway
-// archives a done task 24 hours on); each part's heading counts its cards.
-// The sessions and the promises read apart (§15.24 第 0 期): most promises
-// are your own to-dos a meeting left, not work the Planner has out.
+// tasks.js — the sessions and the promises of GET /api/tasks on the Planner
+// page (planner RFC §15.4, D85, §15.7). Since the left column reads by
+// lines of work (§15.24 ③, D146) they are three folds of its "其他", each
+// counted and folded until asked for:
 //
-// 你开的 (§15.12 ⑥, D104) are the sessions you opened that the gateway
-// observes (group "yours"): the same card, its state by health (等你 / 失败,
-// else 在跑 / 停滞 / 空闲 from health and live), a blue dot when a turn
-// ended with you away; "⋯" only marks it done or back in progress (no 停止,
-// nothing is put away: the session itself is left alone) and opens its raw
-// record. The group's heading counts the sessions the Planner dispatched,
-// not these and not the promises.
+//   - 会话: the sessions on no line of work in progress — the ones the
+//     Planner dispatched, 等你 and 失败 first, then the ones you opened that
+//     the gateway observes (§15.12 ⑥, D104; marked 你开的). A session of a
+//     line (fronts.js says which: noteLineSessions) is not listed here; its
+//     line's row stands for it.
+//   - 你的待办与提醒: the promises, what is yet to be done before what is
+//     yet to remind you. Most are your own to-dos a meeting left, not work
+//     the Planner has out.
+//   - 已完成: what is done (the gateway archives a done task 24 hours on).
+//     A done session whose result you have not looked at stays in 会话,
+//     first, until you looked (D136).
+//
+// What was unfolded is kept by this module, so a repaint leaves it; a
+// reload starts folded again.
 //
 // Every card has one shape, the column's full width: the title (two lines at
-// most, the whole of it in the tooltip; a dispatched session's opens it in
-// the middle column), then one status line — a badge (在跑 / 等你 / 停滞 /
-// 失败 / 空闲 / 已完成 …, the colours of the sidebar's status dots), what it
-// is doing now and how long — and a muted line only for what is not the
-// default (the Planner's or your mark and why, a due time, a promise's
-// condition, what became of a done session's worktrees).
+// most, the whole of it in the tooltip; a session's opens it in the middle
+// column), then one status line — a badge (在跑 / 等你 / 停滞 / 失败 / 空闲 /
+// 已完成 …, the colours of the sidebar's status dots), what it is doing now
+// and how long — and a muted line only for what is not the default (the
+// Planner's or your mark and why, a due time, a promise's condition, what
+// became of a done session's worktrees).
 //
 // A dispatched session's status line reads the task's live (the router's
 // view: running, the latest tool call or thinking, the start of the latest
 // reply, last activity) and its health: 在跑 says what it is doing and how
 // long the turn has run, 停滞 how long it has said nothing, 等你 the reply
 // that asked, 失败 why. The texts are the session's output: escaped, cut to
-// one line. While one runs the group refetches every LIVE_MS, and a
-// session_state frame of a task: session (nzBus 'session:state') refetches
-// it at once (debounced).
+// one line. While one runs the list is read again every LIVE_MS, and a
+// session_state frame of a task: session (nzBus 'session:state') reads it
+// at once (debounced).
 //
 // The controls sit behind the card's "⋯" (shown on hover or focus where
 // there is a pointer, always on touch): 停止 a running session (POST
@@ -38,7 +41,8 @@
 // 已停止), 标为已完成 / 标为进行中 (POST /api/tasks/state, as yours),
 // 重新打开 a done one, and a session's 原始记录: it opens in the middle
 // column on its raw record, tool calls and all, as 看原始记录 › under its
-// expanded digest does (D124, the third of D67's layers). A done dispatched
+// expanded digest does (D124, the third of D67's layers). A session you
+// opened has no 停止: the session itself is left alone. A done dispatched
 // session is put away once its turn ended, you are not at it and it has
 // been idle 2 hours (planner/reap, D105); one you marked done or stopped
 // yourself, a session you opened included, goes as soon as nothing of it
@@ -51,22 +55,25 @@
 // A dispatched session runs in custody; its card marks custody only when it
 // is off or stopped (custody.js's mark, not a switch: the header has that).
 //
-// It refetches on inbox_count frames (nzBus 'inbox:count': the health
-// changes that mark 等你 / 失败 open and close items too) and on
-// refreshTasks() (a Planner turn ending, the page's slow tick).
+// The list is read again on inbox_count frames (nzBus 'inbox:count': the
+// health changes that mark 等你 / 失败 open and close items too) and on
+// refreshTasks() (a Planner turn ending, the page's slow tick). Each read
+// goes out on nzBus as 'tasks:list': the lines' rows, the folded 其他 line
+// and the phone's folded left block follow it.
 //
 // A result (§15.12 ④, D102: a report with a conclusion, done, failed) the
 // user has not looked at is the task's new: a blue dot at the card's start
-// (a dot, not the left edge that says 在跑), and the Planner page's header
-// says "N 件新结果" (text, not a count of 等你: never red, never pushed),
-// which filters the cards to those (a card looked at there stays, its dot
-// gone) and back; 全部已读 beside it marks the ones the page shows new.
-// Opening the session, expanding its card or 全部已读 marks it read (POST
-// /api/tasks/seen with the IDs; the gateway also marks this node's from the
-// viewing frame, a node's session opened in the 会话 view is posted to its
-// node, and again as each turn it ends there while you look at it); the
-// Planner mentioning it does not. A dispatched session's card
-// carries its latest report's first sentence ("最新结论", §15.12 ②; a
+// (a dot, not the left edge that says 在跑), on its fold's heading while
+// the fold hides it, and the Planner page's header says "N 件新结果" (text,
+// not a count of 等你: never red, never pushed), which brings the ones with
+// a new result into view — the lines' rows that say 新结果, and the cards
+// here, their folds opened; 全部已读 beside it marks the ones the page
+// shows new. Opening the session, expanding its card or 全部已读 marks it
+// read (POST /api/tasks/seen with the IDs; the gateway also marks this
+// node's from the viewing frame, a node's session opened in the 会话 view
+// is posted to its node, and again as each turn it ends there while you
+// look at it); the Planner mentioning it does not. A dispatched session's
+// card carries its latest report's first sentence ("最新结论", §15.12 ②; a
 // progress report is no conclusion and goes in the status line), and with
 // a digest its title row's chevron (or that line) expands the digest under
 // it (GET /api/sessions/digest, rendered as markdown: the session's output,
@@ -76,8 +83,9 @@
 // A dispatched session's own header (the 会话 view) carries its card's
 // badge and 在 Planner 中查看 (UX review 10): paintTaskHeader fills
 // #header-task from the last list, which ensureTasks reads without the page
-// mounted; the link opens the page on the card, unfolded and lit. A report
-// line in the Planner conversation opens it so too, its digest expanded.
+// mounted; the link opens the page on the session — the line it is one of,
+// else its card, unfolded and lit. A report line in the Planner
+// conversation opens it so too, a card's digest expanded.
 import { NZ_CONTRACT } from './contract.js';
 import { selection, ui } from './state.js';
 import { HEALTH_STATES, backgroundTasksText, esc, escAttr, fetchJSON, nzBus, registerActions, showToast } from './nz_util.js';
@@ -108,13 +116,18 @@ let actsOpen = '';
 // digestOpen is the card whose digest is expanded; digests holds what was
 // read for a card ({md, v} or {err}, {wait} while reading; stamp: the card's
 // digestStamp it was read at; v: digestSeq when its md last changed, what a
-// group's rendered digest is kept by, paint). onlyNew, while "N 件新结果" filters the
-// group, holds the IDs new when it was chosen: a card looked at since keeps
-// its place, only its dot goes; null while not filtering.
+// group's rendered digest is kept by, paint).
 let digestOpen = '';
 const digests = new Map();
 let digestSeq = 0;
-let onlyNew = null;
+// lines are the sessions of the lines of work in progress, as fronts.js
+// last read the ledger: their lines' rows stand for them, so no fold lists
+// them. Empty before that read, and for another node's Planner, whose
+// ledger this page cannot read: every session lists then.
+let lines = new Set();
+// openFolds are the folds the user opened (FOLDS' ids). Kept here, not in
+// the DOM: the group is repainted whole on every read.
+const openFolds = new Set();
 // unwatched is the sessions whose 观察 this page just switched off, by key
 // (→ a mark of that switch): 你开的 leaves them out meanwhile.
 const unwatched = new Map();
@@ -166,37 +179,42 @@ const BY_LABEL = { planner: 'Planner 判断', user: '你标记', auto: '自动�
 // STOPPED_WHY is the reason the gateway gives a task you stopped
 // (task.StoppedWhy): done as yours, said as 已停止 · 你停的.
 const STOPPED_WHY = '已停止';
-// SECTIONS are the parts before 已完成: doing the sessions the Planner
-// dispatched, yours the sessions you opened (group "yours"), promise the
-// promises, in the gateway's order (the ones to do before the ones only to
-// remind you).
+// FOLDS are the folds, in the page's order.
 const OPEN_STATES = ['waiting', 'failed', 'doing'];
-const SECTIONS = [
-  { id: 'doing', label: '进行中', states: OPEN_STATES },
-  { id: 'yours', label: '你开的', states: OPEN_STATES, yours: true },
-  { id: 'promise', label: '你的待办与提醒', states: [...OPEN_STATES, 'remind'], promise: true },
+const FOLDS = [
+  { id: 'sess', label: '会话', tip: '没挂到哪件事上的会话：Planner 派出的，和你开的' },
+  { id: 'promise', label: '你的待办与提醒', tip: '答应你的事，和到点要提醒你的' },
+  { id: 'done', label: '已完成', tip: '做完的；24 小时后归档' },
 ];
-// A done task whose result you have not looked at is not over for you: it
-// is listed first, under 做完了，等你看, and joins the 已完成 fold only once
-// you looked (opened the session, expanded the card, 全部已读). freshKept are
-// the ones looked at since the page was opened: they stay in that section
-// until it is opened again, so a card does not jump into the fold as it is
-// read (D136).
+// A done session whose result you have not looked at is not over for you:
+// it stays in 会话, first, and joins 已完成 only once you looked (opened the
+// session, expanded the card, 全部已读). freshKept are the ones looked at
+// since the page was opened: they stay until it is opened again, so a card
+// does not jump into another fold as it is read (D136).
 let freshKept = new Set();
 const isFresh = (t) => t.state === 'done' && (!!t.new || freshKept.has(t.id));
 // isYours reports whether task t is a session you opened (你开的).
 export const isYours = (t) => !!t && t.group === 'yours';
 const isPromise = (t) => t.kind === 'promise';
-const inSection = (s, t) => s.states.includes(t.state) && !!s.promise === isPromise(t) && (isPromise(t) || !!s.yours === isYours(t));
+// foldOf is the fold task t lists in, '' for a session of a line of work.
+function foldOf(t) {
+  if (isPromise(t)) return t.state === 'done' ? 'done' : 'promise';
+  if (lines.has(t.id)) return '';
+  return t.state === 'done' && !isFresh(t) ? 'done' : 'sess';
+}
+// sessRank orders 会话: what is done and not looked at, then the sessions
+// the Planner dispatched, then the ones you opened; the gateway's order
+// within each.
+const sessRank = (t) => (isFresh(t) ? 0 : isYours(t) ? 2 : 1);
 const STATES = ['doing', 'waiting', 'failed', 'done', 'remind'];
 // REPORT_WORD names a report's state before its conclusion (the words of
 // the conversation's 📨 line).
 const REPORT_WORD = { done: '完成', blocked: '卡住', need_user: '要你决定', progress: '进度' };
 
-// inProgress reports whether task t is listed under 进行中, a dispatched
-// session not done: the count the group's heading and the phone's folded
-// left block give.
-export const inProgress = (t) => !!t && inSection(SECTIONS[0], t);
+// inProgress reports whether task t is a dispatched session not done: what
+// the phone's folded left block counts as 任务 for a node whose lines of
+// work this page cannot read.
+export const inProgress = (t) => !!t && !isPromise(t) && !isYours(t) && OPEN_STATES.includes(t.state);
 
 // reapHtml says what became of a done dispatched session (planner/reap):
 // put away, with each worktree removed or why it stays, or why it is not put
@@ -475,6 +493,7 @@ function cardHtml(t) {
       '<div class="tk-top">' +
         (t.new ? NEW_DOT : '') +
         '<div class="tk-title">' + titleHtml(t) + '</div>' +
+        (isYours(t) ? '<span class="tk-yours" title="你自己开的会话，网关在旁观察">你开的</span>' : '') +
         (expandable ? '<button type="button" class="tk-expand" data-action="task-expand" data-id="' + escAttr(t.id) + '" aria-expanded="' + expanded + '" aria-controls="tk-digest-' + escAttr(t.id) + '" aria-label="' + (expanded ? '收起摘要' : '展开摘要') + '" title="' + (expanded ? '收起摘要' : '展开摘要') + '"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>' : '') +
         '<button type="button" class="tk-more" data-action="task-more" data-id="' + escAttr(t.id) + '" aria-expanded="' + open + '" aria-label="更多操作" title="更多操作">⋯</button>' +
       '</div>' +
@@ -495,42 +514,51 @@ function cardHtml(t) {
 // the empty state says none).
 export const countHeadHtml = (label, n) => esc(label) + (n ? ' <span class="tk-n">' + n + '</span>' : '');
 
-// tasksHtml renders a GET /api/tasks answer; the heading counts the
-// dispatched sessions in progress, the phone's folded block's number (one
-// number for 任务 on the screen, §15.8 F1), its parts each their own.
+// listed is the tasks of a GET /api/tasks answer the folds may list. A
+// session put away is listed from its record, watched or not.
+function listed(data) {
+  return ((data && Array.isArray(data.tasks)) ? data.tasks : []).filter((t) => !(isYours(t) && !t.reap && !t.retired && unwatched.has(t.id)));
+}
+
+// tasksHtml renders a GET /api/tasks answer as 其他's folds, "" with
+// nothing to list. A fold's heading counts its cards and carries the dot of
+// a new result one of them has.
 export function tasksHtml(data) {
-  // A session put away is listed from its record, watched or not.
-  const all = ((data && Array.isArray(data.tasks)) ? data.tasks : []).filter((t) => !(isYours(t) && !t.reap && !t.retired && unwatched.has(t.id)));
-  let html = '<h2 class="pl-group-h tk-head">' + countHeadHtml('任务', all.filter(inProgress).length) + '</h2>';
-  if (!all.length) return html + '<div class="pl-empty">还没有任务<span>Planner 派出的会话、它答应你的事和你开的会话会列在这里</span></div>';
-  // "N 件新结果" filters to the new ones (those it was chosen for, and any
-  // new since), 已完成 unfolded (most are done).
-  const keep = (t) => t.new || onlyNew.has(t.id);
-  const filtered = !!onlyNew && all.some(keep);
-  const tasks = filtered ? all.filter(keep) : all;
-  if (filtered) {
-    html += '<div class="tk-filter" role="status"><span>只看新结果 ' + tasks.length + ' 件</span>' +
-      '<button type="button" class="pl-link" data-action="tasks-seen-all">全部已读</button>' +
-      '<button type="button" class="pl-link" data-action="tasks-only-new">显示全部</button></div>';
-  }
-  const head = (label, n) => label + ' <span class="tk-n">' + n + '</span>';
-  const fresh = tasks.filter(isFresh);
-  if (fresh.length) {
-    html += '<section class="tk-sec tk-sec-fresh"><div class="tk-sec-h" title="做完了，结果你还没看过；看过之后归到“已完成”">' + head('做完了，等你看', fresh.length) + '</div>' +
-      '<div class="tk-list" role="list">' + fresh.map(cardHtml).join('') + '</div></section>';
-  }
-  for (const s of SECTIONS) {
-    const rows = tasks.filter((t) => inSection(s, t));
+  const all = listed(data);
+  let html = '';
+  for (const f of FOLDS) {
+    const rows = all.filter((t) => foldOf(t) === f.id);
     if (!rows.length) continue;
-    html += '<section class="tk-sec tk-sec-' + s.id + '"><div class="tk-sec-h">' + head(s.label, rows.length) + '</div>' +
-      '<div class="tk-list" role="list">' + rows.map(cardHtml).join('') + '</div></section>';
-  }
-  const done = tasks.filter((t) => t.state === 'done' && !isFresh(t));
-  if (done.length) {
-    html += '<details class="tk-sec tk-sec-done"' + (filtered ? ' open' : '') + '><summary class="tk-sec-h">' + head('已完成', done.length) + (done.some((t) => t.new) ? NEW_DOT : '') + '</summary>' +
-      '<div class="tk-list" role="list">' + done.map(cardHtml).join('') + '</div></details>';
+    if (f.id === 'sess') rows.sort((a, b) => sessRank(a) - sessRank(b));
+    const open = openFolds.has(f.id);
+    html += '<section class="tk-sec tk-sec-' + f.id + '">' +
+      '<h3 class="tk-sec-h"><button type="button" class="fr-fold" data-action="tasks-fold" data-key="' + f.id + '" aria-expanded="' + open + '" title="' + escAttr(f.tip) + '">' +
+        f.label + ' <span class="tk-n">' + rows.length + '</span></button>' + (rows.some((t) => t.new) ? NEW_DOT : '') + '</h3>' +
+      (open ? '<div class="tk-list" role="list">' + rows.map(cardHtml).join('') + '</div>' : '') + '</section>';
   }
   return html;
+}
+
+// taskCounts is what the last list holds, for the folded 其他 line and the
+// phone's folded left block: the cards of each fold, whether one of them
+// has a new result, and every task listed (known false before a list).
+export function taskCounts() {
+  const c = { known: !!last, sess: 0, promise: 0, done: 0, news: false, all: 0 };
+  for (const t of listed(last)) {
+    c.all++;
+    const f = foldOf(t);
+    if (!f) continue;
+    c[f]++;
+    if (t.new) c.news = true;
+  }
+  return c;
+}
+
+// noteLineSessions takes the sessions of the lines of work in progress
+// (fronts.js, on each change of the ledger it read).
+export function noteLineSessions(keys) {
+  lines = new Set(keys);
+  repaintAll();
 }
 
 // isRunningTask reports whether id, as last read, is a dispatched session
@@ -540,14 +568,12 @@ export function isRunningTask(id) {
   return !!t && running(t);
 }
 
-// paint puts data in el, unless it would paint what is there. The 已完成
-// fold keeps its open state, a focused control its focus, and the expanded
-// digest, rendered once per version (el._tkDigest: {id, v, node}), its
-// node, scroll and selection.
+// paint puts data in el, unless it would paint what is there. A focused
+// control keeps its focus, and the expanded digest, rendered once per
+// version (el._tkDigest: {id, v, node}), its node, scroll and selection.
 function paint(el, data) {
   const html = tasksHtml(data);
-  if (el._tkHtml === html && el.firstChild) return;
-  const wasOpen = !!el.querySelector('.tk-sec-done')?.open;
+  if (el._tkHtml === html) return;
   const a = document.activeElement;
   const focus = a && el.contains(a) && a.dataset.action ? { id: a.dataset.id || a.dataset.key, action: a.dataset.action, raw: a.dataset.raw || '', acts: !!a.closest('.tk-acts') } : null;
   const kept = el._tkDigest;
@@ -556,8 +582,6 @@ function paint(el, data) {
   const reselect = inPage ? keepSelection(kept.node) : null;
   el._tkHtml = html;
   el.innerHTML = html;
-  const fold = el.querySelector('.tk-sec-done');
-  if (fold && wasOpen) fold.open = true;
   const slot = el.querySelector('.tk-digest-slot');
   el._tkDigest = null;
   if (slot) {
@@ -635,15 +659,16 @@ async function render(el, read) {
   try {
     paint(el, await read);
   } catch {
+    // Nothing to list: the lines' rows and 要你处理 stand without it.
     el._tkHtml = '';
-    el.innerHTML = '<h2 class="pl-group-h tk-head">任务</h2><div class="pl-empty">加载失败</div>';
+    el.innerHTML = '';
   }
 }
 
 // mountTasks renders the group into el and keeps it current.
 export function mountTasks(el) {
   el.classList.add('tk-group');
-  // The page opened again: what was read last time is in 已完成 now.
+  // The page opened again: what was looked at last time is in 已完成 now.
   freshKept = new Set();
   mounts.add(el);
   refreshCustody();
@@ -663,11 +688,12 @@ export function refreshTasks() {
 
 // ---- live: what a running session does, kept current ----
 
-// shown reports whether a mounted group is on screen: the page open and the
-// tab visible.
+// shown reports whether a mounted group's page is on screen: the left
+// column it is in showing (the folds may be folded: the rows and counts
+// around them read the same list) and the tab visible.
 function shown() {
   if (document.hidden) return false;
-  for (const el of mounts) if (el.isConnected && el.getClientRects().length) return true;
+  for (const el of mounts) if (el.isConnected && (el.closest('.pl-left') || el).getClientRects().length) return true;
   return false;
 }
 
@@ -761,25 +787,25 @@ export function paintTaskHeader() {
 }
 
 // revealTask brings task id's card on the Planner page into view and lights
-// it, unfolding 已完成 when it is there, and ending "只看新结果" when that
-// leaves the card out; the page may still be painting the list, so it looks
-// again for a while. expand also expands its digest (a report line opens the
-// card on what it reported) and looks at its result, a digest not written
-// yet or open already too.
+// it, its fold opened (the page opens 其他 around it, on 'tasks:reveal');
+// the page may still be painting the list, so it looks again for a while.
+// expand also expands its digest (a report line opens the card on what it
+// reported) and looks at its result, a digest not written yet or open
+// already too. A session of a line of work has no card: its line's row
+// stands for it.
 export function revealTask(id, { expand = false } = {}) {
+  if (lines.has(id)) return;
   const sel = '#pl-task .tk-card[data-id="' + CSS.escape(id) + '"]';
   let tries = 0;
   const look = () => {
-    if (onlyNew && byId.has(id) && !onlyNew.has(id) && !byId.get(id).new) {
-      onlyNew = null;
-      paintNews();
+    const t = byId.get(id);
+    const fold = t ? foldOf(t) : '';
+    if (fold && !openFolds.has(fold)) {
+      openFolds.add(fold);
       repaintAll();
     }
     let el = document.querySelector(sel);
-    const fold = el && el.closest('details.tk-sec-done');
-    if (fold && !fold.open) fold.open = true;
     if (el && el.getClientRects().length) {
-      const t = byId.get(id);
       if (expand && t && t.kind === 'session' && t.digest && digestOpen !== id) {
         digestOpen = id;
         loadDigest(id);
@@ -802,22 +828,21 @@ export function revealTask(id, { expand = false } = {}) {
 // marks (only what the user was shown, never one new since the last read).
 const newIds = () => [...byId.values()].filter((t) => t.new).map((t) => t.id);
 const newCount = () => newIds().length;
+// newResults is how many tasks, as last read, have a new result: the
+// header's count, and the "⋯" menu's 全部已读 on a phone.
+export const newResults = () => newCount();
 
 // paintNews writes the Planner page header's "N 件新结果 · 全部已读",
-// hidden while none is new. The filter ends once none of its cards is
-// listed any more; while it lasts the list's own bar ends it.
+// hidden while none is new.
 function paintNews() {
   const box = document.getElementById('pl-news');
-  if (onlyNew && ![...onlyNew].some((id) => byId.has(id)) && !newCount()) onlyNew = null;
   if (!box) return;
   const n = newCount();
   box.hidden = !n;
-  const btn = box.querySelector('[data-action="tasks-only-new"]');
+  const btn = box.querySelector('[data-action="tasks-show-new"]');
   if (!btn) return;
   const text = n + ' 件新结果';
   if (btn.textContent !== text) btn.textContent = text;
-  btn.setAttribute('aria-pressed', onlyNew ? 'true' : 'false');
-  btn.title = onlyNew ? '显示全部任务' : '只看有新结果的任务';
 }
 
 // MAX_SEEN_IDS is what one POST /api/tasks/seen takes (tasks.maxSeenIDs).
@@ -932,7 +957,10 @@ nzBus.addEventListener('session:select', () => {
 // node before is dropped (fetchTasks).
 nzBus.addEventListener('planner:node', () => {
   gen++; readAt = 0; failedAt = 0;
-  digestOpen = ''; digests.clear(); onlyNew = null;
+  digestOpen = ''; digests.clear();
+  // The lines were the node before's; its own ledger, if this page can
+  // read it, says them anew.
+  lines = new Set();
   unwatched.clear();
   // The node before's marks would lay its tasks over this one's list; a
   // request still out for one finds its mark gone and leaves the list alone.
@@ -1125,6 +1153,11 @@ nzBus.addEventListener('watch:changed', (e) => {
 });
 
 registerActions({
+  'tasks-fold': (el) => {
+    const key = el.dataset.key || '';
+    if (!openFolds.delete(key)) openFolds.add(key);
+    repaintAll();
+  },
   'task-more': (el) => {
     const id = el.dataset.id || '';
     actsOpen = actsOpen === id ? '' : id;
@@ -1142,31 +1175,34 @@ registerActions({
     repaintAll();
     if (digestOpen) seenTask(id);
   },
-  // "N 件新结果" shows only those cards, and again all; on a phone it
-  // unfolds the left block they are in.
-  'tasks-only-new': () => {
-    onlyNew = !onlyNew && newCount() ? new Set(newIds()) : null;
-    paintNews();
-    repaintAll();
-    if (onlyNew) {
-      nzBus.dispatchEvent(new CustomEvent('tasks:reveal', { detail: {} }));
-      document.getElementById('pl-task')?.scrollIntoView({ block: 'start' });
+  // "N 件新结果" brings what has a new result into view: the folds holding
+  // such a card open, and the page (planner_view.js, 'tasks:reveal') opens
+  // 其他 around them, unfolds a phone's left block and scrolls to the first
+  // — a line's row saying 新结果, or a card here.
+  'tasks-show-new': () => {
+    let other = false;
+    for (const t of byId.values()) {
+      const f = t.new ? foldOf(t) : '';
+      if (!f) continue;
+      other = true;
+      openFolds.add(f);
     }
+    repaintAll();
+    nzBus.dispatchEvent(new CustomEvent('tasks:reveal', { detail: { news: true, other } }));
   },
   // 全部已读 marks what the list shows new (a result since its last read
-  // stays new), and ends the filter: nothing is left to look at in it.
+  // stays new).
   'tasks-seen-all': () => {
     const ids = newIds();
-    onlyNew = null;
     if (ids.length) markSeen(ids);
-    else { paintNews(); repaintAll(); }
   },
   'task-done': (el) => setState(el, el.dataset.id, 'done'),
   'task-doing': (el) => setState(el, el.dataset.id, 'doing'),
   'task-reopen': (el) => setState(el, el.dataset.id, 'doing'),
   'task-stop': (el) => el.dataset.id && post(el, plannerAPI(NZ_CONTRACT.API.tasks_stop), { id: el.dataset.id }, '没有停下：', { state: 'done', why: STOPPED_WHY }),
-  // The Planner page opens on the card; planner_view.js unfolds the phone's
-  // left block it is in ('tasks:reveal').
+  // The Planner page opens on the session: planner_view.js shows the line
+  // of work it is one of, else opens 其他 (and a phone's left block) around
+  // its card ('tasks:reveal').
   'task-reveal': (el) => {
     const id = el.dataset.id || '';
     if (!id) return;

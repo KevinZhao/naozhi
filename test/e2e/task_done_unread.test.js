@@ -1,5 +1,5 @@
 // E2E: a done task is not over for the user until they looked at its result
-// (planner RFC D136). One not looked at is listed first, under 做完了，等你看;
+// (planner RFC D136). One not looked at is listed first under 其他's 会话;
 // read, it stays there until the page is opened again, then it is in the
 // 已完成 fold. A done task's session that was put away still opens on its
 // record, saying it is put away and how to get it back; a record that
@@ -7,6 +7,7 @@
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
+const { openOther } = require('./planner_left');
 
 const PLANNER = 'planner:main';
 const now = Date.now();
@@ -50,14 +51,19 @@ async function open(page, data) {
 test('a done task not looked at is listed first, and joins 已完成 only after it was read', async ({ page }) => {
   const mock = await open(page, tasks());
   try {
-    const fresh = page.locator('#pl-task .tk-sec-fresh');
-    await expect(fresh.locator('.tk-sec-h')).toHaveText('做完了，等你看 1');
+    // 其他's line carries its dot while it is folded.
+    await expect(page.locator('#pl-other-toggle')).toHaveText('其他 会话 1 · 已完成 2');
+    await expect(page.locator('#pl-other-sum .tk-new')).toHaveCount(1);
+    await openOther(page, 'sess');
+    const fresh = page.locator('#pl-task .tk-sec-sess');
+    await expect(fresh.locator('.tk-sec-h')).toHaveText('会话 1');
     await expect(fresh.locator('.tk-card')).toHaveAttribute('data-id', UNREAD);
+    await expect(fresh.locator('.tk-card')).toHaveClass(/tk-fresh/);
     await expect(card(page, UNREAD).locator('.tk-report')).toContainText('FRA i8g 空闲 681 台。');
-    // The fold holds only what was looked at.
+    // 已完成 holds only what was looked at.
     const fold = page.locator('#pl-task .tk-sec-done');
-    await expect(fold.locator('summary')).toHaveText('已完成 2');
-    await fold.locator('summary').click();
+    await expect(fold.locator('.tk-sec-h')).toHaveText('已完成 2');
+    await openOther(page, 'done');
     await expect(fold.locator('.tk-card')).toHaveCount(2);
     await expect(fold.locator('.tk-card[data-id="' + UNREAD + '"]')).toHaveCount(0);
 
@@ -70,8 +76,9 @@ test('a done task not looked at is listed first, and joins 已完成 only after 
     // The page opened again: it is in 已完成 now.
     await page.click('#abnav-chat');
     await page.click('#abnav-planner');
-    await expect(page.locator('#pl-task .tk-sec-fresh')).toHaveCount(0);
-    await expect(page.locator('#pl-task .tk-sec-done summary')).toHaveText('已完成 3');
+    await expect(page.locator('#pl-task .tk-sec-sess')).toHaveCount(0);
+    await expect(page.locator('#pl-task .tk-sec-done .tk-sec-h')).toHaveText('已完成 3');
+    await expect(page.locator('#pl-other-toggle')).toHaveText('其他 已完成 3');
   } finally {
     mock.server.close();
   }
@@ -80,7 +87,7 @@ test('a done task not looked at is listed first, and joins 已完成 only after 
 test('a done task put away opens on its record; one whose record is gone says so', async ({ page }) => {
   const mock = await open(page, tasks());
   try {
-    await page.locator('#pl-task .tk-sec-done summary').click();
+    await openOther(page, 'done');
     await card(page, AWAY).locator('.tk-open').click();
     const pane = page.locator('#pl-sess');
     await expect(pane.locator('#pl-sess-stream')).toContainText('清完了：删了 5 个已合并的 worktree。');

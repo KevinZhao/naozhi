@@ -16,6 +16,7 @@
 // and custody given up shows on the health table and the task card (D2).
 const { test, expect } = require('@playwright/test');
 const { startMockServer, defaultSessions } = require('./mock-server');
+const { openOther } = require('./planner_left');
 const { waitForWs } = require('./shim_wait');
 
 const PLANNER = 'planner:main';
@@ -371,7 +372,7 @@ for (const [name, vp] of [['desktop', DESKTOP], ['phone', PHONE]]) {
       await expect(reply.locator('.pl-scard[data-key="' + B + '"]')).not.toContainText('reviewing code');
       // One count: the left column lists the question, not the notice (D5).
       if (name === 'phone') {
-        await expect(page.locator('#pl-left-toggle')).toHaveText('等你 1 · 任务 0');
+        await expect(page.locator('#pl-left-toggle')).toHaveText('要你处理 1 · 事 0');
         await page.click('#pl-left-toggle');
       }
       await expect(page.locator('#pl-wait .pl-card')).toHaveCount(1);
@@ -436,6 +437,7 @@ test('custody given up shows on the health table and the task card; custody on g
     await waitForWs(page, 'CONNECTED');
     await page.click('#abnav-planner');
     // The mark says 已停; why is in its title (Q4).
+    await openOther(page, 'sess');
     await expect(page.locator('#pl-task .tk-card[data-id="' + TASK + '"] .custody-chip')).toHaveText('托管已停');
     await expect(page.locator('#pl-task .tk-card[data-id="' + TASK + '"] .custody-chip')).toHaveAttribute('title', /托管重试了 3 次还是出错/);
     await expect(page.locator('#pl-task .tk-card[data-id="' + task2 + '"]')).toBeVisible();

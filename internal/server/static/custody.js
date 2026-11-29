@@ -153,7 +153,7 @@ export function custodyChipHtml(key, toggle) {
 // watchChipHtml is key's 观察 switch, beside the custody chip.
 export function watchChipHtml(key) {
   const on = watchOf(key);
-  const title = on ? '观察开着：网关看着它、写摘要、放进任务的「你开的」；不发任何消息\n点一下关掉' : '观察关着：不进任务、不写摘要\n点一下打开';
+  const title = on ? '观察开着：网关看着它、写摘要、列进 Planner 页的「其他 · 会话」；不发任何消息\n点一下关掉' : '观察关着：不列进 Planner 页、不写摘要\n点一下打开';
   return '<button type="button" class="watch-chip watch-' + (on ? 'on' : 'off') + '" data-action="watch-toggle" data-key="' + escAttr(key) +
     '" aria-pressed="' + (on ? 'true' : 'false') + '" title="' + escAttr(title) + '" aria-label="' + (on ? '观察：开' : '观察：关') + '">' +
     '<span class="custody-chip-l">观察</span><span class="custody-chip-s">' + (on ? '开' : '关') + '</span></button>';
@@ -377,7 +377,7 @@ function toggle(el) {
 
 // watchToast says what a click on 观察 just did (no title to hover on a
 // phone).
-export const watchToast = (on) => on ? '观察已开：写摘要、放进任务的「你开的」；不发任何消息' : '观察已关：不进任务、不写摘要（托管不受影响）';
+export const watchToast = (on) => on ? '观察已开：写摘要、列进 Planner 页的「其他 · 会话」；不发任何消息' : '观察已关：不列进 Planner 页、不写摘要（托管不受影响）';
 
 function toggleWatch(el) {
   const key = el.dataset.key;

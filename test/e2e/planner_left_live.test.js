@@ -1,4 +1,4 @@
-// E2E: the Planner page's left column and its task cards (tasks.js,
+// E2E: the Planner page's left column and the task cards under its 其他 (tasks.js,
 // planner_resize.js). The column's width is dragged on its separator (or set
 // with the arrow keys), kept across reloads and reset by a double click; a
 // phone lays it out full width with no separator. Every task card is the
@@ -11,6 +11,7 @@
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
+const { openOther } = require('./planner_left');
 
 const PLANNER = 'planner:main';
 const now = Date.now();
@@ -51,6 +52,7 @@ async function openPlanner(page, mock) {
   await page.goto(mock.url + '/dashboard');
   await waitForWs(page, 'CONNECTED');
   await page.click('#abnav-planner');
+  await openOther(page, 'sess', 'promise');
   await expect(page.locator('#pl-task .tk-card').first()).toBeVisible();
 }
 
@@ -114,10 +116,11 @@ test('on a phone the column is full width with no separator, whatever was saved'
     await waitForWs(page, 'CONNECTED');
     await page.click('#abnav-planner');
     await page.click('#pl-left-toggle');
+    await openOther(page, 'sess');
     await expect(page.locator('#pl-task .tk-card').first()).toBeVisible();
     await expect(page.locator('#pl-resizer')).toBeHidden();
     expect(await leftWidth(page)).toBe(390);
-    const widths = await page.locator('#pl-task .tk-sec-doing .tk-card').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
+    const widths = await page.locator('#pl-task .tk-sec-sess .tk-card').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
     expect(new Set(widths).size).toBe(1);
     expect(widths[0]).toBeLessThanOrEqual(390);
     await page.screenshot({ path: test.info().outputPath('left-phone.png') });
@@ -133,8 +136,8 @@ test('task cards are one width, their status lines say what each session does, e
   const mock = await server(tasks());
   try {
     await openPlanner(page, mock);
-    // The five sessions under 进行中 and the promise under 你的待办与提醒.
-    const cards = page.locator('#pl-task :is(.tk-sec-doing, .tk-sec-promise) .tk-card');
+    // The five sessions under 会话 and the promise under 你的待办与提醒.
+    const cards = page.locator('#pl-task :is(.tk-sec-sess, .tk-sec-promise) .tk-card');
     await expect(cards).toHaveCount(6);
     await expect(page.locator('#pl-task .tk-sec-promise .tk-card')).toHaveCount(1);
     // One width, the column's, however long or unbroken a title is; the

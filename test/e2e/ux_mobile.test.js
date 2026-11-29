@@ -242,7 +242,7 @@ for (const theme of ['light', 'dark']) {
       await waitForWs(page, 'CONNECTED');
       await page.locator('#abnav-planner').click();
       const h = (loc) => loc.evaluate((el) => el.getBoundingClientRect().height);
-      const news = page.locator('#pl-news [data-action="tasks-only-new"]');
+      const news = page.locator('#pl-news [data-action="tasks-show-new"]');
       await expect(news).toBeVisible();
       expect(await h(news)).toBeGreaterThanOrEqual(32);
       await page.locator('#pl-more > summary').click();

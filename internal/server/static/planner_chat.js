@@ -15,6 +15,8 @@
 //     (tasks.js's task-stop): its status line, then its milestones (the
 //     bubbles the chat view shows), and 原始记录 adds the tool calls. Its
 //     events are polled while the page is visible; the workbench follows it.
+//   - a line of work chosen in the left column (fronts.js) shows here
+//     (showThing): for now as its most recently active session.
 //   - 交给 Planner, beside the chat view's input, sends the session's
 //     reference with what is typed and the attachments in that input. A
 //     session opened here is already in front of the Planner, so its input
@@ -595,7 +597,7 @@ async function loadSession(reset) {
     if (st.sess === p && gen === p.gen && !p.events.length) {
       const box = $('pl-sess-stream');
       if (box && box.querySelector(':scope > .pl-empty') && !p.pending) {
-        box.innerHTML = '<div class="pl-empty">读不到这个会话的记录<span>它不在会话列表里了；在“任务”里重新打开，或到历史里找它</span></div>';
+        box.innerHTML = '<div class="pl-empty">读不到这个会话的记录<span>它不在会话列表里了；在左栏“其他”里重新打开，或到历史里找它</span></div>';
       }
     }
   } finally {
@@ -616,22 +618,36 @@ export function showPlannerLeft(open, keepEntry) {
   else popEntry(ENTRY_LEFT);
 }
 
+// noteShown says what the middle column shows now on nzBus
+// ('planner:shown'): the session opened and the line of work it was opened
+// as (thing, '' for a session opened by itself), or neither for the
+// Planner's own conversation. The left column lights the row it names.
+function noteShown() {
+  nzBus.dispatchEvent(new CustomEvent('planner:shown', { detail: { thing: st.sess ? st.sess.thing : '', key: st.sess ? st.sess.key : '' } }));
+}
+
 // openPlannerSession opens key in the middle column, folding the phone's left
-// block a 任务 title was tapped in, and marks its new result read. pending
+// block a title was tapped in, and marks its new result read. pending
 // is a message just sent to it, shown until its log has a user event.
 // opts.raw opens it on its raw record, tool calls and all (D124: a card's
 // 原始记录, its digest's 看原始记录), scrolled to the latest, also when it is
 // open already. Every other opening starts on its milestones: the switch is
-// not remembered, or a title clicked later would open raw too.
+// not remembered, or a title clicked later would open raw too. opts.thing
+// is the line of work it is opened as (showThing).
 export function openPlannerSession(key, pending, opts) {
   if (!key || key === PLANNER_KEY) return;
   const raw = !!(opts && opts.raw);
+  const thing = (opts && opts.thing) || '';
   showPlannerLeft(false, true);
   pushEntry(ENTRY_SESS);
   // Opening it looks at its new result (§15.12 ④), also a remote node's,
   // which no viewing frame reaches.
   seenTask(key);
   if (st.sess && st.sess.key === key) {
+    if (thing && st.sess.thing !== thing) {
+      st.sess.thing = thing;
+      noteShown();
+    }
     // Switched or on its raw record already, it lands on the latest.
     if (raw) {
       st.sess.raw = true;
@@ -644,7 +660,8 @@ export function openPlannerSession(key, pending, opts) {
   // title: what the 单独聊 line it was opened from calls it, for once the
   // list no longer does (ended).
   st.sess = { key, node: plannerHost.node, events: [], uuids: new Set(), lastTime: 0, raw, loading: false, gen: 0, timer: 0, pending: pending || '',
-    title: (opts && opts.title) || '' };
+    title: (opts && opts.title) || '', thing };
+  noteShown();
   restoreDraft();
   $('planner-main')?.classList.add('pl-sess-open');
   const pane = $('pl-sess');
@@ -685,8 +702,34 @@ export function closePlannerSession(quiet, fromBack) {
   if (!quiet) {
     paintComposer();
     followPlannerSubject(PLANNER_KEY);
+    noteShown();
   }
 }
+
+// showThing shows a line of work chosen in the left column (fronts.js
+// openThing, 'planner:thing': its id, name and the session to show of it),
+// id '' the Planner's own conversation.
+//
+// This is where the line's own conversation goes (§15.24 ③ 中栏, the
+// gateway's GET /api/planner/fronts/talk). Until the middle column has it, a
+// line shows as its most recently active session, in the session view that
+// was here; a line with no session yet goes to the Planner's conversation
+// with "继续「名称」" in the input box for you to send, which is how the
+// Planner takes it up.
+function showThing({ id, name, key }) {
+  if (id && key) {
+    openPlannerSession(key, '', { thing: id });
+    return;
+  }
+  closePlannerSession(false);
+  showPlannerLeft(false);
+  const input = $('pl-input');
+  if (!id || !input || input.disabled || input.value) return;
+  input.value = '继续「' + name + '」';
+  fitInput(input);
+  input.focus();
+}
+nzBus.addEventListener('planner:thing', (e) => showThing(e.detail || {}));
 
 // ---- 单独聊 ----
 

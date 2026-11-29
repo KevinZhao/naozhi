@@ -16,6 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const { test, expect } = require('@playwright/test');
 const { startMockServer, defaultSessions } = require('./mock-server');
+const { openOther } = require('./planner_left');
 const { waitForWs } = require('./shim_wait');
 const { openSessionCard } = require('./session_nav');
 
@@ -69,6 +70,12 @@ async function shot(page, name) {
   }
 }
 
+// openTask opens a session from its card under 其他's 会话, unfolded first.
+async function openTask(page, id) {
+  await openOther(page, 'sess');
+  await page.locator(`#pl-task .tk-card[data-id="${id}"] .tk-open`).click();
+}
+
 async function openPlanner(page, mock) {
   await page.goto(mock.url + '/dashboard');
   await waitForWs(page, 'CONNECTED');
@@ -93,10 +100,10 @@ test('phone: the system back closes a session opened from 任务 and folds the l
     const pane = page.locator('#pl-sess');
     const main = page.locator('#planner-main');
 
-    // 任务 title → the session takes the screen; back closes it.
+    // A session's title → the session takes the screen; back closes it.
     await page.click('#pl-left-toggle');
     await expect(main).toHaveClass(/pl-left-open/);
-    await page.locator(`#pl-task .tk-card[data-id="${TASK_A}"] .tk-open`).click();
+    await openTask(page, TASK_A);
     await expect(pane).toBeVisible();
     await expect(page.locator('#pl-sess-name')).toHaveText('iso 周报');
     await shot(page, 'phone-sess-open');
@@ -117,7 +124,7 @@ test('phone: the system back closes a session opened from 任务 and folds the l
     // The breadcrumb takes its entry along: one back after it leaves the page,
     // as it did before the session opened.
     await page.click('#pl-left-toggle');
-    await page.locator(`#pl-task .tk-card[data-id="${TASK_B}"] .tk-open`).click();
+    await openTask(page, TASK_B);
     await expect(pane).toBeVisible();
     await page.click('#pl-sess .pl-crumb [data-action="planner-close-session"]');
     await expect(pane).toBeHidden();
@@ -129,7 +136,7 @@ test('phone: the system back closes a session opened from 任务 and folds the l
   }
 });
 
-test('a 等你 whose first read failed is read again with the socket up', async ({ browser }) => {
+test('要你处理 whose first read failed is read again with the socket up', async ({ browser }) => {
   test.setTimeout(90000);
   const ctx = await browser.newContext(DESK);
   const page = await ctx.newPage();
@@ -142,7 +149,7 @@ test('a 等你 whose first read failed is read again with the socket up', async 
       failing ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }) : route.fallback());
     await openPlanner(page, mock);
     const wait = page.locator('#pl-wait');
-    await expect(wait.locator('.pl-empty')).toHaveText('连上后显示');
+    await expect(wait.locator('.pl-none')).toHaveText('连上后显示');
     await shot(page, 'inbox-failed');
 
     // The socket stays up and the list does not change: no frame re-reads it.
@@ -183,14 +190,14 @@ test('the input box keeps each target\'s draft: a 单独聊\'s, a task\'s, the P
     expect(mock.plannerSendCalls).toEqual([]);
 
     // Task A, then task B straight from it: each its own.
-    await page.locator(`#pl-task .tk-card[data-id="${TASK_A}"] .tk-open`).click();
+    await openTask(page, TASK_A);
     await expect(page.locator('#pl-sess-name')).toHaveText('iso 周报');
     await expect(input).toHaveValue('');
     await input.fill('iso 给 A 的话');
-    await page.locator(`#pl-task .tk-card[data-id="${TASK_B}"] .tk-open`).click();
+    await openTask(page, TASK_B);
     await expect(page.locator('#pl-sess-name')).toHaveText('iso 压测');
     await expect(input).toHaveValue('');
-    await page.locator(`#pl-task .tk-card[data-id="${TASK_A}"] .tk-open`).click();
+    await openTask(page, TASK_A);
     await expect(input).toHaveValue('iso 给 A 的话');
 
     // The 单独聊's comes back with it.
@@ -245,7 +252,7 @@ test('an ended 单独聊\'s line opens it under its title, saying it ended; 结�
   }
 });
 
-test('desktop: filtered to the new results, 全部已读 shows once', async ({ browser }) => {
+test('desktop: "N 件新结果" brings them into view, 全部已读 shows once', async ({ browser }) => {
   test.setTimeout(60000);
   const ctx = await browser.newContext(DESK);
   const page = await ctx.newPage();
@@ -255,19 +262,17 @@ test('desktop: filtered to the new results, 全部已读 shows once', async ({ b
     inbox: { open: [], closed: [], counts: { open: 0, badge: 0 } }, custody: { paused: false, sessions: [] } });
   try {
     await openPlanner(page, mock);
-    const news = page.locator('#pl-news [data-action="tasks-only-new"]');
+    const news = page.locator('#pl-news [data-action="tasks-show-new"]');
     await expect(news).toHaveText('1 件新结果');
     const seenAll = page.locator('[data-action="tasks-seen-all"]:visible');
     await expect(seenAll).toHaveCount(1);
+    await expect(page.locator('#pl-other')).toBeHidden();
     await news.click();
-    await expect(page.locator('#pl-task .tk-filter')).toBeVisible();
+    // 其他 and the fold holding it unfold on the card with the new result.
+    await expect(page.locator('#pl-task .tk-card.tk-has-new')).toBeInViewport();
     await expect(seenAll).toHaveCount(1);
-    await expect(page.locator('#pl-task .tk-filter [data-action="tasks-seen-all"]')).toBeVisible();
-    await shot(page, 'news-filtered');
-    // Back to all: the header has it again.
-    await page.locator('#pl-task .tk-filter [data-action="tasks-only-new"]').click();
-    await expect(page.locator('#pl-task .tk-filter')).toHaveCount(0);
     await expect(page.locator('#pl-news .pl-news-all')).toBeVisible();
+    await shot(page, 'news-shown');
     expect(errors).toEqual([]);
   } finally {
     await ctx.close();
@@ -289,7 +294,7 @@ test('phone: folding the left block unfolded over a session shows the session ag
     const pane = page.locator('#pl-sess');
     const main = page.locator('#planner-main');
     await page.click('#pl-left-toggle');
-    await page.locator(`#pl-task .tk-card[data-id="${TASK_A}"] .tk-open`).click();
+    await openTask(page, TASK_A);
     await expect(page.locator('#pl-sess-name')).toHaveText('iso 周报');
 
     // The toggle folds it: the session is back.
@@ -311,7 +316,7 @@ test('phone: folding the left block unfolded over a session shows the session ag
 
     // Another session opened from the block takes its place: one back closes it.
     await page.click('#pl-left-toggle');
-    await page.locator(`#pl-task .tk-card[data-id="${TASK_B}"] .tk-open`).click();
+    await openTask(page, TASK_B);
     await expect(page.locator('#pl-sess-name')).toHaveText('iso 压测');
     await page.goBack();
     await expect(pane).toBeHidden();
@@ -346,7 +351,7 @@ test('phone: closing a session on the Planner page leaves the chat opened from �
     // The breadcrumb, then the system back.
     for (const how of ['crumb', 'back']) {
       await page.click('#pl-left-toggle');
-      await page.locator(`#pl-task .tk-card[data-id="${TASK_A}"] .tk-open`).click();
+      await openTask(page, TASK_A);
       await expect(pane).toBeVisible();
       if (how === 'crumb') await page.click('#pl-sess .pl-crumb [data-action="planner-close-session"]');
       else await page.goBack();
@@ -395,7 +400,7 @@ test('desktop: each node\'s Planner keeps its own draft', async ({ browser }) =>
     const stream = page.locator('#pl-stream');
     await expect(pick).toHaveValue('local');
     await input.fill('iso 给 EC2 的半句');
-    await page.locator(`#pl-task .tk-card[data-id="${TASK_A}"] .tk-open`).click();
+    await openTask(page, TASK_A);
     await expect(page.locator('#pl-sess-name')).toHaveText('iso 周报');
     await expect(input).toHaveValue('');
 

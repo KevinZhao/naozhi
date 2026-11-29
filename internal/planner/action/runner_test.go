@@ -1225,7 +1225,7 @@ func TestTaskReportBlock(t *testing.T) {
 			}
 			qs := e.questions()
 			if c.state == "need_user" {
-				if len(qs) != 1 || qs[0].Unit != e.key || qs[0].Source != ReportSource(e.key) || qs[0].Why != "派出的任务在等你决定，请在该会话里回复" ||
+				if len(qs) != 1 || qs[0].Unit != e.key || qs[0].Source != ReportSource(e.key) || qs[0].Why != "派出的任务在等你决定" ||
 					!strings.Contains(qs[0].Title, "iso 跑测试 要你决定：测试全部通过") {
 					t.Errorf("questions = %+v, want one on the session", qs)
 				}

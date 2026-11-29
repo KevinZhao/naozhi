@@ -1,10 +1,10 @@
 // E2E: the sessions you opened that the gateway observes (planner RFC
-// §15.12 ⑥, D104). 任务 has a part "你开的" (group "yours") with the same
-// card as a dispatched session's: the state by health (等你, else 在跑 /
+// §15.12 ⑥, D104). They list under 其他's 会话, after the dispatched ones
+// and marked 你开的 (group "yours"), with the same card as a dispatched
+// session's: the state by health (等你, else 在跑 /
 // 空闲 from health and live), a blue dot when a turn ended with you away,
 // no custody mark (off is their default), "⋯" only marking it done or back
-// in progress (no 停止, no 重新打开) and opening its 原始记录; the group's heading counts what the
-// Planner dispatched, not these. A turn of one starting or ending (its
+// in progress (no 停止, no 重新打开) and opening its 原始记录. A turn of one starting or ending (its
 // session_state frame) refetches the list as a dispatched one's does. The
 // session header has 观察 beside the custody chip (not on a dispatched
 // session): a click turns it off through PUT /api/custody {key, watch}, a
@@ -17,6 +17,7 @@ const path = require('path');
 const { test, expect } = require('@playwright/test');
 const { startMockServer, defaultSessions } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
+const { openOther } = require('./planner_left');
 
 const SHOTS = process.env.NZ_SHOTS_DIR || '';
 const PLANNER = 'planner:main';
@@ -86,7 +87,7 @@ async function openSession(page, mock, key, events = []) {
 const VIEWPORTS = [['desktop', { viewport: { width: 1440, height: 900 } }], ['mobile', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }]];
 
 for (const [name, opts] of VIEWPORTS) {
-  test(`你开的 in 任务 (${name})`, async ({ browser }) => {
+  test(`你开的 under 会话 (${name})`, async ({ browser }) => {
     test.setTimeout(60000);
     const ctx = await browser.newContext(opts);
     const page = await ctx.newPage();
@@ -97,14 +98,18 @@ for (const [name, opts] of VIEWPORTS) {
       await waitForWs(page, 'CONNECTED');
       await page.click('#abnav-planner');
       if (name === 'mobile') {
-        // The folded block's 任务 counts what the Planner dispatched.
-        await expect(page.locator('#pl-left-toggle')).toHaveText('等你 0 · 任务 1');
+        // The folded block counts the lines of work, not the sessions.
+        await expect(page.locator('#pl-left-toggle')).toHaveText('要你处理 0 · 事 0');
         await page.click('#pl-left-toggle');
       }
       const group = page.locator('#pl-task');
-      await expect(group.locator('.tk-head')).toHaveText('任务 1');
-      await expect(group.locator('.tk-sec > .tk-sec-h')).toHaveText(['进行中 1', '你开的 3', '已完成 1']);
-      const yours = group.locator('.tk-sec-yours .tk-card');
+      await expect(page.locator('#pl-other-toggle')).toHaveText('其他 会话 4 · 已完成 1');
+      await openOther(page, 'sess');
+      await expect(group.locator('.tk-sec > .tk-sec-h')).toHaveText(['会话 4', '已完成 1']);
+      // After the session the Planner dispatched, each marked 你开的.
+      await expect(group.locator('.tk-sec-sess .tk-card').first().locator('.tk-yours')).toHaveCount(0);
+      const yours = group.locator('.tk-sec-sess .tk-card:has(.tk-yours)');
+      await expect(yours.locator('.tk-yours').first()).toHaveText('你开的');
       await expect(yours.locator('.tk-title')).toHaveText(['iso 飞书里问的 trn2', 'iso 压测 trn2-moe-large', 'iso 调研 ASR']);
       // The state by health, as a dispatched session's card says it.
       await expect(yours.locator('.tk-badge')).toHaveText(['等你', '在跑', '空闲']);
@@ -112,9 +117,9 @@ for (const [name, opts] of VIEWPORTS) {
       await expect(card(page, B).locator('.tk-now')).toHaveText('最后回复：Qwen3-ASR 中文最好');
       // A turn ended with you away: the blue dot.
       await expect(card(page, B).locator('.tk-top > .tk-new:first-child')).toBeVisible();
-      await expect(group.locator('.tk-sec-yours .tk-new')).toHaveCount(1);
+      await expect(yours.locator('.tk-new')).toHaveCount(1);
       // Custody off is their default: no mark.
-      await expect(group.locator('.tk-sec-yours .custody-chip')).toHaveCount(0);
+      await expect(yours.locator('.custody-chip')).toHaveCount(0);
       // The title opens the session in the middle column.
       await expect(card(page, A).locator('.tk-open')).toHaveAttribute('data-key', A);
       await shot(page, 'yours-' + name);
@@ -124,9 +129,9 @@ for (const [name, opts] of VIEWPORTS) {
       await expect(card(page, A).locator('.tk-act')).toHaveText(['标为已完成', '原始记录']);
       await card(page, A).locator('.tk-done').click();
       await expect.poll(() => mock.tasksCalls).toEqual([{ id: A, state: 'done' }]);
-      await expect(group.locator('.tk-sec > .tk-sec-h')).toHaveText(['进行中 1', '你开的 2', '已完成 2']);
+      await expect(group.locator('.tk-sec > .tk-sec-h')).toHaveText(['会话 3', '已完成 2']);
       // A done one goes back in progress, and is not reopened.
-      await group.locator('.tk-sec-done summary').click();
+      await openOther(page, 'done');
       await card(page, DONE).locator('.tk-more').click();
       await expect(card(page, DONE).locator('.tk-act')).toHaveText(['标为进行中', '原始记录']);
       await expect(card(page, DONE).locator('.tk-now')).toHaveText('Planner 判断：周报已发');
@@ -162,7 +167,7 @@ for (const [name, opts] of VIEWPORTS) {
       await expect(chips).toHaveText(['托管关', '观察开']);
       const watch = page.locator('#header-custody .watch-chip');
       await expect(watch).toHaveAttribute('aria-pressed', 'true');
-      await expect(watch).toHaveAttribute('title', /网关看着它、写摘要、放进任务的「你开的」；不发任何消息/);
+      await expect(watch).toHaveAttribute('title', /网关看着它、写摘要、列进 Planner 页的「其他 · 会话」；不发任何消息/);
       // Beside the custody chip, on one row.
       const [c1, c2] = await Promise.all([chips.nth(0).boundingBox(), watch.boundingBox()]);
       expect(Math.abs(c1.y - c2.y)).toBeLessThan(4);
@@ -175,7 +180,7 @@ for (const [name, opts] of VIEWPORTS) {
       // means.
       await watch.click();
       await expect.poll(() => mock.custodyCalls).toEqual([{ key: A, watch: false }]);
-      await expect(page.locator('#toast')).toHaveText('观察已关：不进任务、不写摘要（托管不受影响）');
+      await expect(page.locator('#toast')).toHaveText('观察已关：不列进 Planner 页、不写摘要（托管不受影响）');
       await expect(watch).toHaveText('观察关');
       await expect(watch).toHaveClass(/watch-off/);
       await expect(page.locator('#header-custody .custody-chip')).toHaveText('托管关');
@@ -183,7 +188,7 @@ for (const [name, opts] of VIEWPORTS) {
 
       // The Planner turning it off is a note in that session.
       await openSession(page, mock, B, [{ type: 'text', detail: 'iso 调研完了', time: now - 40 * M, uuid: 'w-t2' }]);
-      await expect(page.locator('#events-scroll .gw-note[data-note-id="wn1"]')).toContainText('观察：已关闭（Planner），不进任务、不写摘要');
+      await expect(page.locator('#events-scroll .gw-note[data-note-id="wn1"]')).toContainText('观察：已关闭（Planner），不列进 Planner 页、不写摘要');
 
       // A dispatched session is a task already: no 观察.
       await openSession(page, mock, TASK);
@@ -193,7 +198,8 @@ for (const [name, opts] of VIEWPORTS) {
       // The session turned off is out of 你开的.
       await page.click('#abnav-planner');
       if (name === 'mobile') await page.click('#pl-left-toggle');
-      await expect(page.locator('#pl-task .tk-sec-yours .tk-card')).toHaveCount(2);
+      await openOther(page, 'sess');
+      await expect(page.locator('#pl-task .tk-sec-sess .tk-card:has(.tk-yours)')).toHaveCount(2);
       await expect(card(page, A)).toHaveCount(0);
     } finally {
       await ctx.close();
@@ -249,6 +255,7 @@ test('a node: a turn ending while you look is seen there', async ({ browser }) =
     await waitForWs(page, 'CONNECTED');
     await page.click('#abnav-planner');
     await page.locator('#pl-host select').selectOption(NODE);
+    await openOther(page, 'sess');
     await expect(card(page, MINE)).toBeVisible();
     await page.click('#abnav-chat');
     await page.locator('.session-card[data-key="' + MINE + '"][data-node="' + NODE + '"]').click();

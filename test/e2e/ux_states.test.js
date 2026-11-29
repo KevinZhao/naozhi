@@ -306,7 +306,8 @@ test('offline after load: the phone block and the stream do not say 0 or nothing
     await page.click('#abnav-planner');
     await expect(page.locator('#pl-stream')).toContainText('加载失败，连上后自动刷新');
     const toggle = page.locator('#pl-left-toggle span');
-    await expect(toggle).toHaveText('等你 3 · 任务');
+    // The ledger was never read: no count of the lines of work is said.
+    await expect(toggle).toHaveText('要你处理 3 · 事');
     await shot(page, 'offline-planner-phone');
   } finally {
     await ctx.close();

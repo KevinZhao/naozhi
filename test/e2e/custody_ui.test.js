@@ -14,6 +14,7 @@
 // system view's health table has no 托管 column.
 const { test, expect } = require('@playwright/test');
 const { startMockServer, defaultSessions } = require('./mock-server');
+const { openOther } = require('./planner_left');
 const { waitForWs } = require('./shim_wait');
 
 const PLANNER = 'planner:main';
@@ -189,6 +190,7 @@ for (const [name, vp] of [['desktop', { viewport: { width: 1440, height: 900 } }
       await expect.poll(() => viewed(mock)).toBe('');
       if (name === 'phone') await page.click('#pl-left-toggle');
       // A dispatched session in custody, as it runs: its card says nothing of it (D2).
+      await openOther(page, 'sess');
       await expect(page.locator('#pl-task .tk-card[data-id="' + TASK + '"]')).toBeVisible();
       await expect(page.locator('#pl-task .custody-chip')).toHaveCount(0);
       await page.locator('#pl-task').screenshot({ path: test.info().outputPath('custody-tasks-' + name + '.png') });

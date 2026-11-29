@@ -237,7 +237,7 @@ const ACTION_TYPES = new Set(['dispatch', 'promise', 'ask', 'status', 'notify', 
 // the gateway did and the tooltip saying it.
 const STOP_HEAD = {
   halt: { k: '⏸ 叫停', tip: '停掉托管、关掉进程，会话还在；你在会话里发一条消息它就接着做' },
-  cancel: { k: '■ 停止', tip: '等于你在“任务”里点停止：记为已完成（已停止）' },
+  cancel: { k: '■ 停止', tip: '等于你在它的会话卡上点停止：记为已完成（已停止）' },
 };
 const STATUS_LABEL = { done: '已完成', doing: '进行中', failed: '失败' };
 const STATUS_MARK = { done: '✓', failed: '✗' };

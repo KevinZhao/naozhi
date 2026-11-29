@@ -15,6 +15,7 @@
 // closes it. A phone shows it full screen, the breadcrumb its way back.
 const { test, expect } = require('@playwright/test');
 const { startMockServer, defaultSessions } = require('./mock-server');
+const { openOther } = require('./planner_left');
 const { waitForWs } = require('./shim_wait');
 
 const PLANNER = 'planner:main';
@@ -390,6 +391,7 @@ test('结束 takes the 单独聊 out of 你开的 at once, not at the next read 
   const mock = await startMockServer({ ws: true, sessions: s, tasks, plannerEvents: plannerEvents(), planner, custody: { paused: false, sessions: [] } });
   try {
     await openPlanner(page, mock);
+    await openOther(page, 'sess');
     const card = page.locator(`#pl-task .tk-card[data-id="${key}"]`);
     await expect(card).toHaveCount(1);
     await card.locator('.tk-title').click();

@@ -11,6 +11,7 @@
 // Desktop and phone.
 const { test, expect } = require('@playwright/test');
 const { startMockServer, defaultSessions } = require('./mock-server');
+const { openOther } = require('./planner_left');
 const { waitForWs } = require('./shim_wait');
 
 const PLANNER = 'planner:main';
@@ -62,7 +63,7 @@ const events = () => [
 ];
 
 for (const vp of [{ name: 'desktop', width: 1280, height: 800 }, { name: 'phone', width: 390, height: 844, isMobile: true, hasTouch: true }]) {
-  test(vp.name + ': a dispatch runs at once, shows its card and stops from 任务', async ({ browser }) => {
+  test(vp.name + ': a dispatch runs at once, shows its card and stops from its card', async ({ browser }) => {
     test.setTimeout(60000);
     const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, isMobile: !!vp.isMobile, hasTouch: !!vp.hasTouch });
     const page = await ctx.newPage();
@@ -125,8 +126,9 @@ for (const vp of [{ name: 'desktop', width: 1280, height: 800 }, { name: 'phone'
       await expect(inline.locator('.pl-card[data-id="in_ask"] .pl-card-acts button')).toHaveText(['发', '不发']);
       await page.screenshot({ path: test.info().outputPath('dispatch-' + vp.name + '.png') });
 
-      // 任务: the dispatched session runs, with 停止.
+      // Under 其他's 会话: the dispatched session runs, with 停止.
       if (vp.isMobile) await page.click('#pl-left-toggle');
+      await openOther(page, 'sess');
       const task = page.locator('#pl-task .tk-card[data-id="' + TASK + '"]');
       await expect(task.locator('.tk-badge')).toHaveText('进行中');
       await task.scrollIntoViewIfNeeded();
@@ -136,11 +138,12 @@ for (const vp of [{ name: 'desktop', width: 1280, height: 800 }, { name: 'phone'
       await task.locator('.tk-stop').click();
       await expect.poll(() => mock.taskStopCalls).toEqual([{ id: TASK }]);
       // Stopping is your decision (§15.7 S2): 已完成, said as 已停止 · 你停的.
+      await expect(page.locator('#pl-other-toggle')).toHaveText('其他 已完成 3');
+      await openOther(page, 'done');
       const stopped = page.locator('#pl-task .tk-sec-done .tk-card[data-id="' + TASK + '"]');
       await expect(stopped.locator('.tk-badge')).toHaveText('已停止');
       await expect(stopped.locator('.tk-now')).toHaveText('你停的');
       await expect(stopped).not.toContainText('失败');
-      await page.locator('#pl-task .tk-sec-done summary').click();
       await stopped.locator('.tk-more').click();
       await expect(stopped.locator('.tk-stop')).toHaveCount(0);
       await expect(stopped.locator('.tk-reopen')).toHaveText('重新打开');

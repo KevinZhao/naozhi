@@ -11,6 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const { test, expect } = require('@playwright/test');
 const { startMockServer, defaultSessions } = require('./mock-server');
+const { openOther } = require('./planner_left');
 const { waitForWs } = require('./shim_wait');
 
 const SHOTS = process.env.NZ_SHOTS_DIR || '';
@@ -90,6 +91,7 @@ for (const vp of VIEWPORTS) {
 
       await page.click('#abnav-planner');
       if (vp.name === 'phone') await page.click('#pl-left-toggle');
+      await openOther(page, 'sess');
       const line = (id) => card(page, id).locator('.tk-status');
       await expect(line(TASK).locator('.tk-badge')).toHaveText('后台中');
       await expect(line(TASK).locator('.tk-now')).toHaveText('3 个任务 · ssh trn2 ./bench.sh <img src=x onerror="…、gh run watch 4242 等');
@@ -130,6 +132,7 @@ test('the task card says the progress line the session\'s notes say', async ({ p
     await page.goto(mock.url + '/dashboard');
     await waitForWs(page, 'CONNECTED');
     await page.click('#abnav-planner');
+    await openOther(page, 'sess');
     const line = (id) => card(page, id).locator('.tk-status');
     await expect(line(TASK).locator('.tk-badge')).toHaveText('后台中');
     await expect(line(TASK).locator('.tk-now')).toHaveText(progress);

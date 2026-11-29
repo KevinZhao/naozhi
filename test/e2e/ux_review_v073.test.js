@@ -175,7 +175,7 @@ for (const scheme of ['dark', 'light']) {
       const empty = page.locator('#pl-stream > .pl-empty');
       await expect(empty).toBeVisible();
       expect(await empty.evaluate(contrast)).toBeGreaterThanOrEqual(4.5);
-      expect(await page.locator('#pl-wait > .pl-empty').evaluate(contrast)).toBeGreaterThanOrEqual(4.5);
+      expect(await page.locator('#pl-wait > .pl-none').evaluate(contrast)).toBeGreaterThanOrEqual(4.5);
       const ex = empty.locator('.pl-example');
       await expect(ex).toHaveText(['今天要做…帮我派出去', '现在都在干什么？', '明早 9 点提醒我…']);
       await page.screenshot({ path: test.info().outputPath(`planner-empty-${scheme}.png`) });

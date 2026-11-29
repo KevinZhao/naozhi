@@ -35,7 +35,7 @@ function inbox() {
 }
 
 for (const vp of [{ name: 'desktop', width: 1280, height: 800 }, { name: 'phone', width: 390, height: 844 }]) {
-  test(`${vp.name}: notify blocks are cards and a Planner notice is not in 等你`, async ({ browser }) => {
+  test(`${vp.name}: notify blocks are cards and a Planner notice is not in 要你处理`, async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
     const page = await ctx.newPage();
     const mock = await startMockServer({
@@ -65,7 +65,7 @@ for (const vp of [{ name: 'desktop', width: 1280, height: 800 }, { name: 'phone'
       // A notice is the morning brief's (D5): the left column lists only
       // what waits on you to act, the badge's count.
       if (vp.name === 'phone') await page.click('#pl-left-toggle');
-      await expect(page.locator('#pl-wait')).toHaveText('没有等你的事');
+      await expect(page.locator('#pl-wait')).toHaveText('没有要你处理的');
       await expect(page.locator('#pl-wait .pl-card[data-id="in_n"]')).toHaveCount(0);
 
       // A push's link to the notice (#planner&item=) still shows it, its
@@ -75,10 +75,10 @@ for (const vp of [{ name: 'desktop', width: 1280, height: 800 }, { name: 'phone'
       await expect(notice).toBeVisible();
       await expect(notice.locator('.pl-card-meta a.pl-link')).toHaveAttribute('href', LINK);
       await expect(notice.locator('.pl-card-meta')).toHaveText('打开原文');
-      // No tasks fixture: GET /api/tasks answers 404, a count never read.
-      if (vp.name === 'phone') await expect(page.locator('#pl-left-toggle')).toHaveText('等你 0 · 任务');
+      // No ledger and no tasks here: the row stays, with what it knows.
+      if (vp.name === 'phone') await expect(page.locator('#pl-left-toggle')).toHaveText('要你处理 0 · 事 0');
       await notice.locator('[data-action="planner-inbox-close"]').click();
-      await expect(page.locator('#pl-wait')).toHaveText('没有等你的事');
+      await expect(page.locator('#pl-wait')).toHaveText('没有要你处理的');
     } finally {
       await ctx.close();
       await new Promise((r) => mock.server.close(r));
