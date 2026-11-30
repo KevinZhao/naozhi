@@ -339,6 +339,22 @@ body:has(#abnav-settings-badge:not([hidden])) .settings-syslink-btn::after{conte
 .fr-add input::placeholder{color:var(--nz-text-dim)}
 .fr-add input:hover,.th-detail .fr-add input{border-color:var(--nz-border)}
 .fr-add input:focus-visible{border-color:var(--nz-border);background:var(--nz-bg-0);outline:2px solid var(--nz-focus);outline-offset:1px}
+/* A line's promises (§15.24), in its panel's 未了 tab after its open items: yours apart from the Planner's. One row each: the box that ticks it off, its text, when it is due. */
+.fr-todo-sec{margin-top:14px}
+.fr-todo-h{margin:0 0 6px;font-size:var(--nz-fs-xs);font-weight:600;color:var(--nz-text-dim)}
+.fr-todos{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px;font-size:var(--nz-fs-sm2)}
+.fr-todo{display:flex;align-items:baseline;gap:6px;min-width:0}
+.fr-todo-c{flex-shrink:0;align-self:flex-start;box-sizing:border-box;width:14px;height:14px;margin:2px 0 0;padding:0;border:1px solid var(--nz-text-dim);border-radius:50%;background:none;color:var(--nz-text-mute);font:inherit;font-size:var(--nz-fs-2xs);line-height:12px;cursor:pointer}
+.fr-todo-c[aria-checked="true"]::before{content:"✓"}
+.fr-todo-c:hover{border-color:var(--nz-text);color:var(--nz-text)}
+.fr-todo-c:focus-visible{outline:2px solid var(--nz-focus);outline-offset:1px}
+.fr-todo-c:disabled{opacity:.5;cursor:default}
+.fr-todo-t{flex:1;min-width:0;color:var(--nz-text);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+.fr-todo.done .fr-todo-t{color:var(--nz-text-dim);text-decoration:line-through}
+.fr-todo-at{flex-shrink:0;font-size:var(--nz-fs-xs);color:var(--nz-text-dim);white-space:nowrap}
+.fr-todo-late{color:var(--nz-status-warn)}
+/* Under a finger the box is one it can hit. */
+@media (pointer: coarse){.fr-todo{align-items:center;gap:8px}.fr-todo-c{align-self:center;width:24px;height:24px;margin:0;line-height:22px;font-size:var(--nz-fs-xs)}}
 .fr-loose-h,.fr-patrol-h{margin:0 2px;font-size:var(--nz-fs-xs);font-weight:600;color:var(--nz-text-dim)}
 .fr-loose,.fr-patrol{padding:0 2px}
 .fr-loose+.fr-loose,.fr-patrol+.fr-patrol{margin-top:8px}

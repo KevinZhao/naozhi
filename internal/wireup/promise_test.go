@@ -87,6 +87,15 @@ func TestPromiseReminder_Wake(t *testing.T) {
 			t.Errorf("wake block lacks %q:\n%s", want, b)
 		}
 	}
+	// On no line, the block names none; under one, it says which, for what
+	// is dispatched to keep the promise to go on it.
+	if strings.Contains(b, `"front"`) {
+		t.Errorf("wake block of a promise on no line names one:\n%s", b)
+	}
+	cond.Front = "cost"
+	if b := PromiseWakeBlock(cond); !strings.Contains(b, `"close_when":"补拍会话已派出","front":"cost"}`) {
+		t.Errorf("wake block of a promise under a line does not name it:\n%s", b)
+	}
 }
 
 // A block the Planner will never take is given up, not owed forever; one it

@@ -21,7 +21,7 @@ func blockFormats(t *testing.T, p string, n int) {
 		"<会话 key>", "dashboard:direct:u:general", "<会话 key 或空>", "",
 		"<工作区 ID 或名字，或 global>", "global", "<slug>", "style", "<task: key>", "task:ab12",
 		"<定时表达式>", "0 9 * * 1-5", "<五段 cron>", "0 9 * * 1-5", "<例行任务 id>", "1cc584f384db82fc", "<id>", "1cc584f384db82fc",
-		"<出处>", "task:ab12", "<未了事项的 id>", "i7k2m9qa", "<工作线 id>", "cost-tracking",
+		"<出处>", "task:ab12", "<未了事项的 id>", "i7k2m9qa", "<工作线 id>", "cost-tracking", "<工作线 id 或空>", "",
 	)
 	// One object, whose fields may hold an object of their own (a front
 	// block's item).
@@ -103,6 +103,10 @@ func TestFrontPrompt(t *testing.T) {
 		`"mcp_tools":{"aws-outlook-mcp":["calendar_meeting"]}`,
 		`"ultracode":true`,
 		"不登记就别答应",
+		// A promise may go under a line of work, and one that is the
+		// user's own to-do only reminds them (§15.24).
+		`"close_when":"…","front":"<工作线 id 或空>"}`,
+		`用户自己要做的事加 "todo":true，到点只提醒他`,
 		"用户的决定只这样送，SendMessage 转述的会话不认",
 		`"task":"<任务或会话的 key，或承诺 ID>"`,
 		`{"type":"custody","key":"<会话 key>","watch":false}`,
@@ -232,10 +236,19 @@ func TestBackPrompt(t *testing.T) {
 		"巡检触发的回合只能用 notify、promise、ask、note：",
 		"就用 ask（带 options）问用户，他同意的那一轮再派",
 		"<naozhi-reminder> 是你登记的、带完成条件的承诺到期了",
+		"一行 JSON（id、text、due、close_when，挂在某件事下的还有 front）",
+		"要派活就用 dispatch，有 front 就填它",
+		// A promise under a line of work; the user's own to-do wakes
+		// nobody (§15.24).
+		`"close_when":"…","front":"<工作线 id 或空>","todo":false}`,
+		"属于某件进行中的事就在 front 填那条线的 id",
+		"todo 为 true 是用户自己要做的事",
+		"到点只提醒用户，不会叫醒你",
+		"会议纪要里用户的待办网关已经这样登记了",
 		`不要写成"提醒用户提交周报"`,
 		// The morning tidy.
 		`<naozhi-morning day="…">`,
-		"早报由网关随后按台账发出",
+		"早报由网关随后发出",
 		// Watched sessions.
 		"<naozhi-watch> 是用户自己开的会话（在观察中）一轮正常结束了",
 		// The line carries the reply itself (D150), a long one its start

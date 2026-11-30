@@ -52,20 +52,23 @@ func (r PromiseReminder) Due(p promise.Promise) {
 	}
 }
 
-// promiseWake is the JSON a due wake names its promise with.
+// promiseWake is the JSON a due wake names its promise with. Front is the
+// line of work the promise is listed under, for what the Planner dispatches
+// to keep it to go on that line.
 type promiseWake struct {
 	ID        string `json:"id"`
 	Text      string `json:"text"`
 	Due       string `json:"due"`
 	CloseWhen string `json:"close_when"`
+	Front     string `json:"front,omitempty"`
 }
 
 // PromiseWakeBlock is the block a due promise wakes the Planner with: which
 // promise, and that its turn is to act on it.
 func PromiseWakeBlock(p promise.Promise) string {
-	data, _ := json.Marshal(promiseWake{ID: p.ID, Text: p.Text, Due: p.Due.Local().Format("1/2 15:04"), CloseWhen: p.CloseWhen})
+	data, _ := json.Marshal(promiseWake{ID: p.ID, Text: p.Text, Due: p.Due.Local().Format("1/2 15:04"), CloseWhen: p.CloseWhen, Front: p.Front})
 	return "<naozhi-reminder>\n" + string(data) + "\n" +
-		"这条承诺到期了，网关已经提醒过用户。按承诺去做（要派活就用 dispatch）；做不了或还不到时候，就向用户说明原因和打算；完成条件满足时用 status 标 done。\n" +
+		"这条承诺到期了，网关已经提醒过用户。按承诺去做（要派活就用 dispatch，带着 front 的填它）；做不了或还不到时候，就向用户说明原因和打算；完成条件满足时用 status 标 done。\n" +
 		"</naozhi-reminder>"
 }
 
