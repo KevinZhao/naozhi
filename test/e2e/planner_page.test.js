@@ -411,14 +411,16 @@ test('planner.enabled off: the page explains it and the stop switch is off', asy
 // scrolls to and highlights it.
 test('briefs sit in the conversation by time, and a push link scrolls to one', async ({ browser }) => {
   const day = (ms) => { const d = new Date(ms); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
-  const md = (n) => '## 早报 · iso\n\n完成 ' + n + '\n\n### 完成的（' + n + '）\n- iso 周报会话 · 11-04 18:00\n';
+  // The brief as the gateway writes it (§15.24, D152): the day's agenda.
+  const md = (n) => '自 11/3 08:30 以来：要你定 1 · 今天日程 1 · 新结果 ' + n + '\n\n### 要你定的（1）\n- iso 要不要连旧接口一起删 · 「网关重构」 · 已等 2 小时\n' +
+    '\n### 今天的日程（1）\n- 10:00–10:30 · iso 周会\n\n### 新结果（' + n + '）\n- 「网关重构」 · [iso 周报会话](#session=task%3Aab12)\n';
   const yesterday = now - 86400000;
   // A long conversation after today's brief, so the link has to scroll.
   const events = plannerEvents();
   for (let i = 0; i < 30; i++) events.push({ type: 'text', detail: 'iso 后来的消息 ' + i + '\n\n' + '一段话。'.repeat(20), time: now - 50000 + i * 100, uuid: 'pl-l' + i });
   const briefs = [
-    { day: day(now - 57000), at: iso(now - 57000), sent: true, counts: { done: 2 }, markdown: md(2) },
-    { day: day(yesterday), at: iso(yesterday), sent: true, counts: { done: 1 }, markdown: md(1) },
+    { day: day(now - 57000), at: iso(now - 57000), sent: true, counts: { waiting: 1, meetings: 1, results: 2 }, markdown: md(2) },
+    { day: day(yesterday), at: iso(yesterday), sent: true, counts: { waiting: 1, meetings: 1, results: 1 }, markdown: md(1) },
   ];
   for (const [name, viewport, extra] of [['desktop', { width: 1440, height: 900 }, {}], ['mobile', { width: 390, height: 844 }, { isMobile: true, hasTouch: true }]]) {
     const ctx = await browser.newContext({ viewport, ...extra });
@@ -446,7 +448,8 @@ test('briefs sit in the conversation by time, and a push link scrolls to one', a
       await expect(old).not.toHaveAttribute('open', '');
       await expect(today).toHaveAttribute('open', '');
       await expect(today.locator('summary')).toHaveText(/^早报 · \d{1,2}\/\d{1,2} \d\d:\d\d$/);
-      await expect(today.locator('.md .md-h3')).toHaveText('完成的（2）');
+      // What waits on you first, then the calendar, then the new results.
+      await expect(today.locator('.md .md-h3')).toHaveText(['要你定的（1）', '今天的日程（1）', '新结果（2）']);
       // Opened at the end of the conversation, today's brief is far above.
       await expect(today).not.toBeInViewport();
       await page.screenshot({ path: test.info().outputPath('planner-brief-end-' + name + '.png') });

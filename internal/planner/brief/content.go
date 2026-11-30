@@ -28,10 +28,10 @@ import (
 // Rendering caps.
 const (
 	maxItems = 10 // per section; the rest become a count
-	// maxFrontItems is how many open items the brief lists under a line.
-	maxFrontItems = 3
-	// maxPatrolNew is how many of the patrol's new findings are listed.
+	// maxPatrolNew is how many of the patrol's new findings are listed,
+	// and maxListed how many of a workspace's that wait on the user.
 	maxPatrolNew = 3
+	maxListed    = 3
 	titleRunes   = 80
 	// maxSlack is how many unread Slack conversations are listed: more than
 	// a section's, as the digest is what the user reads them by.
@@ -42,11 +42,11 @@ const (
 	// maxPRLinks is how many PRs a finished session's line links; more are
 	// counted.
 	maxPRLinks = 3
-	// frontIdle is how long a line of work goes unchanged before the brief
-	// says so.
-	frontIdle = 3 * 24 * time.Hour
 	// maxTidy is how many sessions the morning tidy lists.
 	maxTidy = 30
+	// askFrontSource opens the source of a question the Planner asks about
+	// a line of work (§15.24, D151: "ask:front:<line ID>").
+	askFrontSource = "ask:front:"
 )
 
 // ref is a unit as a brief line shows it.
@@ -69,6 +69,20 @@ type doneItem struct {
 	// after it; Retries are the retries custody sent it.
 	Recovered bool
 	Retries   int
+	// Remote is another node's session: this node's 任务 list knows nothing
+	// of it, so its finishing in the window is all there is to say.
+	Remote bool
+}
+
+// resultItem is a line of 新结果: a line of work with a result the user has
+// not looked at (Line, its latest such session to open, More the others), a
+// session on no line that has one, or another node's session that finished
+// in the window (Done).
+type resultItem struct {
+	ref
+	Line string
+	More int
+	Done *doneItem
 }
 
 type failedItem struct {
@@ -101,6 +115,8 @@ type inboxItem struct {
 	Title   string
 	Why     string
 	Created time.Time
+	// Thing is the line of work the item is about, by name; "" for none.
+	Thing string
 }
 
 type taskItem struct {
@@ -135,15 +151,15 @@ type input struct {
 	Midway time.Time
 	// Fronts are the lines of work in progress, the latest updated first.
 	Fronts []front.Front
-	// Items are the open items of those lines, by line, oldest first.
-	Items map[string][]front.Item
 	// Projects is the project patrol's part.
 	Projects ProjectPatrol
 	// Done are the sessions handed out (the Planner's dispatches, another
-	// node's) that finished; Yours the ones the user opened that got
-	// somewhere, which the user was there for and the brief only names.
+	// node's) that finished in the window; Yours the ones the user opened
+	// that got somewhere. They are what the morning tidy reads; the brief
+	// lists Results, what of them the user has yet to look at.
 	Done    []doneItem
 	Yours   []doneItem
+	Results []resultItem
 	Failed  []failedItem
 	Custody custodyTally
 	// Routines are the cron jobs whose latest successful result changed;
@@ -151,7 +167,8 @@ type input struct {
 	Routines  []routineItem
 	Unchanged int
 	// Waiting (questions, decisions) and Errors are the open items the
-	// badge counts; the brief only counts them (D5).
+	// badge counts: the brief lists the first, what waits on the user's
+	// say, and counts the second.
 	Waiting []inboxItem
 	Errors  []inboxItem
 	// Notices are the open notices the brief carries (§15.1, D5), closed
@@ -167,7 +184,7 @@ func (in input) counts() Counts {
 	c := Counts{Meetings: len(in.Meetings), Replies: len(in.Replies), Deadlines: len(in.Deadlines),
 		Done: len(in.Done), Yours: len(in.Yours), Fronts: len(in.Fronts), Failed: len(in.Failed), Waiting: len(in.Waiting), Errors: len(in.Errors),
 		Tasks: len(in.Tasks), Planner: len(in.Held), Routines: len(in.Routines), Notices: len(in.Notices),
-		Slack: max(in.SlackTotal, len(in.Slack)), Parked: len(in.Parked),
+		Slack: max(in.SlackTotal, len(in.Slack)), Parked: len(in.Parked), Results: len(in.Results),
 		Custody: in.Custody.Retries + in.Custody.Stopped + in.Custody.Answered}
 	if !in.Midway.IsZero() {
 		c.Midway = 1
@@ -175,6 +192,7 @@ func (in input) counts() Counts {
 	p := in.Projects
 	c.Patrol = len(p.PRs) + len(p.New) + len(p.Stopped)
 	c.PatrolNews = len(p.New) + len(p.Stopped)
+	c.PatrolListed = len(p.Listed)
 	for _, pr := range p.PRs {
 		if pr.Fresh {
 			c.PatrolNews++
@@ -361,7 +379,7 @@ func (b *Briefer) gather(since, now time.Time) input {
 		if live && u.State != health.Idle && u.State != health.Unknown {
 			continue
 		}
-		d := doneItem{ref: r, Unit: id, At: s.doneAt, Files: len(s.files), PRs: s.prs, Recovered: recovered, Retries: s.retries}
+		d := doneItem{ref: r, Unit: id, At: s.doneAt, Files: len(s.files), PRs: s.prs, Recovered: recovered, Retries: s.retries, Remote: kind == health.KindRemote}
 		if kind == health.KindSession && !sessionkey.IsTaskKey(id) {
 			in.Yours = append(in.Yours, d)
 		} else {
@@ -371,20 +389,47 @@ func (b *Briefer) gather(since, now time.Time) input {
 	if b.cfg.Fronts != nil {
 		in.Fronts = b.cfg.Fronts()
 	}
-	if b.cfg.Items != nil && len(in.Fronts) > 0 {
-		in.Items = map[string][]front.Item{}
-		for _, it := range b.cfg.Items() {
-			// What the patrol filed is the patrol's part of the brief, as the
-			// page lists it apart: a line's items are the ones its row counts.
-			if it.Front != "" && it.From != front.FromPatrol {
-				in.Items[it.Front] = append(in.Items[it.Front], it)
+	var members map[string][]task.FrontSession
+	var loose []task.FrontSession
+	if b.cfg.Members != nil {
+		members, loose = b.cfg.Members(in.Fronts)
+	}
+	// lineName is a line of work by its ID, lineOf the line each session is
+	// of: of the latest updated when it is on two, as the page has it.
+	lineName, lineOf := map[string]string{}, map[string]string{}
+	for _, f := range in.Fronts {
+		name := cmp.Or(f.Name, f.ID)
+		lineName[f.ID] = name
+		keys := slices.Clone(f.Sessions)
+		// The line's sessions, the most recently active first: the first
+		// with a result not looked at is the one its line opens.
+		var fresh []task.FrontSession
+		for _, m := range members[f.ID] {
+			keys = append(keys, m.Key)
+			if m.Status == task.StatusNew {
+				fresh = append(fresh, m)
 			}
+		}
+		for _, k := range keys {
+			if _, ok := lineOf[k]; !ok {
+				lineOf[k] = name
+			}
+		}
+		if len(fresh) > 0 {
+			in.Results = append(in.Results, resultItem{ref: b.sessionRef(fresh[0]), Line: name, More: len(fresh) - 1})
+		}
+	}
+	for _, m := range loose {
+		if m.Status == task.StatusNew {
+			in.Results = append(in.Results, resultItem{ref: b.sessionRef(m)})
 		}
 	}
 	if b.cfg.Projects != nil {
 		in.Projects = b.cfg.Projects(since)
 	}
 
+	// asked are the sessions an item of 要你定的 is about.
+	asked := map[string]bool{}
 	if b.cfg.Inbox != nil {
 		for _, it := range b.cfg.Inbox() {
 			// What waits on the user, the errors and the notices the brief
@@ -406,6 +451,13 @@ func (b *Briefer) gather(since, now time.Time) input {
 			item := inboxItem{ref: r, ID: it.ID, Kind: it.Kind, Title: it.Title, Why: it.Why, Created: it.Created}
 			switch {
 			case it.Kind.WaitsOnUser():
+				// The line it is about: the one a question names, else the
+				// one its session is of.
+				if id, ok := strings.CutPrefix(it.Source, askFrontSource); ok {
+					item.Thing = lineName[id]
+				}
+				item.Thing = cmp.Or(item.Thing, lineOf[it.Task], lineOf[it.Unit])
+				asked[it.Task], asked[it.Unit] = true, true
 				in.Waiting = append(in.Waiting, item)
 			case it.Kind == notify.KindNotice:
 				in.Notices = append(in.Notices, item)
@@ -434,9 +486,10 @@ func (b *Briefer) gather(since, now time.Time) input {
 
 	// 未完成的任务, in 任务's order: the promises past due and not done
 	// (§15.4), and the live dispatched sessions waiting on the user or
-	// failed; one only in progress is not news. The sessions the user
-	// opened (你开的) are not the brief's tasks: their 等你 and 失败 are in
-	// the inbox already.
+	// failed; one only in progress is not news, and one whose question is
+	// listed under 要你定的 is said there. The sessions the user opened (你
+	// 开的) are not the brief's tasks: their 等你 and 失败 are in the inbox
+	// already.
 	if b.cfg.Tasks != nil {
 		for _, t := range tasks {
 			switch {
@@ -444,7 +497,7 @@ func (b *Briefer) gather(since, now time.Time) input {
 				continue
 			case t.Kind == task.KindPromise && (t.Due.IsZero() || t.Due.After(now)):
 				continue
-			case t.Kind == task.KindSession && (t.State == task.Doing || !t.Retired.IsZero()):
+			case t.Kind == task.KindSession && (t.State == task.Doing || !t.Retired.IsZero() || t.State == task.Waiting && asked[t.ID]):
 				continue
 			}
 			r := ref{Name: t.Title}
@@ -468,6 +521,13 @@ func (b *Briefer) gather(since, now time.Time) input {
 	}
 	slices.SortFunc(in.Done, func(x, y doneItem) int { return newest(x.At, y.At, x.Name, y.Name) })
 	slices.SortFunc(in.Yours, func(x, y doneItem) int { return newest(x.At, y.At, x.Name, y.Name) })
+	// After this node's: another node's sessions that finished, the latest
+	// first.
+	for i := range in.Done {
+		if in.Done[i].Remote {
+			in.Results = append(in.Results, resultItem{ref: in.Done[i].ref, Done: &in.Done[i]})
+		}
+	}
 	slices.SortFunc(in.Failed, func(x, y failedItem) int { return newest(x.At, y.At, x.Name, y.Name) })
 	oldest := func(x, y inboxItem) int { return cmp.Or(x.Created.Compare(y.Created), cmp.Compare(x.Title, y.Title)) }
 	slices.SortFunc(in.Waiting, oldest)
@@ -475,6 +535,14 @@ func (b *Briefer) gather(since, now time.Time) input {
 	slices.SortFunc(in.Notices, oldest)
 	slices.SortFunc(in.Routines, func(x, y routineItem) int { return newest(x.At, y.At, x.Name, y.Name) })
 	return in
+}
+
+// sessionRef names a session of the 任务 list by its title there and links
+// it.
+func (b *Briefer) sessionRef(s task.FrontSession) ref {
+	r := b.ref(s.Key, health.KindSession, "")
+	r.Name = cmp.Or(s.Title, r.Name)
+	return r
 }
 
 func later(a, b time.Time) time.Time {
@@ -539,13 +607,6 @@ func (b *Briefer) ref(id string, kind health.Kind, ws string) ref {
 	return r
 }
 
-var kindLabels = map[notify.Kind]string{
-	notify.KindQuestion: "提问",
-	notify.KindError:    "错误",
-	notify.KindNotice:   "通知",
-	notify.KindDecision: "决定",
-}
-
 var taskKinds = map[task.Kind]string{task.KindSession: "派出的会话", task.KindPromise: "承诺"}
 
 var taskStates = map[task.State]string{task.Doing: "进行中", task.Waiting: "等你", task.Failed: "失败"}
@@ -553,37 +614,20 @@ var taskStates = map[task.State]string{task.Doing: "进行中", task.Waiting: "�
 // stamp is M/D HH:mm, as the dashboard writes a point in time.
 const stamp = "1/2 15:04"
 
-// render renders in as the brief's Markdown.
+// render renders in as the brief's Markdown, the day's agenda first
+// (§15.24, D152): what waits on the user's say, today's calendar, the new
+// results; then the smaller parts.
 func render(in input) string {
 	loc := in.Now.Location()
 	c := in.counts()
 	var b strings.Builder
 	// No title: the card the dashboard shows it in already names the brief
 	// and its day.
-	// 等你 is one line, counted as the badge counts (D5): the items are in
-	// 等你, the brief only says how many of each kind there are.
-	waits := ""
-	if n := c.Waiting + c.Errors; n > 0 {
-		per := map[notify.Kind]int{notify.KindError: c.Errors}
-		for _, it := range in.Waiting {
-			per[it.Kind]++
-		}
-		var kinds []string
-		for _, k := range []notify.Kind{notify.KindQuestion, notify.KindDecision, notify.KindError} {
-			if per[k] > 0 {
-				kinds = append(kinds, fmt.Sprintf("%s %d", kindLabels[k], per[k]))
-			}
-		}
-		waits = fmt.Sprintf("等你 %d 条（%s），见「等你」", n, strings.Join(kinds, " · "))
+	head := "自 " + in.Since.In(loc).Format(stamp) + " 以来"
+	if sum := summary(c); sum != "" {
+		head += "：" + sum
 	}
-	if sum := summary(c, false); sum != "" {
-		fmt.Fprintf(&b, "自 %s 以来：%s\n", in.Since.In(loc).Format(stamp), sum)
-		if waits != "" {
-			b.WriteString("\n" + waits + "\n")
-		}
-	} else {
-		fmt.Fprintf(&b, "自 %s 以来：%s\n", in.Since.In(loc).Format(stamp), waits)
-	}
+	b.WriteString(head + "\n")
 	if !in.Midway.IsZero() {
 		if exp := in.Midway.In(loc); exp.After(in.Now) {
 			fmt.Fprintf(&b, "\nMidway 凭证 %s 到期，先 mwinit 再开始\n", exp.Format("15:04"))
@@ -592,8 +636,22 @@ func render(in input) string {
 		}
 	}
 
-	frontsSection(&b, in)
-	patrolSection(&b, in.Projects)
+	// Each question and decision by itself: what is asked, the line of work
+	// it is about (else the session's workspace) and how long it has waited.
+	section(&b, "要你定的", in.Waiting, func(it inboxItem) string {
+		line := link(textutil.TruncateRunes(it.Title, titleRunes), it.Link)
+		if it.Thing != "" {
+			line += " · 「" + plain(it.Thing) + "」"
+		} else {
+			line += wsPart(it.WS)
+		}
+		return line + " · 已等 " + ago(in.Now.Sub(it.Created))
+	})
+	// The errors are counted: the left column has them, and what failed in
+	// the window is listed below.
+	if c.Errors > 0 {
+		fmt.Fprintf(&b, "\n出错的 %d 条在「要你处理」里\n", c.Errors)
+	}
 	section(&b, "今天的日程", in.Meetings, func(m meetingItem) string {
 		line := "全天"
 		if !m.AllDay {
@@ -605,6 +663,47 @@ func render(in input) string {
 		}
 		return line
 	})
+	doneLine := func(d doneItem) string {
+		line := link(d.Name, d.Link) + wsPart(d.WS) + " · " + d.At.In(loc).Format(stamp)
+		var outs []string
+		if d.Files > 0 {
+			outs = append(outs, fmt.Sprintf("%d 个文件", d.Files))
+		}
+		if len(d.PRs) > maxPRLinks {
+			// A session that opened a dozen PRs is one line, not a dozen links.
+			outs = append(outs, fmt.Sprintf("%d 个 PR", len(d.PRs)))
+		} else {
+			for _, u := range d.PRs {
+				outs = append(outs, link(prLabel(u), u))
+			}
+		}
+		if len(outs) > 0 {
+			line += " · 产出 " + strings.Join(outs, "、")
+		}
+		switch {
+		case d.Recovered && d.Retries > 0:
+			line += fmt.Sprintf(" · 托管重试 %d 次后恢复", d.Retries)
+		case d.Recovered:
+			line += " · 出错后已恢复"
+		}
+		return line
+	}
+	// One line a line of work, whatever number of its sessions have a
+	// result: the line's conversation has them all.
+	section(&b, "新结果", in.Results, func(r resultItem) string {
+		if r.Done != nil {
+			return doneLine(*r.Done)
+		}
+		line := link(textutil.TruncateRunes(r.Name, titleRunes), r.Link)
+		if r.Line == "" {
+			return line
+		}
+		if r.More > 0 {
+			line += fmt.Sprintf(" 等 %d 个会话", r.More+1)
+		}
+		return "「" + plain(r.Line) + "」 · " + line
+	})
+
 	section(&b, "在等你回复的", in.Replies, func(r replyItem) string {
 		line := cmp.Or(plain(r.From), "某人") + " · " + plain(textutil.TruncateRunes(r.Title, titleRunes))
 		if !r.At.IsZero() && r.At.Before(in.Now) {
@@ -635,34 +734,6 @@ func render(in input) string {
 		}
 	}
 
-	doneLine := func(d doneItem) string {
-		line := link(d.Name, d.Link) + wsPart(d.WS) + " · " + d.At.In(loc).Format(stamp)
-		var outs []string
-		if d.Files > 0 {
-			outs = append(outs, fmt.Sprintf("%d 个文件", d.Files))
-		}
-		if len(d.PRs) > maxPRLinks {
-			// A session that opened a dozen PRs is one line, not a dozen links.
-			outs = append(outs, fmt.Sprintf("%d 个 PR", len(d.PRs)))
-		} else {
-			for _, u := range d.PRs {
-				outs = append(outs, link(prLabel(u), u))
-			}
-		}
-		if len(outs) > 0 {
-			line += " · 产出 " + strings.Join(outs, "、")
-		}
-		switch {
-		case d.Recovered && d.Retries > 0:
-			line += fmt.Sprintf(" · 托管重试 %d 次后恢复", d.Retries)
-		case d.Recovered:
-			line += " · 出错后已恢复"
-		}
-		return line
-	}
-	section(&b, "完成的", in.Done, doneLine)
-	// The user was in these, so they come after what was handed out.
-	section(&b, "你开的会话有新输出", in.Yours, doneLine)
 	section(&b, "失败的", in.Failed, func(f failedItem) string {
 		line := link(f.Name, f.Link) + wsPart(f.WS) + " · " + f.At.In(loc).Format(stamp)
 		switch {
@@ -707,6 +778,7 @@ func render(in input) string {
 		}
 		return line + wsPart(it.WS) + " · " + it.Created.In(loc).Format(stamp)
 	})
+	patrolSection(&b, in.Projects)
 	section(&b, "未完成的任务", in.Tasks, func(t taskItem) string {
 		line := link(textutil.TruncateRunes(t.Name, titleRunes), t.Link) + " · " + taskKinds[t.Kind] + " · " + taskStates[t.State]
 		if !t.Due.IsZero() {
@@ -721,6 +793,7 @@ func render(in input) string {
 		}
 		return line + " · " + h.At.In(loc).Format(stamp)
 	})
+	listedSection(&b, in.Projects.Listed)
 	section(&b, "搁置区", in.Parked, func(e parked.Entry) string {
 		line := plain(textutil.TruncateRunes(e.Text, parkedRunes))
 		if d, err := time.ParseInLocation(time.DateOnly, e.Day, loc); err == nil {
@@ -757,48 +830,11 @@ func slackLine(cv scout.SlackConversation) string {
 	return line
 }
 
-// frontsSection lists the lines of work in progress, each with the first
-// of its open items under it (§15.23, D143): what is left on a line is what
-// the user picks the day's work from. The items under no line are not
-// listed: the Planner page's left column has them.
-func frontsSection(b *strings.Builder, in input) {
-	if len(in.Fronts) == 0 {
-		return
-	}
-	fmt.Fprintf(b, "\n### 工作线（%d）\n", len(in.Fronts))
-	for i, f := range in.Fronts {
-		if i == maxItems {
-			fmt.Fprintf(b, "- …另有 %d 项\n", len(in.Fronts)-i)
-			break
-		}
-		line := "**" + plain(f.Name) + "**"
-		if f.State != "" {
-			line += "：" + plain(f.State)
-		}
-		if f.Next != "" {
-			line += " → " + plain(f.Next)
-		}
-		if w := strings.TrimSpace(strings.TrimPrefix(f.Waiting, "等")); w != "" {
-			line += "（等 " + plain(w) + "）"
-		}
-		if idle := in.Now.Sub(f.Updated); !f.Updated.IsZero() && idle >= frontIdle {
-			line += " · " + ago(idle) + "没动"
-		}
-		b.WriteString("- " + line + "\n")
-		for j, it := range in.Items[f.ID] {
-			if j == maxFrontItems {
-				fmt.Fprintf(b, "  - …另有 %d 条\n", len(in.Items[f.ID])-j)
-				break
-			}
-			b.WriteString("  - 未了：" + plain(it.Text) + "\n")
-		}
-	}
-}
-
-// patrolSection is the project patrol's part (§15.23 ⑤), after the lines
-// of work: the pull requests it had made that wait on the user, each with
-// its link and checks; the new findings, the first few; and, once, a kind
-// it stopped reporting. Nothing at all with none of them.
+// patrolSection is the project patrol's part (§15.23 ⑤), among the
+// smaller parts: the pull requests it had made that wait on the user, each
+// with its link and checks; the new findings, the first few (the small
+// ones: a medium or large one is in listedSection's weekly sum); and, once,
+// a kind it stopped reporting. Nothing at all with none of them.
 func patrolSection(b *strings.Builder, p ProjectPatrol) {
 	n := len(p.PRs) + len(p.New) + len(p.Stopped)
 	if n == 0 {
@@ -828,6 +864,40 @@ func patrolSection(b *strings.Builder, p ProjectPatrol) {
 	}
 }
 
+// listedSection is the week's sum of the patrol's findings that wait on the
+// user's say (§15.24, D151): how many, by workspace the first few titles,
+// and where they are settled one by one. Nothing with none.
+func listedSection(b *strings.Builder, listed []ProjectFinding) {
+	if len(listed) == 0 {
+		return
+	}
+	// By workspace, in the order each one's oldest finding came.
+	var order []string
+	by := map[string][]ProjectFinding{}
+	for _, f := range listed {
+		if _, ok := by[f.Workspace]; !ok {
+			order = append(order, f.Workspace)
+		}
+		by[f.Workspace] = append(by[f.Workspace], f)
+	}
+	fmt.Fprintf(b, "\n### 巡查待处置（%d）\n", len(listed))
+	for i, ws := range order {
+		if i == maxItems {
+			fmt.Fprintf(b, "- …另有 %d 个工作区\n", len(order)-i)
+			break
+		}
+		fmt.Fprintf(b, "- %s %d 条\n", cmp.Or(plain(ws), "没有工作区"), len(by[ws]))
+		for j, f := range by[ws] {
+			if j == maxListed {
+				fmt.Fprintf(b, "  - …另有 %d 条\n", len(by[ws])-j)
+				break
+			}
+			b.WriteString("  - " + plain(textutil.TruncateRunes(f.Title, titleRunes)) + " · " + plain(f.Kind) + "\n")
+		}
+	}
+	b.WriteString("\n在 Planner 页的「其他 · 巡查」里逐条处置：做、不做，或这类别再提\n")
+}
+
 func section[T any](b *strings.Builder, title string, items []T, line func(T) string) {
 	if len(items) == 0 {
 		return
@@ -842,21 +912,16 @@ func section[T any](b *strings.Builder, title string, items []T, line func(T) st
 	}
 }
 
-// summary is the counts as one line, the zero ones left out. The brief
-// gives 等你 a line of its own; the push, its text only this line, counts it
-// here (questions, decisions and errors, as the badge does).
-func summary(c Counts, push bool) string {
-	waits := 0
-	if push {
-		waits = c.Waiting + c.Errors
-	}
+// summary is the counts as one line, in the brief's order, the zero ones
+// left out: the brief's first line, and all of the push's text.
+func summary(c Counts) string {
 	var parts []string
 	for _, p := range []struct {
 		label string
 		n     int
-	}{{"工作线", c.Fronts}, {"巡查", c.Patrol}, {"今天日程", c.Meetings}, {"等你回复", c.Replies}, {"Asana 到期", c.Deadlines}, {"Slack 未读", c.Slack},
-		{"完成", c.Done}, {"你开的会话有新输出", c.Yours}, {"失败", c.Failed}, {"例行任务有变化", c.Routines}, {"等你", waits},
-		{"通知", c.Notices}, {"未完成的任务", c.Tasks}, {"Planner 记下", c.Planner}, {"搁置", c.Parked}} {
+	}{{"要你定", c.Waiting}, {"出错", c.Errors}, {"今天日程", c.Meetings}, {"新结果", c.Results}, {"等你回复", c.Replies}, {"Asana 到期", c.Deadlines},
+		{"Slack 未读", c.Slack}, {"失败", c.Failed}, {"例行任务有变化", c.Routines}, {"通知", c.Notices}, {"巡查", c.Patrol},
+		{"未完成的任务", c.Tasks}, {"Planner 记下", c.Planner}, {"巡查待处置", c.PatrolListed}, {"搁置", c.Parked}} {
 		if p.n > 0 {
 			parts = append(parts, fmt.Sprintf("%s %d", p.label, p.n))
 		}
@@ -865,7 +930,7 @@ func summary(c Counts, push bool) string {
 }
 
 // pushBody is the notification's text: the counts, nothing from the items.
-func pushBody(c Counts) string { return summary(c, true) }
+func pushBody(c Counts) string { return summary(c) }
 
 func link(text, href string) string {
 	text = plain(text)

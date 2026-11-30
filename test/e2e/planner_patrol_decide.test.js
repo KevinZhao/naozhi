@@ -8,6 +8,9 @@
 // failure puts the list back. A read from another machine sees the finding
 // and no choice. A notice's card keeps the last choice behind its own "⋯",
 // answered through the inbox like any card.
+// A medium or large finding is no item of the ledger (§15.24, D151): the
+// gateway lists it apart, and it shows in the same fold marked 待处置, with
+// the same choices; 做 makes it the open item it then is.
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
@@ -67,7 +70,10 @@ async function open(page, extra) {
     // patrol items are past the five a list shows.
     await openOther(page, 'patrol', 'loose');
     await page.locator('#pl-items [data-action="front-items-more"]').click();
-    await expect(page.locator('#pl-items .fr-item')).toHaveCount(extra.fronts.items.length);
+    // 其他 holds the patrol's, the findings that wait and the items on no
+    // line; a line's own are in its panel.
+    const other = extra.fronts.items.filter((it) => it.from === 'patrol' || !it.front).length + (extra.fronts.listed || []).length;
+    await expect(page.locator('#pl-items .fr-item')).toHaveCount(other);
   }
   return mock;
 }
@@ -204,6 +210,61 @@ test('a choice the gateway refuses puts the list back and says why', async ({ pa
     await debt.locator('[data-choice="mute_kind"]').click();
     await expect.poll(() => mock.patrolCalls.length).toBe(2);
     await expect.poll(() => texts(page)).toEqual(before);
+  } finally {
+    await mock.server.close();
+  }
+});
+
+test('a medium or large finding waits under 巡查 with no item of the ledger; 做 makes it one', async ({ page }) => {
+  const fronts = ledger(true);
+  const waiting = (extra) => ({ kind: 'risk', size: 'L', confidence: 'medium', state: 'listed', impact: '会话多了内存涨不停', fix: '给会话表加上限并淘汰最久没用的',
+    evidence: [{ text: 'internal/router.go:42', link: BLOB }], ...extra });
+  fronts.listed = [
+    { ref: ref('risk-session-cap'), title: '会话表没有上限', workspace: WS, first: iso(now - 3 * 86400e3) },
+    { ref: ref('debt-config-twice', OTHER), title: '配置项重复解析', workspace: OTHER, first: iso(now - 2 * 86400e3) },
+  ];
+  fronts.findings[ref('risk-session-cap')] = waiting({});
+  fronts.findings[ref('debt-config-twice', OTHER)] = waiting({ kind: 'debt', size: 'M' });
+  // A line of work, with an item of its own: the findings are none of its.
+  fronts.fronts = [{ id: 'gateway-refactor', name: '网关重构', state: '迁了一半', updated: iso(now - 3600e3), sessions: [], members: [] }];
+  fronts.items.push({ id: 'i0000099', text: '迁剩下的三个包', from: 'planner', front: 'gateway-refactor', workspace: WS, created: iso(now - 60e3) });
+  const mock = await open(page, { fronts });
+  try {
+    // The fold holds the patrol's seven items and the two that wait.
+    await expect(page.locator('#pl-items .fr-patrol-h')).toHaveText('巡查 9');
+    await expect(page.locator('#pl-items .fr-patrol .fr-item')).toHaveCount(9);
+    await expect(page.locator('#pl-front .th-row[data-id="gateway-refactor"] .th-left')).toHaveText('未了 1');
+    const cap = itemOf(page, '会话表没有上限');
+    await expect(cap.locator('.fr-from')).toHaveText('待处置');
+    await expect(itemOf(page, '重连时会话为空会崩').locator('.fr-from')).toHaveCount(0);
+    // Not struck, as any finding: done, turned down, or left.
+    await expect(cap.locator('[data-action="front-item-done"]')).toHaveCount(0);
+    await cap.locator('[data-action="front-item-more"]').click();
+    const detail = cap.locator('.fr-detail');
+    await expect(detail.locator('.fr-detail-meta')).toHaveText('risk · L · 把握中等');
+    await expect(detail.locator('.fr-ev a')).toHaveAttribute('href', BLOB);
+    await expect(detail).toContainText('改法给会话表加上限并淘汰最久没用的');
+    await expect(detail.locator('[data-action="front-item-decide"]')).toHaveText(['做', '不做', '这类别再提', '这个工作区别巡查了']);
+    await page.screenshot({ path: test.info().outputPath('patrol-listed.png') });
+
+    // 做: handed to the Planner; the row stays, open, as the item it now is.
+    await detail.locator('[data-choice="do"]').click();
+    await expect.poll(() => mock.patrolCalls).toEqual([{ ref: ref('risk-session-cap'), choice: 'do' }]);
+    await expect(cap.locator('.fr-detail-meta')).toHaveText('risk · L · 把握中等 · 已交给 Planner 派任务');
+    await expect(cap.locator('.fr-from')).toHaveCount(0);
+    await expect(cap.locator('[data-action="front-item-decide"]')).toHaveText(['不做', '这类别再提', '这个工作区别巡查了']);
+    await expect(page.locator('#pl-items .fr-patrol .fr-item')).toHaveCount(9);
+
+    // 不做 on the other one: off the list, and the gateway is told by ref.
+    const twice = itemOf(page, '配置项重复解析');
+    await twice.locator('[data-action="front-item-more"]').click();
+    await expect(twice.locator('.fr-detail-meta')).toHaveText('debt · M · 把握中等');
+    await twice.locator('[data-choice="skip"]').click();
+    await expect(twice).toHaveCount(0);
+    await expect.poll(() => mock.patrolCalls[1]).toEqual({ ref: ref('debt-config-twice', OTHER), choice: 'skip' });
+    await expect(page.locator('#pl-items .fr-patrol-h')).toHaveText('巡查 8');
+    // The line's own count never moved.
+    await expect(page.locator('#pl-front .th-row[data-id="gateway-refactor"] .th-left')).toHaveText('未了 1');
   } finally {
     await mock.server.close();
   }

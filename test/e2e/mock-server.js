@@ -302,11 +302,12 @@ function defaultGitStates() {
  *   /api/planner/fronts lands in frontsCalls and edits or closes the line when writable (403 otherwise);
  *   {item} adds an open item (id i<n>, from user) and {item_done} drops one. `itemsFail` (not served)
  *   makes those two answer 500. `findings` (served) are the patrol findings the items point at, by
- *   ref; POST /api/planner/patrol/decide lands in patrolCalls and, when writable (403 otherwise),
- *   does what the gateway does: skip drops the finding's item, mute_kind drops it with the
- *   workspace's other findings of its kind nobody has in hand, mute_ws drops the patrol's items of
- *   the workspace, do marks the finding doing. `decideFail` (not served, a message) makes it
- *   answer 409 with that message.
+ *   ref, and `listed` (served) the ones that wait with no item ([{ref, title, workspace, first}]);
+ *   POST /api/planner/patrol/decide lands in patrolCalls and, when writable (403 otherwise),
+ *   does what the gateway does: skip drops the finding's item (or the listed finding), mute_kind
+ *   drops it with the workspace's other findings of its kind nobody has in hand, mute_ws drops the
+ *   patrol's items and listed findings of the workspace, do marks the finding doing and makes a
+ *   listed one an item. `decideFail` (not served, a message) makes it answer 409 with that message.
  * @param {object} [overrides.meetings] - GET /api/meetings body ({status, meetings}) and
  *   `details` (id → GET /api/meetings/{id} body); POST /api/meetings/stop clears
  *   status.recording, every POST / DELETE lands in meetingCalls. Unset, the routes 404.
@@ -1585,21 +1586,31 @@ function startMockServer(overrides = {}) {
         if (!led.writable) return fail(403, 'patrol_readonly_remote');
         if (led.decideFail) return fail(409, led.decideFail);
         const items = led.items || [];
+        const listed = led.listed || [];
         const findings = led.findings || {};
         const refOf = (x) => (x.from === 'patrol' && String(x.source || '').startsWith('patrol:') ? x.source.slice(7) : '');
         if (req2.choice === 'mute_ws') {
           led.items = items.filter(x => !(x.from === 'patrol' && x.workspace === req2.workspace && !String(x.source || '').startsWith('check:routine:')));
+          led.listed = listed.filter(l => l.workspace !== req2.workspace);
         } else {
           const f = findings[req2.ref];
           const it = items.find(x => refOf(x) === req2.ref);
-          if (!f || !it) return fail(404, '没有这条巡查发现');
-          if (req2.choice === 'do') f.state = 'doing';
-          if (req2.choice === 'skip') led.items = items.filter(x => x !== it);
+          const li = listed.find(l => l.ref === req2.ref);
+          if (!f || !(it || li)) return fail(404, '没有这条巡查发现');
+          const ws = it ? it.workspace : li.workspace;
+          if (req2.choice === 'do') {
+            f.state = 'doing';
+            // Said to be done, a listed finding is an open item from then on.
+            if (li) {
+              led.listed = listed.filter(l => l !== li);
+              led.items = items.concat([{ id: 'i' + String(patrolCalls.length).padStart(7, '0'), text: li.title, from: 'patrol', workspace: ws, source: 'patrol:' + li.ref, created: new Date().toISOString() }]);
+            }
+          }
+          if (req2.choice === 'skip') { led.items = items.filter(x => x !== it); led.listed = listed.filter(l => l !== li); }
           if (req2.choice === 'mute_kind') {
-            led.items = items.filter(x => {
-              const o = findings[refOf(x)];
-              return !(x === it || (o && x.workspace === it.workspace && o.kind === f.kind && o.state !== 'dispatched' && o.state !== 'pr'));
-            });
+            const gone = (ref, w) => { const o = findings[ref]; return ref === req2.ref || (o && w === ws && o.kind === f.kind && o.state !== 'dispatched' && o.state !== 'pr'); };
+            led.items = items.filter(x => !(x === it || gone(refOf(x), x.workspace)));
+            led.listed = listed.filter(l => !gone(l.ref, l.workspace));
           }
         }
         res.writeHead(200, { 'Content-Type': 'application/json' });

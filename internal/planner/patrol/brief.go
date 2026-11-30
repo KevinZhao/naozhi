@@ -16,8 +16,11 @@ type Report struct {
 	// PRs are the pull requests ready and waiting on the user.
 	PRs []ReadyPR
 	// New are the findings first found in the brief's window that are
-	// still to be settled.
+	// still to be settled, but for the listed ones.
 	New []NewFinding
+	// Listed are the findings that wait on the user's say under 其他 · 巡查
+	// (StateListed), the oldest first: what the week's first brief sums up.
+	Listed []NewFinding
 	// Stopped are the kinds the gateway stopped reporting that no brief
 	// has said yet.
 	Stopped []StoppedKind
@@ -56,7 +59,7 @@ func (p *Patrol) Brief(since time.Time) Report {
 		NewFinding
 		first time.Time
 	}
-	var fresh []found
+	var fresh, listed []found
 	now := p.cfg.Now()
 	for _, st := range p.deepStates() {
 		name := p.name(st.Workspace)
@@ -70,14 +73,21 @@ func (p *Patrol) Brief(since time.Time) Report {
 					ci = ""
 				}
 				rep.PRs = append(rep.PRs, ReadyPR{Title: r.Title, URL: r.PR, CI: ci, Workspace: name, Fresh: !r.Ready.Before(since)})
+			case r.State == StateListed:
+				listed = append(listed, found{NewFinding{Title: r.Title, Kind: r.Kind, Workspace: name}, r.First})
 			case !r.First.Before(since) && (unsettled(r.State) || r.State == StateDispatched) && !r.Pending:
 				fresh = append(fresh, found{NewFinding{Title: r.Title, Kind: r.Kind, Workspace: name}, r.First})
 			}
 		}
 	}
-	slices.SortStableFunc(fresh, func(a, b found) int { return a.first.Compare(b.first) })
+	oldest := func(a, b found) int { return a.first.Compare(b.first) }
+	slices.SortStableFunc(fresh, oldest)
 	for _, f := range fresh {
 		rep.New = append(rep.New, f.NewFinding)
+	}
+	slices.SortStableFunc(listed, oldest)
+	for _, f := range listed {
+		rep.Listed = append(rep.Listed, f.NewFinding)
 	}
 	p.deepMu.Lock()
 	d, err := p.loadDeclined()
@@ -119,7 +129,36 @@ func (p *Patrol) Briefed(kinds []string) {
 	}
 }
 
-// Detail is a finding as the page shows it under its open item.
+// Listed is a finding that waits on the user's say and is no open item of
+// the ledger (StateListed), as the page lists it under 其他 · 巡查.
+type Listed struct {
+	// Ref names it (Details has the rest), Workspace is the workspace's ID.
+	Ref       string    `json:"ref"`
+	Title     string    `json:"title"`
+	Workspace string    `json:"workspace"`
+	First     time.Time `json:"first"`
+}
+
+// Listed are the findings that wait on the user's say and are no open
+// items, the oldest first; nil with none, and with no patrol.
+func (p *Patrol) Listed() []Listed {
+	if p == nil || p.cfg.Dir == "" {
+		return nil
+	}
+	var out []Listed
+	for _, st := range p.deepStates() {
+		for _, r := range st.Findings {
+			if r.State == StateListed {
+				out = append(out, Listed{Ref: Ref(st.Workspace, r.ID), Title: r.Title, Workspace: st.Workspace, First: r.First})
+			}
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Listed) int { return a.First.Compare(b.First) })
+	return out
+}
+
+// Detail is a finding as the page shows it: under its open item, or in the
+// list of those that wait on the user's say.
 type Detail struct {
 	Kind       string     `json:"kind"`
 	Size       string     `json:"size"`

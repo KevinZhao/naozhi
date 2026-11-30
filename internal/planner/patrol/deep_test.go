@@ -367,8 +367,13 @@ func TestDeepRun(t *testing.T) {
 	if st.Week != weekLabel(d.now) || st.Tries != 1 || st.Repo != "owner/gateway" || st.Head != sha("a") || !st.Checked.Equal(d.now) {
 		t.Errorf("record week %q tries %d repo %q head %q checked %s", st.Week, st.Tries, st.Repo, st.Head, st.Checked)
 	}
-	if got := states(st); got != "bug-a-nil=told doc-readme=told" {
+	// The small one is the Planner's to sort; the medium one has its place
+	// already (§15.24), and the Planner is told of it all the same.
+	if got := states(st); got != "bug-a-nil=told doc-readme=listed" {
 		t.Errorf("findings on record: %s", got)
+	}
+	if st.Findings[1].Sent != 1 || st.Findings[1].Item != "" || len(d.items.Items()) != 0 {
+		t.Errorf("the medium finding: %+v, %d items; want it handed over once and no item", st.Findings[1], len(d.items.Items()))
 	}
 	if want := []string{"https://github.com/owner/gateway/blob/" + sha("a") + "/a.go#L2"}; !slices.Equal(st.Findings[0].Links, want) {
 		t.Errorf("links %q, want %q", st.Findings[0].Links, want)
@@ -399,6 +404,11 @@ func TestDeepRun(t *testing.T) {
 	}
 	if len(lines[0].Links) != 1 || lines[0].Title == "" || lines[0].Fix == "" {
 		t.Errorf("block line lacks its fields: %+v", lines[0])
+	}
+	for _, want := range []string{"size 为 M / L 的：网关已经把它列在 Planner 页的“其他 · 巡查”里", "不用 ask，也不用记 item", "size 为 S 的每条走三路之一"} {
+		if !strings.Contains(blocks[0], want) {
+			t.Errorf("block lacks %q:\n%s", want, blocks[0])
+		}
 	}
 
 	// The same week: no second run, nothing handed over again.

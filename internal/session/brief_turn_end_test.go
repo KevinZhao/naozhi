@@ -11,15 +11,18 @@ import (
 	"github.com/naozhi/naozhi/internal/notify"
 	"github.com/naozhi/naozhi/internal/planner/activity"
 	"github.com/naozhi/naozhi/internal/planner/brief"
+	"github.com/naozhi/naozhi/internal/planner/front"
 	"github.com/naozhi/naozhi/internal/planner/journal"
 	"github.com/naozhi/naozhi/internal/testhelper"
 )
 
 // A reply that ends between two health reconciles is never seen active, so
 // the health journal holds no Active→Idle for it; the morning brief still
-// lists the session as finished, from the turn's result frame, and two such
-// turns are one finished session. The path is the one main wires: the
-// session's read loop → the router's activity sink → the journal → the brief.
+// takes the session as finished, from the turn's result frame, and two such
+// turns are one finished session: it is one of those the morning tidy has
+// the Planner look at before the brief is written. The path is the one main
+// wires: the session's read loop → the router's activity sink → the journal
+// → the brief.
 func TestBriefCountsTurnShorterThanAReconcile(t *testing.T) {
 	const key = "dashboard:direct:host:general"
 	j, err := journal.Open(filepath.Join(t.TempDir(), "journal"))
@@ -63,11 +66,15 @@ func TestBriefCountsTurnShorterThanAReconcile(t *testing.T) {
 	for day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
 		day = day.AddDate(0, 0, 1)
 	}
+	var tidy []string
 	b := brief.New(brief.Config{
 		Now:     func() time.Time { return day },
 		Journal: j,
 		Health:  m.Snapshot,
 		Push:    func(notify.Push) bool { return true },
+		Fronts:  func() []front.Front { return nil },
+		// The Planner does not take it: the brief is judged at once.
+		Tidy: func(text string) bool { tidy = append(tidy, text); return false },
 	})
 	// The second result is handled on the read loop; give it time to land
 	// (the brief below says whether it counted).
@@ -77,17 +84,16 @@ func TestBriefCountsTurnShorterThanAReconcile(t *testing.T) {
 		}
 	}
 	b.Check()
-	got := b.Recent(1)
-	if len(got) != 1 {
-		t.Fatal("no brief sent: the short turns were not counted as finished")
+	if len(tidy) != 1 {
+		t.Fatalf("the morning tidy was asked for %d times: the short turns were not counted as finished", len(tidy))
 	}
-	md := got[0].Markdown
-	// A session the user opened: listed apart from what was handed out.
-	if !strings.Contains(md, "### 你开的会话有新输出（1）\n- ["+key+"]") {
-		t.Errorf("brief lacks the session as one finished unit:\n%s", md)
+	// A session the user opened, once: two turns of one session.
+	if !strings.Contains(tidy[0], "有新输出的会话（1 个）") || !strings.Contains(tidy[0], "\n- "+key+" · 你开的 · 最后输出 ") {
+		t.Errorf("the morning tidy lacks the session as one finished unit:\n%s", tidy[0])
 	}
-	if got[0].Counts.Yours != 1 || got[0].Counts.Done != 0 {
-		t.Errorf("Counts = %+v, want one of the user's own (two turns of one session)", got[0].Counts)
+	// The user was at it: with no result left to look at, there is no brief.
+	if got := b.Recent(1); len(got) != 0 {
+		t.Errorf("a brief was sent for a session the user was at:\n%s", got[0].Markdown)
 	}
 }
 

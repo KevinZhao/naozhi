@@ -212,7 +212,7 @@ func unmuted(ts []target, d Declined) []target {
 // in nobody's hands: what turning down its kind or its workspace takes
 // along.
 func unsettled(state string) bool {
-	return slices.Contains([]string{StateNew, StateTold, StateItem, StateAsked, StateDoing}, state)
+	return slices.Contains([]string{StateNew, StateTold, StateItem, StateListed, StateAsked, StateDoing}, state)
 }
 
 // dispose records the user's settling of r, the latest word standing: a
@@ -235,7 +235,8 @@ type decision struct {
 // Decide records the user's choice about the finding ref names and acts on
 // it. Do hands it to the Planner, in a turn that carries the choice as the
 // user's words, to dispatch as any finding (the dispatch naming it, which
-// the patrol allows and counts); the finding stays an open item meanwhile.
+// the patrol allows and counts); the finding is an open item meanwhile, a
+// listed one too from then on: the user said to do it.
 // Nothing else starts a task, so a Planner that cannot be told (off,
 // stopped) fails the choice with ErrPlanner and records nothing: the user
 // is told now rather than left waiting on a task that never starts.

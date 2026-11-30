@@ -21,7 +21,10 @@ import (
 //	                          on no line ("loose"), the open items (§15.23,
 //	                          D143) each with the line it shows under,
 //	                          oldest first, the project patrol's findings
-//	                          those items point at (by ref: kind, size,
+//	                          that wait on the user's say and are no open
+//	                          item ("listed", §15.24: the medium and large
+//	                          ones, oldest first), the findings those and
+//	                          the items point at (by ref: kind, size,
 //	                          evidence with its links, impact, fix, pull
 //	                          request), and whether this request may edit
 //	                          them
@@ -60,8 +63,12 @@ type frontsResponse struct {
 	// Loose are the sessions the 任务 list shows that are on no line in
 	// progress, dispatched or opened by the user, in the list's order.
 	Loose []task.FrontSession `json:"loose"`
+	// Listed are the patrol findings that wait on the user's say and are
+	// filed as no item (patrol.StateListed): the page lists them under 其他
+	// · 巡查 beside the patrol's items. Left out with none.
+	Listed []patrol.Listed `json:"listed,omitempty"`
 	// Findings are the patrol findings the items point at (source
-	// "patrol:<ref>"), by ref; left out with none.
+	// "patrol:<ref>") and the listed ones, by ref; left out with none.
 	Findings map[string]patrol.Detail `json:"findings,omitempty"`
 	// Writable is whether an edit from this request would be taken
 	// (httputil.DirectLoopback); the page offers none otherwise.
@@ -76,8 +83,10 @@ func (h *Handler) HandleFronts(w http.ResponseWriter, r *http.Request) {
 		open = h.fronts.Open()
 		if items := h.fronts.Items(); items != nil {
 			resp.Items = items
-			resp.Findings = h.findingDetails(items)
 		}
+		// A nil patrol lists none.
+		resp.Listed = h.patrol.Listed()
+		resp.Findings = h.findingDetails(resp.Items, resp.Listed)
 	}
 	// One read of the sidecars and the 任务 list for every line, and for
 	// the sessions on none.

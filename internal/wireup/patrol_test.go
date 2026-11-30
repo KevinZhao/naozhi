@@ -467,7 +467,8 @@ func TestPatrolCards(t *testing.T) {
 		Session: func(context.Context, string, session.AgentOpts, string) (string, error) {
 			return `{"findings":[
 				{"id":"bug-one","title":"重连时会话为空会崩","kind":"bug","evidence":["a.go:1"],"impact":"重连即崩","fix":"先判空","size":"S","reversible":true,"confidence":"high"},
-				{"id":"doc-two","title":"README 与脚本不符","kind":"doc","evidence":["a.go:1"],"impact":"装不上","fix":"改 README","size":"S","reversible":true,"confidence":"high"}]}`, nil
+				{"id":"doc-two","title":"README 与脚本不符","kind":"doc","evidence":["a.go:1"],"impact":"装不上","fix":"改 README","size":"S","reversible":true,"confidence":"high"},
+				{"id":"risk-three","title":"会话表没有上限","kind":"risk","evidence":["a.go:1"],"impact":"内存涨不停","fix":"加上限","size":"L","reversible":true,"confidence":"medium"}]}`, nil
 		},
 		// The findings are on record once they are handed to the Planner.
 		Wake:       func(_, _ func(int, error), _ ...string) error { handed <- struct{}{}; return nil },
@@ -524,8 +525,11 @@ func TestPatrolCards(t *testing.T) {
 		t.Errorf("做 on the card: %v, told %q", err, told)
 	}
 
+	// The brief's part: the small one still to be settled is new, the large
+	// one waits on the user and is the weekly sum's.
 	rep := BriefProjects(p)(time.Time{})
-	if len(rep.PRs) != 0 || len(rep.Stopped) != 0 || !slices.Equal(rep.New, []brief.ProjectFinding{{Title: "README 与脚本不符", Kind: "doc", Workspace: "gateway"}}) {
+	if len(rep.PRs) != 0 || len(rep.Stopped) != 0 || !slices.Equal(rep.New, []brief.ProjectFinding{{Title: "README 与脚本不符", Kind: "doc", Workspace: "gateway"}}) ||
+		!slices.Equal(rep.Listed, []brief.ProjectFinding{{Title: "会话表没有上限", Kind: "risk", Workspace: "gateway"}}) {
 		t.Errorf("the brief's part: %+v", rep)
 	}
 }

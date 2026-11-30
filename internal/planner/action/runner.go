@@ -338,7 +338,8 @@ type Patrol interface {
 	// File files the finding as an open item, once: text "" is its title,
 	// line the front it goes under. known is false for a ref no finding
 	// has; filed says the finding has its item (one in a task's hands, or
-	// over, gets none).
+	// over, gets none; nor does a medium or large one, which the patrol
+	// lists for the user instead).
 	File(ref, text, line string) (known, filed bool, err error)
 	// Pass records that the Planner let the finding be: covered already by
 	// an issue or an open item (a front block's done naming it). known is
@@ -2118,7 +2119,8 @@ func (r *Runner) findingDispatch(d *Dispatch, unasked bool) error {
 // on its own): the gateway files the finding as an open item, so nothing
 // is lost and the Planner need not send the block again, says so in the
 // conversation (what: what was not done) and in the error. One already in
-// a task's hands, or over, needs no item: why says where it is. A ref no
+// a task's hands, or over, needs no item: why says where it is. Nor does a
+// medium or large one, which stays in the user's list (§15.24). A ref no
 // finding has is the block's fault.
 func (r *Runner) refuseFinding(ref, what string, why error) error {
 	known, filed, err := r.cfg.Patrol.File(ref, "", "")

@@ -310,6 +310,9 @@ func BriefProjects(p *patrol.Patrol) func(since time.Time) brief.ProjectPatrol {
 		for _, k := range rep.Stopped {
 			out.Stopped = append(out.Stopped, brief.ProjectStopped{Kind: k.Kind, Adopted: k.Adopted, Of: k.Of})
 		}
+		for _, f := range rep.Listed {
+			out.Listed = append(out.Listed, brief.ProjectFinding{Title: f.Title, Kind: f.Kind, Workspace: f.Workspace})
+		}
 		return out
 	}
 }
