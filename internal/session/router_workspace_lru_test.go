@@ -23,10 +23,10 @@ func TestSetWorkspace_EvictsLRUWhenAtCapacity(t *testing.T) {
 	}
 
 	// New key at capacity → must be accepted (LRU eviction frees a slot).
-	newKey := "dashboard:direct:fresh-JD"
-	r.SetWorkspace(newKey, "/home/ec2-user/workspace/JD")
+	newKey := "dashboard:direct:fresh-demo"
+	r.SetWorkspace(newKey, "/home/ec2-user/workspace/demo")
 
-	if got := r.Workspace(newKey); got != "/home/ec2-user/workspace/JD" {
+	if got := r.Workspace(newKey); got != "/home/ec2-user/workspace/demo" {
 		t.Fatalf("new override dropped at capacity: Workspace(%q)=%q want the project dir (regression: silent drop)", newKey, got)
 	}
 	// The least-recently-set key (k0) is the victim.

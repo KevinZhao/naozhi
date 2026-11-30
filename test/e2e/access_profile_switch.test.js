@@ -33,7 +33,7 @@ const MANIFEST = {
 const PROFILES = {
   profiles: [
     { id: 'broken', display_name: 'Broken', secret_ok: false },
-    { id: 'isengard', display_name: 'Isengard · 788668107894', chip_color: 'var(--nz-amber)', secret_ok: true },
+    { id: 'isengard', display_name: 'Isengard · 123456789012', chip_color: 'var(--nz-amber)', secret_ok: true },
   ],
   default: '',
 };
@@ -71,7 +71,7 @@ test('a global session moves onto isengard with Fable 5.2, and back', async ({ p
   await chip.click();
 
   const pop = page.locator('#tuning-popover');
-  await expect(pop.locator('.ap-opt')).toHaveText(['● （全局默认）', '○ Broken ⚠ 凭证缺失', '○ Isengard · 788668107894']);
+  await expect(pop.locator('.ap-opt')).toHaveText(['● （全局默认）', '○ Broken ⚠ 凭证缺失', '○ Isengard · 123456789012']);
   const submit = pop.locator('#ap-submit');
   await expect(submit).toBeDisabled();
   // The current profile and a broken one leave 切换 off.
@@ -88,12 +88,12 @@ test('a global session moves onto isengard with Fable 5.2, and back', async ({ p
 
   await expect.poll(() => mock.overrideCalls.length).toBe(1);
   expect(mock.overrideCalls[0]).toEqual({ key: KEY, access_profile: 'isengard', model: FABLE });
-  await expect(chip).toHaveText('Isengard · 788668107894');
+  await expect(chip).toHaveText('Isengard · 123456789012');
   await expect(chip).toHaveAttribute('data-access-profile', 'isengard');
 
   // Back to the global credentials, keeping the model: no model is sent.
   await chip.click();
-  await expect(pop.locator('.ap-opt[data-profile="isengard"]')).toHaveText('● Isengard · 788668107894');
+  await expect(pop.locator('.ap-opt[data-profile="isengard"]')).toHaveText('● Isengard · 123456789012');
   await pop.locator('.ap-opt[data-profile=""]').click();
   await expect(pop.locator('#ap-model-select')).toHaveValue('__keep__');
   await pop.locator('#ap-submit').click();

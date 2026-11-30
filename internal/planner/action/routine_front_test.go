@@ -160,14 +160,14 @@ func TestFrontTurns(t *testing.T) {
 			userTurn(r, said)
 		}
 		out := fronter(r, nil)
-		r.Result(turnKey(r), block(`{"type":"front","id":"jd-tgw","name":"JD TGW 迁移","state":" 方案被否 ","waiting":"","sessions":["dashboard:direct:a:general"],"decision":"先迁回 JDOS VPC"}`))
+		r.Result(turnKey(r), block(`{"type":"front","id":"net-move","name":"网络迁移","state":" 方案被否 ","waiting":"","sessions":["dashboard:direct:a:general"],"decision":"先迁回原网络"}`))
 		r.handle(<-r.ch)
 		if len(*out) != 1 {
 			t.Fatalf("words %v: updates = %+v", words, *out)
 		}
 		u := (*out)[0]
-		if u.ID != "jd-tgw" || u.Name != "JD TGW 迁移" || u.State == nil || *u.State != "方案被否" || u.Next != nil ||
-			u.Waiting == nil || *u.Waiting != "" || len(u.Sessions) != 1 || u.Decision != "先迁回 JDOS VPC" || u.Close {
+		if u.ID != "net-move" || u.Name != "网络迁移" || u.State == nil || *u.State != "方案被否" || u.Next != nil ||
+			u.Waiting == nil || *u.Waiting != "" || len(u.Sessions) != 1 || u.Decision != "先迁回原网络" || u.Close {
 			t.Errorf("words %v: update = %+v", words, u)
 		}
 		if len(g.notes)+len(g.unrun) != 0 {
@@ -213,9 +213,9 @@ func TestFrontRefused(t *testing.T) {
 
 func TestFrontParse(t *testing.T) {
 	parseCases(t, []parseCase{
-		{`{"type":"front","id":"jd-tgw","name":"JD","state":"s","next":"n","waiting":"w","sessions":["k"],"decision":"d","close":false}`, ""},
-		{`{"type":"front","id":"jd-tgw","close":true}`, ""},
-		{`{"type":"front","id":"JD TGW","name":"x"}`, "id"},
+		{`{"type":"front","id":"net-move","name":"迁移","state":"s","next":"n","waiting":"w","sessions":["k"],"decision":"d","close":false}`, ""},
+		{`{"type":"front","id":"net-move","close":true}`, ""},
+		{`{"type":"front","id":"Net Move","name":"x"}`, "id"},
 		{`{"type":"front","name":"x"}`, "id"},
 		{`{"type":"front","id":"a","state":"` + strings.Repeat("字", front.TextRunes+1) + `"}`, "state"},
 		{`{"type":"front","id":"a","sessions":[""]}`, "sessions"},

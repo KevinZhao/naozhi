@@ -288,22 +288,22 @@ test('进行中的事: an edit and 结束 show at once; a failure puts the line 
     await page.unrouteAll({ behavior: 'ignoreErrors' });
     await page.route((u) => u.pathname === '/api/planner/fronts', (route) => (route.request().method() === 'POST'
       ? route.fulfill({ status: 500, contentType: 'text/plain', body: 'boom' }) : route.continue()));
-    const jd = group.locator('.th-row[data-id="net-move"]');
-    await jd.locator('.tk-more').click();
-    await jd.locator('[data-action="front-edit"]').click();
-    await jd.locator('textarea[data-field="next"]').fill('写新路线图');
-    await jd.locator('[type="submit"]').click();
+    const line = group.locator('.th-row[data-id="net-move"]');
+    await line.locator('.tk-more').click();
+    await line.locator('[data-action="front-edit"]').click();
+    await line.locator('textarea[data-field="next"]').fill('写新路线图');
+    await line.locator('[type="submit"]').click();
     await expect(page.locator('#toast')).toHaveText(/没有保存：/);
-    await expect(jd.locator('textarea[data-field="next"]')).toHaveValue('写新路线图');
-    await jd.locator('[data-action="front-edit-cancel"]').click();
-    await expect(jd.locator('.fr-meta')).toHaveText('→ 改迁移路线图');
+    await expect(line.locator('textarea[data-field="next"]')).toHaveValue('写新路线图');
+    await line.locator('[data-action="front-edit-cancel"]').click();
+    await expect(line.locator('.fr-meta')).toHaveText('→ 改迁移路线图');
 
     // A 结束 that fails: the line is back, its controls open (still open
     // from the edit).
-    await jd.locator('[data-action="front-close"]').click();
+    await line.locator('[data-action="front-close"]').click();
     await expect(page.locator('#toast')).toHaveText(/没有结束：/);
-    await expect(jd).toHaveCount(1);
-    await expect(jd.locator('[data-action="front-close"]')).toBeVisible();
+    await expect(line).toHaveCount(1);
+    await expect(line.locator('[data-action="front-close"]')).toBeVisible();
     await expect(group.locator('.pl-group-h')).toHaveText('进行中的事 2');
   } finally {
     mock.server.close();

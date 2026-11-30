@@ -51,16 +51,16 @@ func TestLaunchdServiceLabel(t *testing.T) {
 // hand-written approximation is the point: the parser only has to cope with
 // what launchctl actually emits.
 const realLaunchctlListOutput = `{
-	"StandardOutPath" = "/Users/zhaokm/.naozhi/logs/stdout.log";
+	"StandardOutPath" = "/Users/alice/.naozhi/logs/stdout.log";
 	"LimitLoadToSessionType" = "Aqua";
-	"StandardErrorPath" = "/Users/zhaokm/.naozhi/logs/stderr.log";
+	"StandardErrorPath" = "/Users/alice/.naozhi/logs/stderr.log";
 	"Label" = "com.naozhi.agent";
 	"OnDemand" = false;
 	"LastExitStatus" = 0;
 	"PID" = 1552;
-	"Program" = "/Users/zhaokm/.local/bin/naozhi";
+	"Program" = "/Users/alice/.local/bin/naozhi";
 	"ProgramArguments" = (
-		"/Users/zhaokm/.local/bin/naozhi";
+		"/Users/alice/.local/bin/naozhi";
 		"--config";
 		"config-local.yaml";
 	);
@@ -76,7 +76,7 @@ const realLaunchctlListOutput = `{
 // would restart the operator's terminal.
 func TestLaunchdJobRunsPath(t *testing.T) {
 	t.Run("matches the Program key", func(t *testing.T) {
-		if !launchdJobRunsPath(realLaunchctlListOutput, "/Users/zhaokm/.local/bin/naozhi") {
+		if !launchdJobRunsPath(realLaunchctlListOutput, "/Users/alice/.local/bin/naozhi") {
 			t.Error("should have matched the Program path in real launchctl output")
 		}
 	})
@@ -88,7 +88,7 @@ func TestLaunchdJobRunsPath(t *testing.T) {
 	"PID" = 421;
 	"Program" = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
 };`
-		if launchdJobRunsPath(other, "/Users/zhaokm/.local/bin/naozhi") {
+		if launchdJobRunsPath(other, "/Users/alice/.local/bin/naozhi") {
 			t.Error("must NOT match a job running a different executable — that is how `kickstart -k` ends up restarting Terminal instead of naozhi")
 		}
 	})
@@ -111,13 +111,13 @@ func TestLaunchdJobRunsPath(t *testing.T) {
 	t.Run("fails closed when no executable is present", func(t *testing.T) {
 		// Cannot confirm ⇒ refuse. Skipping a restart we could have done is
 		// recoverable; restarting the wrong service is not.
-		if launchdJobRunsPath(`{ "Label" = "com.naozhi.agent"; "PID" = 1; };`, "/Users/zhaokm/.local/bin/naozhi") {
+		if launchdJobRunsPath(`{ "Label" = "com.naozhi.agent"; "PID" = 1; };`, "/Users/alice/.local/bin/naozhi") {
 			t.Error("must fail closed when the job description carries no executable path")
 		}
 	})
 
 	t.Run("empty output", func(t *testing.T) {
-		if launchdJobRunsPath("", "/Users/zhaokm/.local/bin/naozhi") {
+		if launchdJobRunsPath("", "/Users/alice/.local/bin/naozhi") {
 			t.Error("empty launchctl output must not be treated as a match")
 		}
 	})

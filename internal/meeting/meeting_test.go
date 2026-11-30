@@ -737,26 +737,26 @@ func TestSilenceWAV(t *testing.T) {
 
 func TestGlossary(t *testing.T) {
 	root, ws := t.TempDir(), t.TempDir()
-	os.WriteFile(filepath.Join(root, GlossaryFile), []byte("# mine\nCMHK\n言犀 # JoyAI's model\n\n"), 0o600)
-	os.WriteFile(filepath.Join(ws, "CLAUDE.md"), []byte("The TGW and DXGW plan, TGW again; JoyAI on p5en. See `CodeSpan` and https://x.io/NotATerm v1 The"), 0o600)
+	os.WriteFile(filepath.Join(root, GlossaryFile), []byte("# mine\nACME\n灵眸 # DataHub's model\n\n"), 0o600)
+	os.WriteFile(filepath.Join(ws, "CLAUDE.md"), []byte("The VPC and ALB plan, VPC again; DataHub on p5en. See `CodeSpan` and https://x.io/NotATerm v1 The"), 0o600)
 	old := t.TempDir()
 	os.WriteFile(filepath.Join(old, "README.md"), []byte("OldTerm OldTerm"), 0o600)
 	past := time.Now().Add(-60 * 24 * time.Hour)
 	os.Chtimes(filepath.Join(old, "README.md"), past, past)
-	got := Glossary(root, []ClueWorkspace{{Name: "JD", Path: ws}, {Name: "stale", Path: old}}, 80, time.Now())
-	want := "CMHK,言犀,TGW,DXGW,JoyAI,p5en,JD"
+	got := Glossary(root, []ClueWorkspace{{Name: "Orbit", Path: ws}, {Name: "stale", Path: old}}, 80, time.Now())
+	want := "ACME,灵眸,VPC,ALB,DataHub,p5en,Orbit"
 	if strings.Join(got, ",") != want {
 		t.Fatalf("glossary = %v, want %s", got, want)
 	}
-	if got := Glossary(root, nil, 1, time.Now()); len(got) != 1 || got[0] != "CMHK" {
+	if got := Glossary(root, nil, 1, time.Now()); len(got) != 1 || got[0] != "ACME" {
 		t.Fatalf("capped glossary = %v", got)
 	}
 }
 
 func TestMatchWorkspaces(t *testing.T) {
-	all := []ClueWorkspace{{Name: "JD", Path: "/w/jd"}, {Name: "naozhi", Path: "/w/n"}, {Name: "x", Path: "/w/x"}}
-	got := matchWorkspaces(all, Meeting{Title: "JD 周会", Attendees: []string{"bob"}})
-	if len(got) != 1 || got[0].Name != "JD" {
+	all := []ClueWorkspace{{Name: "Orbit", Path: "/w/orbit"}, {Name: "naozhi", Path: "/w/n"}, {Name: "x", Path: "/w/x"}}
+	got := matchWorkspaces(all, Meeting{Title: "Orbit 周会", Attendees: []string{"bob"}})
+	if len(got) != 1 || got[0].Name != "Orbit" {
 		t.Fatalf("matched %v", got)
 	}
 	if got := matchWorkspaces(all, Meeting{Title: "Teams 会议 16:55"}); len(got) != 0 {

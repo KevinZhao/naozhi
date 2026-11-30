@@ -37,10 +37,10 @@ func TestResolveForChat_InheritsBackendAndAccessProfile(t *testing.T) {
 func TestAccessProfileForKey(t *testing.T) {
 	ds := &fakeDataSource{
 		byChat: map[string]ProjectBinding{
-			"feishu:user:bob": {Bound: true, Name: "poc-jd", WorkspaceDir: "/w", AccessProfile: "bedrock-opus"},
+			"feishu:user:bob": {Bound: true, Name: "poc-demo", WorkspaceDir: "/w", AccessProfile: "bedrock-opus"},
 		},
 		byName: map[string]ProjectBinding{
-			"poc-jd": {Bound: true, Name: "poc-jd", WorkspaceDir: "/w", AccessProfile: "bedrock-opus"},
+			"poc-demo": {Bound: true, Name: "poc-demo", WorkspaceDir: "/w", AccessProfile: "bedrock-opus"},
 		},
 	}
 	r := NewKeyResolver(map[string]AgentOpts{"general": {}}, ds)
@@ -51,7 +51,7 @@ func TestAccessProfileForKey(t *testing.T) {
 		t.Errorf("IM key: AccessProfileForKey = %q, want bedrock-opus", got)
 	}
 	// Planner key surfaces the profile via ResolveForPlannerKey.
-	if got := r.AccessProfileForKey("project:poc-jd:planner"); got != "bedrock-opus" {
+	if got := r.AccessProfileForKey("project:poc-demo:planner"); got != "bedrock-opus" {
 		t.Errorf("planner key: AccessProfileForKey = %q, want bedrock-opus", got)
 	}
 	// Unbound chat → no profile.

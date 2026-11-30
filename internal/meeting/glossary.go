@@ -24,7 +24,7 @@ const maxDocBytes = 256 << 10
 var glossaryDocs = []string{"CLAUDE.md", "README.md", "AGENTS.md", "memory.md"}
 
 // termRE is a Latin token that reads as a name rather than a word: an acronym (GTM, EC2), a
-// mixed-case name (JoyAI, OneDrive) or a code with digits (p5en, G7e).
+// mixed-case name (DataHub, OneDrive) or a code with digits (p5en, G7e).
 var termRE = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9+]{1,20}\b`)
 
 func nameLike(w string) bool {

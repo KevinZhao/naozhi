@@ -19,7 +19,7 @@ func strp(s string) *string { return &s }
 func frontsHandler(t *testing.T) (*Handler, *front.Store) {
 	t.Helper()
 	s := front.New(filepath.Join(t.TempDir(), "fronts.json"), nil)
-	if _, err := s.Apply(front.Update{ID: "jd-tgw", Name: "JD TGW 迁移", State: strp("方案被否"), Waiting: strp("客户")}); err != nil {
+	if _, err := s.Apply(front.Update{ID: "net-move", Name: "网络迁移", State: strp("方案被否"), Waiting: strp("客户")}); err != nil {
 		t.Fatal(err)
 	}
 	h := New(nil, nil, nil, nil)
@@ -56,7 +56,7 @@ func TestHandleFronts(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
 			t.Fatalf("%s: %d %s", tc.name, w.Code, w.Body)
 		}
-		if len(got.Fronts) != 1 || got.Fronts[0].ID != "jd-tgw" || got.Writable != tc.writable {
+		if len(got.Fronts) != 1 || got.Fronts[0].ID != "net-move" || got.Writable != tc.writable {
 			t.Errorf("%s: %+v", tc.name, got)
 		}
 	}
@@ -76,12 +76,12 @@ func TestHandleFrontEdit(t *testing.T) {
 		hdr                map[string]string
 		code               int
 	}{
-		{"another machine", `{"id":"jd-tgw","close":true}`, "10.0.0.5:50000", nil, http.StatusForbidden},
-		{"forwarded", `{"id":"jd-tgw","close":true}`, local, map[string]string{"X-Forwarded-For": "127.0.0.1"}, http.StatusForbidden},
-		{"a reverse node's api call", `{"id":"jd-tgw","close":true}`, "", nil, http.StatusForbidden},
+		{"another machine", `{"id":"net-move","close":true}`, "10.0.0.5:50000", nil, http.StatusForbidden},
+		{"forwarded", `{"id":"net-move","close":true}`, local, map[string]string{"X-Forwarded-For": "127.0.0.1"}, http.StatusForbidden},
+		{"a reverse node's api call", `{"id":"net-move","close":true}`, "", nil, http.StatusForbidden},
 		{"unknown line", `{"id":"nope","name":"新的"}`, local, nil, http.StatusNotFound},
-		{"bad id", `{"id":"JD TGW"}`, local, nil, http.StatusBadRequest},
-		{"unknown field", `{"id":"jd-tgw","sessions":["k"]}`, local, nil, http.StatusBadRequest},
+		{"bad id", `{"id":"Net Move"}`, local, nil, http.StatusBadRequest},
+		{"unknown field", `{"id":"net-move","sessions":["k"]}`, local, nil, http.StatusBadRequest},
 		{"not JSON", `close it`, local, nil, http.StatusBadRequest},
 	} {
 		h, s := frontsHandler(t)
@@ -97,16 +97,16 @@ func TestHandleFrontEdit(t *testing.T) {
 
 	h, s := frontsHandler(t)
 	w := httptest.NewRecorder()
-	h.HandleFrontEdit(w, frontReq("POST", `{"id":"jd-tgw","state":"路线图已改","waiting":""}`, local, nil))
+	h.HandleFrontEdit(w, frontReq("POST", `{"id":"net-move","state":"路线图已改","waiting":""}`, local, nil))
 	var got front.Front
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
 		t.Fatalf("edit: %d %s", w.Code, w.Body)
 	}
-	if got.State != "路线图已改" || got.Waiting != "" || got.Name != "JD TGW 迁移" {
+	if got.State != "路线图已改" || got.Waiting != "" || got.Name != "网络迁移" {
 		t.Errorf("edited = %+v", got)
 	}
 	w = httptest.NewRecorder()
-	h.HandleFrontEdit(w, frontReq("POST", `{"id":"jd-tgw","close":true}`, local, nil))
+	h.HandleFrontEdit(w, frontReq("POST", `{"id":"net-move","close":true}`, local, nil))
 	if w.Code != http.StatusOK || len(s.Open()) != 0 {
 		t.Errorf("close: %d, open %+v", w.Code, s.Open())
 	}
@@ -131,7 +131,7 @@ func TestHandleFrontItems(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"items":[]`) {
 		t.Fatalf("with no item: %s", w.Body)
 	}
-	if _, _, err := s.AddItem(front.Item{Text: "迁完剩下的调用点", Workspace: "ws_ab12cd34", Front: "jd-tgw", Source: "task:9f3c2a71d0", From: front.FromReport}); err != nil {
+	if _, _, err := s.AddItem(front.Item{Text: "迁完剩下的调用点", Workspace: "ws_ab12cd34", Front: "net-move", Source: "task:9f3c2a71d0", From: front.FromReport}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := s.AddItem(front.Item{Text: "没归线的", Workspace: "ws_ab12cd34", Source: "https://github.com/owner/repo/pull/12", From: front.FromPlanner}); err != nil {
@@ -143,7 +143,7 @@ func TestHandleFrontItems(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	if len(got.Items) != 2 || got.Items[0].Front != "jd-tgw" || got.Items[0].From != front.FromReport || got.Items[0].Source != "task:9f3c2a71d0" ||
+	if len(got.Items) != 2 || got.Items[0].Front != "net-move" || got.Items[0].From != front.FromReport || got.Items[0].Source != "task:9f3c2a71d0" ||
 		got.Items[1].Front != "" || got.Items[1].Workspace != "ws_ab12cd34" || got.Writable {
 		t.Errorf("items = %+v, writable %v", got.Items, got.Writable)
 	}
@@ -154,7 +154,7 @@ func TestHandleFrontItems(t *testing.T) {
 // by the user and off the list.
 func TestHandleFrontItemEdit(t *testing.T) {
 	const local = "127.0.0.1:50000"
-	const add = `{"item":{"text":"给 README 补上安装步骤","workspace":"ws_ab12cd34","front":"jd-tgw"}}`
+	const add = `{"item":{"text":"给 README 补上安装步骤","workspace":"ws_ab12cd34","front":"net-move"}}`
 	seed := func(s *front.Store) string {
 		t.Helper()
 		it, _, err := s.AddItem(front.Item{Text: "迁完剩下的调用点", Source: "task:9f3c2a71d0", From: front.FromReport})
@@ -174,8 +174,8 @@ func TestHandleFrontItemEdit(t *testing.T) {
 		{"strike from another machine", `{"item_done":"ID"}`, "10.0.0.5:50000", nil, http.StatusForbidden},
 		{"strike by a reverse node's api call", `{"item_done":"ID"}`, "", nil, http.StatusForbidden},
 		{"add and strike", `{"item":{"text":"x"},"item_done":"ID"}`, local, nil, http.StatusBadRequest},
-		{"add and edit a line", `{"id":"jd-tgw","state":"s","item":{"text":"x"}}`, local, nil, http.StatusBadRequest},
-		{"strike and close a line", `{"id":"jd-tgw","close":true,"item_done":"ID"}`, local, nil, http.StatusBadRequest},
+		{"add and edit a line", `{"id":"net-move","state":"s","item":{"text":"x"}}`, local, nil, http.StatusBadRequest},
+		{"strike and close a line", `{"id":"net-move","close":true,"item_done":"ID"}`, local, nil, http.StatusBadRequest},
 		{"no text", `{"item":{"text":" "}}`, local, nil, http.StatusBadRequest},
 		{"long text", `{"item":{"text":"` + strings.Repeat("字", front.ItemRunes+1) + `"}}`, local, nil, http.StatusBadRequest},
 		{"a workspace's name", `{"item":{"text":"x","workspace":"repo"}}`, local, nil, http.StatusBadRequest},
@@ -206,7 +206,7 @@ func TestHandleFrontItemEdit(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
 		t.Fatalf("add: %d %s", w.Code, w.Body)
 	}
-	if !front.ItemID(got.ID) || got.Text != "给 README 补上安装步骤" || got.From != front.FromUser || got.Front != "jd-tgw" || got.Workspace != "ws_ab12cd34" {
+	if !front.ItemID(got.ID) || got.Text != "给 README 补上安装步骤" || got.From != front.FromUser || got.Front != "net-move" || got.Workspace != "ws_ab12cd34" {
 		t.Errorf("added = %+v", got)
 	}
 	// One under no line and no workspace.

@@ -109,7 +109,7 @@ func TestGoneWakesHeldCheck(t *testing.T) {
 		}
 		return bgtask.State{Tasks: []bgtask.Task{{ID: "b1", Kind: bgtask.KindBash, Last: now}}}.At(now)
 	}
-	r.Result(dashKey, "trn2 在后台跑，跑完再看")
+	r.Result(dashKey, "基准在后台跑，跑完再看")
 	r.checkEnded(<-r.endCh)
 	if len(g.told) != 0 || wakes != 1 {
 		t.Fatalf("told %q wakes %d; want held", g.told, wakes)
@@ -119,7 +119,7 @@ func TestGoneWakesHeldCheck(t *testing.T) {
 	r.Gone(dashKey, "idle_timeout")
 	r.checkEnded(<-r.endCh)
 	if len(g.told) != 1 || !strings.Contains(g.told[0], "进程被网关空闲回收，后台任务随之停止") || strings.Contains(g.told[0], "正常结束了") ||
-		!strings.Contains(g.told[0], "trn2 在后台跑") {
+		!strings.Contains(g.told[0], "基准在后台跑") {
 		t.Fatalf("told = %q", g.told)
 	}
 	// Nothing held: nothing told.

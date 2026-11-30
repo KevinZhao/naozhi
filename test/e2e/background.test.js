@@ -27,12 +27,12 @@ const VIEWPORTS = [
 ];
 const block = (a) => '```naozhi-action\n' + JSON.stringify(a) + '\n```';
 
-const bench = () => ({ count: 3, tasks: [{ id: 'b1', summary: 'ssh trn2 ./bench.sh <img src=x onerror="window.__bgXSS=1">' }, { id: 'b2', summary: 'gh run watch 4242' }], last_progress: iso(now - 3 * M) });
+const bench = () => ({ count: 3, tasks: [{ id: 'b1', summary: 'ssh gpu1 ./bench.sh <img src=x onerror="window.__bgXSS=1">' }, { id: 'b2', summary: 'gh run watch 4242' }], last_progress: iso(now - 3 * M) });
 
 function tasks() {
   return {
     tasks: [
-      { id: TASK, kind: 'session', title: 'iso 跑 trn2 基准', state: 'doing', at: iso(now - 60 * M), created: iso(now - 60 * M), health: 'idle', health_since: iso(now - 20 * M),
+      { id: TASK, kind: 'session', title: 'iso 跑基准', state: 'doing', at: iso(now - 60 * M), created: iso(now - 60 * M), health: 'idle', health_since: iso(now - 20 * M),
         live: { running: false, reply: '基准已在远端跑，等结果', last_active: iso(now - 20 * M), background: bench() } },
       { id: YOURS, kind: 'session', group: 'yours', title: 'iso 盯 CI', state: 'doing', at: iso(now - 30 * M), health: 'idle', health_since: iso(now - 30 * M),
         live: { running: false, reply: '我在后台盯着 CI', last_active: iso(now - 30 * M), background: { count: 1, tasks: [{ id: 'm1', summary: 'watch CI #4242' }], last_progress: iso(now - 30 * M) } } },
@@ -44,8 +44,8 @@ function sessions() {
   const s = defaultSessions();
   const yours = s.sessions.find((x) => x.key === YOURS);
   yours.health = { state: 'idle', since: now - 30 * M, background_n: 1, background_tasks: ['watch CI #4242'], background_progress: now - 30 * M };
-  s.sessions.push({ key: TASK, state: 'ready', platform: 'task', agent: 'general', cli_name: 'claude', purpose: 'task', user_label: 'iso 跑 trn2 基准',
-    purpose_title: 'iso 跑 trn2 基准', workspace: '/home/user/workspace/myproject', project: 'myproject', node: 'local', last_active: now - 20 * M,
+  s.sessions.push({ key: TASK, state: 'ready', platform: 'task', agent: 'general', cli_name: 'claude', purpose: 'task', user_label: 'iso 跑基准',
+    purpose_title: 'iso 跑基准', workspace: '/home/user/workspace/myproject', project: 'myproject', node: 'local', last_active: now - 20 * M,
     health: { state: 'idle', since: now - 20 * M, background_n: 3, background_tasks: bench().tasks.map((t) => t.summary), background_progress: now - 3 * M } });
   return s;
 }
@@ -83,7 +83,7 @@ for (const vp of VIEWPORTS) {
       await page.goto(mock.url + '/dashboard');
       await waitForWs(page, 'CONNECTED');
       // The sidebar rows, one line each.
-      await expect(row(page, TASK).locator('.sc-response')).toHaveText('后台中 · 3 个任务 · ssh trn2 ./bench.sh <img src=x onerror="…、gh run watch 4242 等 · 最近进度 3 分钟前');
+      await expect(row(page, TASK).locator('.sc-response')).toHaveText('后台中 · 3 个任务 · ssh gpu1 ./bench.sh <img src=x onerror="…、gh run watch 4242 等 · 最近进度 3 分钟前');
       await expect(row(page, YOURS).locator('.sc-response')).toHaveText('后台中 · 1 个任务 · watch CI #4242 · 最近进度 30 分钟前');
       // Cut on a narrow row, whole in its tooltip.
       await expect(row(page, TASK).locator('.sc-response')).toHaveAttribute('title', /^后台中 · 3 个任务 · .* · 最近进度 3 分钟前$/);
@@ -94,7 +94,7 @@ for (const vp of VIEWPORTS) {
       await openOther(page, 'sess');
       const line = (id) => card(page, id).locator('.tk-status');
       await expect(line(TASK).locator('.tk-badge')).toHaveText('后台中');
-      await expect(line(TASK).locator('.tk-now')).toHaveText('3 个任务 · ssh trn2 ./bench.sh <img src=x onerror="…、gh run watch 4242 等');
+      await expect(line(TASK).locator('.tk-now')).toHaveText('3 个任务 · ssh gpu1 ./bench.sh <img src=x onerror="…、gh run watch 4242 等');
       await expect(line(TASK).locator('.tk-time')).toHaveText('最近进度 3 分钟前');
       await expect(card(page, TASK)).toHaveAttribute('data-status', 'bg');
       await expect(line(YOURS).locator('.tk-badge')).toHaveText('后台中');

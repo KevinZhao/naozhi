@@ -162,7 +162,7 @@ test.describe('session view UX review', () => {
         custody: { paused: false, sessions: [{ key: A, on: true, state: 'on', sent: 0, max: 8 }] },
       });
       await page.route((u) => u.pathname === '/api/access-profiles', (r) => r.fulfill({ status: 200, contentType: 'application/json',
-        body: JSON.stringify({ profiles: [{ id: 'isengard', display_name: 'Isengard · 788668107894', chip_color: 'var(--nz-amber)', secret_ok: true }], default: '' }) }));
+        body: JSON.stringify({ profiles: [{ id: 'isengard', display_name: 'Isengard · 123456789012', chip_color: 'var(--nz-amber)', secret_ok: true }], default: '' }) }));
       try {
         await page.goto(mock.url + '/dashboard');
         await waitForWs(page);

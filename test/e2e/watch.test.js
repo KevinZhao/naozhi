@@ -35,9 +35,9 @@ function tasks() {
     tasks: [
       { id: TASK, kind: 'session', title: 'iso 修登录页', state: 'doing', at: iso(now - 60 * M), created: iso(now - 60 * M), health: 'active', health_since: iso(now - 5 * M),
         live: { running: true, activity: 'Bash: go test ./...', last_active: iso(now - 10000) } },
-      { id: IM, kind: 'session', group: 'yours', title: 'iso 飞书里问的 trn2', state: 'waiting', by: 'health', at: iso(now - 8 * M), health: 'waiting', health_since: iso(now - 8 * M),
+      { id: IM, kind: 'session', group: 'yours', title: 'iso 飞书里问的报价', state: 'waiting', by: 'health', at: iso(now - 8 * M), health: 'waiting', health_since: iso(now - 8 * M),
         live: { running: false, reply: '要用哪个区域？', last_active: iso(now - 8 * M) } },
-      { id: A, kind: 'session', group: 'yours', title: 'iso 压测 trn2-moe-large', state: 'doing', at: iso(now - 20 * M), health: 'active', health_since: iso(now - 20 * M),
+      { id: A, kind: 'session', group: 'yours', title: 'iso 压测新模型', state: 'doing', at: iso(now - 20 * M), health: 'active', health_since: iso(now - 20 * M),
         live: { running: true, activity: 'Bash: python bench.py', last_active: iso(now - 20000) } },
       { id: B, kind: 'session', group: 'yours', title: 'iso 调研 ASR', state: 'doing', at: iso(now - 40 * M), health: 'idle', health_since: iso(now - 40 * M),
         result_at: iso(now - 40 * M), new: true, live: { running: false, reply: 'Qwen3-ASR 中文最好', last_active: iso(now - 40 * M) } },
@@ -110,7 +110,7 @@ for (const [name, opts] of VIEWPORTS) {
       await expect(group.locator('.tk-sec-sess .tk-card').first().locator('.tk-yours')).toHaveCount(0);
       const yours = group.locator('.tk-sec-sess .tk-card:has(.tk-yours)');
       await expect(yours.locator('.tk-yours').first()).toHaveText('你开的');
-      await expect(yours.locator('.tk-title')).toHaveText(['iso 飞书里问的 trn2', 'iso 压测 trn2-moe-large', 'iso 调研 ASR']);
+      await expect(yours.locator('.tk-title')).toHaveText(['iso 飞书里问的报价', 'iso 压测新模型', 'iso 调研 ASR']);
       // The state by health, as a dispatched session's card says it.
       await expect(yours.locator('.tk-badge')).toHaveText(['等你', '在跑', '空闲']);
       await expect(card(page, A).locator('.tk-now')).toHaveText('Bash: python bench.py');

@@ -471,7 +471,7 @@ func TestStatusOfYours(t *testing.T) {
 		}
 		return l[i].State
 	}
-	for _, c := range []struct{ state, why string }{{"done", "用户说 trn2 那个会话做完了"}, {"doing", "用户说还没完"}} {
+	for _, c := range []struct{ state, why string }{{"done", "用户说跑基准的那个会话做完了"}, {"doing", "用户说还没完"}} {
 		g.notes, g.told, g.unrun = nil, nil, nil
 		now = now.Add(time.Minute)
 		r.Result(sessionkey.PlannerMainKey, "好的。\n"+block(`{"type":"status","task":"`+chat+`","state":"`+c.state+`","why":"`+c.why+`"}`))

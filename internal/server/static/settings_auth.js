@@ -12,7 +12,7 @@ const API_MODELS = NZ_CONTRACT.API.settings_models;
 
 // The profile fields this page edits; env stays as configured.
 const PROFILE_FIELDS = [
-  ['display_name', '显示名', 'Isengard · 788668107894'],
+  ['display_name', '显示名', 'Isengard · 123456789012'],
   ['aws_profile', 'aws_profile', '~/.aws/config 里的 profile 名'],
   ['default_model', '默认模型', '空 = 跟随全局'],
 ];

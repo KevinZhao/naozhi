@@ -230,7 +230,7 @@ func TestBackgroundForegroundBash(t *testing.T) {
 }
 
 // The idle expiry leaves the CLI of a session whose background Bash still
-// runs (bgtask's judgment through BackgroundOpen): 11-08 and 11-09 a trn2
+// runs (bgtask's judgment through BackgroundOpen): 11-08 and 11-09 a
 // job died at about 40 minutes with the 30-minute idle expiry. A session
 // whose Bash ended expires as before. The events are replayed so that
 // they stamp no live activity.
@@ -245,7 +245,7 @@ func TestIdleExpiryKeepsBackgroundBash(t *testing.T) {
 		p.StartedAtVal = old
 		p.EventLog.AppendBatchReplay(append([]clievent.EventEntry{
 			{Type: clievent.KindToolUse, Tool: "Bash", Time: old.UnixMilli()},
-			taskStart("b1", "local_bash", "ssh trn2 ./bench.sh", old),
+			taskStart("b1", "local_bash", "ssh gpu1 ./bench.sh", old),
 			{Type: clievent.KindResult, Time: old.Add(time.Second).UnixMilli()},
 		}, entries...))
 		r.InjectSession(key, p).SetLastTurnAtForTest(old)
