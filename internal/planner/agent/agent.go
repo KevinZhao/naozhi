@@ -393,7 +393,7 @@ type Agent struct {
 	// a waiting line as it goes out (SetWatchNow); nil sends it as held.
 	// Neither is kept across a restart: the first line after one goes afresh.
 	watchSent map[string]time.Time
-	watchNow  func(key, line string) (fresh string, outside, ok bool)
+	watchNow  func(key, line string) (fresh string, ok bool)
 }
 
 // ctxReading is one read of the Planner transcript's context size: tokens is
@@ -1495,9 +1495,9 @@ func (a *Agent) TellRefused(text string) error { return a.tell(SourceRefusal, te
 func (a *Agent) TellUnrun(text string) error { return a.tell(SourceUnrun, text) }
 
 // TellWatchRefused is Tell for the receipt of the action blocks a watch
-// turn did not run: from SourceWatchRefusal, whose turn runs none of them
-// either.
-func (a *Agent) TellWatchRefused(text string) error { return a.tell(SourceWatchRefusal, text) }
+// turn did not run: from SourceWatch, so its turn is a watch turn itself
+// and runs none of them either.
+func (a *Agent) TellWatchRefused(text string) error { return a.tell(SourceWatch, text) }
 
 // TellPatrolRefused is Tell for the receipt of the action blocks a patrol
 // turn did not run: from SourcePatrolRefusal, whose turn is held to the

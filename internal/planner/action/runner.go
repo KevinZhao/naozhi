@@ -268,18 +268,18 @@ type Config struct {
 	Asking func(key string) bool
 	// TellWatch tells the Planner of a watched session's turn end
 	// (agent.Agent.TellWatch, D138): line is the gateway's JSON line of
-	// session key, outside whether it read outside content. Its error is
-	// why the Planner takes none now (stopped, off). nil tells none.
-	TellWatch func(key, line string, outside bool) error
+	// session key. Its error is why the Planner takes none now (stopped,
+	// off). nil tells none.
+	TellWatch func(key, line string) error
 	// WatchTurn reports whether the turn in flight was started by such a
-	// turn end, or answers the receipt of such a turn's blocks
+	// turn end, or by the receipt of such a turn's blocks
 	// (agent.Agent.WatchTurn): it runs only its note, notify and front
 	// blocks. nil reports none.
 	WatchTurn func(key string) bool
 	// TellWatchRefused sends the receipt of the blocks such a turn did not
-	// run, as a turn held to the same limits and an outside turn's
-	// (agent.Agent.TellWatchRefused): through TellUnrun the receipt's turn
-	// would run the block refused, asked for again. nil sends none.
+	// run as a watch turn itself (agent.Agent.TellWatchRefused), so what was
+	// refused is refused there again: through TellUnrun the receipt's turn
+	// would run the block, asked for again. nil sends none.
 	TellWatchRefused func(key, text string) error
 	// SessionDir is session key's working directory on this node
 	// (wireup.CustodySources.Dir), "" when unknown: the workspace a watched
@@ -451,15 +451,22 @@ type Runner struct {
 	// the reply of the turn it started comes: that reply is checked for
 	// leaving a promise citing the task open (checkReports).
 	reportTold map[string]time.Time
+	// watchReceipt is, per Planner session, when it was last sent the
+	// receipt of a watch turn's blocks not run (tellUnrun): the next goes
+	// watchReceiptEvery later. Only the handling goroutine touches it; a
+	// restart sends the next one afresh.
+	watchReceipt map[string]time.Time
 }
 
 // ended is a dispatched session's turn end: the reply, when the turn ended
 // (at), the span a report of it may come in (from on), and how long a busy
 // Planner can hold the check off (until). A watched session's (watchEnded)
-// has only its key, when it ended, as text its last reply's first sentence,
-// and when its digest was asked for (asked).
+// has only its key, when it ended, as text its last reply up to
+// watchReplyRunes (cut when there was more), and when its digest was asked
+// for (asked).
 type ended struct {
 	key, text       string
+	cut             bool
 	at, from, until time.Time
 	asked           time.Time
 	// wake is the timer of key's quiet window ending: what is checked is
@@ -501,13 +508,21 @@ const (
 	// doingQuiet is how long a task the Planner marked doing gets no
 	// receipt of a turn that ended without a report (doingAt).
 	doingQuiet = time.Hour
+	// watchReceiptEvery is how often a Planner session is sent the receipt
+	// of a watch turn's blocks not run. The receipt goes as a watch turn
+	// (Config.TellWatchRefused), so no source marks its own turn as a
+	// receipt's: the turn's blocks not run fall inside the window instead,
+	// and the two do not go round. Any other watch turn's within it are said
+	// in the conversation only.
+	watchReceiptEvery = 10 * time.Minute
 )
 
 // reply is one Planner turn's result text and the span its turn ran in, and
 // key the session it came from. outside names what brought outside content into the turn, "" for nothing;
 // unrunTurn is set when the turn answers a receipt of blocks not run, watch
-// when a watched session's turn end started it, patrol when a deep check's
-// findings did (or it answers the receipt of such a turn's blocks),
+// when a watched session's turn end started it (or it answers the receipt
+// of such a turn's blocks), patrol when a deep check's findings did (or it
+// answers the receipt of such a turn's blocks),
 // patrolTask when it answers a receipt about a session dispatched to fix a
 // patrol finding.
 type reply struct {
@@ -556,7 +571,7 @@ func New(cfg Config) *Runner {
 	// previous run's to check.
 	r := &Runner{cfg: cfg, ch: make(chan reply, queueLen), endCh: make(chan ended, queueLen), watchCh: make(chan ended, watchQueue), grace: endGrace, reportGrace: endReportGrace,
 		after: func(d time.Duration, f func()) { time.AfterFunc(d, f) }, last: map[string]time.Time{cfg.Planner: cfg.Now(), cfg.Back: cfg.Now()}, doneTold: map[string]bool{}, endTold: map[string]time.Time{}, doingAt: map[string]time.Time{},
-		quiet: map[string]ended{}, custodyTold: map[string]time.Time{}, reopened: map[string]bool{}, reportTold: map[string]time.Time{}, relayedAt: map[string]time.Time{}}
+		quiet: map[string]ended{}, custodyTold: map[string]time.Time{}, reopened: map[string]bool{}, reportTold: map[string]time.Time{}, relayedAt: map[string]time.Time{}, watchReceipt: map[string]time.Time{}}
 	if cfg.Inbox != nil {
 		cfg.Inbox.HandleDecisions(HandlerAsk, r.decideAsk)
 		open, _ := cfg.Inbox.List(0)
@@ -1513,10 +1528,14 @@ func (r *Runner) handle(rep reply) {
 		// receipt: a session put away that it reopened first.
 		reopened, said := false, ""
 		switch {
-		case rep.watch && !(b.Note != nil || b.Notify != nil || b.Front != nil && rep.outside == ""):
+		case rep.watch && !(b.Note != nil || b.Notify != nil || b.Front != nil):
 			// Before the two below: a watch turn's limit is the narrowest, and
-			// its receipt says which blocks it does run.
-			un.add(i, b, r.refuseWatch(b, rep))
+			// its receipt says which blocks it does run. Its front block runs
+			// whether or not the session read outside content (D150): what the
+			// session read does not make the turn an outside one, which only
+			// what started it does (a scout run, a brief, a lookup's answer),
+			// and such a turn is still refused the ledger below.
+			un.add(i, b, r.refuseWatch(b))
 		case rep.outside != "" && (b.Dispatch != nil || b.Status != nil || b.Custody != nil || b.Relay != nil || b.Remember != nil || b.Lookup != nil || b.Park != nil ||
 			b.Halt != nil || b.Cancel != nil || b.Routine != nil || b.Front != nil):
 			un.add(i, b, r.refuseOutside(b, rep.outside))
@@ -2177,30 +2196,15 @@ func (r *Runner) refuseOutside(b Block, by string) string {
 }
 
 // refuseWatch answers a block of a turn a watched session's turn end
-// started (D138) that is none of the three such a turn runs, or a front
-// block of one whose session read outside content: the turn was not the
-// user's and what started it is a session's output, so the gateway refuses
-// by the turn's source, as refuseOutside does. The turn answering such a
-// turn's receipt is refused the same, or the limit would hold for one turn
-// only. It returns why, as the receipt says it.
-func (r *Runner) refuseWatch(b Block, rep reply) string {
+// started (D138) that is none of the three such a turn runs: the turn was
+// not the user's and what started it is a session's output, so the gateway
+// refuses by the turn's source, as refuseOutside does. The turn the receipt
+// starts is a watch turn too and is refused the same, or the limit would
+// hold for one turn only. It returns why, as the receipt says it.
+func (r *Runner) refuseWatch(b Block) string {
 	label := cmp.Or(strings.TrimSuffix(strings.TrimPrefix(blockLabel(b), "（"), "）"), "动作块")
-	outside := rep.outside != ""
-	switch {
-	case rep.unrunTurn:
-		// It gets no receipt (tellUnrun): said in the conversation alone.
-		r.note("你开的会话一轮结束触发的回合，它的回执那一轮也只能写旁注、发通知：" + label + "没有执行")
-		return "这一轮回的是 <naozhi-watch> 回合的回执，只能用 note、notify，没有执行"
-	case b.Front != nil && outside:
-		r.note("读过外部内容的会话一轮结束触发的回合不能改工作线台账：「" + b.Front.label() + "」没有记")
-		return "这个会话读过外部内容，这一轮不能改工作线台账，没有记"
-	}
-	does, blocks := "只能写旁注、发通知、更新工作线", "note、notify、front"
-	if outside {
-		does, blocks = "只能写旁注、发通知", "note、notify"
-	}
-	r.note("你开的会话一轮结束触发的回合" + does + "：" + label + "没有执行")
-	return "这一轮由用户自己开的会话一轮结束触发，只能用 " + blocks + "，没有执行"
+	r.note("你开的会话一轮结束触发的回合只能写旁注、发通知、更新工作线：" + label + "没有执行")
+	return "这一轮由用户自己开的会话一轮结束触发，只能用 note、notify、front，没有执行"
 }
 
 // patrolRuns reports whether a turn held to the patrol's limits runs block
@@ -2263,7 +2267,10 @@ func (r *Runner) refusePatrol(b Block, rep reply) string {
 // turn's, whatever its blocks were not run for, through TellWatchRefused,
 // each held to the same limits. The turn answering such a receipt gets none
 // of its own (the blocks still show in the conversation), judged by its
-// source, so a turn queued ahead of the receipt still gets its own.
+// source, so a turn queued ahead of the receipt still gets its own. A watch
+// turn's receipt has no source of its own to be judged by: its turn is a
+// watch turn, and what that one does not run falls inside
+// watchReceiptEvery.
 func (r *Runner) tellUnrun(rep reply, u unrun) {
 	if len(u.lines)+len(u.notes) == 0 || rep.unrunTurn {
 		return
@@ -2272,6 +2279,11 @@ func (r *Runner) tellUnrun(rep reply, u unrun) {
 	send := r.cfg.TellUnrun
 	switch {
 	case rep.watch:
+		now := r.cfg.Now()
+		if at, ok := r.watchReceipt[rep.key]; ok && now.Before(at.Add(watchReceiptEvery)) {
+			return
+		}
+		r.watchReceipt[rep.key] = now
 		send = r.cfg.TellWatchRefused
 	case by != "":
 		send = r.cfg.TellRefused
@@ -2312,7 +2324,7 @@ func (r *Runner) tellUnrun(rep reply, u unrun) {
 		b.WriteString("这一轮由" + by + "触发，网关只执行 notify、promise、ask 与 note；需要派活、改任务状态、托管、记记忆、搁置、网页查询、叫停或停止任务，就用 ask（带 options）问用户，他同意的那一轮再做。\n")
 	}
 	if rep.watch {
-		b.WriteString("这一轮由用户自己开的会话一轮结束触发（<naozhi-watch>），网关只执行 note、notify 与 front（会话读过外部内容时只有 note、notify）；回这条回执的这一轮只执行 note、notify，别的块重发也不执行。\n")
+		b.WriteString("这一轮由用户自己开的会话一轮结束触发（<naozhi-watch>），网关只执行 note、notify 与 front；回这条回执的这一轮也一样，别的块重发也不执行。\n")
 	}
 	switch {
 	case rep.patrol:

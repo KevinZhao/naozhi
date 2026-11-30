@@ -13,10 +13,10 @@ import (
 // turn the gateway, a session or outside content started does. A source is
 // a turn of its own, never merged with the user's message (Alone), when its
 // limits differ from a user turn's: outside content (scout, briefing, a
-// lookup's answer, a watched session that read outside content, the receipts
-// of what those were refused), a watched session's turn end (D138) and the
-// patrol's findings and receipts (§15.23 ③: the user's own repository, so
-// not outside).
+// lookup's answer, the receipts of what those were refused), a watched
+// session's turn end (D138; not outside even when the session read outside
+// content, D150) and the patrol's findings and receipts (§15.23 ③: the
+// user's own repository, so not outside).
 func TestSourceEntryAndDynamic(t *testing.T) {
 	dynamic := DynamicSources()
 	for _, tc := range []struct {
@@ -38,8 +38,6 @@ func TestSourceEntryAndDynamic(t *testing.T) {
 		{SourceLookup, "lookup", true, true, true},
 		{SourceMorning, "morning", true, false, false},
 		{SourceWatch, "watch", true, true, false},
-		{SourceWatchOutside, "watch", true, true, true},
-		{SourceWatchRefusal, "refusal", true, true, true},
 		{SourcePatrol, "patrol", true, true, false},
 		{SourcePatrolRefusal, "refusal", true, true, false},
 		{SourcePatrolReceipt, "receipt", true, true, false},
@@ -89,8 +87,9 @@ func TestTurnSourceJudgement(t *testing.T) {
 		{sources: []Source{SourceLookup}, outside: "网页查询结果"},
 		{sources: []Source{SourceMorning}, tidying: true},
 		{sources: []Source{SourceWatch}, watch: true},
-		{sources: []Source{SourceWatchOutside}, outside: "读过外部内容的会话", watch: true},
-		{sources: []Source{SourceWatchRefusal}, outside: "被拒动作的回执", unrun: true, watch: true},
+		// A watch turn beside one outside content started (a request carried
+		// over a restart) is judged by both: the ledger stays shut.
+		{sources: []Source{SourceScout, SourceWatch}, outside: "巡检", watch: true},
 		{sources: []Source{SourcePatrol}, patrol: true},
 		{sources: []Source{SourceUser, SourcePatrol}, patrol: true},
 		{sources: []Source{SourcePatrolRefusal}, unrun: true, patrol: true},
@@ -132,11 +131,13 @@ func TestReminderTurnFooting(t *testing.T) {
 	}
 }
 
-// The receipt of a turn's blocks not run starts a turn from its own source,
-// with no user words: a watch turn's (TellWatchRefused) is a watch turn, an
-// outside one and a receipt's own; a patrol turn's (TellPatrolRefused) a
-// patrol turn and a receipt's own. So what was refused is not run there
-// either and gets no receipt, and the two do not go round.
+// The receipt of a turn's blocks not run starts a turn with no user words,
+// from a source that holds it to the limits of the turn refused: an outside
+// turn's and a patrol turn's (TellPatrolRefused) from sources of their own,
+// which also mark the turn a receipt's, so it gets none again and the two do
+// not go round; a watch turn's (TellWatchRefused) from SourceWatch itself
+// (D150), a watch turn like the one it answers, so what was refused is not
+// run there either.
 func TestRefusedReceipts(t *testing.T) {
 	for _, tc := range []struct {
 		tell func(*Agent, string) error
@@ -144,7 +145,7 @@ func TestRefusedReceipts(t *testing.T) {
 	}{
 		{(*Agent).TellRefused, SourceRefusal},
 		{(*Agent).TellUnrun, SourceUnrun},
-		{(*Agent).TellWatchRefused, SourceWatchRefusal},
+		{(*Agent).TellWatchRefused, SourceWatch},
 		{(*Agent).TellPatrolRefused, SourcePatrolRefusal},
 	} {
 		now := time.Now()
@@ -157,6 +158,44 @@ func TestRefusedReceipts(t *testing.T) {
 		if len(turns.sent) != 1 || turns.srcs[0] != tc.src || turns.said[0] != nil ||
 			turns.sent[0] != "<naozhi-receipt>\n第 1 块（dispatch）没有执行\n</naozhi-receipt>" {
 			t.Errorf("sent %q from %q with words %v, want the receipt from %s", turns.sent, turns.srcs, turns.said, tc.src)
+		}
+	}
+}
+
+// TestWatchReceiptTurn (D150): the receipt of a watch turn's blocks has no
+// source of its own. It goes from SourceWatch, so the turn it starts is
+// judged a watch turn by the ledger of requests in flight, across a restart
+// too: what the watch turn was refused is refused there again. It is not a
+// receipt's own turn and not an outside one, which would let it promise and
+// ask; and it runs alone, as the watch turn did.
+func TestWatchReceiptTurn(t *testing.T) {
+	now := time.Now()
+	a, _ := newTestAgent(t, &fakeSessions{}, &now)
+	turns := &fakeTurns{}
+	a.turns = turns
+	if err := a.TellWatchRefused("第 1 块（dispatch）没有执行"); err != nil {
+		t.Fatal(err)
+	}
+	if len(turns.srcs) != 1 || !turns.srcs[0].Alone() {
+		t.Fatalf("submitted from %q, want one turn of its own", turns.srcs)
+	}
+	turns.sources = turns.srcs
+	if !a.WatchTurn() || a.UnrunTurn() || a.OutsideTurn() != "" || a.PatrolTurn() || a.PatrolTaskTurn() {
+		t.Errorf("the receipt's turn: watch %v unrun %v outside %q patrol %v %v; want a watch turn and nothing else",
+			a.WatchTurn(), a.UnrunTurn(), a.OutsideTurn(), a.PatrolTurn(), a.PatrolTaskTurn())
+	}
+}
+
+// TestSourceCarried: a request the turn ledger kept from a build before
+// D150 under a watch source this build no longer has is a watch turn's, not
+// one of no source, which no limit would hold; the rest are themselves.
+func TestSourceCarried(t *testing.T) {
+	for src, want := range map[Source]Source{
+		"watch_outside": SourceWatch, "watch_refusal": SourceWatch,
+		SourceWatch: SourceWatch, SourceScout: SourceScout, SourceRefusal: SourceRefusal, SourceUser: SourceUser, SourcePatrolRefusal: SourcePatrolRefusal,
+	} {
+		if got := src.Carried(); got != want {
+			t.Errorf("%q carried over is %q, want %q", src, got, want)
 		}
 	}
 }

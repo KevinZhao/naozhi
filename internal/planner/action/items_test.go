@@ -337,25 +337,32 @@ func TestFrontItemFailures(t *testing.T) {
 }
 
 // A turn a watched session's turn end started files an item (the Planner's
-// own); one whose session read outside content does not (a scout run's
-// turn: TestFrontRefused).
+// own) and closes one, whether or not the session read outside content
+// (D150: the watch turn is one source). A turn outside content itself
+// started does neither (a scout run's: TestFrontRefused).
 func TestFrontItemTurnSources(t *testing.T) {
 	const item = `{"type":"front","item":{"text":"登录页的空状态还没做","source":"` + dashKey + `"}}`
 	w := newWatchTurn(t, "")
 	s := ledger(t, w.r)
 	w.run(block(item))
-	if open := s.Items(); len(open) != 1 || open[0].From != front.FromPlanner || open[0].Source != dashKey {
+	open := s.Items()
+	if len(open) != 1 || open[0].From != front.FromPlanner || open[0].Source != dashKey {
 		t.Fatalf("a watch turn's item: %+v", open)
+	}
+	w.run(block(`{"type":"front","done":["` + open[0].ID + `"]}`))
+	if len(s.Items()) != 0 {
+		t.Fatalf("a watch turn's done left %+v open", s.Items())
 	}
 	if len(w.g.notes)+len(w.g.watchRefused) != 0 {
 		t.Errorf("notes %q receipts %q, want none", w.g.notes, w.g.watchRefused)
 	}
 
-	w = newWatchTurn(t, "读过外部内容的会话")
+	w = newWatchTurn(t, "巡检")
+	w.r.cfg.WatchTurn = func(string) bool { return false }
 	s = ledger(t, w.r)
 	w.run(block(item) + "\n" + block(`{"type":"front","done":["i0000000"]}`))
 	if len(s.Items()) != 0 {
-		t.Fatalf("a tainted session's watch turn filed %+v", s.Items())
+		t.Fatalf("a scout run's turn filed %+v", s.Items())
 	}
 	if len(w.g.notes) != 2 || !strings.Contains(w.g.notes[0], "不能改工作线台账：「登录页的空状态还没做」没有记") || !strings.Contains(w.g.notes[1], "「未了事项」没有记") {
 		t.Errorf("conversation lines = %q", w.g.notes)

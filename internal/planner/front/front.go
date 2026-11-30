@@ -5,7 +5,8 @@
 // action blocks; the open ones ride in every snapshot, so what is in
 // progress is the same answer each time it is asked, across changes of
 // shift. The gateway puts the sessions it dispatches on their line itself
-// (Attach, Ensure; §15.24 ①), and never reopens a line doing so.
+// (Attach, Ensure; §15.24 ①), and never reopens a line doing so; a line it
+// made itself it also ends, once nothing is left of it (Idle, End).
 //
 // State is fronts.json in the Planner state root, written atomically and
 // inside the Planner's read scope.
@@ -55,7 +56,16 @@ const (
 	// closedRetention is how long a closed front is kept.
 	closedRetention = 30 * 24 * time.Hour
 	maxBytes        = 4 << 20
+	// IdleEnd is how long a line the gateway made stays in progress with
+	// nothing left of it and nothing happening on it (Idle): nobody else
+	// closes a line nobody made, and the list of things in progress would
+	// only grow.
+	IdleEnd = 3 * 24 * time.Hour
 )
+
+// ByGateway is who ended a line the gateway made once nothing was left of
+// it (End), as the journal says it (Change.By).
+const ByGateway = "gateway"
 
 // Decision is something the user decided on a front.
 type Decision struct {
@@ -81,6 +91,11 @@ type Front struct {
 	Updated   time.Time  `json:"updated"`
 	// Closed is when it was closed; zero while open.
 	Closed time.Time `json:"closed,omitzero"`
+	// Auto is a line the gateway made (Ensure) for a dispatch that named
+	// none: the gateway's own to end once nothing is left of it (End). A
+	// line the Planner or the user made is theirs to close, and is never
+	// marked; the mark stays whoever writes the line later.
+	Auto bool `json:"auto,omitempty"`
 }
 
 // Open reports whether f is still in progress.
@@ -335,11 +350,59 @@ func (s *Store) Ensure(name string) (f Front, made bool, err error) {
 	if s.openLocked() >= MaxOpen {
 		return Front{}, false, ErrTooMany
 	}
-	f = Front{ID: s.newIDLocked(), Name: name, Created: now, Updated: now}
+	f = Front{ID: s.newIDLocked(), Name: name, Created: now, Updated: now, Auto: true}
 	s.fronts = append(s.fronts, f)
 	s.saveLocked(now)
 	s.noteLocked(&log, f.ID, Change{Event: ChangeMade, Name: f.Name}, now)
 	return f, true, nil
+}
+
+// Idle lists the open lines the gateway made (Auto) that nothing was
+// written to after before and that no open item shows under: the ones the
+// gateway may end, once their sessions are over as well, which the ledger
+// does not know (task.Board.Over). The latest updated first.
+func (s *Store) Idle(before time.Time) []Front {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	busy := s.itemLinesLocked()
+	var out []Front
+	for _, f := range s.fronts {
+		if f.idle(before) && !busy[f.ID] {
+			out = append(out, f)
+		}
+	}
+	slices.SortFunc(out, func(a, b Front) int {
+		return cmp.Or(b.Updated.Compare(a.Updated), cmp.Compare(a.ID, b.ID))
+	})
+	return out
+}
+
+// idle reports whether f is an open line of the gateway's own last written
+// no later than before.
+func (f Front) idle(before time.Time) bool {
+	return f.Open() && f.Auto && !f.Updated.After(before)
+}
+
+// End closes line id for the gateway, when it still is as Idle listed it: a
+// session put on it, an item filed under it or anything written to it since
+// keeps it. It reports whether the line was closed. An ended line comes back
+// as any closed one does, on the user's word only.
+func (s *Store) End(id string, before time.Time) (Front, bool) {
+	now := s.now()
+	var log changes
+	defer log.write()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.IndexFunc(s.fronts, func(f Front) bool { return f.ID == id })
+	if i < 0 || !s.fronts[i].idle(before) || s.itemLinesLocked()[id] {
+		return Front{}, false
+	}
+	f := &s.fronts[i]
+	f.Updated, f.Closed = now, now
+	out := *f
+	s.saveLocked(now)
+	s.noteLocked(&log, id, Change{Event: ChangeClosed, By: ByGateway}, now)
+	return out, true
 }
 
 // frontIDLen is the random part of an ID the store makes (Ensure): "f" and

@@ -296,22 +296,23 @@ func heldWatch(a *Agent) []string {
 // TestTellWatchAtOnce (D138): with the user not chatting and the Planner
 // idle, a watched session's turn end starts a turn from SourceWatch at once,
 // its text the <naozhi-watch> block and no receipt's; one of a session that
-// read outside content is from SourceWatchOutside. Nothing stays waiting.
+// read outside content goes the same way (D150): what the session read is
+// said in its line, not by the turn's source. Nothing stays waiting.
 func TestTellWatchAtOnce(t *testing.T) {
 	now := time.Date(2026, 11, 22, 14, 0, 0, 0, time.UTC)
 	a, _, turns := heldAgent(t, &now)
-	if err := a.TellWatch(watchKeyA, watchLine(watchKeyA, "改好了"), false); err != nil {
+	if err := a.TellWatch(watchKeyA, watchLine(watchKeyA, "改好了")); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.TellWatch(watchKeyB, watchLine(watchKeyB, "读完了网页"), true); err != nil {
+	if err := a.TellWatch(watchKeyB, watchLine(watchKeyB, "读完了网页")); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
 		"<naozhi-watch>\n" + watchLine(watchKeyA, "改好了") + "\n</naozhi-watch>",
 		"<naozhi-watch>\n" + watchLine(watchKeyB, "读完了网页") + "\n</naozhi-watch>",
 	}
-	if !slices.Equal(turns.sent, want) || !slices.Equal(turns.srcs, []Source{SourceWatch, SourceWatchOutside}) {
-		t.Fatalf("sent %q from %q, want %q from watch, watch_outside", turns.sent, turns.srcs, want)
+	if !slices.Equal(turns.sent, want) || !slices.Equal(turns.srcs, []Source{SourceWatch, SourceWatch}) {
+		t.Fatalf("sent %q from %q, want %q from watch", turns.sent, turns.srcs, want)
 	}
 	if turns.said[0] != nil || turns.said[1] != nil {
 		t.Errorf("a watch turn carried the user's words: %v", turns.said)
@@ -325,8 +326,8 @@ func TestTellWatchAtOnce(t *testing.T) {
 // message in the last 5 minutes the watch lines wait, a session's later
 // line replacing its earlier one; a receipt going meanwhile does not take
 // them along, so they are never answered in a turn that may dispatch. Once
-// the user has been quiet 5 minutes and the Planner is idle they go: the
-// sessions that read outside content in one turn, the rest in another.
+// the user has been quiet 5 minutes and the Planner is idle they go, in one
+// turn, the oldest waiting first.
 func TestTellWatchWhileChatting(t *testing.T) {
 	now := time.Date(2026, 11, 22, 14, 0, 0, 0, time.UTC)
 	a, _, turns := heldAgent(t, &now)
@@ -334,18 +335,15 @@ func TestTellWatchWhileChatting(t *testing.T) {
 		t.Fatal(err)
 	}
 	const keyC, keyD = "dashboard:direct:u:docs", "feishu:direct:alice:general"
-	for _, w := range []struct {
-		key, last string
-		outside   bool
-	}{
-		{watchKeyA, "第一轮", false},
-		{watchKeyB, "查了网页", true},
-		{watchKeyA, "第二轮", false},
-		{keyC, "文档写完了", false},
-		{keyD, "读了邮件", true},
+	for _, w := range []struct{ key, last string }{
+		{watchKeyA, "第一轮"},
+		{watchKeyB, "查了网页"},
+		{watchKeyA, "第二轮"},
+		{keyC, "文档写完了"},
+		{keyD, "读了邮件"},
 	} {
 		now = now.Add(10 * time.Second)
-		if err := a.TellWatch(w.key, watchLine(w.key, w.last), w.outside); err != nil {
+		if err := a.TellWatch(w.key, watchLine(w.key, w.last)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -377,16 +375,14 @@ func TestTellWatchWhileChatting(t *testing.T) {
 	}
 	now = now.Add(time.Minute)
 	a.reconcile(ctx)
-	want := []string{
-		"<naozhi-watch>\n" + watchLine(watchKeyA, "第二轮") + "\n" + watchLine(keyC, "文档写完了") + "\n</naozhi-watch>",
-		"<naozhi-watch>\n" + watchLine(watchKeyB, "查了网页") + "\n" + watchLine(keyD, "读了邮件") + "\n</naozhi-watch>",
-	}
-	if !slices.Equal(turns.sent[2:], want) || !slices.Equal(turns.srcs[2:], []Source{SourceWatch, SourceWatchOutside}) {
+	want := []string{"<naozhi-watch>\n" + watchLine(watchKeyB, "查了网页") + "\n" + watchLine(watchKeyA, "第二轮") + "\n" +
+		watchLine(keyC, "文档写完了") + "\n" + watchLine(keyD, "读了邮件") + "\n</naozhi-watch>"}
+	if !slices.Equal(turns.sent[2:], want) || !slices.Equal(turns.srcs[2:], []Source{SourceWatch}) {
 		t.Fatalf("quiet and idle: sent %q from %q, want %q", turns.sent[2:], turns.srcs[2:], want)
 	}
 	a.reconcile(ctx)
-	if len(turns.sent) != 4 || len(heldWatch(a)) != 0 {
-		t.Errorf("sent again %q, held %q", turns.sent[4:], heldWatch(a))
+	if len(turns.sent) != 3 || len(heldWatch(a)) != 0 {
+		t.Errorf("sent again %q, held %q", turns.sent[3:], heldWatch(a))
 	}
 }
 
@@ -399,7 +395,7 @@ func TestTellWatchWhileBusy(t *testing.T) {
 	sess.mu.Lock()
 	sess.st.Running = true
 	sess.mu.Unlock()
-	if err := a.TellWatch(watchKeyA, watchLine(watchKeyA, "改好了"), false); err != nil {
+	if err := a.TellWatch(watchKeyA, watchLine(watchKeyA, "改好了")); err != nil {
 		t.Fatal(err)
 	}
 	a.reconcile(context.Background())
@@ -440,7 +436,7 @@ func TestTellWatchPlannerOff(t *testing.T) {
 	if err := a.TellLater("已派出：乙"); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.TellWatch(watchKeyA, watchLine(watchKeyA, "改好了"), false); err != nil {
+	if err := a.TellWatch(watchKeyA, watchLine(watchKeyA, "改好了")); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.SetStopped(true); err != nil {
@@ -449,7 +445,7 @@ func TestTellWatchPlannerOff(t *testing.T) {
 	if len(heldWatch(a)) != 0 || len(a.state.Held) != 1 || a.state.Held[0].Text != "已派出：乙" {
 		t.Fatalf("held after the stop: %+v, want the receipt alone", a.state.Held)
 	}
-	if err := a.TellWatch(watchKeyA, watchLine(watchKeyA, "又一轮"), false); err != ErrStopped {
+	if err := a.TellWatch(watchKeyA, watchLine(watchKeyA, "又一轮")); err != ErrStopped {
 		t.Errorf("TellWatch on a stopped Planner = %v, want ErrStopped", err)
 	}
 	if len(heldWatch(a)) != 0 || len(turns.sent) != 1 {
@@ -460,11 +456,11 @@ func TestTellWatchPlannerOff(t *testing.T) {
 	}
 
 	off := New(Config{Layout: a.cfg.Layout, Sessions: a.cfg.Sessions, Now: a.cfg.Now})
-	if err := off.TellWatch(watchKeyA, watchLine(watchKeyA, "x"), false); err != ErrOff {
+	if err := off.TellWatch(watchKeyA, watchLine(watchKeyA, "x")); err != ErrOff {
 		t.Errorf("TellWatch with the Planner not enabled = %v, want ErrOff", err)
 	}
 	fresh, _ := newTestAgent(t, &fakeSessions{}, &now)
-	if err := fresh.TellWatch(watchKeyA, watchLine(watchKeyA, "x"), false); err != ErrNotReady {
+	if err := fresh.TellWatch(watchKeyA, watchLine(watchKeyA, "x")); err != ErrNotReady {
 		t.Errorf("TellWatch before Start = %v, want ErrNotReady", err)
 	}
 	if len(heldWatch(off))+len(heldWatch(fresh)) != 0 {
@@ -484,7 +480,7 @@ func TestTellWatchOncePerWindow(t *testing.T) {
 	tell := func(d time.Duration, key, last string) {
 		t.Helper()
 		now = now.Add(d)
-		if err := a.TellWatch(key, watchLine(key, last), false); err != nil {
+		if err := a.TellWatch(key, watchLine(key, last)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -546,7 +542,7 @@ func TestTellWatchWindowFromTheTurnSent(t *testing.T) {
 	}
 	tell := func(last string) {
 		t.Helper()
-		if err := a.TellWatch(watchKeyA, watchLine(watchKeyA, last), false); err != nil {
+		if err := a.TellWatch(watchKeyA, watchLine(watchKeyA, last)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -578,51 +574,82 @@ func TestTellWatchWindowFromTheTurnSent(t *testing.T) {
 }
 
 // TestTellWatchCheckedAsItGoes: a line that waited goes as its session
-// stands when it goes, not as it was handed in (SetWatchNow). One whose
-// session read outside content meanwhile goes as an outside turn's, which
-// may not write the ledger; one whose 观察 was turned off, or whose session
-// is gone, does not go at all; a line handed in as outside stays so.
+// stands when it goes, not as it was handed in (SetWatchNow); one whose 观察
+// was turned off, or whose session is gone, does not go at all.
 func TestTellWatchCheckedAsItGoes(t *testing.T) {
 	now := time.Date(2026, 11, 22, 14, 0, 0, 0, time.UTC)
 	a, _, turns := heldAgent(t, &now)
-	const keyC, keyD = "dashboard:direct:u:docs", "dashboard:direct:u:mail"
-	gone, tainted := map[string]bool{}, map[string]bool{}
-	a.SetWatchNow(func(key, line string) (string, bool, bool) {
+	const keyC = "dashboard:direct:u:docs"
+	gone := map[string]bool{}
+	a.SetWatchNow(func(key, line string) (string, bool) {
 		if gone[key] {
-			return "", false, false
+			return "", false
 		}
-		return line + "@now", tainted[key], true
+		return line + "@now", true
 	})
 	if err := a.Send("在吗", "", nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, w := range []struct {
-		key     string
-		outside bool
-	}{{watchKeyA, false}, {watchKeyB, false}, {keyC, false}, {keyD, true}} {
-		if err := a.TellWatch(w.key, watchLine(w.key, "改好了"), w.outside); err != nil {
+	for _, key := range []string{watchKeyA, watchKeyB, keyC} {
+		if err := a.TellWatch(key, watchLine(key, "改好了")); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if len(turns.sent) != 1 || len(heldWatch(a)) != 4 {
+	if len(turns.sent) != 1 || len(heldWatch(a)) != 3 {
 		t.Fatalf("while chatting: sent %q, held %q", turns.sent[1:], heldWatch(a))
 	}
-	// Meanwhile: A's 观察 is turned off, B's next turn fetches a web page.
-	gone[watchKeyA], tainted[watchKeyB] = true, true
+	// Meanwhile A's 观察 is turned off.
+	gone[watchKeyA] = true
 	now = now.Add(5 * time.Minute)
 	a.reconcile(context.Background())
-	want := []string{
-		"<naozhi-watch>\n" + watchLine(keyC, "改好了") + "@now\n</naozhi-watch>",
-		"<naozhi-watch>\n" + watchLine(watchKeyB, "改好了") + "@now\n" + watchLine(keyD, "改好了") + "@now\n</naozhi-watch>",
-	}
-	if !slices.Equal(turns.sent[1:], want) || !slices.Equal(turns.srcs[1:], []Source{SourceWatch, SourceWatchOutside}) {
-		t.Fatalf("quiet: sent %q from %q, want %q from watch, watch_outside", turns.sent[1:], turns.srcs[1:], want)
+	want := []string{"<naozhi-watch>\n" + watchLine(watchKeyB, "改好了") + "@now\n" + watchLine(keyC, "改好了") + "@now\n</naozhi-watch>"}
+	if !slices.Equal(turns.sent[1:], want) || !slices.Equal(turns.srcs[1:], []Source{SourceWatch}) {
+		t.Fatalf("quiet: sent %q from %q, want %q from watch", turns.sent[1:], turns.srcs[1:], want)
 	}
 	if got := heldWatch(a); len(got) != 0 {
 		t.Errorf("held after: %q, want the dropped line gone too", got)
 	}
 	if c := New(a.cfg); len(heldWatch(c)) != 0 {
 		t.Errorf("agent.json keeps %q", heldWatch(c))
+	}
+}
+
+// TestTellWatchBatch (D150): each line carries its session's last reply, so
+// the lines that piled up behind a long Planner turn do not go as one
+// message: the oldest watchBatch go in a turn, the rest in the next once the
+// Planner is idle again, none lost.
+func TestTellWatchBatch(t *testing.T) {
+	now := time.Date(2026, 11, 22, 14, 0, 0, 0, time.UTC)
+	a, sess, turns := heldAgent(t, &now)
+	busy := func(on bool) {
+		sess.mu.Lock()
+		sess.st.Running = on
+		sess.mu.Unlock()
+	}
+	busy(true)
+	var lines []string
+	for i := range watchBatch + 3 {
+		key := fmt.Sprintf("dashboard:direct:u:s%02d", i)
+		lines = append(lines, watchLine(key, "改好了"))
+		if err := a.TellWatch(key, lines[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	busy(false)
+	ctx := context.Background()
+	a.reconcile(ctx)
+	if want := "<naozhi-watch>\n" + strings.Join(lines[:watchBatch], "\n") + "\n</naozhi-watch>"; len(turns.sent) != 1 || turns.sent[0] != want {
+		t.Fatalf("first turn: sent %q, want the oldest %d lines", turns.sent, watchBatch)
+	}
+	if got := heldWatch(a); len(got) != 3 {
+		t.Fatalf("held after the first turn: %q, want the 3 that did not fit", got)
+	}
+	a.reconcile(ctx)
+	if want := "<naozhi-watch>\n" + strings.Join(lines[watchBatch:], "\n") + "\n</naozhi-watch>"; len(turns.sent) != 2 || turns.sent[1] != want || turns.srcs[1] != SourceWatch {
+		t.Fatalf("second turn: sent %q from %q, want the rest", turns.sent[1:], turns.srcs[1:])
+	}
+	if got := heldWatch(a); len(got) != 0 {
+		t.Errorf("held after both: %q", got)
 	}
 }
 

@@ -185,7 +185,10 @@ export function plannerHead(e) {
   const text = e.detail || e.summary || '';
   const src = e.source || '';
   let kind;
-  if (DYNAMIC.has(src)) kind = src;
+  // The receipt of a watch turn's blocks goes as a watch turn, which is what
+  // holds its turn to a watch turn's blocks (planner/agent TellWatchRefused):
+  // it reads as the receipt it is, not as a session of yours.
+  if (DYNAMIC.has(src)) kind = src === 'watch' && RECEIPT_HEAD_RE.test(text) ? 'refusal' : src;
   else if (SHIFT.has(src)) kind = 'shift';
   else if (src) kind = src === ANSWER ? ANSWER : 'user';
   else kind = textKind(text);

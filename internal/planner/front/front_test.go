@@ -337,3 +337,108 @@ func TestEnsure(t *testing.T) {
 		t.Errorf("a line there is, at the cap: %v, %v", made, err)
 	}
 }
+
+// A line the gateway made (Ensure) says so, across a reload and whoever
+// writes it later; one the Planner or the user made (Apply) never does. The
+// gateway ends its own once nothing was written to it for the time given
+// and no open item shows under it, and no other line: not one made by
+// Apply, not one written since, not one with an item under it — filed there
+// or left by one of its sessions. End asks again as it closes, so a session
+// put on the line meanwhile keeps it. An ended line is a closed one: a
+// session attached later does not bring it back.
+func TestIdleEnd(t *testing.T) {
+	now := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "fronts.json")
+	s := New(path, func() time.Time { return now })
+	ensure := func(name, key string) Front {
+		t.Helper()
+		f, made, err := s.Ensure(name)
+		if err != nil || !made || !f.Auto {
+			t.Fatalf("Ensure(%q) = %+v, %v, %v; want a line marked the gateway's", name, f, made, err)
+		}
+		if _, err := s.Attach(f.ID, key); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	quiet := ensure("费用跟踪", "task:aaaaaaaaaaaa")
+	filed := ensure("某项开发", "task:bbbbbbbbbbbb")
+	left := ensure("写周报", "task:cccccccccccc")
+	if _, err := s.Apply(Update{ID: "planner-made", Name: "Planner 建的线", Sessions: []string{"task:dddddddddddd"}}); err != nil {
+		t.Fatal(err)
+	}
+	if f, _ := s.Get("planner-made"); f.Auto {
+		t.Fatal("a line Apply made is marked the gateway's")
+	}
+	// The Planner keeps the gateway's line up to date: still the gateway's.
+	if f, err := s.Apply(Update{ID: quiet.ID, State: ptr("查完了")}); err != nil || !f.Auto {
+		t.Fatalf("after the Planner wrote it: %+v, %v", f, err)
+	}
+	// One item filed under a line, one left by a line's session with no
+	// line named.
+	if _, _, err := s.AddItem(Item{Text: "还差一张图", Front: filed.ID, From: FromPlanner}); err != nil {
+		t.Fatal(err)
+	}
+	it, _, err := s.AddItem(Item{Text: "周报没发", Source: "task:cccccccccccc", From: FromReport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := New(path, nil); len(got.Open()) != 4 {
+		t.Fatalf("after a reload: %+v", got.Open())
+	} else if f, _ := got.Get(quiet.ID); !f.Auto {
+		t.Fatal("the mark did not survive a reload")
+	}
+
+	ids := func(fs []Front) []string {
+		var out []string
+		for _, f := range fs {
+			out = append(out, f.ID)
+		}
+		return out
+	}
+	wrote := now
+	// A second short of the time given: nothing is idle yet.
+	now = now.Add(IdleEnd)
+	if got := s.Idle(wrote.Add(-time.Second)); len(got) != 0 {
+		t.Fatalf("idle before the time: %v", ids(got))
+	}
+	if got := ids(s.Idle(wrote)); !slices.Equal(got, []string{quiet.ID}) {
+		t.Fatalf("idle = %v, want the quiet line alone: not the Planner's, not the two with an item", got)
+	}
+	for _, id := range []string{filed.ID, left.ID, "planner-made", "no-such-line"} {
+		if f, ok := s.End(id, wrote); ok {
+			t.Errorf("End(%s) closed %+v", id, f)
+		}
+	}
+	// The item struck, its line is idle too; a session put on the quiet
+	// one before it is ended keeps it.
+	if _, err := s.CloseItem(it.ID, ByUser); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(s.Idle(wrote)); !slices.Contains(got, left.ID) || len(got) != 2 {
+		t.Fatalf("idle after the item was struck = %v", got)
+	}
+	if _, err := s.Attach(quiet.ID, "task:eeeeeeeeeeee"); err != nil {
+		t.Fatal(err)
+	}
+	if f, ok := s.End(quiet.ID, wrote); ok {
+		t.Fatalf("a line a session was put on since was ended: %+v", f)
+	}
+	f, ok := s.End(left.ID, wrote)
+	if !ok || f.Open() || !f.Closed.Equal(now) || !f.Auto {
+		t.Fatalf("End = %+v, %v; want the line closed now", f, ok)
+	}
+	if got := ids(s.Open()); slices.Contains(got, left.ID) || len(got) != 3 {
+		t.Fatalf("open after the end: %v", got)
+	}
+	if _, ok := s.End(left.ID, wrote); ok {
+		t.Error("an ended line was ended again")
+	}
+	// What comes after the end does not reopen it.
+	if _, err := s.Attach(left.ID, "task:ffffffffffff"); !errors.Is(err, ErrClosed) {
+		t.Errorf("a session attached after the end: %v, want ErrClosed", err)
+	}
+	if got, _ := New(path, nil).Get(left.ID); got.Open() {
+		t.Error("the end did not reach the file")
+	}
+}

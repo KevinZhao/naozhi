@@ -14,7 +14,7 @@ import (
 // (promptFresh); the back starts over on it.
 const (
 	PromptVersionFront = 31
-	PromptVersionBack  = 31
+	PromptVersionBack  = 32
 )
 
 // memoryList is the auto-memory indexes as a prompt lists them, one a line.

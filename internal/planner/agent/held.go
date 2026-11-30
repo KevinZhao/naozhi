@@ -19,24 +19,27 @@ const (
 	// watchEvery is how often one watched session's turn ends wake the
 	// Planner (§15.22 ①, D138), counted from the turn the last went in.
 	watchEvery = 10 * time.Minute
+	// watchBatch is how many sessions' lines go in one watch turn: each
+	// carries its session's last reply (D150), and the lines that piled up
+	// behind a long turn must not go as one message the size of a
+	// conversation. The rest go in the next.
+	watchBatch = 8
 )
 
 // heldReceipt is a receipt waiting for the next one (agent.json). Along is
 // a line that never starts a turn of its own (TellAlong); the rest wait for
 // the user to go quiet (TellLater). Watch is a watched session's turn end
-// (TellWatch), Key its session and Outside whether that session read
-// outside content: it waits as the rest do, for an idle Planner and for its
-// session's watchEvery, but goes in a watch turn of its own, never in a
-// receipt's. Patrol is a receipt about a session dispatched to fix a
-// patrol finding: the turn it goes in is from SourcePatrolReceipt.
+// (TellWatch) and Key its session: it waits as the rest do, for an idle
+// Planner and for its session's watchEvery, but goes in a watch turn of its
+// own, never in a receipt's. Patrol is a receipt about a session dispatched
+// to fix a patrol finding: the turn it goes in is from SourcePatrolReceipt.
 type heldReceipt struct {
-	Text    string    `json:"text"`
-	At      time.Time `json:"at"`
-	Along   bool      `json:"along,omitempty"`
-	Watch   bool      `json:"watch,omitempty"`
-	Outside bool      `json:"outside,omitempty"`
-	Patrol  bool      `json:"patrol,omitempty"`
-	Key     string    `json:"key,omitempty"`
+	Text   string    `json:"text"`
+	At     time.Time `json:"at"`
+	Along  bool      `json:"along,omitempty"`
+	Watch  bool      `json:"watch,omitempty"`
+	Patrol bool      `json:"patrol,omitempty"`
+	Key    string    `json:"key,omitempty"`
 }
 
 // TellLater is Tell for a progress-class receipt (a progress report, a
@@ -74,9 +77,8 @@ func (a *Agent) tellLater(text string, patrol bool) error {
 
 // TellWatch tells the Planner that session key, one the user opened (观察中),
 // ended a turn normally (§15.22 ①, D138): line is the gateway's JSON line of
-// it, outside whether the session read outside content. It goes as a turn
-// from SourceWatch (SourceWatchOutside for outside), which runs only note,
-// notify and front blocks; the lines of several sessions go in one. One
+// it. It goes as a turn from SourceWatch, which runs only note, notify and
+// front blocks; the lines of several sessions go in one. One
 // session's lines go at most once in watchEvery, counted from the turn the
 // last one went in: until then, and while the user is chatting on the
 // Planner page (chatQuiet, D114), a Planner turn runs or the shift changes,
@@ -84,7 +86,7 @@ func (a *Agent) tellLater(text string, patrol bool) error {
 // it, so the turns that ended meanwhile are told as one, the latest. The
 // error is why the Planner takes none (off, stopped, not ready): nothing is
 // kept then.
-func (a *Agent) TellWatch(key, line string, outside bool) error {
+func (a *Agent) TellWatch(key, line string) error {
 	line = strings.TrimSpace(line)
 	if key == "" || line == "" {
 		return nil
@@ -95,7 +97,7 @@ func (a *Agent) TellWatch(key, line string, outside bool) error {
 	now := a.cfg.Now()
 	a.mu.Lock()
 	a.state.Held = slices.DeleteFunc(a.state.Held, func(h heldReceipt) bool { return h.Watch && h.Key == key })
-	a.holdLocked(heldReceipt{Text: line, At: now, Watch: true, Outside: outside, Key: key})
+	a.holdLocked(heldReceipt{Text: line, At: now, Watch: true, Key: key})
 	due := a.userAt.Add(chatQuiet)
 	if at, ok := a.watchSent[key]; ok && at.Add(watchEvery).After(due) {
 		due = at.Add(watchEvery)
@@ -112,12 +114,11 @@ func (a *Agent) TellWatch(key, line string, outside bool) error {
 
 // SetWatchNow wires what a waiting watch line is checked against as it goes
 // out (action.Runner.WatchNow); the runner is built after the Planner, so it
-// comes in later. now returns key's line as its session stands then, and
-// whether the session has read outside content; ok false is a session no
-// longer told of (观察 turned off, in custody, gone), whose line is dropped.
-// A line may wait minutes, and what it goes as decides what its turn may
-// run, so the one judged as it was handed in is not sent unchecked.
-func (a *Agent) SetWatchNow(now func(key, line string) (fresh string, outside, ok bool)) {
+// comes in later. now returns key's line as its session stands then; ok
+// false is a session no longer told of (观察 turned off, in custody, gone),
+// whose line is dropped. A line may wait minutes, so the one written as it
+// was handed in is not sent unchecked.
+func (a *Agent) SetWatchNow(now func(key, line string) (fresh string, ok bool)) {
 	a.mu.Lock()
 	a.watchNow = now
 	a.mu.Unlock()
@@ -125,9 +126,9 @@ func (a *Agent) SetWatchNow(now func(key, line string) (fresh string, outside, o
 
 // flushWatch sends the watch lines waiting once the user has been quiet
 // chatQuiet and the Planner is idle in its current conversation, each as
-// its session stands now (SetWatchNow): those of the sessions that read
-// outside content in one turn, the rest in another, each dropped once its
-// turn is submitted. A session told of within watchEvery keeps waiting.
+// its session stands now (SetWatchNow), in one turn, dropped once it is
+// submitted. A session told of within watchEvery keeps waiting, and so do
+// the lines past watchBatch, the oldest going first.
 func (a *Agent) flushWatch(now time.Time) {
 	a.tellMu.Lock()
 	defer a.tellMu.Unlock()
@@ -146,56 +147,45 @@ func (a *Agent) flushWatch(now time.Time) {
 	if st := a.cfg.Sessions.State(a.key); !st.Alive || st.Running {
 		return
 	}
-	type batch struct {
-		src   Source
-		held  []heldReceipt
-		lines []string
-	}
-	batches := []*batch{{src: SourceWatch}, {src: SourceWatchOutside}}
-	var gone []heldReceipt
+	var gone, held []heldReceipt
+	var lines []string
 	for _, h := range due {
-		line, outside := h.Text, h.Outside
+		line := h.Text
 		if fresh != nil {
-			l, out, ok := fresh(h.Key, h.Text)
+			l, ok := fresh(h.Key, h.Text)
 			if !ok {
 				gone = append(gone, h)
 				continue
 			}
-			// The mark is never taken back: a line handed in as outside
-			// stays so.
-			line, outside = l, outside || out
+			line = l
 		}
-		b := batches[0]
-		if outside {
-			b = batches[1]
+		if len(held) < watchBatch {
+			held, lines = append(held, h), append(lines, line)
 		}
-		b.held, b.lines = append(b.held, h), append(b.lines, line)
 	}
 	a.dropHeld(gone)
-	for _, b := range batches {
-		if len(b.held) == 0 {
-			continue
-		}
-		// No snapshot, as a receipt: the lines name what the turn is about.
-		if err := a.submit(b.src, nil, watchBlock(b.lines)); err != nil {
-			slog.Warn("planner: watched sessions' turn ends not sent", "source", b.src, "err", err)
-			continue
-		}
-		a.mu.Lock()
-		if a.watchSent == nil {
-			a.watchSent = map[string]time.Time{}
-		}
-		for k, at := range a.watchSent {
-			if !now.Before(at.Add(watchEvery)) {
-				delete(a.watchSent, k)
-			}
-		}
-		for _, h := range b.held {
-			a.watchSent[h.Key] = now
-		}
-		a.mu.Unlock()
-		a.dropHeld(b.held)
+	if len(held) == 0 {
+		return
 	}
+	// No snapshot, as a receipt: the lines name what the turn is about.
+	if err := a.submit(SourceWatch, nil, watchBlock(lines)); err != nil {
+		slog.Warn("planner: watched sessions' turn ends not sent", "err", err)
+		return
+	}
+	a.mu.Lock()
+	if a.watchSent == nil {
+		a.watchSent = map[string]time.Time{}
+	}
+	for k, at := range a.watchSent {
+		if !now.Before(at.Add(watchEvery)) {
+			delete(a.watchSent, k)
+		}
+	}
+	for _, h := range held {
+		a.watchSent[h.Key] = now
+	}
+	a.mu.Unlock()
+	a.dropHeld(held)
 }
 
 // watchBlock is the watch turn's message: one JSON line per session.
@@ -317,7 +307,7 @@ func (a *Agent) dropHeld(sent []heldReceipt) {
 
 // same reports whether h and o are the one receipt.
 func (h heldReceipt) same(o heldReceipt) bool {
-	return h.Text == o.Text && h.At.Equal(o.At) && h.Along == o.Along && h.Watch == o.Watch && h.Outside == o.Outside && h.Patrol == o.Patrol && h.Key == o.Key
+	return h.Text == o.Text && h.At.Equal(o.At) && h.Along == o.Along && h.Watch == o.Watch && h.Patrol == o.Patrol && h.Key == o.Key
 }
 
 // flushHeld sends the receipts held for the user going quiet once they

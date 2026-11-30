@@ -62,7 +62,8 @@ type Change struct {
 	Item string `json:"item,omitempty"`
 	Text string `json:"text,omitempty"`
 	// By is who: ByUser for the user's own edit of a line (the Planner's
-	// goes unsaid), an item's From when filed, who closed it when closed.
+	// goes unsaid), ByGateway for a line of its own the gateway ended, an
+	// item's From when filed, who closed it when closed.
 	By string `json:"by,omitempty"`
 }
 

@@ -265,3 +265,133 @@ func TestSpoken(t *testing.T) {
 		t.Errorf("Spoken to a session with no sidecar: %v", err)
 	}
 }
+
+// The gateway ends the lines of work it made itself once nothing is left of
+// them (§15.24): every session of the line done and its result looked at,
+// no open item under it, and three days with nothing written to the line
+// and nothing done in its sessions. Each of those alone keeps a line, and a
+// line the Planner or the user made is never ended, however quiet. A line
+// with no session left to speak of (none put on it, one long gone) is over.
+func TestEndIdle(t *testing.T) {
+	r := newYoursRig(t)
+	at := t0.Add(-4 * 24 * time.Hour) // when the lines were made and last written
+	ledgerNow := at
+	ledger := front.New("", func() time.Time { return ledgerNow })
+	done := func(key, line string, seen time.Time) sidecar.Meta {
+		return sidecar.Meta{Key: key, Purpose: sidecar.PurposeTask, Title: "做完的", Front: line, Created: at, Retired: at.Add(2 * time.Hour),
+			Mark:   &sidecar.Mark{State: string(Done), By: string(ByReport), At: at.Add(time.Hour)},
+			Report: &sidecar.Report{State: "done", Summary: "做完了", At: at.Add(time.Hour)}, SeenAt: seen}
+	}
+	seen := at.Add(3 * time.Hour)
+	// line makes a line of the gateway's with one session on it.
+	line := func(name string, m func(line string) sidecar.Meta) string {
+		t.Helper()
+		f, made, err := ledger.Ensure(name)
+		if err != nil || !made {
+			t.Fatalf("Ensure(%q): %v, %v", name, made, err)
+		}
+		if m == nil {
+			return f.ID
+		}
+		meta := m(f.ID)
+		if _, err := ledger.Attach(f.ID, meta.Key); err != nil {
+			t.Fatal(err)
+		}
+		if meta.Purpose != "" {
+			if err := r.sc.Put(meta); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return f.ID
+	}
+	over := line("做完也看过", func(l string) sidecar.Meta { return done("task:000000000001", l, seen) })
+	unread := line("结果还没看", func(l string) sidecar.Meta { return done("task:000000000002", l, time.Time{}) })
+	item := line("还有未了事项", func(l string) sidecar.Meta { return done("task:000000000003", l, seen) })
+	if _, _, err := ledger.AddItem(front.Item{Text: "还差一步", Front: item, From: front.FromReport, Source: "task:000000000003"}); err != nil {
+		t.Fatal(err)
+	}
+	doing := line("还在做", func(l string) sidecar.Meta {
+		return sidecar.Meta{Key: "task:000000000004", Purpose: sidecar.PurposeTask, Title: "没做完的", Front: l, Created: at}
+	})
+	// Done and looked at, but it ran on until yesterday.
+	active := line("昨天还在动", func(l string) sidecar.Meta {
+		m := done("task:000000000005", l, t0.Add(-25*time.Hour))
+		m.Turn = &sidecar.Turn{Ended: t0.Add(-26 * time.Hour)}
+		return m
+	})
+	// A session the user opened, waiting on them (the rig's health table).
+	waiting := line("等你回答", func(string) sidecar.Meta { return sidecar.Meta{Key: yIM} })
+	empty := line("没有会话", nil)
+	gone := line("会话早没了", func(string) sidecar.Meta { return sidecar.Meta{Key: "feishu:direct:gone:general"} })
+	// The Planner's own line, as quiet and as done.
+	if _, err := ledger.Apply(front.Update{ID: "planner-made", Name: "Planner 建的线", Sessions: []string{"task:000000000006"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.sc.Put(done("task:000000000006", "planner-made", seen)); err != nil {
+		t.Fatal(err)
+	}
+	// Made two days ago: its session done and looked at, but not three
+	// days quiet.
+	ledgerNow = t0.Add(-2 * 24 * time.Hour)
+	recent := line("不满三天", func(l string) sidecar.Meta { return done("task:000000000007", l, seen) })
+	ledgerNow = t0
+
+	ids := func(fs []front.Front) []string {
+		var out []string
+		for _, f := range fs {
+			out = append(out, f.ID)
+		}
+		slices.Sort(out)
+		return out
+	}
+	want := []string{over, empty, gone}
+	slices.Sort(want)
+	if got := ids(r.b.EndIdle(ledger)); !slices.Equal(got, want) {
+		t.Fatalf("ended %v, want %v (done and looked at, no session, session gone)", got, want)
+	}
+	for name, id := range map[string]string{"有未看的结果": unread, "有未了事项": item, "会话没做完": doing, "会话昨天还在动": active,
+		"会话在等你": waiting, "Planner 建的": "planner-made", "不满三天": recent} {
+		if f, ok := ledger.Get(id); !ok || !f.Open() {
+			t.Errorf("%s的线被结束了: %+v", name, f)
+		}
+	}
+	for _, id := range want {
+		if f, _ := ledger.Get(id); f.Open() || !f.Closed.Equal(t0) {
+			t.Errorf("line %s = %+v, want it closed now", id, f)
+		}
+	}
+	if got := r.b.EndIdle(ledger); len(got) != 0 {
+		t.Errorf("a second sweep ended %v", ids(got))
+	}
+
+	// What held each line gone, it is ended: the result looked at (and the
+	// day a done task stays listed passed), the item struck, three days
+	// passed. The Planner's line stays.
+	if _, err := r.sc.Update("task:000000000002", func(m *sidecar.Meta) bool { m.SeenAt = t0; return true }); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range ledger.Items() {
+		if _, err := ledger.CloseItem(it.ID, front.ByUser); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.now = t0.Add(Archive - time.Second)
+	if got := r.b.EndIdle(ledger); !slices.Equal(ids(got), []string{item}) {
+		t.Fatalf("a second short of a day after the look: ended %v, want only the line whose item was struck", ids(got))
+	}
+	r.now = t0.Add(25 * time.Hour)
+	want = []string{unread, recent}
+	slices.Sort(want)
+	if got := ids(r.b.EndIdle(ledger)); !slices.Equal(got, want) {
+		t.Fatalf("a day on: ended %v, want %v", got, want)
+	}
+	if f, _ := ledger.Get("planner-made"); !f.Open() {
+		t.Error("the Planner's line was ended")
+	}
+
+	// A Board with no sidecars knows no session to be over: it ends none.
+	bare := New(Config{Now: func() time.Time { return t0.Add(30 * 24 * time.Hour) }})
+	if got := bare.EndIdle(ledger); len(got) != 0 {
+		t.Errorf("with no sidecars: ended %v", ids(got))
+	}
+}
