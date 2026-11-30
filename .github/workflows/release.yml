@@ -67,30 +67,61 @@ jobs:
           path: dist/
 
   # The meeting-audio helper (tools/naozhi-audio, docs/rfc/meeting-notes.md
-  # §3.1): Swift, so it builds on a macOS runner. CI can only sign ad hoc;
-  # `naozhi upgrade` re-signs it on the host with the operator's
-  # self-signed certificate under identifier com.naozhi.audio
-  # (selfupdate.InstallHelper), which keeps its two TCC grants across
-  # upgrades. Its checksum goes into checksums.txt like the binaries'.
-  build-audio:
+  # §3.1) is Swift, so building it needs a macOS runner, and those can queue
+  # for half an hour. It changes rarely, so this job first tries to carry each
+  # architecture's helper over from the previous release: only when that
+  # release published the same fingerprint (the helper's tree, the script and
+  # this file, per architecture) and its checksums.txt vouches for the files
+  # downloaded. Whatever cannot be reused is named in `build` and built by
+  # build-audio; see scripts/release-audio.sh. The notices on the run's
+  # summary page say which way each architecture went, and why.
+  audio-plan:
     needs: check-branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # release-sign verify, for the previous release's checksums.txt.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Reuse the previous release's helper where nothing changed
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/release-audio.sh plan dist
+
+      - uses: actions/upload-artifact@v7
+        if: steps.plan.outputs.reused != '[]'
+        with:
+          name: naozhi-audio-reused
+          path: dist/
+
+  # CI can only sign ad hoc; `naozhi upgrade` re-signs the helper on the host
+  # with the operator's self-signed certificate under identifier
+  # com.naozhi.audio (selfupdate.InstallHelper), which keeps its two TCC
+  # grants across upgrades. Its checksum goes into checksums.txt like the
+  # binaries'. Skipped when audio-plan reused both architectures.
+  build-audio:
+    needs: audio-plan
+    if: needs.audio-plan.outputs.build != '[]'
     runs-on: macos-latest
     strategy:
       fail-fast: false
       matrix:
-        arch: [arm64, amd64]
+        arch: ${{ fromJSON(needs.audio-plan.outputs.build) }}
     steps:
       - uses: actions/checkout@v7
 
       - name: Build
-        run: |
-          OUTPUT="naozhi-audio-darwin-${{ matrix.arch }}"
-          SWIFT_ARCH=${{ matrix.arch }}
-          [ "$SWIFT_ARCH" = amd64 ] && SWIFT_ARCH=x86_64
-          mkdir -p dist
-          tools/naozhi-audio/build.sh "dist/${OUTPUT}" "$SWIFT_ARCH"
-          codesign -f -s - --identifier com.naozhi.audio "dist/${OUTPUT}"
-          cd dist && shasum -a 256 "${OUTPUT}" > "${OUTPUT}.sha256"
+        run: scripts/release-audio.sh build "${{ matrix.arch }}" dist
 
       - uses: actions/upload-artifact@v7
         with:
@@ -143,7 +174,18 @@ jobs:
           if-no-files-found: warn
 
   release:
-    needs: [build, build-audio, e2e-gate]
+    needs: [build, audio-plan, build-audio, e2e-gate]
+    # build-audio is skipped when audio-plan reused both helpers, and a
+    # skipped need skips this job unless the condition names the results it
+    # accepts. Every other need must have succeeded; "Check the release set"
+    # then refuses to publish unless both helpers are there, whichever job
+    # they came from.
+    if: >-
+      ${{ !cancelled()
+      && needs.build.result == 'success'
+      && needs.e2e-gate.result == 'success'
+      && needs.audio-plan.result == 'success'
+      && (needs.build-audio.result == 'success' || needs.build-audio.result == 'skipped') }}
     runs-on: ubuntu-latest
     # NAOZHI_RELEASE_SIGNING_KEY is a `release` environment secret. The
     # environment has no deployment policy until the owner restricts it to
@@ -165,8 +207,27 @@ jobs:
           path: dist/
           merge-multiple: true
 
+      # The same files whether the helpers were built or reused: a missing
+      # or extra naozhi-* file, a checksum that does not match, or a helper
+      # whose fingerprint is not this commit's stops the release here.
+      - name: Check the release set
+        run: |
+          want=$(printf '%s\n' naozhi-{darwin,linux}-{amd64,arm64}{,.sha256} naozhi-audio-darwin-{amd64,arm64}{,.sha256,.fingerprint} | sort)
+          got=$(cd dist && ls -1d naozhi-* | sort)
+          if [ "$want" != "$got" ]; then
+            echo "::error::dist/ does not hold exactly the files a release publishes"
+            diff <(echo "$want") <(echo "$got") || true
+            exit 1
+          fi
+          (cd dist && sha256sum --check --strict naozhi-*.sha256)
+          scripts/release-audio.sh check dist
+
+      # The helpers' fingerprint files are what the next release decides
+      # reuse by, so they are listed (and with that signed) too.
       - name: Create checksums file
-        run: cat dist/*.sha256 > dist/checksums.txt
+        run: |
+          cat dist/*.sha256 > dist/checksums.txt
+          (cd dist && sha256sum naozhi-audio-darwin-*.fingerprint) >> dist/checksums.txt
 
       # One ed25519 signature over a domain line, the tag and checksums.txt
       # anchors every binary, and only for this tag

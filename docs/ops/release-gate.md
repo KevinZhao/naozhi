@@ -40,8 +40,8 @@ inspection regardless of pass/fail.
 
 On a `v*` tag push, the `e2e-gate` job downloads the freshly built
 `naozhi-linux-amd64` artifact, installs Playwright + chromium, and runs
-`scripts/gate-instance.sh`. The `release` job declares
-`needs: [build, e2e-gate]`, so **a gate failure prevents the GitHub Release
+`scripts/gate-instance.sh`. The `release` job needs `e2e-gate` to have
+succeeded, so **a gate failure prevents the GitHub Release
 from being published**. `naozhi upgrade` only ever sees tagged Release assets,
 so a broken dashboard cannot reach an upgrading operator even though the tag
 already exists. Screenshots upload as the `release-gate-screenshots` artifact
@@ -49,6 +49,21 @@ already exists. Screenshots upload as the `release-gate-screenshots` artifact
 
 The CI runner validates the binary's own embedded dashboard, which is
 byte-identical to what ships.
+
+#### The meeting-audio helper: reused or built
+
+`naozhi-audio` needs a macOS runner to build, and those can queue for half an
+hour. The `audio-plan` job (`scripts/release-audio.sh plan`) therefore carries
+each architecture's helper over from the previous release when that release
+published the same fingerprint — a hash over `tools/naozhi-audio`, the script
+and `release.yml` as committed — and its `checksums.txt` vouches for the files
+downloaded; anything else is built by `build-audio` as before. The run's
+summary page carries one notice per architecture, `naozhi-audio <arch>: reused
+from vX.Y.Z (…)` or `building on macOS: <why>`, and `build-audio` shows as
+skipped when both were reused. Either way the `release` job's "Check the
+release set" step refuses to publish unless both helpers, their `.sha256` and
+their `.fingerprint` are there and are this commit's. To force a rebuild,
+change any of the three inputs.
 
 ### Local — `make release-gate`
 
