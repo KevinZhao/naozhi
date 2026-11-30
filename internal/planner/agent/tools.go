@@ -16,17 +16,18 @@ import (
 	"github.com/naozhi/naozhi/internal/session/sessionview"
 )
 
-// Tools is the Planner's built-in tool set: the file reads and CC's own
+// Tools is the back Planner's built-in tool set: the file reads and CC's own
 // cross-session channel. Bash for gh's reads (ghRead) and the MCP servers'
-// read tools come on top (scope, docs/rfc/planner.md D129).
+// read tools come on top (scope, docs/rfc/planner.md D129). The front has
+// what any session has (frontScope, D149).
 var Tools = []string{"Read", "Grep", "Glob", "ListAgents", "SendMessage"}
 
-// mcpServers are the MCP servers the Planner reads through, by their names
-// in cli.mcp_config: the scout's and the reader's.
+// mcpServers are the MCP servers the back Planner reads through, by their
+// names in cli.mcp_config: the scout's and the reader's.
 var mcpServers = []string{scout.ServerOutlook, scout.ServerSlack, scout.ServerAsana,
 	reader.ServerExa, reader.ServerAgentCore, reader.ServerBuilder}
 
-// moreRead are read tools the Planner has beyond the scout's and the
+// moreRead are read tools the back Planner has beyond the scout's and the
 // reader's, by the names the servers list (tools/list, checked 2026-11-20):
 // what a question asked in conversation needs and a patrol does not.
 var moreRead = map[string][]string{
@@ -36,7 +37,7 @@ var moreRead = map[string][]string{
 	reader.ServerBuilder: {"InternalSearch", "InternalCodeSearch", "TicketingReadActions", "SearchAcronymCentral"},
 }
 
-// ghRead are the Bash commands the Planner may run: gh's reads of pull
+// ghRead are the Bash commands the back Planner may run: gh's reads of pull
 // requests, issues, runs and releases, so it tells a PR's or a run's state
 // from GitHub rather than from a report. `gh api` is left out: it writes.
 // The CLI splits a compound command and checks each part, so a rule does
@@ -65,10 +66,11 @@ func mcpRead(servers []string) (read, write []string) {
 	return read, write
 }
 
-// scope is what planner:main's process starts with beyond its fixed spec:
-// its tools, its permission rules and its MCP servers. All of it rides in
-// the spawn options; a live process started on another is restarted on its
-// conversation once idle (refreshScope).
+// scope is what a Planner session's process starts with beyond its fixed
+// spec: its tools, its permission rules and its MCP servers. All of it rides
+// in the spawn options; a live process started on another is restarted on its
+// conversation once idle (refreshScope), so the front the upgrade to D149
+// finds on the read tools takes a session's own then.
 type scope struct {
 	tools, allow, deny []string
 	// inbound is the session's crossSessionInbound: a live process started
@@ -97,13 +99,28 @@ func (s scope) apply(opts *sessionview.AgentOpts) {
 	opts.Tools, opts.PermissionsAllow, opts.PermissionsDeny, opts.MCPConfig = s.tools, s.allow, s.deny, s.mcpPath
 }
 
-// scope reads the Planner's scope as it is now: the read rules over the
-// registered workspaces, and the read tools of the servers cli.mcp_config
-// defines, whose cut-down copy it writes when it changed. Without servers
-// (no cli.mcp_config, or none of mcpServers in it) the Planner has its
+// frontScope is the front's scope: what a session the user opens starts with
+// (Config.Base: every built-in tool, the router-wide MCP servers and
+// permission mode), and the credential deny rules on top. They are rules on
+// the read tools; that a shell command is held to them under the mode a
+// session runs in is not relied on. They slow the front down, and are no
+// boundary (§15.24, D149).
+func (a *Agent) frontScope() scope {
+	b := a.cfg.Base
+	return scope{tools: b.Tools, allow: b.PermissionsAllow, mcpPath: b.MCPConfig, inbound: a.pol.inbound,
+		deny: slices.Concat(b.PermissionsDeny, a.denyRules(a.cfg.Workspaces.LocalAliases()))}
+}
+
+// scope reads the session's scope as it is now. The back's is the read rules
+// over the registered workspaces, and the read tools of the servers
+// cli.mcp_config defines, whose cut-down copy it writes when it changed.
+// Without servers (no cli.mcp_config, or none of mcpServers in it) it has its
 // built-in tools only; Bash comes with the naozhi-owned settings file alone
 // (Config.OwnSettings).
 func (a *Agent) scope() scope {
+	if !a.cfg.Back {
+		return a.frontScope()
+	}
 	allow, deny := a.readRules()
 	s := scope{tools: slices.Clone(Tools), allow: allow, deny: deny, inbound: a.pol.inbound}
 	if a.cfg.OwnSettings {

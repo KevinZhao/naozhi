@@ -17,6 +17,7 @@ import (
 	"github.com/naozhi/naozhi/internal/planner/journal"
 	"github.com/naozhi/naozhi/internal/session/sessionview"
 	"github.com/naozhi/naozhi/internal/sessionkey"
+	"github.com/naozhi/naozhi/internal/textutil"
 )
 
 // pairSessions is the router as the Pair's two sessions see it: one
@@ -107,7 +108,8 @@ func TestHomeOf(t *testing.T) {
 		{SourceRefusal, HomeAsker},
 		{SourceWatchRefusal, HomeAsker},
 		{SourcePatrolRefusal, HomeAsker},
-		{SourceLookup, HomeAsker},
+		// Outside content: the back's, whoever asked for it (D149).
+		{SourceLookup, HomeBack},
 		{SourceReceipt, HomeBack},
 		{SourceReminder, HomeBack},
 		{SourceScout, HomeBack},
@@ -167,7 +169,7 @@ func TestPairRoutesBySource(t *testing.T) {
 	must(p.TellWatch("dashboard:direct:u:general", `{"key":"k"}`, false))
 	// The back is idle and nobody is chatting on it: the watch line goes at once.
 
-	// A lookup answers the session that asked for it.
+	// A lookup's answer is outside content: the back's, whoever is named.
 	must(p.WakeFor(main, SourceLookup, nil, "<naozhi-lookup>1</naozhi-lookup>"))
 	must(p.WakeFor(bg, SourceLookup, nil, "<naozhi-lookup>2</naozhi-lookup>"))
 	// The receipts of a reply go back to its session, a question's answer to
@@ -188,7 +190,7 @@ func TestPairRoutesBySource(t *testing.T) {
 		{main, SourceUser}, {main, SourceUser}, {main, SourceHandover},
 		{bg, SourceScout}, {bg, SourceBriefing}, {bg, SourceMorning}, {bg, SourceReminder}, {bg, SourcePatrol},
 		{bg, SourceReceipt}, {bg, SourcePatrolReceipt}, {bg, SourceWatch},
-		{main, SourceLookup}, {bg, SourceLookup},
+		{bg, SourceLookup}, {bg, SourceLookup},
 		{main, SourceReceipt}, {main, SourceUnrun}, {bg, SourceUnrun}, {bg, SourceRefusal}, {bg, SourceWatchRefusal}, {bg, SourcePatrolRefusal},
 		{main, SourceAnswer}, {bg, SourceAnswer},
 	}
@@ -394,7 +396,8 @@ func TestPairReadsLegacyState(t *testing.T) {
 }
 
 // The two sessions keep their own: key, name, working directory, state file,
-// and the policy that decides how they take another session's message.
+// the policy that decides how they take another session's message, and their
+// tools — a session's own for the front (D149), the read ones for the back.
 func TestPairLaunchSpecs(t *testing.T) {
 	now := time.Now()
 	p, _, _, lay := newTestPair(t, &now)
@@ -415,8 +418,21 @@ func TestPairLaunchSpecs(t *testing.T) {
 	if f.CrossSessionInbound != "hold" || b.CrossSessionInbound != "accept" {
 		t.Errorf("inbound %q, %q, want hold, accept", f.CrossSessionInbound, b.CrossSessionInbound)
 	}
-	if !f.Exempt || !b.Exempt || f.PermissionMode != "dontAsk" || b.PermissionMode != "dontAsk" || !slices.Equal(f.Tools, b.Tools) {
-		t.Errorf("the scope of the two differs: %+v / %+v", f, b)
+	if !f.Exempt || !b.Exempt {
+		t.Errorf("exempt: %v, %v", f.Exempt, b.Exempt)
+	}
+	if f.PermissionMode != "" || len(f.Tools) != 0 || f.StrictMCPConfig || len(f.PermissionsAllow) != 0 {
+		t.Errorf("the front is not on a session's own tools: mode %q, tools %q, strict %v, allow %q", f.PermissionMode, f.Tools, f.StrictMCPConfig, f.PermissionsAllow)
+	}
+	if b.PermissionMode != "dontAsk" || !slices.Equal(b.Tools, append(slices.Clone(Tools), "Bash")) || !b.StrictMCPConfig || len(b.PermissionsAllow) == 0 {
+		t.Errorf("the back is not on the read tools: mode %q, tools %q, strict %v, allow %q", b.PermissionMode, b.Tools, b.StrictMCPConfig, b.PermissionsAllow)
+	}
+	// Both stop at the credentials with the same rules.
+	if len(f.PermissionsDeny) == 0 || !slices.Equal(f.PermissionsDeny, b.PermissionsDeny) {
+		t.Errorf("deny rules differ: front %d, back %d", len(f.PermissionsDeny), len(b.PermissionsDeny))
+	}
+	if !strings.HasPrefix(f.SystemPrompt, "你是 Planner（前台") || !strings.HasPrefix(b.SystemPrompt, "你是 Planner 的后台会话") {
+		t.Errorf("prompts: front %q, back %q", textutil.TruncateRunes(f.SystemPrompt, 20), textutil.TruncateRunes(b.SystemPrompt, 20))
 	}
 	// Taking another policy is a change of scope: the front's old process is
 	// restarted on its conversation at the upgrade.

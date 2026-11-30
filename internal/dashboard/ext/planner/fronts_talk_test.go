@@ -223,7 +223,7 @@ func newLineRig(t *testing.T) *lineRig {
 	r.agent = agent.New(agent.Config{Enabled: true, Layout: lay, Home: t.TempDir(), Sessions: plannerSessions{}})
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	r.agent.Start(ctx, r.turns, nil)
+	r.agent.Start(ctx, r.turns)
 	// The loop's first reconcile writes the agent's state; a test over
 	// before it would find its temp directory busy at cleanup.
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {

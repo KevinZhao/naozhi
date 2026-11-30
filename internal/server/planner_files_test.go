@@ -116,7 +116,7 @@ func TestPlannerSendFileIDs(t *testing.T) {
 			turns := &plannerFileTurns{}
 			ctx, cancel := context.WithCancel(context.Background())
 			t.Cleanup(cancel)
-			a.Start(ctx, turns, nil)
+			a.Start(ctx, turns)
 			// The loop's first reconcile marks the shift in the state root;
 			// a case refused at once would otherwise end while that write
 			// is under way, and TempDir's cleanup finds the directory busy.

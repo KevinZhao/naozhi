@@ -137,14 +137,27 @@ func TestHandoffPrompt(t *testing.T) {
 	}
 }
 
-// TestReadScopeRefresh: a workspace registered while the Planner runs puts
-// its rule into the spawn options at once and has the idle process released,
-// to be resumed with it; a busy one waits.
+// TestReadScopeRefresh: a workspace registered while the back Planner runs
+// puts its rule into the spawn options at once and has the idle process
+// released, to be resumed with it; a busy one waits. The front, which reads
+// by no allow rule, is left running.
 func TestReadScopeRefresh(t *testing.T) {
 	now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.Local)
 	sess := &fakeSessions{st: SessionState{Exists: true, Alive: true, SessionID: "s1"}}
-	a, _ := newTestAgent(t, sess, &now)
+	a, _ := newTestBack(t, sess, &now)
 	reg := workspace.Load("", "local")
+	fsess := &fakeSessions{st: SessionState{Exists: true, Alive: true, SessionID: "f1"}}
+	front, _ := newTestAgent(t, fsess, &now)
+	front.cfg.Workspaces = reg
+	front.turns = &fakeTurns{}
+	front.reconcile(context.Background())
+	defer func() {
+		front.reconcile(context.Background())
+		front.reconcile(context.Background())
+		if !fsess.st.Alive || len(front.Opts().PermissionsAllow) != 0 {
+			t.Errorf("the front was restarted for a new workspace, or took an allow rule: alive %v, allow %q", fsess.st.Alive, front.Opts().PermissionsAllow)
+		}
+	}()
 	a.cfg.Workspaces = reg
 	a.turns = &fakeTurns{}
 	ctx := context.Background()

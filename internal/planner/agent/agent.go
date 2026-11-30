@@ -2,8 +2,9 @@
 // P3a, §4.1, §15.24 D148): its launch spec, keeping each alive, the change of
 // shift, and the entry messages take to them. The front, planner:main, takes
 // the user's messages with a deterministic snapshot before each and a receipt
-// within a second; the back, planner:bg, everything else the gateway and the
-// sessions bring in (Pair routes by source). Each is a Claude CLI session;
+// within a second, on the tools any session of the user's has (D149); the
+// back, planner:bg, everything else the gateway and the sessions bring in
+// (Pair routes by source), on read tools alone. Each is a Claude CLI session;
 // nothing here calls a model directly.
 package agent
 
@@ -28,7 +29,6 @@ import (
 	"github.com/naozhi/naozhi/internal/claudefs"
 	"github.com/naozhi/naozhi/internal/cli/clievent"
 	"github.com/naozhi/naozhi/internal/datadir"
-	"github.com/naozhi/naozhi/internal/monitor/health"
 	"github.com/naozhi/naozhi/internal/osutil"
 	"github.com/naozhi/naozhi/internal/planner/front"
 	"github.com/naozhi/naozhi/internal/planner/journal"
@@ -176,7 +176,7 @@ type Sessions interface {
 	// Release stops key's process and keeps the session for a later resume;
 	// false while a turn runs.
 	Release(key string) bool
-	// Label is a session's title for the snapshot, "" when unknown.
+	// Label is a session's title, "" when unknown.
 	Label(key string) string
 	// Name is a session's cross-session name, "" when unknown.
 	Name(key string) string
@@ -235,13 +235,19 @@ type Config struct {
 	// config file, a shim state directory outside the data root).
 	DenyPaths []string
 	Sessions  Sessions
-	// Workspaces names a workspace ID in the snapshot; nil leaves the ID.
+	// Base is the options a session the user opens starts with (the general
+	// agent's): the front's tools are those (D149), so it starts from them and
+	// keeps the Planner's own model, name, prompt and credential deny rules.
+	// The back takes none of it.
+	Base sessionview.AgentOpts
+	// Workspaces are the registered workspaces: their directories and aliases
+	// shape the read rules, their names the status; nil is none.
 	Workspaces *workspace.Registry
 	// Journal keeps the gateway's notes in the conversation (Note) across
 	// restarts; nil keeps them in memory only.
 	Journal *journal.Journal
-	// Waiting and Promises feed the snapshot; nil leaves their section out.
-	Waiting  func() []Waiting
+	// Promises feeds the front's snapshot the open promises; nil leaves the
+	// section out.
 	Promises func() []Promise
 	// Fronts feeds the snapshot the lines of work in progress (§15.17); nil
 	// leaves the section out.
@@ -249,14 +255,12 @@ type Config struct {
 	// Items feeds the snapshot the ledger's open items, each under its line
 	// (front.Store.Items, §15.23); nil counts none.
 	Items func() []front.Item
-	// Conclusion is the first sentence of a session's latest report, for
-	// its snapshot line; nil shows none.
-	Conclusion func(key string) string
-	// MCPConfig is cli.mcp_config's absolute path: the Planner gets the read
+	// MCPConfig is cli.mcp_config's absolute path: the back gets the read
 	// tools of the servers in it that it knows (tools.go). "" gives it none.
+	// The front starts on the router-wide one, as any session.
 	MCPConfig string
 	// OwnSettings is whether the session spawns on the naozhi-owned settings
-	// file (naozhi_settings.enabled): only then are the Planner's allow rules
+	// file (naozhi_settings.enabled): only then are the back's allow rules
 	// its whole grant, and only then does it get Bash for gh's reads. With
 	// the CLI loading ~/.claude/settings.json itself, an allow rule there
 	// (Bash(aws *)) would open with it.
@@ -328,11 +332,10 @@ type Agent struct {
 	// followers are the back Agents this front's stop switch governs.
 	followers []*Agent
 
-	mu     sync.Mutex
-	state  persisted
-	opts   sessionview.AgentOpts
-	turns  Turns
-	health func() health.Snapshot
+	mu    sync.Mutex
+	state persisted
+	opts  sessionview.AgentOpts
+	turns Turns
 	// failures and retryAt pace revival after failed spawns.
 	failures int
 	retryAt  time.Time
@@ -511,26 +514,40 @@ func (a *Agent) Opts() sessionview.AgentOpts {
 	return a.opts
 }
 
+// promptFresh has the CLI send the system prompt it was started with rather
+// than the one recorded at the conversation's first request, which a resume
+// otherwise reuses whatever text it passes (checked 2026-11-30, CLI 2.1.330:
+// with it a resume answers by the new text, and the cache still hits between
+// launches on the same text). The front keeps its conversation across a
+// prompt upgrade (D148), so without it a new prompt would reach it only
+// after a compaction.
+var promptFresh = []string{"--system-prompt-snapshot", "off"}
+
 // buildOpts is the launch spec with the scope as it is now, which becomes
 // a.cur. The caller holds a.mu or is New.
 func (a *Agent) buildOpts() sessionview.AgentOpts {
 	root := a.cfg.Layout.PlannerRoot()
-	opts := sessionview.AgentOpts{
-		Model:     Model,
-		Effort:    Effort,
-		Backend:   "claude",
-		Workspace: a.workDir(),
-		Exempt:    true,
-		// Rendered as --append-system-prompt.
-		SystemPrompt:   systemPrompt(a.promptVersion, root, a.name, memoryIndexes(a.cfg.Home)),
-		PermissionMode: "dontAsk",
-		Name:           a.name,
-		// Only the servers of the scope's own --mcp-config, never the
-		// router-wide cli.mcp_config with its write tools' servers whole.
-		StrictMCPConfig:     true,
-		CrossSessionInbound: a.pol.inbound,
-		PromptCacheTTL:      PromptCacheTTL,
+	var opts sessionview.AgentOpts
+	if a.cfg.Back {
+		opts = sessionview.AgentOpts{
+			// Rendered as --append-system-prompt.
+			SystemPrompt:   backPrompt(a.promptVersion, root, a.name, memoryIndexes(a.cfg.Home)),
+			PermissionMode: "dontAsk",
+			// Only the servers of the scope's own --mcp-config, never the
+			// router-wide cli.mcp_config with its write tools' servers whole.
+			StrictMCPConfig: true,
+		}
+	} else {
+		// A session of the user's own, as the dashboard would start one: the
+		// router-wide permission mode and MCP servers, every built-in tool.
+		opts = a.cfg.Base
+		opts.DefaultBackend = ""
+		opts.ExtraArgs = slices.Concat(opts.ExtraArgs, promptFresh)
+		opts.SystemPrompt = strings.TrimSpace(opts.SystemPrompt + "\n\n" + frontPrompt(a.promptVersion, root))
 	}
+	opts.Model, opts.Effort, opts.Backend = Model, Effort, "claude"
+	opts.Workspace, opts.Exempt, opts.Name = a.workDir(), true, a.name
+	opts.CrossSessionInbound, opts.PromptCacheTTL = a.pol.inbound, PromptCacheTTL
 	a.cur = a.scope()
 	a.cur.apply(&opts)
 	return opts
@@ -545,14 +562,14 @@ func absRule(tool, path string) string {
 	return tool + "(/" + filepath.ToSlash(path) + ")"
 }
 
-// ReadRules are the Planner's read scope as permission rules, allow then deny:
-// the meeting summary session reads the same projects and clues with the same
-// credentials kept out (docs/rfc/meeting-notes.md §4).
+// ReadRules are the back Planner's read scope as permission rules, allow then
+// deny: the meeting summary session reads the same projects and clues with the
+// same credentials kept out (docs/rfc/meeting-notes.md §4).
 func (a *Agent) ReadRules() (allow, deny []string) { return a.readRules() }
 
-// readRules are the Planner's allow and deny rules, both built on one read
-// of the workspace aliases so a spelling the allow rules open is one the
-// deny rules close.
+// readRules are the back's allow and deny rules, both built on one read of
+// the workspace aliases so a spelling the allow rules open is one the deny
+// rules close. The front has the deny rules alone (frontScope).
 func (a *Agent) readRules() (allow, deny []string) {
 	aliases := a.cfg.Workspaces.LocalAliases()
 	allow = allowRules(a.cfg.Layout.PlannerRoot(), a.cfg.Layout.EventsRoot(), a.cfg.Workspaces.LocalPaths(), aliases)
@@ -820,7 +837,7 @@ func memoryIndexes(home string) []string {
 // when it got old or its prompt changed; the front takes a new prompt on its
 // conversation). With planner.enabled off it only stops a Planner an earlier
 // run left alive.
-func (a *Agent) Start(ctx context.Context, turns Turns, snapshot func() health.Snapshot) {
+func (a *Agent) Start(ctx context.Context, turns Turns) {
 	if !a.cfg.Enabled {
 		if st := a.cfg.Sessions.State(a.key); st.Alive && a.cfg.Sessions.Release(a.key) {
 			slog.Info("planner: disabled; stopped the running Planner")
@@ -832,7 +849,7 @@ func (a *Agent) Start(ctx context.Context, turns Turns, snapshot func() health.S
 		return
 	}
 	a.mu.Lock()
-	a.turns, a.health = turns, snapshot
+	a.turns = turns
 	a.mu.Unlock()
 	go a.loop(ctx)
 }
@@ -1530,7 +1547,7 @@ func (a *Agent) nextSnapshot() (text string, ran func(string, error)) {
 		if err != nil {
 			return
 		}
-		a.takeDispatched(in.Dispatched)
+		a.takeDispatched(listedDispatched(full, in.Dispatched))
 		sid := a.cfg.Sessions.State(a.key).SessionID
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -1552,33 +1569,32 @@ func (a *Agent) forgetSnapshot() {
 // Snapshot renders the full snapshot the next message would carry.
 func (a *Agent) Snapshot() string { return renderSnapshot(a.snapshotInput()) }
 
+// snapshotInput is what this session's snapshot is rendered from. The
+// back's wakes carry the time (its only clock) and the lines of work, whose
+// IDs its front and dispatch blocks name; a promise comes with its own
+// reminder, a standing task is the user's turn to change, and what the back
+// dispatched it hears of in a receipt.
 func (a *Agent) snapshotInput() snapshotInput {
-	a.mu.Lock()
-	snap, routines := a.health, a.routines
-	a.mu.Unlock()
-	in := snapshotInput{Now: a.cfg.Now(), Label: a.cfg.Sessions.Label, Name: a.cfg.Sessions.Name, Conclusion: a.cfg.Conclusion}
-	if snap != nil {
-		in.Units = snap().Units
-	}
-	if a.cfg.Waiting != nil {
-		in.Waiting = orEmpty(a.cfg.Waiting())
-	}
-	if a.cfg.Promises != nil {
-		in.Promises = orEmpty(a.cfg.Promises())
-	}
+	in := snapshotInput{Now: a.cfg.Now()}
 	if a.cfg.Fronts != nil {
-		in.Fronts = orEmpty(a.cfg.Fronts())
+		in.Fronts = a.cfg.Fronts()
 	}
 	if a.cfg.Items != nil {
 		in.Items = a.cfg.Items()
 	}
+	if a.cfg.Back {
+		return in
+	}
+	a.mu.Lock()
+	routines := a.routines
+	a.mu.Unlock()
+	if a.cfg.Promises != nil {
+		in.Promises = a.cfg.Promises()
+	}
 	if routines != nil {
-		in.Routines = orEmpty(routines())
+		in.Routines = routines()
 	}
 	in.Dispatched = a.pendingDispatched()
-	if names := a.workspaceNames(); names != nil {
-		in.Workspace = func(id string) string { return names[id] }
-	}
 	return in
 }
 
@@ -1594,14 +1610,6 @@ func (a *Agent) workspaceNames() map[string]string {
 		names[w.ID] = w.Name
 	}
 	return names
-}
-
-// orEmpty keeps a wired source's empty answer distinct from an unwired one.
-func orEmpty[T any](s []T) []T {
-	if s == nil {
-		return []T{}
-	}
-	return s
 }
 
 // Enabled reports whether planner.enabled turned the Planner on; a runtime

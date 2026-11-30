@@ -343,10 +343,13 @@ func main() {
 	// Built even when planner.enabled is off, so /api/planner answers "off"
 	// rather than 404.
 	home, _ := os.UserHomeDir()
+	agents, cronAgents := buildAgentOpts(cfg)
 	plannerAgent := agent.NewPair(agent.Config{
-		Enabled:    cfg.Planner.Enabled,
-		Layout:     sessionLayout,
-		Home:       home,
+		Enabled: cfg.Planner.Enabled,
+		Layout:  sessionLayout,
+		Home:    home,
+		// The front starts as a session the user opens does (D149).
+		Base:       agents["general"],
 		DenyPaths:  []string{absConfigPath(*configPath), shimMgr.StateDir()},
 		Sessions:   wireup.PlannerSessions{Router: router},
 		Workspaces: plannerState.Workspaces,
@@ -354,9 +357,8 @@ func main() {
 		Promises:   wireup.PlannerPromises(promises),
 		Fronts:     wireup.PlannerFronts(fronts),
 		Items:      fronts.Items,
-		Conclusion: wireup.PlannerConclusion(sidecars),
 		MCPConfig:  mcpConfigFile,
-		// Bash for gh only where the session settings are naozhi's own.
+		// The back's Bash for gh only where the session settings are naozhi's own.
 		OwnSettings: naozhiSettingsFile != "",
 		ClaudeDir:   claudeDir,
 	})
@@ -405,8 +407,6 @@ func main() {
 	if len(platforms) == 0 {
 		slog.Warn("no platforms configured, running in dashboard-only mode")
 	}
-
-	agents, cronAgents := buildAgentOpts(cfg)
 
 	// Cron + sysession orchestration lives in wireup.WireSchedulers; main keeps
 	// the operator-facing logs.
@@ -897,7 +897,7 @@ func main() {
 		go digests.Run(ctx)
 	}
 	go healthMon.Run(ctx)
-	plannerAgent.Start(ctx, srv, healthMon.Snapshot)
+	plannerAgent.Start(ctx, srv)
 	notifier.SetHealth(healthMon)
 	notifier.SetCustody(custodian.Covers)
 	go notifier.Run(ctx)
@@ -922,7 +922,7 @@ func main() {
 		TellLater:  plannerAgent.TellLater,
 		TellAlong:  plannerAgent.TellAlong,
 		Dispatched: func(d action.Dispatched) {
-			plannerAgent.RecordDispatched(agent.Dispatched{Key: d.Key, Title: d.Title, Front: d.Front, FrontName: d.FrontName})
+			plannerAgent.RecordDispatched(agent.Dispatched{Key: d.Key, Title: d.Title, Front: d.Front})
 		},
 		Reports:          wireup.PlannerReports(router),
 		Digests:          digests,

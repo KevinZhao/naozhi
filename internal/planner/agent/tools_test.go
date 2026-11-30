@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/naozhi/naozhi/internal/datadir"
+	"github.com/naozhi/naozhi/internal/sessionkey"
 )
 
 // mcpDoc is a cli.mcp_config with two servers the Planner reads through and
@@ -21,11 +22,17 @@ func mcpDoc(key string) string {
 "atoz-mcp":{"command":"atoz","env":{"ATOZ_TOKEN":"FIXTURE-ATOZ"}}}}`
 }
 
-// TestScopeMCP (D129): the Planner gets the read tools of the servers
+// backSessions is the router as the back Planner alone sees it.
+func backSessions(st SessionState) *fakeSessions {
+	return &fakeSessions{key: sessionkey.PlannerBgKey, st: st}
+}
+
+// TestScopeMCP (D129): the back Planner gets the read tools of the servers
 // cli.mcp_config defines, from a copy cut down to them, allowed by name
 // under dontAsk with the write tools denied; a server it does not know
 // brings neither its definition nor a tool. A key rotated in cli.mcp_config
 // restarts the idle Planner on its conversation, as a new workspace does.
+// The front has none of it: it starts on the router-wide servers (D149).
 func TestScopeMCP(t *testing.T) {
 	now := time.Now()
 	lay := datadir.FromRoot(t.TempDir())
@@ -33,8 +40,8 @@ func TestScopeMCP(t *testing.T) {
 	if err := os.WriteFile(src, []byte(mcpDoc("FIXTURE-KEY-1")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sess := &fakeSessions{st: SessionState{Exists: true, Alive: true, SessionID: "s1"}}
-	a := New(Config{Enabled: true, Layout: lay, Home: t.TempDir(), Sessions: sess, MCPConfig: src,
+	sess := backSessions(SessionState{Exists: true, Alive: true, SessionID: "s1"})
+	a := New(Config{Enabled: true, Back: true, Layout: lay, Home: t.TempDir(), Sessions: sess, MCPConfig: src,
 		Now: func() time.Time { return now }})
 	a.turns = &fakeTurns{}
 	o := a.Opts()
@@ -84,7 +91,7 @@ func TestScopeMCP(t *testing.T) {
 	if !sess.st.Alive {
 		t.Fatal("not resumed, or released again with the scope unchanged")
 	}
-	again := New(Config{Enabled: true, Layout: lay, Home: a.cfg.Home, Sessions: sess, MCPConfig: src,
+	again := New(Config{Enabled: true, Back: true, Layout: lay, Home: a.cfg.Home, Sessions: sess, MCPConfig: src,
 		Now: func() time.Time { return now }})
 	again.turns = &fakeTurns{}
 	again.reconcile(ctx)
@@ -106,11 +113,33 @@ func TestScopeMCP(t *testing.T) {
 	if !sess.st.Alive {
 		t.Fatal("not resumed, or released again, on the new key")
 	}
+
+	// The front, on the same configuration, is left as any session is: no
+	// tool list, no cut-down copy of its own, and a rotated key is not its
+	// scope's business.
+	front := New(Config{Enabled: true, Layout: lay, Home: a.cfg.Home, Sessions: &fakeSessions{}, MCPConfig: src,
+		Now: func() time.Time { return now }})
+	fo := front.Opts()
+	if len(fo.Tools) != 0 || fo.MCPConfig != "" || fo.StrictMCPConfig || fo.PermissionMode != "" {
+		t.Errorf("front opts = tools %q, mcp %q, strict %v, mode %q", fo.Tools, fo.MCPConfig, fo.StrictMCPConfig, fo.PermissionMode)
+	}
+	for _, tool := range fo.PermissionsDeny {
+		if strings.HasPrefix(tool, "mcp__") {
+			t.Errorf("the front is denied %s, a tool the user's own sessions have", tool)
+		}
+	}
+	before := front.cur.sum()
+	if err := os.WriteFile(src, []byte(mcpDoc("FIXTURE-KEY-3")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if front.scope().sum() != before {
+		t.Error("a key rotated in cli.mcp_config changed the front's scope")
+	}
 }
 
 // Without a cli.mcp_config, or with one that defines none of its servers,
-// the Planner starts on its built-in tools and no --mcp-config; a Planner
-// that is off writes nothing.
+// the back Planner starts on its built-in tools and no --mcp-config; a
+// Planner that is off writes nothing.
 func TestScopeNoMCP(t *testing.T) {
 	now := time.Now()
 	none := filepath.Join(t.TempDir(), "mcp.json")
@@ -119,7 +148,7 @@ func TestScopeNoMCP(t *testing.T) {
 	}
 	for _, src := range []string{"", none, filepath.Join(t.TempDir(), "missing.json")} {
 		lay := datadir.FromRoot(t.TempDir())
-		a := New(Config{Enabled: true, Layout: lay, Home: t.TempDir(), Sessions: &fakeSessions{}, MCPConfig: src,
+		a := New(Config{Enabled: true, Back: true, Layout: lay, Home: t.TempDir(), Sessions: backSessions(SessionState{}), MCPConfig: src,
 			Now: func() time.Time { return now }})
 		o := a.Opts()
 		if o.MCPConfig != "" || !slices.Equal(o.Tools, Tools) {
@@ -138,7 +167,7 @@ func TestScopeNoMCP(t *testing.T) {
 	if err := os.WriteFile(src, []byte(mcpDoc("FIXTURE-KEY-1")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	New(Config{Layout: lay, Home: t.TempDir(), Sessions: &fakeSessions{}, MCPConfig: src})
+	New(Config{Back: true, Layout: lay, Home: t.TempDir(), Sessions: backSessions(SessionState{}), MCPConfig: src})
 	if _, err := os.Stat(lay.PlannerMCPConfigPath()); err == nil {
 		t.Error("a Planner that is off wrote its MCP config")
 	}

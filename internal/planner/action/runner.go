@@ -1529,6 +1529,10 @@ func (r *Runner) handle(rep reply) {
 		case len(rep.words) == 0 && needsUser(b):
 			un.add(i, b, r.refuseNotUser(b))
 			un.notUser = true
+		case b.Lookup != nil && rep.key == r.cfg.Planner:
+			// The front searches with its own tools (D149). A lookup's answer
+			// is outside content, and a turn it starts is the back's alone.
+			un.add(i, b, frontLookup)
 		case b.Dispatch != nil:
 			var key string
 			if key, err = r.dispatch(*b.Dispatch, rep.words, rep.key); key != "" {
@@ -1607,6 +1611,10 @@ func (r *Runner) handle(rep reply) {
 		r.checkReports(rep, statused)
 	}
 }
+
+// frontLookup is why a lookup block of the front's was not run, as its
+// receipt says it.
+const frontLookup = "你自己有搜索和读网页的工具，直接查；lookup 的结果是外部内容，只交给后台，没有发起"
 
 // settle takes a reply's status blocks as the Planner's answer to the turn
 // ends it was told of. A doing block re-arms the turn-end receipt, so the task
@@ -1979,7 +1987,7 @@ func (r *Runner) dispatch(d Dispatch, words []Words, from string) (string, error
 	}
 	// A patrol finding's task: what the Planner does on hearing of it is
 	// the patrol's to limit, as the dispatch was.
-	r.tellLaterAbout(d.Finding != "", "已派出："+d.Title+"（"+key+"），工作区 "+wsName+line+"。它的跨会话名字是「"+d.Title+"」（重名时 CC 会加短 ID，以 ListAgents 为准）。它做完、卡住会在回复末尾写汇报块，网关一行转给你；一轮结束却没写汇报块时网关会再告诉你。收到后在对话里告诉用户结果。")
+	r.tellLaterAbout(d.Finding != "", "已派出："+d.Title+"（"+key+"），工作区 "+wsName+line+"。它的跨会话名字是「"+d.Title+"」（重名时 CC 会加短 ID，以 ListAgents 为准）。它做完、卡住会在回复末尾写汇报块，网关一行转给你；一轮结束却没写汇报块时网关会再告诉你。")
 	return key, nil
 }
 
@@ -2301,10 +2309,10 @@ func (r *Runner) tellUnrun(rep reply, u unrun) {
 		b.WriteString("格式不对的块按系统提示词里的格式改正后重发。\n")
 	}
 	if u.outside {
-		b.WriteString("这一轮由" + by + "触发，网关只执行 notify、promise、ask 与 note；需要派活、改任务状态、托管、记记忆、搁置、网页查询、叫停或停止任务，就在对话里向用户说明，等用户发消息让你做。\n")
+		b.WriteString("这一轮由" + by + "触发，网关只执行 notify、promise、ask 与 note；需要派活、改任务状态、托管、记记忆、搁置、网页查询、叫停或停止任务，就用 ask（带 options）问用户，他同意的那一轮再做。\n")
 	}
 	if rep.watch {
-		b.WriteString("这一轮由用户自己开的会话一轮结束触发（<naozhi-watch>），网关只执行 note、notify 与 front（会话读过外部内容时只有 note、notify）；回这条回执的这一轮只执行 note、notify，别的块重发也不执行。别的事等用户在对话里让你做。\n")
+		b.WriteString("这一轮由用户自己开的会话一轮结束触发（<naozhi-watch>），网关只执行 note、notify 与 front（会话读过外部内容时只有 note、notify）；回这条回执的这一轮只执行 note、notify，别的块重发也不执行。\n")
 	}
 	switch {
 	case rep.patrol:
