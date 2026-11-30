@@ -655,6 +655,55 @@ test('an old web lookup answer is a 动态 entry named by its source, never your
   }
 });
 
+// The block that asked for such a lookup ran when it was written: in an old
+// reply it is one plain line, not a block the page cannot read, whose red
+// would take the dispatch beside it too.
+test('an old lookup block is one plain line, the dispatch beside it not marked as failed', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const asked = [];
+  page.on('request', (r) => { if (/\/api\/planner\/lookup/.test(r.url())) asked.push(r.url()); });
+  const events = [
+    { type: 'user', detail: snap + 'iso 查一下内存带宽，顺手把周报派出去', time: at(0), uuid: 'lb-u0' },
+    { type: 'text', detail: 'iso 好。\n\n' +
+      fence({ type: 'dispatch', title: 'iso 整理周报', workspace: 'naozhi', message: 'iso 把本周合并的 PR 整理成周报' }) + '\n\n' +
+      fence({ type: 'lookup', q: 'iso 内存带宽', why: 'iso 用户问规格' }), time: at(0.1), uuid: 'lb-t0' },
+    { type: 'result', time: at(0.2), uuid: 'lb-r0' },
+    // A type no version ever knew still reads as one the page cannot read.
+    { type: 'user', detail: snap + 'iso 好', time: at(5), uuid: 'lb-u1' },
+    { type: 'text', detail: 'iso 嗯。\n\n' + fence({ type: 'iso-nope', q: 'x' }), time: at(5.1), uuid: 'lb-t1' },
+    { type: 'result', time: at(5.2), uuid: 'lb-r1' },
+  ];
+  const mock = await startMockServer({ ws: true, plannerEvents: events, tasks: tasks(), planner });
+  try {
+    await openPlanner(page, mock);
+    const reply = page.locator('#pl-stream .event.text', { hasText: 'iso 好。' });
+    const line = reply.locator('.pl-act-lookup');
+    await expect(line).toHaveText('网页查询 · iso 内存带宽');
+    await expect(line).toHaveClass(/pl-act-line/);
+    await expect(reply.locator('.pl-act-bad')).toHaveCount(0);
+    await expect(reply.locator('.pl-act-raw')).toHaveCount(0);
+    const tone = await reply.locator('.pl-act-dispatch').evaluate((el) => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--nz-red)';
+      document.body.appendChild(probe);
+      const red = getComputedStyle(probe).color;
+      probe.remove();
+      return { got: getComputedStyle(el).borderTopColor, line: getComputedStyle(el.nextElementSibling).borderTopColor, red };
+    });
+    expect(tone.got).not.toBe(tone.red);
+    expect(tone.line).not.toBe(tone.red);
+    await expect(page.locator('#pl-stream .event.text', { hasText: 'iso 嗯。' }).locator('.pl-act-bad .pl-act-why')).toHaveText('未知类型 iso-nope');
+    expect(asked).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+    await new Promise((r) => mock.server.close(r));
+  }
+});
+
 test('the shift change is one line: the morning brief beside it, a handoff of an upgrade, a scout named by its source', async ({ browser }) => {
   test.setTimeout(60000);
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });

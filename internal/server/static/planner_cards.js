@@ -380,6 +380,19 @@ function dueText(due) {
   return isNaN(t) ? due : formatMonthDayTime(t);
 }
 
+// oldLookupHtml is the line of a lookup block, '' for any other. The gateway
+// ran these before v0.13 (it looked the question up on the web and handed the
+// answer back), and a conversation kept from then still holds them: one that
+// ran is no 看不懂的动作块, whose red also takes the cards beside it.
+function oldLookupHtml(raw) {
+  let a;
+  try { a = JSON.parse(raw); } catch { return ''; }
+  if (!a || typeof a !== 'object' || a.type !== 'lookup') return '';
+  const q = oneLine(str(a.q));
+  return '<div class="pl-act pl-act-lookup pl-act-line" title="早先由网关替 Planner 查网页；现在 Planner 自己查，不再有这个动作块">' +
+    '<span class="pl-act-k">网页查询</span>' + (q ? ' · <span class="pl-act-goal">' + esc(q) + '</span>' : '') + '</div>';
+}
+
 // actionCardHtml renders one block.
 // findingTagHtml marks a block about a project patrol's finding (its
 // "finding", §15.23 ③): nobody asked for it in so many words.
@@ -391,7 +404,7 @@ function findingTagHtml(a) {
 function actionCardHtml(raw) {
   const { action: a, error } = parseAction(raw);
   if (!a) {
-    return '<div class="pl-act pl-act-bad"><div class="pl-act-h">看不懂的动作块</div>' +
+    return oldLookupHtml(raw) || '<div class="pl-act pl-act-bad"><div class="pl-act-h">看不懂的动作块</div>' +
       '<div class="pl-act-why">' + esc(error) + '</div><pre class="pl-act-raw">' + esc(raw) + '</pre></div>';
   }
   if (a.type === 'dispatch') {
