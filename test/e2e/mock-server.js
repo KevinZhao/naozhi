@@ -303,7 +303,9 @@ function defaultGitStates() {
  *   lands in frontActivityCalls. With neither this nor overrides.fronts the route 404s.
  * @param {object} [overrides.fronts] - GET /api/planner/fronts body ({fronts, items, writable}; each
  *   line may carry `members`, its sessions [{key, title, live, reopen, last_active, status, task}],
- *   and the body `loose`, the sessions on no line, as the gateway lists them — served as given); POST
+ *   and `todos`, the promises listed under it as GET /api/tasks rows them (give the same objects
+ *   as overrides.tasks holds, so a state set there shows here, as the gateway rows both from one
+ *   store), and the body `loose`, the sessions on no line, as the gateway lists them — served as given); POST
  *   /api/planner/fronts lands in frontsCalls and edits or closes the line when writable (403 otherwise);
  *   {item} adds an open item (id i<n>, from user) and {item_done} drops one. `itemsFail` (not served)
  *   makes those two answer 500. `findings` (served) are the patrol findings the items point at, by
@@ -322,7 +324,8 @@ function defaultGitStates() {
  *   POST /api/tasks/seen ({ids} or {all:true}) clears the tasks' `new` and lands in
  *   tasksSeenCalls. As the gateway's viewing sink does, GET /api/tasks clears the `new` of
  *   the task a socket's latest viewing frame names (with ws: true). Unset, the routes 404.
- *   `tasksSeenFail` makes POST /api/tasks/seen answer 500 and clear nothing; the reads of
+ *   `tasksSeenFail` makes POST /api/tasks/seen answer 500 and clear nothing, `tasksStateFail`
+ *   POST /api/tasks/state answer 500 and set nothing; the reads of
  *   GET /api/tasks are counted in tasksReads.
  * @param {object} [overrides.custody] - GET /api/custody body ({paused, paused_at, sessions}, the
  *   custody.Status wire shape of the sessions in custody); ?key= answers {paused, session}. PUT
@@ -1653,6 +1656,7 @@ function startMockServer(overrides = {}) {
       req.on('end', () => {
         const req2 = JSON.parse(body || '{}');
         tasksCalls.push(req2);
+        if (overrides.tasksStateFail) { res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '任务状态写不进去' })); return; }
         const t = overrides.tasks.tasks.find(x => x.id === req2.id);
         if (!t) { res.writeHead(404); res.end(); return; }
         Object.assign(t, { state: req2.state, by: 'user', why: '', at: new Date().toISOString() });

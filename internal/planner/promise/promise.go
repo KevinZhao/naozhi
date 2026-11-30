@@ -1,11 +1,14 @@
 // Package promise keeps what the Planner promised the user (a "任务" of the
 // Planner page, docs/rfc/planner.md §3.6, §4.2, §15.4): "明早提醒你", "CI 绿了
-// 告诉你". A promise is registered by the Planner's promise action block or
-// by the user and reminds once when its due time arrives. A pure reminder
-// (only a due time) is done once it reminded; any other stays open until the
-// Planner judges its condition met (its status action block) or the user
-// closes it, and a closed one can be reopened (D85: marked automatically,
-// undoable, recorded).
+// 告诉你", and the user's own to-dos (a meeting's summary left them, or the
+// user had the Planner note one down; §15.24). A promise is registered by
+// the Planner's promise action block or by a meeting's summary and reminds
+// once when its due time arrives. A pure reminder (only a due time) is done
+// once it reminded; any other stays open until the Planner judges its
+// condition met (its status action block) or the user closes it, and a
+// closed one can be reopened (D85: marked automatically, undoable,
+// recorded). A due promise of the Planner's own with a condition also wakes
+// the Planner to act on it; the user's own to-do only reminds the user.
 //
 // State is promises.json in the Planner state root, written atomically.
 package promise
@@ -33,12 +36,19 @@ import (
 // Version is the promises.json format this build reads and writes.
 const Version = 1
 
-// Source is who registered a promise. Values are wire-stable.
+// Source is whose a promise is. Values are wire-stable.
 type Source string
 
 const (
+	// SourcePlanner is something the Planner took on for the user: a
+	// reminder, or a thing it is to do or watch for.
 	SourcePlanner Source = "planner"
-	SourceUser    Source = "user" // 你
+	// SourceUser is the user's own to-do (你): one a meeting's summary left
+	// them, or one they had the Planner note down. It is theirs to do, so
+	// its due time reminds them and nothing else: the Planner is not woken
+	// to do it, and it stays open until they (or the Planner on their word)
+	// close it (docs/rfc/planner.md §15.24).
+	SourceUser Source = "user"
 	// SourceAuto closes a pure reminder once it reminded; it never
 	// registers one.
 	SourceAuto Source = "auto"
@@ -77,7 +87,17 @@ type Promise struct {
 	// Task is the dispatched session the Planner made it for in the reply
 	// that dispatched it, before it could know the session's key.
 	Task string `json:"task,omitempty"`
+	// Front is the line of work it is listed under, by the line's ID in the
+	// ledger (§15.24); "" for none. Whoever registers it checks the line is
+	// there and open: the store knows nothing of the ledger. A line that
+	// ended since is not followed here either; the page lists the promise
+	// under no line then.
+	Front string `json:"front,omitempty"`
 }
+
+// Todo reports whether p is the user's own to-do rather than something the
+// Planner took on.
+func (p Promise) Todo() bool { return p.Source == SourceUser }
 
 // Cites reports whether p waits on dispatched session key: its Task, or the
 // key in its text or close condition ("task:ab12 做完后告诉用户结果").
@@ -118,9 +138,10 @@ type Reminder interface {
 	Closed(p Promise)
 }
 
-// Waker is a Reminder that also wakes the Planner on a due promise that is
-// not a pure reminder: its close condition is the Planner's to work on, so
-// a reminder to the user alone leaves it undone. Wake returns an error when
+// Waker is a Reminder that also wakes the Planner on a due promise of its
+// own that is not a pure reminder: its close condition is the Planner's to
+// work on, so a reminder to the user alone leaves it undone. The user's own
+// to-do (Todo) wakes nobody. Wake returns an error when
 // the Planner did not take it (off, stopped, starting); the store then owes
 // it the wake and tries again at each check.
 type Waker interface {
@@ -216,6 +237,7 @@ func ParseDue(v string) (time.Time, error) {
 func (s *Store) Add(p Promise) (Promise, error) {
 	p.Text = strings.TrimSpace(p.Text)
 	p.CloseWhen = strings.TrimSpace(p.CloseWhen)
+	p.Front = strings.TrimSpace(p.Front)
 	if p.Text == "" || utf8.RuneCountInString(p.Text) > textRunes || utf8.RuneCountInString(p.CloseWhen) > textRunes {
 		return Promise{}, ErrInvalid
 	}
@@ -339,9 +361,11 @@ func (s *Store) Reopen(id string) error {
 // reminderOnly reports whether p is a pure reminder: a due time and no
 // condition beyond having reminded. The Planner words it freely ("已提醒用户",
 // "提醒你即可。"), so who is reminded and the punctuation are dropped before
-// matching; anything else left over is a condition.
+// matching; anything else left over is a condition. The user's own to-do is
+// never one, whatever its condition says: reminding them of it is not
+// doing it.
 func reminderOnly(p Promise) bool {
-	if p.Due.IsZero() {
+	if p.Due.IsZero() || p.Todo() {
 		return false
 	}
 	switch reminderWords.Replace(strings.Map(dropPunct, p.CloseWhen)) {
@@ -353,6 +377,11 @@ func reminderOnly(p Promise) bool {
 
 // reminderWords are who a reminder goes to, dropped by reminderOnly.
 var reminderWords = strings.NewReplacer("用户", "", "你", "", "我", "")
+
+// wakes reports whether p's due time is the Planner's to act on: a promise
+// of its own with a condition to meet. A pure reminder is done by reminding,
+// and the user's own to-do is theirs.
+func wakes(p Promise) bool { return !p.Todo() && !reminderOnly(p) }
 
 func dropPunct(r rune) rune {
 	if unicode.IsPunct(r) || unicode.IsSpace(r) || unicode.IsSymbol(r) {
@@ -385,21 +414,26 @@ func (s *Store) safeCheck() {
 }
 
 // Check reminds of the open promises whose due time arrived and that were
-// not reminded of yet, and wakes the Planner on those that are not pure
-// reminders (Waker), again on those whose wake it did not take. Without a
-// reminder nothing is marked, so the first check after one is bound still
-// reminds.
+// not reminded of yet, and wakes the Planner on those of its own that are
+// not pure reminders (Waker, wakes), again on those whose wake it did not
+// take. Without a reminder nothing is marked, so the first check after one
+// is bound still reminds.
 func (s *Store) Check() {
 	now := s.cfg.Now()
 	s.mu.Lock()
 	r := s.reminder
 	var due, owed []Promise
 	if r != nil {
-		for _, p := range s.items {
+		for i, p := range s.items {
 			switch {
 			case p.State != StateOpen:
 			case !p.Due.IsZero() && !now.Before(p.Due) && p.RemindedAt.IsZero():
 				due = append(due, p)
+			case p.WakeOwed && !wakes(p):
+				// The user's own to-do, owed a wake by a version that woke
+				// the Planner on those: it is owed none (written with the
+				// next save).
+				s.items[i].WakeOwed = false
 			case p.WakeOwed:
 				owed = append(owed, p)
 			}
@@ -419,7 +453,7 @@ func (s *Store) Check() {
 	for _, p := range due {
 		r.Due(p)
 		s.record(p, "promise_due")
-		if w != nil && !reminderOnly(p) {
+		if w != nil && wakes(p) {
 			err := w.Wake(p)
 			woke[p.ID] = err
 			if err != nil {

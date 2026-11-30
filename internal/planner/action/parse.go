@@ -163,11 +163,18 @@ func validFinding(ref *string) error {
 	return nil
 }
 
-// Promise registers something the Planner promised the user.
+// Promise registers something the Planner promised the user, or (Todo) a
+// thing the user is to do themselves that they had it note down.
 type Promise struct {
 	Text      string    `json:"text"`
 	Due       time.Time `json:"-"`
 	CloseWhen string    `json:"close_when"`
+	// Front is the line of work it is listed under, by its ID in the ledger
+	// (§15.24); "" for none.
+	Front string `json:"front,omitempty"`
+	// Todo says it is the user's own to-do: its due time reminds them and
+	// wakes no Planner, and it stays theirs to mark done.
+	Todo bool `json:"todo,omitempty"`
 }
 
 // Ask puts a question to the user; Options are the answers offered (none:
@@ -702,9 +709,11 @@ func (b *Block) decode() {
 			Text      string `json:"text"`
 			Due       string `json:"due"`
 			CloseWhen string `json:"close_when"`
+			Front     string `json:"front"`
+			Todo      bool   `json:"todo"`
 		}
 		if err = strict(b.Raw, &p); err == nil {
-			pr := &Promise{Text: strings.TrimSpace(p.Text), CloseWhen: strings.TrimSpace(p.CloseWhen)}
+			pr := &Promise{Text: strings.TrimSpace(p.Text), CloseWhen: strings.TrimSpace(p.CloseWhen), Front: strings.TrimSpace(p.Front), Todo: p.Todo}
 			if pr.Due, err = promise.ParseDue(p.Due); err != nil {
 				err = errors.New(`due 要是 RFC3339 时间（如 2026-11-05T09:00:00+08:00）或空`)
 			} else {
@@ -1020,6 +1029,8 @@ func (p *Promise) validate() error {
 		return fmt.Errorf("text 超过 %d 字", textRunes)
 	case utf8.RuneCountInString(p.CloseWhen) > textRunes:
 		return fmt.Errorf("close_when 超过 %d 字", textRunes)
+	case p.Front != "" && !front.ValidID(p.Front):
+		return errors.New("front 要写已有工作线的 id（快照里方括号中的那个）；不是哪件事上的就不填")
 	}
 	return nil
 }

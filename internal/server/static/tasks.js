@@ -9,10 +9,12 @@
 //     line is not listed here; its line's row stands for it, and its "⋯"
 //     lists it with these controls (sessionActsHtml). Nor is the session
 //     fixing a patrol finding: it is under its finding in 巡查 (fronts.js
-//     says which sessions those are: noteLineSessions).
-//   - 你的待办与提醒: the promises, what is yet to be done before what is
-//     yet to remind you. Most are your own to-dos a meeting left, not work
-//     the Planner has out.
+//     says which sessions those are: noteLineTasks).
+//   - 你的待办与提醒: the promises on no line of work in progress, what is
+//     yet to be done before what is yet to remind you. Your own to-dos (a
+//     meeting's summary left them, or you had the Planner note one down)
+//     are marked 你的待办; the rest the Planner took on. One listed under a
+//     line shows in that line's panel instead (fronts.js), done or not.
 //   - 已完成: what is done (the gateway archives a done task 24 hours on).
 //     A done session whose result you have not looked at stays in 会话,
 //     first, until you looked (D136).
@@ -128,11 +130,12 @@ let actsOpen = '';
 let digestOpen = '';
 const digests = new Map();
 let digestSeq = 0;
-// lines are the sessions the ledger's part of the column stands for, as
-// fronts.js last read it: those of the lines of work in progress (their
-// lines' rows) and the ones fixing a patrol finding (under the finding), so
+// lines are the tasks the ledger's part of the column stands for, as
+// fronts.js last read it: the sessions of the lines of work in progress
+// (their lines' rows) and the promises listed under those lines (the line's
+// panel), and the sessions fixing a patrol finding (under the finding), so
 // no fold lists them. Empty before that read, and for another node's
-// Planner, whose ledger this page cannot read: every session lists then.
+// Planner, whose ledger this page cannot read: every task lists then.
 let lines = new Set();
 // openFolds are the folds the user opened (FOLDS' ids). Kept here, not in
 // the DOM: the group is repainted whole on every read.
@@ -192,7 +195,7 @@ const STOPPED_WHY = '已停止';
 const OPEN_STATES = ['waiting', 'failed', 'doing'];
 const FOLDS = [
   { id: 'sess', label: '会话', tip: '没挂到哪件事上的会话：Planner 派出的，和你开的' },
-  { id: 'promise', label: '你的待办与提醒', tip: '答应你的事，和到点要提醒你的' },
+  { id: 'promise', label: '你的待办与提醒', tip: '没挂到哪件事上的：你要做的事，和答应你到点提醒或去做的' },
   { id: 'done', label: '已完成', tip: '做完的；24 小时后归档' },
 ];
 // A done session whose result you have not looked at is not over for you:
@@ -205,11 +208,11 @@ const isFresh = (t) => t.state === 'done' && (!!t.new || freshKept.has(t.id));
 // isYours reports whether task t is a session you opened (你开的).
 export const isYours = (t) => !!t && t.group === 'yours';
 const isPromise = (t) => t.kind === 'promise';
-// foldOf is the fold task t lists in, '' for a session the ledger's part of
-// the column stands for (lines).
+// foldOf is the fold task t lists in, '' for one the ledger's part of the
+// column stands for (lines).
 function foldOf(t) {
-  if (isPromise(t)) return t.state === 'done' ? 'done' : 'promise';
   if (lines.has(t.id)) return '';
+  if (isPromise(t)) return t.state === 'done' ? 'done' : 'promise';
   return t.state === 'done' && !isFresh(t) ? 'done' : 'sess';
 }
 // sessRank orders 会话: what is done and not looked at, then the sessions
@@ -325,7 +328,10 @@ export function taskStatus(t, now = Date.now()) {
   }
   if (t.kind !== 'session') {
     const d = ms(t.due);
-    return { badge: BADGES.doing, text: t.close_when ? '完成条件：' + t.close_when : (d ? '到期 ' + formatMonthDayTime(d) : ''), ...ago(ms(t.at)) };
+    const due = d ? '到期 ' + formatMonthDayTime(d) : '';
+    // Your own to-do is done when you did it: its due time says more than
+    // its condition.
+    return { badge: BADGES.doing, text: (t.mine && due) || (t.close_when ? '完成条件：' + t.close_when : due), ...ago(ms(t.at)) };
   }
   if (t.state === 'failed') return { badge: BADGES.failed, text: t.why || '', ...ago(ms(t.at)) };
   if (t.state === 'waiting') {
@@ -512,6 +518,7 @@ function cardHtml(t) {
         (t.new ? NEW_DOT : '') +
         '<div class="tk-title">' + titleHtml(t) + '</div>' +
         (isYours(t) ? '<span class="tk-yours" title="你自己开的会话，网关在旁观察">你开的</span>' : '') +
+        (isPromise(t) && t.mine ? '<span class="tk-yours" title="你自己要做的事：到点只提醒你">你的待办</span>' : '') +
         (expandable ? '<button type="button" class="tk-expand" data-action="task-expand" data-id="' + escAttr(t.id) + '" aria-expanded="' + expanded + '" aria-controls="tk-digest-' + escAttr(t.id) + '" aria-label="' + (expanded ? '收起摘要' : '展开摘要') + '" title="' + (expanded ? '收起摘要' : '展开摘要') + '"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>' : '') +
         '<button type="button" class="tk-more" data-action="task-more" data-id="' + escAttr(t.id) + '" aria-expanded="' + open + '" aria-label="更多操作" title="更多操作">⋯</button>' +
       '</div>' +
@@ -573,10 +580,10 @@ export function taskCounts() {
   return c;
 }
 
-// noteLineSessions takes the sessions the ledger's part of the column
-// stands for (fronts.js, on each change of the ledger it read).
-export function noteLineSessions(keys) {
-  lines = new Set(keys);
+// noteLineTasks takes the tasks the ledger's part of the column stands for,
+// by ID (fronts.js, on each change of the ledger it read).
+export function noteLineTasks(ids) {
+  lines = new Set(ids);
   repaintAll();
 }
 

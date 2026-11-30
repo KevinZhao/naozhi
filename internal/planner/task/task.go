@@ -112,6 +112,14 @@ type Task struct {
 	// Due and CloseWhen are a promise's.
 	Due       time.Time `json:"due,omitzero"`
 	CloseWhen string    `json:"close_when,omitempty"`
+	// Mine says a promise is the user's own to-do (promise.SourceUser): a
+	// meeting's summary left it, or they had the Planner note it down.
+	// False for what the Planner took on.
+	Mine bool `json:"mine,omitempty"`
+	// Front is the line of work a promise is listed under, "" for none
+	// (promise.Promise.Front). Not for the page, which reads a line's
+	// promises off the line (Board.Todos).
+	Front string `json:"-"`
 	// Health is a dispatched session's health state, when the table has it;
 	// Retired is when the session was first seen gone from the router.
 	Health  health.State `json:"health,omitempty"`
@@ -402,17 +410,25 @@ func (b *Board) units() map[string]health.Unit {
 // first), then 待提醒 (earliest due first), then 已完成 (latest first).
 func (b *Board) List() []Task {
 	now := b.cfg.Now()
-	out := b.sessionRows(now)
-	if b.cfg.Promises != nil {
-		open, closed := b.cfg.Promises.List(1 << 30)
-		for _, p := range append(open, closed...) {
-			t := Task{ID: p.ID, Kind: KindPromise, Title: p.Title(), Created: p.Created, Due: p.Due, CloseWhen: p.CloseWhen}
-			t.State, t.By, t.Why, t.At = promiseState(p, now)
-			out = append(out, t)
-		}
-	}
+	out := append(b.sessionRows(now), b.promiseRows(now)...)
 	out = slices.DeleteFunc(out, func(t Task) bool { return left(t, now) })
 	slices.SortStableFunc(out, compare)
+	return out
+}
+
+// promiseRows is every promise as the list rows it, the archived ones too:
+// the open ones, the earliest due first, then the closed.
+func (b *Board) promiseRows(now time.Time) []Task {
+	if b.cfg.Promises == nil {
+		return nil
+	}
+	open, closed := b.cfg.Promises.List(1 << 30)
+	out := make([]Task, 0, len(open)+len(closed))
+	for _, p := range append(open, closed...) {
+		t := Task{ID: p.ID, Kind: KindPromise, Title: p.Title(), Created: p.Created, Due: p.Due, CloseWhen: p.CloseWhen, Mine: p.Todo(), Front: p.Front}
+		t.State, t.By, t.Why, t.At = promiseState(p, now)
+		out = append(out, t)
+	}
 	return out
 }
 

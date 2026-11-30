@@ -835,6 +835,10 @@ function setCount(t, n) {
 function onLedger(counts) {
   setCount('items', counts.items);
   setCount('sess', counts.sessions);
+  // 未了 counts the line's open items and its promises not done, as its row
+  // in the left column does: the tab says which, as the row does.
+  const items = $('pl-tab-items');
+  if (items && items.title !== (counts.itemsTip || '')) items.title = counts.itemsTip || '';
   if (!th.id) return;
   // The line ended (结束 here or in the left column) or a ledger read lists
   // it no more: nothing is left to speak to. A ledger not read (a blip, the

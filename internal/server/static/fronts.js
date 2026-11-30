@@ -29,6 +29,14 @@
 // title opening it by itself (its raw record a click further), its own "⋯"
 // the controls 其他's cards have (停止, 标为已完成, 重新打开).
 //
+// A promise listed under a line (§15.24: `todos`, the rows the 任务 list
+// gives of them) shows in that line's 未了 tab, after its open items, and
+// not among 其他's: 你的待办, the things you are to do yourself (a meeting's
+// summary left them, or you had the Planner note one down), and Planner
+// 答应的, what it took on for you. Each is ticked off and reopened in place,
+// with the 任务 list's own controls (tasks.js). The row's "未了 N" counts
+// the ones not done with the open items; its tooltip tells them apart.
+//
 // The items under no line (未归事项) and what the project patrol filed,
 // under a line or not (巡查), are two folds of "其他", each by workspace,
 // folded until asked for. What was unfolded is kept by this module, so a
@@ -63,10 +71,10 @@
 // it back as it was.
 import { NZ_CONTRACT } from './contract.js';
 import { esc, escAttr, fetchJSON, nzBus, registerActions, showToast } from './nz_util.js';
-import { formatAbsTime, timeAgo } from './utilities.js';
+import { formatAbsTime, formatMonthDayTime, timeAgo } from './utilities.js';
 import { isLocalNode, plannerHost } from './planner_host.js';
 import { noteFronts, sessionTitle, workspaceName } from './planner_cards.js';
-import { NEW_DOT, noteLineSessions, sessionActsHtml } from './tasks.js';
+import { NEW_DOT, noteLineTasks, sessionActsHtml, taskOf, taskStatus } from './tasks.js';
 import { isLit, light } from './notify.js';
 import { ui } from './state.js';
 
@@ -116,7 +124,7 @@ let openMember = '';
 // shown is one of.
 let shown = { thing: '', key: '' };
 // told is what the rest of the left column was last told of the ledger
-// ('fronts:list', tasks.js's noteLineSessions): said again only on a change.
+// ('fronts:list', tasks.js's noteLineTasks): said again only on a change.
 let told = '';
 // openItem is the patrol item opened with its "⋯".
 let openItem = '';
@@ -333,6 +341,60 @@ function membersOf(f) {
   return (Array.isArray(f.sessions) ? f.sessions : []).map((key) => ({ key }));
 }
 
+// todosOf is the promises listed under line f, each as the 任务 list last
+// read has it: one ticked off here shows so at once, ahead of the next read
+// of the ledger. A ledger read without them (an older gateway) gives none.
+function todosOf(f) {
+  return (Array.isArray(f.todos) ? f.todos : []).map((t) => taskOf(str(t.id)) || t);
+}
+
+// openTodos is how many of them are not done.
+const openTodos = (f) => todosOf(f).filter((t) => t.state !== 'done').length;
+
+// leftTip spells out a line's "未了 N": its open items, the user's own
+// to-dos not done, and what the Planner took on and has yet to do; "" with
+// none of them.
+function leftTip(f, items) {
+  const open = todosOf(f).filter((t) => t.state !== 'done');
+  const mine = open.filter((t) => t.mine).length;
+  return [[items.length, ' 条未了事项'], [mine, ' 条你的待办'], [open.length - mine, ' 条 Planner 答应的']]
+    .filter(([n]) => n).map(([n, what]) => n + what).join('，');
+}
+
+// todoHtml is one promise of a line: the box that ticks it off (or, done,
+// reopens it), its text, and when it is due — past due and not done, said
+// in the colour of what waits.
+function todoHtml(t, now) {
+  const id = str(t.id);
+  const title = str(t.title);
+  const done = t.state === 'done';
+  const st = taskStatus(t, now);
+  const d = Date.parse(t.due || '');
+  const tip = [st.badge.label, st.text].filter(Boolean).join(' · ');
+  return '<li class="fr-todo' + (done ? ' done' : '') + '" data-id="' + escAttr(id) + '" data-state="' + escAttr(str(t.state)) + '">' +
+    '<button type="button" class="fr-todo-c" role="checkbox" aria-checked="' + done + '" data-action="' + (done ? 'task-reopen' : 'task-done') + '" data-id="' + escAttr(id) +
+      '" aria-label="' + escAttr(title) + '" title="' + (done ? '重新打开' : '标为已完成') + '"></button>' +
+    '<span class="fr-todo-t" title="' + escAttr(title + (tip ? '\n' + tip : '')) + '">' + esc(title) + '</span>' +
+    (done ? '<span class="fr-todo-at">已完成</span>'
+      : isNaN(d) ? ''
+      : '<span class="fr-todo-at' + (d < now ? ' fr-todo-late' : '') + '" title="' + escAttr((t.state === 'remind' ? '到点提醒 ' : '到期 ') + formatAbsTime(d)) + '">' + esc(formatMonthDayTime(d)) + '</span>') +
+    '</li>';
+}
+
+// todosHtml is the promises of line f, yours apart from the Planner's, each
+// part headed with how many are not done; "" with none.
+function todosHtml(f, now = Date.now()) {
+  const rows = todosOf(f);
+  const part = (cls, label, tip, list) => {
+    if (!list.length) return '';
+    const left = list.filter((t) => t.state !== 'done').length;
+    return '<section class="fr-todo-sec ' + cls + '"><h3 class="fr-todo-h" title="' + escAttr(tip) + '">' + label + (left ? ' <span class="tk-n">' + left + '</span>' : '') + '</h3>' +
+      '<ul class="fr-todos" aria-label="' + label + '">' + list.map((t) => todoHtml(t, now)).join('') + '</ul></section>';
+  };
+  return part('fr-todo-mine', '你的待办', '你自己要做的事：会议纪要记下的，或你让 Planner 记的。到点只提醒你', rows.filter((t) => t.mine)) +
+    part('fr-todo-planner', 'Planner 答应的', 'Planner 答应你的事：到点提醒你，带完成条件的它会去做', rows.filter((t) => !t.mine));
+}
+
 // WAITS_ON_YOU is a line's "等谁" naming the user.
 const WAITS_ON_YOU = /^(你|用户)/;
 // WORD says what a session is doing (the gateway's status), in the words a
@@ -459,12 +521,15 @@ function thingHtml(f, items, writable, now) {
   const open = openId === id;
   const sel = shownLine() === id;
   const where = [str(f.state), str(f.next) ? '→ ' + str(f.next) : ''].filter(Boolean).join(' ');
+  // What is left on the line: its open items and the promises not done.
+  const todo = openTodos(f);
+  const left = leftTip(f, items);
   return '<div class="th-row' + (sel ? ' sel' : '') + (open ? ' th-open' : '') + '" role="listitem" data-id="' + escAttr(id) + '" data-status="' + st.cls + '">' +
     '<div class="th-line">' +
       '<button type="button" class="th-main" data-action="thing-open" data-id="' + escAttr(id) + '"' + (sel ? ' aria-current="true"' : '') + ' title="' + escAttr(name + (where ? '\n' + where : '')) + '">' +
         '<span class="th-dot" aria-hidden="true"></span><span class="th-name">' + esc(name) + '</span>' +
         (st.word ? '<span class="th-word">' + st.word + '</span>' : '') +
-        (items.length ? '<span class="th-left" title="' + items.length + ' 条未了事项">未了 <span class="tk-n">' + items.length + '</span></span>' : '') +
+        (left ? '<span class="th-left" title="' + left + '">未了 <span class="tk-n">' + (items.length + todo) + '</span></span>' : '') +
       '</button>' +
       '<button type="button" class="tk-more" data-action="front-more" data-id="' + escAttr(id) + '" aria-expanded="' + open + '" aria-label="' + escAttr(name + ' 的记录与操作') + '" title="现状与决定' + (writable ? '，编辑与结束' : '') + '">⋯</button>' +
     '</div>' +
@@ -589,18 +654,19 @@ export function frontCounts() {
 export const frontsWritable = () => !!(last && last.writable);
 
 // tell says what the ledger now holds to the rest of the left column: which
-// sessions this part of it stands for — a line's, and the one fixing a
-// finding the patrol's fold lists (tasks.js lists the others under 其他) —
-// and 'fronts:list' on nzBus for the counts. Only on a change.
+// tasks this part of it stands for — a line's sessions and the promises
+// listed under it, and the session fixing a finding the patrol's fold lists
+// (tasks.js lists the others under 其他) — and 'fronts:list' on nzBus for
+// the counts. Only on a change.
 function tell() {
-  const keys = last ? last.fronts.flatMap((f) => membersOf(f).map((m) => m.key)) : [];
+  const keys = last ? last.fronts.flatMap((f) => membersOf(f).map((m) => m.key).concat((Array.isArray(f.todos) ? f.todos : []).map((t) => str(t.id)))) : [];
   if (last) for (const it of split(last).patrol) { const m = fixerOf(it); if (m) keys.push(m.key); }
   const c = frontCounts();
   const names = last ? last.fronts.map((f) => [str(f.id), str(f.name) || str(f.id)]) : null;
   const sig = JSON.stringify([c, frontsWritable(), keys, names]);
   if (sig === told) return;
   told = sig;
-  noteLineSessions(keys);
+  noteLineTasks(keys);
   // A card that jumps to a line (planner_cards.js) reads by its name.
   noteFronts(names);
   nzBus.dispatchEvent(new CustomEvent('fronts:list'));
@@ -611,11 +677,14 @@ function tell() {
 export function paintFronts() { paint(); }
 
 // panelItemsHtml is the shown line's 未了 tab: its open items (the patrol's
-// are 其他's) and the input for one more.
+// are 其他's) and the input for one more, then the promises listed under it.
+// It says the line has nothing left only when it has neither: the tab's
+// count is of both.
 function panelItemsHtml(f, items, writable) {
   const id = str(f.id);
-  return (itemsHtml(items, listKey(id, ''), writable) || '<div class="pl-none">这件事没有未了事项</div>') +
-    (writable ? addHtml(id, '', '给「' + (str(f.name) || id) + '」加一条未了事项') : '');
+  const todos = todosHtml(f);
+  return (itemsHtml(items, listKey(id, ''), writable) || (todos ? '' : '<div class="pl-none">这件事没有未了事项</div>')) +
+    (writable ? addHtml(id, '', '给「' + (str(f.name) || id) + '」加一条未了事项') : '') + todos;
 }
 
 // paintPanel fills the two tabs of the shown line's panel, and tells its
@@ -626,7 +695,7 @@ function paintPanel() {
   const items = f ? split(last).by.get(f.id) || [] : [];
   put(panel.items, f ? panelItemsHtml(f, items, frontsWritable()) : '');
   put(panel.sess, f ? membersHtml(f) || '<div class="pl-none">这件事还没有会话</div>' : '');
-  panel.onPaint({ items: items.length, sessions: f ? membersOf(f).length : 0 });
+  panel.onPaint({ items: items.length + (f ? openTodos(f) : 0), itemsTip: f ? leftTip(f, items) : '', sessions: f ? membersOf(f).length : 0 });
 }
 
 // mountThingPanel gives this module the two tabs of the shown line's panel
@@ -665,6 +734,8 @@ function put(el, html) {
   const field = within && a.matches('.fr-edit textarea') ? { name: a.dataset.field, from: a.selectionStart, to: a.selectionEnd } : null;
   const ctl = within && !at && a.dataset.action ? '[data-action="' + CSS.escape(a.dataset.action) + '"]' +
     ['id', 'key', 'choice'].map((k) => (k in a.dataset ? '[data-' + k + '="' + CSS.escape(a.dataset[k]) + '"]' : '')).join('') : '';
+  // A promise's box changes what it does as it is ticked: found by its row.
+  const box = within && a.classList.contains('fr-todo-c') ? '.fr-todo-c[data-id="' + CSS.escape(a.dataset.id || '') + '"]' : '';
   const scroll = el.querySelector('.th-list')?.scrollTop || 0;
   el._frHtml = html;
   el.innerHTML = html;
@@ -680,7 +751,7 @@ function put(el, html) {
     if (drafts.has(f.dataset.key)) input.value = drafts.get(f.dataset.key);
     if (f.dataset.key === focused) input.focus();
   });
-  if (ctl) el.querySelector(ctl)?.focus({ preventScroll: true });
+  if (ctl) (el.querySelector(ctl) || (box ? el.querySelector(box) : null))?.focus({ preventScroll: true });
   const list = el.querySelector('.th-list');
   if (list && scroll) list.scrollTop = scroll;
 }
@@ -870,16 +941,24 @@ nzBus.addEventListener('inbox:items', (e) => {
 });
 
 // A read of the 任务 list in which a session moved on (a turn started or
-// ended, a result looked at) is when a line's word may change: the ledger
-// is read again, once per change.
+// ended, a result looked at) is when a line's word may change, and one in
+// which a promise came, went or was marked is when a line's promises may:
+// the ledger is read again, once per change.
 let tasksSig = '';
+// tasksRead is whether a 任务 list was read yet: an empty one's signature is
+// "" as well, and the first task to come into it must still read the ledger.
+let tasksRead = false;
 nzBus.addEventListener('tasks:list', (e) => {
   const tasks = e.detail && Array.isArray(e.detail.tasks) ? e.detail.tasks : [];
-  const sig = tasks.filter((t) => t.kind === 'session').map((t) => [t.id, t.state, t.health, !!t.new, !!(t.live && t.live.running), !!(t.live && t.live.background && t.live.background.count)].join(',')).join('|');
-  // A listed session's controls (memberHtml) are its task's as just read.
+  const sig = tasks.map((t) => (t.kind === 'session'
+    ? [t.id, t.state, t.health, !!t.new, !!(t.live && t.live.running), !!(t.live && t.live.background && t.live.background.count)]
+    : [t.id, t.state]).join(',')).join('|');
+  // A listed session's controls (memberHtml) and a line's promises
+  // (todosOf) are their tasks' as just read.
   if (panelId || openItem) paint();
+  const first = !tasksRead;
+  tasksRead = true;
   if (sig === tasksSig) return;
-  const first = !tasksSig;
   tasksSig = sig;
   // The page's opening reads both lists already, and so does coming back to
   // it: off screen the tasks are still read (a session's own header), and

@@ -47,12 +47,14 @@ const (
 	topicTitleRunes = 12
 )
 
-// Promise is one open promise the Planner made (PR ⑫); ID is what its
-// status block names.
+// Promise is one open promise (PR ⑫); ID is what a status block names.
 type Promise struct {
 	ID   string
 	Text string
 	Due  time.Time // zero when it has no due time
+	// Mine marks the user's own to-do, which the snapshot says of it: it is
+	// not the Planner's to keep, and its due time wakes nobody.
+	Mine bool
 }
 
 // Routine is one standing task (a cron job) as the snapshot lists it
@@ -303,6 +305,11 @@ func listedDispatched(full string, ds []Dispatched) []Dispatched {
 	return out
 }
 
+// promiseMine is what the snapshot says of the user's own to-do among the
+// promises: the meetings' to-dos carry dates and would otherwise read as
+// what the Planner has promised and is to keep.
+const promiseMine = "用户的待办"
+
 // promiseSection says how many promises are open and lists the soonest due:
 // the rest, undated ones last, are in promises.json.
 func promiseSection(in snapshotInput) section {
@@ -332,9 +339,16 @@ func promiseSection(in snapshotInput) section {
 		items = items[:snapshotPromises]
 	}
 	for _, p := range items {
-		tail := ""
+		var notes []string
+		if p.Mine {
+			notes = append(notes, promiseMine)
+		}
 		if !p.Due.IsZero() {
-			tail = "（到期 " + p.Due.In(in.Now.Location()).Format("01-02 15:04") + "）"
+			notes = append(notes, "到期 "+p.Due.In(in.Now.Location()).Format("01-02 15:04"))
+		}
+		tail := ""
+		if len(notes) > 0 {
+			tail = "（" + strings.Join(notes, "，") + "）"
 		}
 		lead := "- [" + p.ID + "]"
 		room := max(promiseLineRunes-quoteRunes-utf8.RuneCountInString(lead)-utf8.RuneCountInString(tail), 8)
@@ -345,7 +359,9 @@ func promiseSection(in snapshotInput) section {
 
 // frontSection lists the lines of work in progress, one line each. The open
 // items the project patrol filed are not counted: the page lists those apart
-// (其他 · 巡查), and a line's count is the one its row there shows.
+// (其他 · 巡查). The page's row adds the promises listed under the line to
+// its count; here those are in the promise section, so the two counts
+// differ by them.
 func frontSection(in snapshotInput) section {
 	left := map[string]int{}
 	for _, it := range in.Items {

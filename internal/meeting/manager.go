@@ -62,8 +62,12 @@ type Config struct {
 	Calendar func() []CalendarEvent
 	// Clues is where the summary may look for project context; nil gives it none.
 	Clues func() Clues
-	// Promise registers one of the user's to-dos as a promise and returns its ID.
-	Promise func(text string, due time.Time) (string, error)
+	// Fronts lists the user's lines of work in progress, for the summary to put the user's
+	// to-dos under; nil or empty puts them under none.
+	Fronts func() []Front
+	// Promise registers one of the user's to-dos as a promise, under the line of work front
+	// ("" for none), and returns its ID.
+	Promise func(text string, due time.Time, front string) (string, error)
 	// Notify pushes a notice; key ties repeats of one notice together.
 	Notify func(key, title, body string)
 	// Unnotify closes the notice of key once what it said no longer holds; nil leaves it.
@@ -931,23 +935,35 @@ func (m *Manager) process(ctx context.Context, id string) error {
 		return err
 	}
 	now := m.cfg.Now()
-	// A re-recognised meeting keeps the promises its earlier summary made.
-	made := map[string]string{}
+	// A re-recognised meeting keeps the promises its earlier summary made, each under the
+	// line it was registered under.
+	made := map[string]Todo{}
 	for _, t := range mt.Todos {
 		if t.Promise != "" {
-			made[t.Text] = t.Promise
+			made[t.Text] = t
 		}
+	}
+	// The lines as they stand now: one that ended while the summary was written is none.
+	open := map[string]bool{}
+	for _, f := range m.fronts() {
+		open[f.ID] = true
 	}
 	for i := range todos {
 		t := &todos[i]
+		// The summary's word for a line is the model's reading of what others said: only a
+		// line in progress counts, and only for the user's own to-dos; anything else is as
+		// if it had named none.
+		if !t.Mine || !open[t.Front] {
+			t.Front = ""
+		}
 		if !t.Mine || m.cfg.Promise == nil {
 			continue
 		}
-		if pid, ok := made[t.Text]; ok {
-			t.Promise = pid
+		if was, ok := made[t.Text]; ok {
+			t.Promise, t.Front = was.Promise, was.Front
 			continue
 		}
-		pid, err := m.cfg.Promise(fmt.Sprintf("%s（会议「%s」）", t.Text, mt.Title), dueOf(t.Due, now))
+		pid, err := m.cfg.Promise(fmt.Sprintf("%s（会议「%s」）", t.Text, mt.Title), dueOf(t.Due, now), t.Front)
 		if err != nil {
 			slog.Warn("meeting: promise", "meeting", id, "err", err)
 			continue
@@ -1106,6 +1122,14 @@ func (m *Manager) joinTracks(id string) (string, string, error) {
 	return mic, remote, nil
 }
 
+// fronts is the user's lines of work in progress, none when no ledger is wired.
+func (m *Manager) fronts() []Front {
+	if m.cfg.Fronts == nil {
+		return nil
+	}
+	return m.cfg.Fronts()
+}
+
 func (m *Manager) summarize(ctx context.Context, mt Meeting, lines []Line) (string, []Todo, error) {
 	if len(lines) == 0 {
 		return fmt.Sprintf("# %s\n\n没有识别出语音。", mt.Title), nil, nil
@@ -1117,7 +1141,7 @@ func (m *Manager) summarize(ctx context.Context, mt Meeting, lines []Line) (stri
 		clues = m.cfg.Clues()
 		clues.Terms = Glossary(m.cfg.Root, matchWorkspaces(clues.Workspaces, mt), maxTerms, m.cfg.Now())
 	}
-	reply, err := m.cfg.Summarize(ctx, SummaryKeyPrefix+mt.ID, m.store.Dir(mt.ID), summaryPrompt(mt, transcriptText(lines), clues, m.cfg.Now()))
+	reply, err := m.cfg.Summarize(ctx, SummaryKeyPrefix+mt.ID, m.store.Dir(mt.ID), summaryPrompt(mt, transcriptText(lines), clues, m.fronts(), m.cfg.Now()))
 	if err != nil {
 		return "", nil, err
 	}

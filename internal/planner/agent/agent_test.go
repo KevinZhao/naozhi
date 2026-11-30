@@ -713,7 +713,7 @@ func TestRenderSnapshot(t *testing.T) {
 		Promises: []Promise{
 			{ID: "pr_e", Text: "没有期限的"},
 			{ID: "pr_d", Text: "最晚的", Due: due(72)},
-			{ID: "pr_b", Text: "提交周报", Due: due(3)},
+			{ID: "pr_b", Text: "提交周报", Due: due(3), Mine: true},
 			{ID: "pr_a", Text: "已经过期的", Due: due(-2)},
 			{ID: "pr_c", Text: "复查 CI", Due: due(20)},
 		},
@@ -740,7 +740,7 @@ func TestRenderSnapshot(t *testing.T) {
 		"- 「清 worktree」（task:ba9876543210）· 没挂到事上\n" +
 		"承诺（未完成 5，下面是最近到期的，其余见 promises.json）：\n" +
 		"- [pr_a]「已经过期的」（到期 11-30 08:00）\n" +
-		"- [pr_b]「提交周报」（到期 11-30 13:00）\n" +
+		"- [pr_b]「提交周报」（用户的待办，到期 11-30 13:00）\n" +
 		"- [pr_c]「复查 CI」（到期 12-01 06:00）\n" +
 		"进行中的事（3）：\n" +
 		"- [cost-tracking]「费用跟踪」：「报价已发出」（等「客户确认」） · 未了 2\n" +
@@ -757,6 +757,11 @@ func TestRenderSnapshot(t *testing.T) {
 	// What a later snapshot is compared with is the body, the time left out.
 	if key != body {
 		t.Errorf("key =\n%s\nwant the body", key)
+	}
+	// The user's own to-do says so with or without a due time: it is not
+	// the Planner's to keep.
+	if got := renderSnapshot(snapshotInput{Now: snapAt, Promises: []Promise{{ID: "pr_m", Text: "订机票", Mine: true}, {ID: "pr_p", Text: "盯 CI"}}}); !strings.Contains(got, "- [pr_m]「订机票」（用户的待办）\n- [pr_p]「盯 CI」\n") {
+		t.Errorf("snapshot of undated promises =\n%s", got)
 	}
 	later := in
 	later.Now = snapAt.Add(10 * time.Minute)

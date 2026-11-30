@@ -13,6 +13,7 @@ import (
 	"github.com/naozhi/naozhi/internal/datadir"
 	"github.com/naozhi/naozhi/internal/meeting"
 	"github.com/naozhi/naozhi/internal/notify"
+	"github.com/naozhi/naozhi/internal/planner/front"
 	"github.com/naozhi/naozhi/internal/planner/journal"
 	"github.com/naozhi/naozhi/internal/planner/promise"
 	"github.com/naozhi/naozhi/internal/planner/scout"
@@ -26,6 +27,9 @@ type MeetingDeps struct {
 	Layout   datadir.Layout
 	Router   *session.Router
 	Promises *promise.Store
+	// Fronts is the ledger of the user's lines of work: the summary puts the user's to-dos
+	// under the ones in progress. nil puts them under none.
+	Fronts   *front.Store
 	Notifier *notify.Notifier
 	Journal  *journal.Journal
 	// Calendar is the scout's cached calendar; nil names meetings by program.
@@ -70,14 +74,11 @@ func OpenMeetings(d MeetingDeps) *meeting.Manager {
 			return out
 		}
 	}
+	if d.Fronts != nil {
+		cfg.Fronts = MeetingFronts(d.Fronts)
+	}
 	if d.Promises != nil {
-		cfg.Promise = func(text string, due time.Time) (string, error) {
-			// Source user: the user's own to-do from their meeting, not something the Planner
-			// took on. The close condition keeps it open past its reminder (a pure reminder
-			// closes itself once it reminded).
-			p, err := d.Promises.Add(promise.Promise{Text: text, Due: due, Source: promise.SourceUser, CloseWhen: "你做完这件事"})
-			return p.ID, err
-		}
+		cfg.Promise = MeetingTodo(d.Promises)
 	}
 	if d.Notifier != nil {
 		cfg.Notify = func(key, title, body string) {
@@ -95,6 +96,29 @@ func OpenMeetings(d MeetingDeps) *meeting.Manager {
 		}
 	}
 	return meeting.New(cfg)
+}
+
+// MeetingFronts is meeting.Config.Fronts over the ledger: the lines of work in progress.
+func MeetingFronts(s *front.Store) func() []meeting.Front {
+	return func() []meeting.Front {
+		var out []meeting.Front
+		for _, f := range s.Open() {
+			out = append(out, meeting.Front{ID: f.ID, Name: f.Name})
+		}
+		return out
+	}
+}
+
+// MeetingTodo is meeting.Config.Promise over the promise store: one of the user's to-dos from
+// their meeting, registered as theirs (promise.SourceUser) and not as something the Planner
+// took on, so its due time reminds them and wakes no Planner, and it stays open until they
+// mark it done. line is the line of work it is listed under, one the manager found in progress
+// (MeetingFronts), "" for none.
+func MeetingTodo(s *promise.Store) func(text string, due time.Time, line string) (string, error) {
+	return func(text string, due time.Time, line string) (string, error) {
+		p, err := s.Add(promise.Promise{Text: text, Due: due, Source: promise.SourceUser, CloseWhen: "你做完这件事", Front: line})
+		return p.ID, err
+	}
 }
 
 // meetingSessionTools is the summary session's whole tool list: reading only, for the projects

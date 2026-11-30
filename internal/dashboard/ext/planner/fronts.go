@@ -17,7 +17,10 @@ import (
 //
 //	GET  /api/planner/fronts  the lines in progress, the latest updated
 //	                          first, each with its sessions and what they
-//	                          are doing ("members", §15.24 ②), the sessions
+//	                          are doing ("members", §15.24 ②) and the
+//	                          promises listed under it ("todos": the user's
+//	                          to-dos and what the Planner took on, as the
+//	                          任务 list rows them), the sessions
 //	                          on no line ("loose"), the open items (§15.23,
 //	                          D143) each with the line it shows under,
 //	                          oldest first, the project patrol's findings
@@ -51,10 +54,14 @@ func (h *Handler) SetFronts(s *front.Store) { h.fronts = s }
 // its sessions (the line's own keys together with the ones dispatched under
 // it), the most recently active first, each with whether a message reaches
 // it and what it is doing — the word the 任务 list says of it
-// (task.FrontSession).
+// (task.FrontSession) — and Todos, the promises listed under it (§15.24:
+// "你的待办" in the line's panel), the rows GET /api/tasks gives of them,
+// in its order, the archived ones left out. The page marks one done and
+// reopens it as it does any promise (POST /api/tasks/state).
 type frontView struct {
 	front.Front
 	Members []task.FrontSession `json:"members"`
+	Todos   []task.Task         `json:"todos"`
 }
 
 type frontsResponse struct {
@@ -90,9 +97,15 @@ func (h *Handler) HandleFronts(w http.ResponseWriter, r *http.Request) {
 	}
 	// One read of the sidecars and the 任务 list for every line, and for
 	// the sessions on none.
-	members, loose := h.board().Fronts(open)
+	board := h.board()
+	members, loose := board.Fronts(open)
+	todos := board.Todos(open)
 	for _, f := range open {
-		resp.Fronts = append(resp.Fronts, frontView{Front: f, Members: members[f.ID]})
+		v := frontView{Front: f, Members: members[f.ID], Todos: todos[f.ID]}
+		if v.Todos == nil {
+			v.Todos = []task.Task{}
+		}
+		resp.Fronts = append(resp.Fronts, v)
 	}
 	if loose != nil {
 		resp.Loose = loose

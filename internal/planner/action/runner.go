@@ -1592,7 +1592,7 @@ func (r *Runner) handle(rep reply) {
 		case b.Front != nil:
 			err = r.front(*b.Front, len(rep.words) > 0)
 		case b.Promise != nil:
-			err = r.promise(*b.Promise, dispatched)
+			said, err = r.promise(*b.Promise, dispatched)
 		case b.Ask != nil:
 			if err = r.ask(*b.Ask, len(rep.words) == 0, rep); err == nil && b.Ask.Trimmed > 0 {
 				un.note(i, b, fmt.Sprintf("%d 个选项超过 %d 字，“通知”里的按钮截成了 %d 字（末尾是 …），用户点的回答送回来也是截过的那段", b.Ask.Trimmed, optionRunes, optionRunes))
@@ -2698,9 +2698,26 @@ func (r *Runner) spawn(d Dispatch, from string) (key string, w workspace.Workspa
 // title (the key comes in the dispatch's receipt), so a promise naming no
 // task: key and one of the reply's dispatches by title is that session's:
 // stopping it or its report then finds the promise (Promise.Cites).
-func (r *Runner) promise(p Promise, dispatched map[string]string) error {
+//
+// The line of work it names (§15.24) is where the page lists it, nothing
+// more: one the ledger does not have, or that is over, is as if none were
+// named, and the promise is registered all the same — what the user was
+// told would be remembered must not hang on an ID — with said telling the
+// Planner it is on no line. One marked todo is the user's own to-do
+// (promise.SourceUser): its due time reminds them and wakes no Planner.
+func (r *Runner) promise(p Promise, dispatched map[string]string) (said string, err error) {
 	if r.cfg.Promises == nil {
-		return errors.New("承诺没有接通")
+		return "", errors.New("承诺没有接通")
+	}
+	line := p.Front
+	if line != "" {
+		if said = r.promiseLine(line); said != "" {
+			line = ""
+		}
+	}
+	src := promise.SourcePlanner
+	if p.Todo {
+		src = promise.SourceUser
 	}
 	var bound []string
 	if text := p.Text + "\n" + p.CloseWhen; !strings.Contains(text, sessionkey.TaskKeyPrefix) {
@@ -2714,15 +2731,31 @@ func (r *Runner) promise(p Promise, dispatched map[string]string) error {
 	if len(bound) == 1 {
 		task = bound[0]
 	}
-	if _, err := r.cfg.Promises.Add(promise.Promise{Text: p.Text, Due: p.Due, CloseWhen: p.CloseWhen, Task: task}); err != nil {
+	if _, err := r.cfg.Promises.Add(promise.Promise{Text: p.Text, Due: p.Due, CloseWhen: p.CloseWhen, Task: task, Front: line, Source: src}); err != nil {
 		switch {
 		case errors.Is(err, promise.ErrFull):
-			return errors.New("未完成的承诺太多了")
+			return "", errors.New("未完成的承诺太多了")
 		default:
-			return fmt.Errorf("登记承诺失败（%v）", err)
+			return "", fmt.Errorf("登记承诺失败（%v）", err)
 		}
 	}
-	return nil
+	return said, nil
+}
+
+// promiseLine is why a promise naming line id goes on no line, "" when it
+// goes on it: the line is in the ledger and open.
+func (r *Runner) promiseLine(id string) string {
+	const kept = "已登记，但没有挂到事上，列在“其他”里："
+	if r.cfg.Fronts == nil {
+		return kept + "这台网关没有工作线台账"
+	}
+	switch f, ok := r.cfg.Fronts.Get(id); {
+	case !ok:
+		return kept + "没有 id 为 " + id + " 的工作线（id 见快照里方括号中的那个，或 fronts.json）；不用重发"
+	case !f.Open():
+		return kept + "工作线「" + f.Name + "」已经结束；不用重发"
+	}
+	return ""
 }
 
 // status sets a task's state as the Planner judged it; the block's card in

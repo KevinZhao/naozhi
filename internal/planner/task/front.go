@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/naozhi/naozhi/internal/planner/front"
+	"github.com/naozhi/naozhi/internal/planner/promise"
 	"github.com/naozhi/naozhi/internal/planner/sidecar"
 	"github.com/naozhi/naozhi/internal/sessionkey"
 )
@@ -200,6 +201,57 @@ func (b *Board) Fronts(lines []front.Front) (members map[string][]FrontSession, 
 	return members, loose
 }
 
+// Todos lists the promises listed under each of lines by the line's ID
+// (docs/rfc/planner.md §15.24: the user's to-dos, and what the Planner took
+// on, that belong to a line of work), as the 任务 list rows them and in its
+// order — what is yet to be done before what is done — the archived ones
+// left out. Pass the lines in progress: a promise under a line that is over,
+// or that the ledger no longer has, is under none of them, and the 任务
+// list's own readers show it with the promises on no line.
+func (b *Board) Todos(lines []front.Front) map[string][]Task {
+	now := b.cfg.Now()
+	on := make(map[string]bool, len(lines))
+	for _, f := range lines {
+		on[f.ID] = true
+	}
+	var rows []Task
+	for _, t := range b.promiseRows(now) {
+		if on[t.Front] && !left(t, now) {
+			rows = append(rows, t)
+		}
+	}
+	slices.SortStableFunc(rows, compare)
+	out := map[string][]Task{}
+	for _, t := range rows {
+		out[t.Front] = append(out[t.Front], t)
+	}
+	return out
+}
+
+// todoLines are the lines a promise listed under them moved on after
+// before: it was registered or closed since, or is open with its due time
+// since or yet to come. Ticking a line's last to-do off is the user at the
+// line, as striking its last item is (front.Store.Idle). An open one that
+// only sits there is not: the to-dos a meeting left are seldom ticked, and
+// one of them would keep a line of the gateway's making in progress for
+// good; its line ended, it is listed with the promises on no line.
+func (b *Board) todoLines(before time.Time) map[string]bool {
+	out := map[string]bool{}
+	if b.cfg.Promises == nil {
+		return out
+	}
+	open, closed := b.cfg.Promises.List(1 << 30)
+	for _, p := range append(open, closed...) {
+		if p.Front == "" {
+			continue
+		}
+		if p.Created.After(before) || p.ClosedAt.After(before) || p.State == promise.StateOpen && p.Due.After(before) {
+			out[p.Front] = true
+		}
+	}
+	return out
+}
+
 // Over lists those of lines whose sessions are all over for the user and
 // quiet since since: every session of the line that the 任务 list knows of
 // has left the list — a dispatched one done and its result looked at, one
@@ -239,12 +291,18 @@ type Lines interface {
 // (§15.24: a dispatch that named no line got one of the gateway's making,
 // and nobody else closes it): no open item under it, nobody it says it
 // waits on, every session of it over for the user (Over), and nothing
-// written to it nor done in its sessions for front.IdleEnd. A rule with no model in it; a line the
-// Planner or the user made is never ended here. It returns the lines ended.
+// written to it, done in its sessions nor moved among the promises listed
+// under it (todoLines) for front.IdleEnd. A rule with no model in it; a
+// line the Planner or the user made is never ended here. It returns the
+// lines ended.
 func (b *Board) EndIdle(l Lines) []front.Front {
 	before := b.cfg.Now().Add(-front.IdleEnd)
+	held := b.todoLines(before)
 	var out []front.Front
 	for _, f := range b.Over(l.Idle(before), before) {
+		if held[f.ID] {
+			continue
+		}
 		// Asked again as it is ended: a session may have been dispatched
 		// under it since the list was read.
 		if f, ok := l.End(f.ID, before); ok {
