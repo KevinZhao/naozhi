@@ -28,6 +28,11 @@ const (
 	ActivityLimit  = 200
 )
 
+// joinWindow is how long after its dispatch a session put on the line is
+// the dispatch's own doing (planner/action puts it there once it is up),
+// which the dispatch's line tells already.
+const joinWindow = 5 * time.Minute
+
 // ActKind is what an Act is. Values are wire-stable.
 type ActKind string
 
@@ -319,6 +324,11 @@ func (n *Notes) Activity(keys []string, line string, now time.Time) []Act {
 	for _, key := range keys {
 		if n.cfg.Dispatched != nil {
 			if at := n.cfg.Dispatched(key); !at.IsZero() && !at.Before(since) {
+				// The ledger's acts on a session are the ones that put it
+				// on the line (ledgerAct).
+				out = slices.DeleteFunc(out, func(a Act) bool {
+					return a.Kind == ActLedger && a.Key == key && !a.Time.Before(at) && a.Time.Sub(at) <= joinWindow
+				})
 				out = append(out, Act{ID: "dispatch-" + key, Time: at, Kind: ActDispatch, Key: key, Text: "Planner 派出了这个会话"})
 			}
 		}
@@ -340,14 +350,23 @@ func (n *Notes) Activity(keys []string, line string, now time.Time) []Act {
 // Talk is what a line's conversation takes from the journal, in one read:
 // the Planner's notes (KindPlanner) on the sessions keys, and what the user
 // said to line that was handed to the Planner ("" for no line), both
-// written from since on (no earlier than the Window before now), oldest
-// first. The marks of the notes the user found useless are read up to now
-// whatever since is.
+// written from since on, oldest first. The notes go no further back than
+// the Window before now, as on their sessions. The words go back the
+// ActivityWindow: they are the user's side of the conversation, which a
+// line with no session has nothing else of, and the 活动 tab tells of them
+// that long. The marks of the notes the user found useless are read up to
+// now whatever since is.
 func (n *Notes) Talk(keys []string, line string, since, now time.Time) (notes []Note, said []Said) {
 	if n.cfg.Journal == nil || len(keys) == 0 && line == "" {
 		return nil, nil
 	}
-	if floor := now.Add(-Window); since.Before(floor) {
+	noted := since
+	if floor := now.Add(-Window); noted.Before(floor) {
+		noted = floor
+	}
+	if line == "" {
+		since = noted
+	} else if floor := now.Add(-ActivityWindow); since.Before(floor) {
 		since = floor
 	}
 	entries, err := n.cfg.Journal.Read(since, now.Add(time.Minute))
@@ -369,7 +388,7 @@ func (n *Notes) Talk(keys []string, line string, since, now time.Time) (notes []
 		if d, ok := plannerData(e); ok && d.Event == EventUseless {
 			useless[e.Unit+"\x00"+d.ID] = true
 		}
-		if nt, ok := FromEntry(e); ok && nt.Kind == KindPlanner {
+		if nt, ok := FromEntry(e); ok && nt.Kind == KindPlanner && !nt.Time.Before(noted) {
 			notes = append(notes, nt)
 		}
 	}

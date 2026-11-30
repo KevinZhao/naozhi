@@ -247,17 +247,59 @@ test('a turn you did not start adds to its row and leaves the header alone; the 
   }
 });
 
+test('a status answer that a later read overtook does not put the older count back', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage();
+  const status = { ...planner };
+  const mock = await startMockServer({ ws: true, plannerEvents: plannerEvents().slice(0, 3), tasks: tasks(), planner: status });
+  try {
+    await openPlanner(page, mock);
+    const chip = page.locator('#pl-status');
+    await expect(chip).toHaveText('');
+    // The next read of the status is held with the answer as it is now
+    // (nothing under way); the reads after it go through.
+    let hold = true;
+    let release = null;
+    await page.route('**/api/planner', async (route) => {
+      if (!hold) { await route.continue(); return; }
+      hold = false;
+      const body = JSON.stringify(status);
+      await new Promise((r) => { release = r; });
+      await route.fulfill({ status: 200, contentType: 'application/json', body });
+    });
+    const back = (state) => { for (const c of mock.wsConnections) c.send({ type: 'session_state', key: 'planner:bg', state }); };
+    back('ready');
+    await expect.poll(() => !!release).toBe(true);
+    // The back takes up a turn: the read its frame asks for answers first.
+    status.back = 2;
+    back('running');
+    await expect(chip).toHaveText('后台在处理 2 件');
+    // The held one comes in after it: older, it is dropped.
+    release();
+    await page.waitForTimeout(500);
+    await expect(chip).toHaveText('后台在处理 2 件');
+  } finally {
+    await ctx.close();
+    await new Promise((r) => mock.server.close(r));
+  }
+});
+
 test('the drawer folds as the page does; it has no 完整时间线 of its own, and says where the switch is', async ({ browser }) => {
   test.setTimeout(60000);
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await ctx.newPage();
-  const mock = await startMockServer({ ws: true, plannerEvents: plannerEvents(), tasks: tasks(), planner });
+  const mock = await startMockServer({ ws: true, plannerEvents: plannerEvents(), tasks: tasks(), planner: { ...planner, back: 3 } });
   try {
     await page.goto(mock.url + '/dashboard');
     await waitForWs(page, 'CONNECTED');
     await page.keyboard.press('Alt+KeyP');
     const drawer = page.locator('#planner-drawer');
     await expect(drawer).toBeVisible();
+    // What the back has under way is said here too; its record is the
+    // page's to open, and the hint says so rather than name a menu the
+    // drawer does not have.
+    await expect(drawer.locator('#pl-status')).toHaveText('后台在处理 3 件');
+    await expect(drawer.locator('#pl-status')).toHaveAttribute('title', /在 Planner 页面头部“⋯”里的“后台动态”看/);
     await expect(drawer.locator('#pl-stream .pl-dyn')).toHaveCount(1);
     await expect(drawer.locator('#pl-stream .pl-shift')).toHaveCount(1);
     await expect(drawer.locator('#pl-stream .event.user:visible')).toHaveCount(3);

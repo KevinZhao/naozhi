@@ -156,7 +156,8 @@ func applied(was, now Front, made bool, u Update) (Change, bool) {
 }
 
 // lineLocked is the line an item's filing or closing is told under: the one
-// it was filed under, else the open line whose sessions hold its source (as
+// it was filed under, open or over (a line that ended still has its
+// activity read), else the open line whose sessions hold its source (where
 // Items shows it), "" for none.
 func (s *Store) lineLocked(it Item) string {
 	if it.Front != "" && s.hasLocked(it.Front) {

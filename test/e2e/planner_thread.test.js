@@ -384,6 +384,33 @@ test('what you say to a line: sent to its session, handed to the Planner, refuse
   }
 });
 
+test('a message whose first read comes with the whole page shows once: the stand-in bubble does not stay beside it', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const mock = await open(page, { frontSend: { route: 'handed' } });
+  try {
+    // The line's first read fails: nothing to ask the news from, so what
+    // follows the send is a read of the whole conversation.
+    let fail = true;
+    await page.route('**/api/planner/fronts/talk*', (route) => (fail ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }) : route.continue()));
+    page.on('request', (r) => { if (r.url().includes('/api/planner/fronts/send')) fail = false; });
+    await pick(page, 'cost');
+    await expect(stream(page).locator('.pl-stream-fail')).toHaveText('读不到这件事的对话，稍后自动重试');
+    const input = page.locator('#pl-input');
+    await input.fill('九月的也一起核一遍');
+    await input.press('Enter');
+    // The record's own entry, and no second copy of the words.
+    await expect(stream(page).locator('.tt-handed .event.user .event-content')).toHaveText('九月的也一起核一遍');
+    await expect(stream(page).locator('.tt-e')).toHaveCount(10);
+    await expect(stream(page).locator('.pl-pending')).toHaveCount(0);
+    await expect(stream(page).getByText('九月的也一起核一遍', { exact: true })).toHaveCount(1);
+    expect(mock.frontSendCalls).toEqual([{ id: 'cost', text: '九月的也一起核一遍' }]);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
 const question = (tuid, q) => ({ tool_use_id: tuid, items: [{ header: '口径', question: q, multi_select: false, options: [{ label: '按账单', description: '以账单为准' }, { label: '按台账', description: '以台账为准' }] }] });
 const askEntry = (key, title, tuid, time, q) => entry(key, title, 'ask', time, { uuid: 'q-' + tuid, type: 'ask_question', time, summary: 'AskUserQuestion', ask_question: question(tuid, q) });
 

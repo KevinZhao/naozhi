@@ -214,6 +214,15 @@ func TestFrontTalkKeepsHandedWords(t *testing.T) {
 	if n := len(slices.DeleteFunc(slices.Clone(later.Entries), func(e TalkEntry) bool { return e.Kind != TalkHanded })); n != 1 {
 		t.Errorf("handed entries = %d, want the one", n)
 	}
+	// Two weeks on, past what a session keeps of its side notes, the words
+	// are still the line's conversation.
+	r.now = r.now.Add(14 * 24 * time.Hour)
+	old, _ := r.talk(t, "id=cost")
+	if !slices.ContainsFunc(old.Entries, func(e TalkEntry) bool {
+		return e.Kind == TalkHanded && e.Text == "这件事接着做，先出十一月的"
+	}) {
+		t.Errorf("two weeks on = %q, want the words handed over still", lines(old.Entries))
+	}
 	// A refusal hands nothing over, and keeps nothing.
 	if err := r.agent.SetStopped(true); err != nil {
 		t.Fatal(err)

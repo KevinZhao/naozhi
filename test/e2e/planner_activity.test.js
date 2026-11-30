@@ -13,7 +13,8 @@
 // opens in the middle column as a session opened by itself does, read-only:
 // what brought each turn is a folded card, never your bubble, the replies
 // carry their action blocks as cards, a turn the Planner had nothing to say
-// on shows its card alone, and there is no input box.
+// on does not show at all, a card with nothing under it says why (处理中…,
+// 没有回答), and there is no input box.
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
@@ -124,7 +125,7 @@ test('活动: what was done for the line, the latest first, read while the tab s
     await page.locator('#pl-input').press('Enter');
     await expect(page.locator('#pl-thing-stream .tt-handed')).toHaveCount(1);
     await expect(rows(page)).toHaveCount(8, { timeout: 10000 });
-    await expect(rows(page).first().locator('.act-k')).toHaveText('你说的');
+    await expect(rows(page).first().locator('.act-k')).toHaveText('续派');
     await expect(rows(page).first().locator('.act-why')).toHaveText('再核一遍九月的');
 
     // The session of an entry opens by itself, on its raw record, under
@@ -192,7 +193,8 @@ test('活动 on a phone: a tab of the panel the line\'s "⋯" opens over the pag
 
 // The back session's record: a report's receipt and the Planner's word on
 // it (with a note it wrote), a session you opened ending a turn that it had
-// nothing to say on, a scout run.
+// nothing to say on, your answer to a question of its, a turn cut off with
+// no reply, a scout run.
 const fence = (body) => '```naozhi-action\n' + JSON.stringify(body) + '\n```';
 const backEvents = () => [
   ev('bg-u1', 'user', t(50), '<naozhi-receipt>\n' + B + '（复核金额）汇报：完成 · 两处金额已对上\n</naozhi-receipt>', { source: 'receipt' }),
@@ -202,6 +204,10 @@ const backEvents = () => [
   ev('bg-u2', 'user', t(30), '<naozhi-watch>\n{"key":"' + A + '","title":"更新并分析","reply":"表更新好了"}\n</naozhi-watch>', { source: 'watch' }),
   ev('bg-t2', 'text', t(29.9), '无'),
   ev('bg-r2', 'result', t(29.8), ''),
+  ev('bg-u2a', 'user', t(25), '<naozhi-receipt>\n你问用户的「流量差额按哪个口径」，用户的回答：按账单\n</naozhi-receipt>', { source: 'answer' }),
+  ev('bg-t2a', 'text', t(24.9), '按账单口径记下了。'),
+  ev('bg-r2a', 'result', t(24.8), ''),
+  ev('bg-u2b', 'user', t(20), '<naozhi-receipt>\n' + B + '（复核金额）汇报：进度 · 在对第二处\n</naozhi-receipt>', { source: 'receipt' }),
   ev('bg-u3', 'user', t(10), '<naozhi-scout findings="1" run="r1">\n{"title":"有一封要回的邮件"}\n</naozhi-scout>', { source: 'scout' }),
   ev('bg-t3', 'text', t(9.9), '巡检有一封要回的邮件，已记到待办。'),
   ev('bg-r3', 'result', t(9.8), ''),
@@ -213,15 +219,21 @@ test('后台动态 in the "⋯" menu opens the back session\'s record, read-only
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const events = backEvents();
-  const mock = await open(page, { keyEvents: { [BACK]: events } });
+  const status = { ...planner };
+  const mock = await open(page, { keyEvents: { [BACK]: events }, planner: status });
+  const back = (state) => { for (const c of mock.wsConnections) c.send({ type: 'session_state', key: BACK, state }); };
   try {
     const input = page.locator('#pl-input');
     await expect(input).toHaveAttribute('placeholder', '交代、追问…');
     await page.locator('#pl-more > summary').click();
     const item = page.locator('#pl-tools [data-action="planner-back-open"]');
     await expect(item).toHaveText('后台动态 ›');
-    await item.click();
+    // By the keyboard: the focus goes on to the pane that opens, at the
+    // way back out of it, not to the page behind the menu that closed.
+    await item.focus();
+    await page.keyboard.press('Enter');
     await expect(page.locator('#pl-tools')).toBeHidden();
+    await expect(page.locator('.pl-crumb [data-action="planner-close-session"]')).toBeFocused();
 
     // The session view of the middle column, named for what it is, with
     // the way back; nothing to type into.
@@ -236,13 +248,23 @@ test('后台动态 in the "⋯" menu opens the back session\'s record, read-only
 
     // What brought each turn is a folded card saying where it came from
     // and what it is about: never your bubble.
+    // The turn the Planner had nothing to say on (无) does not show, its
+    // card included: most of what wakes the back ends so.
     const sess = page.locator('#pl-sess-stream');
-    const turns = sess.locator('.pl-back-turn');
-    await expect(turns).toHaveCount(3);
+    const turns = sess.locator('.pl-back-turn:not(.pl-nothing)');
+    await expect(turns).toHaveCount(4);
+    await expect(sess.locator('.pl-back-turn.pl-nothing')).toHaveCount(1);
+    await expect(sess.locator('.pl-back-turn.pl-nothing')).toBeHidden();
+    await expect(sess.locator('.pl-back-turn.pl-nothing .tt-brief-k')).toHaveText('你开的会话');
     await expect(sess.locator('.event.user')).toHaveCount(0);
-    await expect(turns.locator('.tt-brief-k')).toHaveText(['网关回执', '你开的会话', '巡检']);
+    await expect(turns.locator('.tt-brief-k')).toHaveText(['网关回执', '你的回答', '网关回执', '巡检']);
     await expect(turns.nth(0).locator('.tt-brief-goal')).toContainText('复核金额');
-    await expect(turns.nth(1).locator('.tt-brief-goal')).toHaveText('更新并分析');
+    // Your answer reads as the question and what you answered, not as the
+    // gateway's sentence to the Planner about "用户".
+    await expect(turns.nth(1).locator('.tt-brief-goal')).toHaveText('「流量差额按哪个口径」→ 按账单');
+    // A card with a reply under it says no more; one that was cut off
+    // with none (the next turn came) says so.
+    await expect(turns.locator('.pl-back-state')).toHaveText(['', '', '没有回答', '']);
     // Folded; opened, the text as the gateway sent it.
     await expect(turns.nth(0).locator('.md')).toBeHidden();
     await turns.nth(0).locator('summary').click();
@@ -250,26 +272,41 @@ test('后台动态 in the "⋯" menu opens the back session\'s record, read-only
     // Its replies, the action blocks as cards; the one that only says it
     // has nothing to say is left out, and so are the tool calls.
     const replies = sess.locator('.event.text');
-    await expect(replies).toHaveCount(2);
+    await expect(replies).toHaveCount(3);
     await expect(replies.nth(0)).toContainText('复核做完了，两处金额都对上了。');
     await expect(replies.nth(0).locator('.pl-act-note')).toContainText('两处金额已对上，可以出表了');
     await expect(replies.nth(0)).not.toContainText('naozhi-action');
-    await expect(replies.nth(1)).toContainText('巡检有一封要回的邮件');
+    await expect(replies.nth(2)).toContainText('巡检有一封要回的邮件');
     await expect(sess.getByText('无', { exact: true })).toHaveCount(0);
     await expect(sess.locator('.event.tool_use')).toHaveCount(0);
 
-    // A turn that comes while it is open adds to it.
-    events.push(ev('bg-u4', 'user', Date.now(), '<naozhi-receipt>\n' + A + '（更新并分析）汇报：进度 · 表更新到十月\n</naozhi-receipt>', { source: 'receipt' }),
-      ev('bg-t4', 'text', Date.now() + 1, '更新并分析那边到十月了。'));
-    await expect(turns).toHaveCount(4, { timeout: 10000 });
-    await expect(replies).toHaveCount(3);
+    // A turn that comes while it is open adds to it: under way, its card
+    // says so (the status tells the back has work) until a reply shows.
+    status.back = 1;
+    back('running');
+    events.push(ev('bg-u4', 'user', Date.now(), '<naozhi-receipt>\n' + A + '（更新并分析）汇报：进度 · 表更新到十月\n</naozhi-receipt>', { source: 'receipt' }));
+    await expect(turns).toHaveCount(5, { timeout: 10000 });
+    await expect(turns.nth(4).locator('.pl-back-state')).toHaveText('处理中…');
+    events.push(ev('bg-t4', 'text', Date.now() + 1, '更新并分析那边到十月了。'), ev('bg-r4', 'result', Date.now() + 2, ''));
+    await expect(replies).toHaveCount(4);
+    await expect(turns.nth(4).locator('.pl-back-state')).toHaveText('');
+    // And one that ends on 无 goes once it has: card and all.
+    events.push(ev('bg-u5', 'user', Date.now() + 3, '<naozhi-watch>\n{"key":"' + A + '","title":"更新并分析","reply":"又更新了一版"}\n</naozhi-watch>', { source: 'watch' }));
+    await expect(turns).toHaveCount(6, { timeout: 10000 });
+    await expect(turns.nth(5).locator('.pl-back-state')).toHaveText('处理中…');
+    events.push(ev('bg-t5', 'text', Date.now() + 4, '无'), ev('bg-r5', 'result', Date.now() + 5, ''));
+    status.back = 0;
+    back('ready');
+    await expect(turns).toHaveCount(5, { timeout: 10000 });
+    await expect(sess.locator('.pl-back-turn.pl-nothing')).toHaveCount(2);
+    await expect(sess.getByText('无', { exact: true })).toHaveCount(0);
 
     // 原始记录 is the record as it is: the gateway's messages, the tool
     // calls and the 无 too. Still nothing to type into.
     await page.locator('#pl-sess-raw').click();
-    await expect(sess.locator('.event.user')).toHaveCount(4);
+    await expect(sess.locator('.event.user')).toHaveCount(7);
     await expect(sess.locator('.event.tool_use')).toHaveCount(1);
-    await expect(sess.locator('.event.text')).toHaveCount(4);
+    await expect(sess.locator('.event.text')).toHaveCount(6);
     await expect(sess.locator('.pl-back-turn')).toHaveCount(0);
     await expect(page.locator('#pl-composer')).toBeHidden();
 
@@ -284,6 +321,85 @@ test('后台动态 in the "⋯" menu opens the back session\'s record, read-only
     expect(mock.sendCalls).toEqual([]);
     expect(mock.plannerSendCalls).toEqual([]);
     expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('后台动态 with nothing to show says so: every turn answered 无, or no record yet', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage();
+  const watch = (n, ago) => [
+    ev('q-u' + n, 'user', t(ago), '<naozhi-watch>\n{"key":"' + A + '","title":"更新并分析","reply":"第 ' + n + ' 版"}\n</naozhi-watch>', { source: 'watch' }),
+    ev('q-t' + n, 'text', t(ago - 0.1), '无'),
+    ev('q-r' + n, 'result', t(ago - 0.2), ''),
+  ];
+  const events = [...watch(1, 30), ...watch(2, 20), ...watch(3, 10)];
+  const mock = await open(page, { keyEvents: { [BACK]: events } });
+  const openBack = async () => {
+    await page.locator('#pl-more > summary').click();
+    await page.locator('#pl-tools [data-action="planner-back-open"]').click();
+    await expect(page.locator('#pl-sess')).toHaveAttribute('data-key', BACK);
+  };
+  try {
+    await openBack();
+    const sess = page.locator('#pl-sess-stream');
+    // Three turns, each answered 无: no card stands with nothing under it,
+    // and the pane says what that means and where the turns are.
+    await expect(sess.locator('.pl-back-turn')).toHaveCount(3);
+    await expect(sess.locator('.pl-back-turn:visible')).toHaveCount(0);
+    await expect(sess.locator('.pl-back-quiet')).toContainText('后台这段时间没有要说的');
+    await expect(sess.locator('.pl-back-quiet')).toContainText('原始记录');
+    // One with something to say takes the line away.
+    events.push(ev('q-u4', 'user', Date.now(), '<naozhi-receipt>\n' + B + '（复核金额）汇报：完成\n</naozhi-receipt>', { source: 'receipt' }),
+      ev('q-t4', 'text', Date.now() + 1, '复核做完了。'), ev('q-r4', 'result', Date.now() + 2, ''));
+    await expect(sess.locator('.pl-back-turn:visible')).toHaveCount(1, { timeout: 10000 });
+    await expect(sess.locator('.pl-back-quiet')).toHaveCount(0);
+    await page.locator('#pl-sess-raw').click();
+    await expect(sess.locator('.event.user')).toHaveCount(4);
+    await page.locator('.pl-crumb [data-action="planner-close-session"]').click();
+
+    // No record to read (the back has not been started, a node not
+    // upgraded): said of the back, not of a session lost from the list.
+    mock.opts.eventsMissing = [BACK];
+    await openBack();
+    await expect(sess.locator('.pl-empty')).toContainText('后台会话还没有记录');
+    await expect(sess.locator('.pl-empty')).not.toContainText('会话列表');
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('the "⋯" menu stays as it is while the back session works: the status is read every few seconds', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage();
+  const status = { ...planner, back: 1 };
+  let reads = 0;
+  page.on('request', (r) => { if (r.method() === 'GET' && new URL(r.url()).pathname === '/api/planner') reads++; });
+  const mock = await open(page, { planner: status });
+  try {
+    await expect(page.locator('#pl-status')).toHaveText('后台在处理 1 件');
+    await page.locator('#pl-more > summary').click();
+    const item = page.locator('#pl-tools [data-action="planner-back-open"]');
+    await item.focus();
+    await item.evaluate((el) => { window.__item = el; });
+    // Several status reads later (one each 3 seconds while the back has
+    // work) the button is the node it was and still holds the focus.
+    const before = reads;
+    await expect.poll(() => reads - before, { timeout: 15000 }).toBeGreaterThanOrEqual(2);
+    expect(await page.evaluate(() => window.__item.isConnected && document.activeElement === window.__item)).toBe(true);
+    // What the menu says changing is written: the count's own line, and a
+    // switch whose request failed goes back to what the status says.
+    status.back = 0;
+    await expect(page.locator('#pl-status')).toHaveText('');
+    expect(await page.evaluate(() => window.__item.isConnected)).toBe(true);
+    await page.route('**/api/planner/state', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }));
+    await page.locator('#pl-stop').evaluate((el) => el.click());
+    await expect(page.locator('#toast')).toContainText('停用失败');
+    await expect(page.locator('#pl-stop')).not.toBeChecked();
+    await expect(page.locator('#pl-stop')).toBeEnabled();
   } finally {
     await ctx.close();
     mock.server.close();

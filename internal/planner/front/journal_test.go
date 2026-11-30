@@ -180,7 +180,15 @@ func TestJournalItems(t *testing.T) {
 	if _, err := r.s.CloseItem(mine.ID, ByUser); err != nil {
 		t.Fatal(err)
 	}
-	r.s.CloseItems(left, ByFact)
+	byFact := r.s.CloseItems(left, ByFact)
+	// The user striking one that closed already takes it over (not filed
+	// again for a week): it closed once, and is told once.
+	if len(byFact) != 1 {
+		t.Fatalf("closed by fact: %+v", byFact)
+	}
+	if it, err := r.s.CloseItem(byFact[0].ID, ByUser); err != nil || it.ClosedBy != ByUser {
+		t.Fatalf("struck after it closed: %+v, %v", it, err)
+	}
 	r.want(
 		"cost made name=费用跟踪 sessions="+a,
 		"cost item text=复核金额 by=user",

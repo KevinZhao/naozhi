@@ -920,8 +920,12 @@ function pausedHtml() {
 }
 
 // paintTools fills the header's "⋯" menu and, while pushes and custody are
-// paused, its 已暂停到 … · 恢复 line.
-function paintTools() {
+// paused, its 已暂停到 … · 恢复 line. The menu is written only when what it
+// says changed: it is painted on every status read, every few seconds while
+// the back session works, and a rebuild under an open menu takes the focus
+// off its button and loses a click in the making. fresh writes it anyway,
+// for a control a request left as the user set it and the answer did not.
+function paintTools(fresh) {
   const line = $('pl-paused');
   if (line) {
     const on = paused();
@@ -936,10 +940,15 @@ function paintTools() {
   // Repainting under the custom-pause input would drop what is typed; only
   // the input holding focus counts (Chromium focuses the clicked 自定义).
   if (pl.customPause && document.activeElement?.id === 'pl-pause-hours') return;
-  box.innerHTML = timelineToolHtml() + backToolHtml() + newsToolHtml() + notifyToolHtml() +
+  const html = timelineToolHtml() + backToolHtml() + newsToolHtml() + notifyToolHtml() +
     '<div class="pl-tool" title="暂停期间不推送，也不替任何会话回话；正在跑的回合不受影响"><span class="pl-tool-l">暂停推送与托管</span><div class="pl-tool-btns">' + pauseToolHtml() + '</div></div>' +
     '<div class="pl-tool">' + stopToolHtml() + '</div>' +
     '<div class="pl-tool"><button type="button" class="pl-link" data-action="memory-open" data-node="' + escAttr(plannerHost.node) + '" title="这台机器的 Planner 和各项目会话记住的事">懂你（记忆）›</button></div>';
+  // Compared with what was written, not with the DOM: a box ticked reads
+  // the same there.
+  if (!fresh && box._html === html) return;
+  box._html = html;
+  box.innerHTML = html;
 }
 
 // timelineToolHtml is the "⋯" menu's 完整时间线: off, the turns you did not
@@ -1075,7 +1084,9 @@ function paintStatus() {
   if (chip) {
     chip.textContent = text;
     chip.className = 'pl-status' + (cls ? ' ' + cls : '');
-    chip.title = busy ? '汇报、观察、巡检这些不是你发起的事在后台会话里处理，不占这条对话；头部“⋯”里的“后台动态”看它做了什么' : '';
+    // The drawer has no "⋯" menu: the record is the page's to open.
+    chip.title = busy ? '汇报、观察、巡检这些不是你发起的事在后台会话里处理，不占这条对话；' +
+      (pl.host === 'drawer' ? '它做了什么，在 Planner 页面头部“⋯”里的“后台动态”看' : '头部“⋯”里的“后台动态”看它做了什么') : '';
   }
   if (note) {
     // The drawer has neither the left column nor the "⋯" menu: point at the
@@ -1167,11 +1178,20 @@ async function fetchBriefs() {
   if (pl.host) placeBriefs();
 }
 
+// statusSeq numbers the status reads and statusTaken is the latest one
+// whose answer was taken: the back session's frames ask for a read beside
+// the tick's, and an answer that a later read's overtook would put an older
+// count back.
+let statusSeq = 0;
+let statusTaken = 0;
+
 async function fetchStatus() {
   const host = plannerHost.node;
+  const seq = ++statusSeq;
   try {
     const s = await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner), { timeoutMs: 8000 });
-    if (host !== plannerHost.node) return;
+    if (host !== plannerHost.node || seq < statusTaken) return;
+    statusTaken = seq;
     pl.status = s;
     noteRunning(s && s.running);
   } catch {
@@ -1879,9 +1899,12 @@ nzBus.addEventListener('session:state', (e) => {
 
 registerActions({
   // 后台动态: the back session's record in the middle column, read-only.
+  // The menu's button goes with the menu: the focus moves on to the pane
+  // that opened, at the way back out of it.
   'planner-back-open': () => {
     closeMenu();
     openPlannerSession(BACK_KEY);
+    $('pl-sess')?.querySelector('[data-action="planner-close-session"]')?.focus();
   },
   'planner-open-task': (el) => openReport(el.dataset.key || ''),
   'planner-jump-ask': (el) => jumpToAsk(el.dataset.id || ''),
@@ -1960,13 +1983,17 @@ registerActions({
       pl.status = await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner_state), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stopped }), timeoutMs: 15000,
       });
+      // A read asked before the switch took effect tells the state before it.
+      statusTaken = ++statusSeq;
       noteRunning(pl.status && pl.status.running);
       notePlannerStatus(pl.status);
     } catch (e) {
       showToast((stopped ? '停用' : '恢复') + '失败：' + e.message, 'error');
     }
     paintStatus();
-    paintTools();
+    // The box was disabled above, and after a failure stands ticked as the
+    // status is not: written again whatever the menu says.
+    paintTools(true);
     paintStreamEmpty();
   },
 });

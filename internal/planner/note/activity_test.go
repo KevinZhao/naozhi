@@ -165,6 +165,43 @@ func TestActivity(t *testing.T) {
 	}
 }
 
+// A session put on the line as it was dispatched is one act, the dispatch:
+// the ledger's write of it is not listed beside it. One put there with no
+// dispatch, or long after its own, is.
+func TestActivityDispatchJoin(t *testing.T) {
+	r := newPlannerRig(t)
+	const a, b, c = "task:aaaaaaaaaaaa", "task:bbbbbbbbbbbb", "dashboard:direct:u:general"
+	const line = "cost"
+	start := r.now
+	r.n = New(Config{
+		Journal: r.j,
+		Now:     func() time.Time { return r.now },
+		Dispatched: func(key string) time.Time {
+			return map[string]time.Time{a: start, b: start.Add(-time.Hour)}[key]
+		},
+	})
+	r.now = start.Add(3 * time.Second)
+	r.append(journal.KindFront, front.Unit(line), front.Change{Event: front.ChangeMade, Name: "费用跟踪"})
+	r.append(journal.KindFront, front.Unit(line), front.Change{Event: front.ChangeSession, Sessions: []string{a}})
+	r.append(journal.KindFront, front.Unit(line), front.Change{Event: front.ChangeSession, Sessions: []string{b}})
+	r.append(journal.KindFront, front.Unit(line), front.Change{Event: front.ChangeSession, Sessions: []string{c}})
+	r.now = r.now.Add(time.Minute)
+	var lines []string
+	for _, x := range r.n.Activity([]string{a, b, c}, line, r.now) {
+		lines = append(lines, string(x.Kind)+" | "+x.Text+" @"+x.Key)
+	}
+	want := []string{
+		"ledger | 建了这件事「费用跟踪」 @",
+		"ledger | 会话挂到这件事上 @" + b,
+		"ledger | 会话挂到这件事上 @" + c,
+		"dispatch | Planner 派出了这个会话 @" + a,
+		"dispatch | Planner 派出了这个会话 @" + b,
+	}
+	if fmt.Sprint(lines) != fmt.Sprint(want) {
+		t.Fatalf("activity =\n%s\nwant\n%s", joinLines(lines), joinLines(want))
+	}
+}
+
 func joinLines(lines []string) string {
 	out := ""
 	for _, l := range lines {

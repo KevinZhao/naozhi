@@ -300,12 +300,17 @@ func (s *Store) CloseItem(id, by string) (Item, error) {
 		return Item{}, ErrNoItem
 	}
 	if it := &s.items[i]; it.Open() || by == ByUser && it.ClosedBy != ByUser {
+		// The user striking one that closed already takes it over, which
+		// is no second closing to tell of.
+		was := it.Open()
 		it.Closed, it.ClosedBy = now, by
 		// Copied before the save, which may drop the items closed long ago
 		// from under the index.
 		closed := *it
 		s.saveLocked(now)
-		s.noteItemLocked(&log, ChangeItemDone, closed, now)
+		if was {
+			s.noteItemLocked(&log, ChangeItemDone, closed, now)
+		}
 		return closed, nil
 	}
 	return s.items[i], nil

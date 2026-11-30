@@ -474,11 +474,26 @@ func TestTalk(t *testing.T) {
 	if _, words := r.n.Talk([]string{a}, "", time.Time{}, r.now); len(words) != 0 {
 		t.Errorf("no line named: words = %+v", words)
 	}
-	// Past the window nothing is read; neither sessions nor a line asked,
-	// nothing either.
-	if got, words := r.n.Talk([]string{a}, "cost", time.Time{}, r.now.Add(Window+time.Hour)); len(got) != 0 || len(words) != 0 {
-		t.Errorf("past the window: notes = %+v, words = %+v", got, words)
+	// Past the notes' window the words are still the line's conversation,
+	// with and without a session, as long as its activity tells of them;
+	// then nothing is read. A read from a time on is not taken back.
+	late := r.now.Add(Window + time.Hour)
+	if got, words := r.n.Talk([]string{a}, "cost", time.Time{}, late); len(got) != 0 || len(words) != 1 || words[0].Text != "那几台还在吗" {
+		t.Errorf("past the notes' window: notes = %+v, words = %+v, want the words alone", got, words)
 	}
+	if got, words := r.n.Talk(nil, "cost", time.Time{}, late); len(got) != 0 || len(words) != 1 {
+		t.Errorf("past the notes' window, no session: notes = %+v, words = %+v", got, words)
+	}
+	if got, words := r.n.Talk([]string{a}, "cost", late.Add(-time.Hour), late); len(got) != 0 || len(words) != 0 {
+		t.Errorf("news past the notes' window: notes = %+v, words = %+v", got, words)
+	}
+	if got, words := r.n.Talk([]string{a}, "", time.Time{}, late); len(got) != 0 || len(words) != 0 {
+		t.Errorf("past the notes' window, no line: notes = %+v, words = %+v", got, words)
+	}
+	if got, words := r.n.Talk([]string{a}, "cost", time.Time{}, r.now.Add(ActivityWindow+time.Hour)); len(got) != 0 || len(words) != 0 {
+		t.Errorf("past the activity's window: notes = %+v, words = %+v", got, words)
+	}
+	// Neither sessions nor a line asked, nothing either.
 	if got, words := r.n.Talk(nil, "", time.Time{}, r.now); got != nil || words != nil {
 		t.Errorf("nothing asked: notes = %+v, words = %+v", got, words)
 	}

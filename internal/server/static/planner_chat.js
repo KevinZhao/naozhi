@@ -25,7 +25,8 @@
 //     Planner's back session the same way, read-only: what brought each of
 //     its turns is a folded card (the gateway wrote it, not you), its
 //     replies show with their action blocks as cards, a turn it had nothing
-//     to say on shows its card alone, and there is no input box.
+//     to say on does not show (planner_layers.js layBackTurns), a card with
+//     nothing under it says why, and there is no input box.
 //   - 交给 Planner, beside the chat view's input, sends the session's
 //     reference with what is typed and the attachments in that input. A
 //     session opened here is already in front of the Planner, so its input
@@ -44,7 +45,7 @@ import { hydrateAskAnsweredFromHistory, lockRenderedAskCards } from './ask_card.
 import { runPendingAsync } from './render_md.js';
 import { ICONS } from './icons.js';
 import { decorateEvents, refreshHealth, sessionStatusHtml, sessionTitle } from './planner_cards.js';
-import { isNothing, turnCardHtml } from './planner_layers.js';
+import { backMarkHtml, layBackTurns, turnCardHtml } from './planner_layers.js';
 import { closeTaskActs, isRunningTask, seenTask, taskOf } from './tasks.js';
 import { followPlannerSubject, noteWorkbenchEvent } from './workbench_panes.js';
 import { closePlannerScratch } from './aside_drawer.js';
@@ -219,6 +220,8 @@ export function notePlannerStatus(s) {
   if (s) st.status = s;
   paintComposer();
   paintHandoffButton();
+  // Whether the back session's last turn is under way.
+  layBack();
 }
 
 async function fetchPlannerStatus() {
@@ -249,11 +252,12 @@ async function sendToPlanner(text, ref, fileIDs) {
 // ---- pending bubbles ----
 
 // addPending shows what was just sent until the logged user event replaces
-// it (clearPending, from the stream that takes it).
+// it (clearPending, from the stream that takes it). data-at is when: a
+// stream painted anew tells by it whether what it read holds the message.
 function addPending(box, text) {
   if (!box || !text) return;
   box.querySelector(':scope > .pl-empty')?.remove();
-  box.insertAdjacentHTML('beforeend', '<div class="event user pl-pending"><span class="event-icon">' + ICONS.user + '</span>' +
+  box.insertAdjacentHTML('beforeend', '<div class="event user pl-pending" data-at="' + Date.now() + '"><span class="event-icon">' + ICONS.user + '</span>' +
     '<div class="event-content">' + esc(text) + '</div></div>');
   followPane(box.closest('.pl-events'));
 }
@@ -521,12 +525,17 @@ function sessHtml(events) {
   const opts = { key: p.key, includeInternal: p.raw };
   if (!isBack(p.key) || p.raw) return events.map((e) => eventHtml(e, opts)).join('');
   // The back session's record: what brought a turn is the gateway's, not
-  // your bubble, and a reply that says it has nothing to say is left out.
-  return events.map((e) => {
-    if (e.type === 'user') return turnCardHtml(e);
-    if (e.type === 'text' && isNothing(e.detail || e.summary)) return '';
-    return eventHtml(e, opts);
-  }).join('');
+  // your bubble, and a reply that says it has nothing to say is no bubble
+  // but a mark, as a turn's end is (layBack reads the turns by them).
+  return events.map((e) => (e.type === 'user' ? turnCardHtml(e) : backMarkHtml(e) || eventHtml(e, opts))).join('');
+}
+
+// layBack lays the back session's milestones turn by turn, where its
+// record is what the middle column shows.
+function layBack() {
+  const p = st.sess;
+  if (!p || !isBack(p.key) || p.raw) return;
+  layBackTurns($('pl-sess-stream'), !!(st.status && st.status.back > 0));
 }
 
 function paintSessionPane(reset, fresh) {
@@ -553,8 +562,11 @@ function paintSessionPane(reset, fresh) {
     fresh.forEach(noteWorkbenchEvent);
   }
   // The Planner's own replies carry action blocks: cards, as in its
-  // conversation.
-  if (isBack(p.key) && !p.raw) decorateEvents(box);
+  // conversation. Then the turns: the cards tell an empty reply by them.
+  if (isBack(p.key) && !p.raw) {
+    decorateEvents(box);
+    layBack();
+  }
   runPendingAsync();
   paintSessionStatus();
   // Opened at the newest; after that the pane follows until its reader
@@ -626,7 +638,11 @@ async function loadSession(reset) {
     if (st.sess === p && gen === p.gen && !p.events.length) {
       const box = $('pl-sess-stream');
       if (box && box.querySelector(':scope > .pl-empty')) {
-        box.innerHTML = '<div class="pl-empty">读不到这个会话的记录<span>它不在会话列表里了；在它的“⋯”里重新打开，或到历史里找它</span></div>';
+        // The back session is in no list and has no "⋯": it is not there
+        // before the Planner first worked in it, or on a node not upgraded.
+        box.innerHTML = isBack(p.key)
+          ? '<div class="pl-empty">后台会话还没有记录<span>Planner 还没在后台处理过事，或这台机器的版本还没有后台会话；稍后自动重试</span></div>'
+          : '<div class="pl-empty">读不到这个会话的记录<span>它不在会话列表里了；在它的“⋯”里重新打开，或到历史里找它</span></div>';
       }
     }
   } finally {

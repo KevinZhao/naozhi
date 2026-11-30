@@ -107,7 +107,7 @@ const HANDED = 'handed';
 // for it.
 const ACT_MS = 5000;
 // ACT_WORD names each kind of thing done (planner/note ActKind).
-const ACT_WORD = { note: '旁注', ledger: '台账', ask: '要你处理', dispatch: '派出', report: '汇报', custody: '托管', task: '任务', reap: '收起', handed: '你说的' };
+const ACT_WORD = { note: '旁注', ledger: '台账', ask: '要你处理', dispatch: '派出', report: '汇报', custody: '托管', task: '任务', reap: '收起', handed: '续派' };
 // GONE is said of a line asked for that the ledger does not list.
 const GONE = '这件事已经结束，或不在台账里';
 
@@ -491,8 +491,14 @@ async function load(keep) {
   box.innerHTML = '';
   th.seen = new Set();
   th.byKey = new Map();
-  render(take(Array.isArray(res.entries) ? res.entries : []));
-  if (pending) box.append(pending);
+  const entries = Array.isArray(res.entries) ? res.entries : [];
+  render(take(entries));
+  // The stand-in of a message just sent stays until the record holds the
+  // message (a session's, or the line's own for one handed to the Planner):
+  // read with this page, it would show twice. The message goes out from
+  // this machine only, so the two times are one clock's.
+  const sentAt = pending ? Number(pending.dataset.at) || 0 : 0;
+  if (pending && !entries.some((e) => e && (e.kind === 'user' || e.kind === HANDED) && e.time >= sentAt)) box.append(pending);
   paintEmpty(Array.isArray(res.sessions) ? res.sessions.length > 0 : members().length > 0);
   if (fromEnd) {
     pane.scrollTop = Math.max(0, pane.scrollHeight - fromEnd);
