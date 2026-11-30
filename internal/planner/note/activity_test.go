@@ -3,6 +3,7 @@ package note
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -36,7 +37,8 @@ func TestActivity(t *testing.T) {
 		Journal: r.j,
 		Now:     func() time.Time { return r.now },
 		Item: func(id string) (string, bool) {
-			return map[string]string{"in_ask": "金额按哪个口径", "in_planner": "要不要顺手清理", "in_other": "别的事的提问"}[id], true
+			return map[string]string{"in_ask": "金额按哪个口径", "in_planner": "要不要顺手清理", "in_other": "别的事的提问",
+				"in_line": "多出的实例退不退", "in_trip": "航班改不改签"}[id], true
 		},
 		About: func(id string) string {
 			return map[string]string{"in_planner": a, "in_other": other}[id]
@@ -76,6 +78,13 @@ func TestActivity(t *testing.T) {
 	r.append(journal.KindNotify, "planner:main", map[string]string{"event": "open", "id": "in_planner", "kind": "decision"})
 	r.append(journal.KindNotify, "planner:main", map[string]string{"event": "open", "id": "in_other", "kind": "decision"})
 	step()
+	// The Planner's question about the line itself (D151), of no session,
+	// and one about another line.
+	r.append(journal.KindNotify, "planner:main", map[string]string{"event": "open", "id": "in_line", "kind": "question", "source": front.AskSource(line)})
+	r.append(journal.KindNotify, "planner:main", map[string]string{"event": "open", "id": "in_trip", "kind": "question", "source": front.AskSource("trip")})
+	step()
+	r.append(journal.KindNotify, "planner:main", map[string]string{"event": "close", "id": "in_line", "kind": "question", "source": front.AskSource(line), "closed_by": "user"})
+	step()
 	r.append(journal.KindCustody, a, CustodyData{Event: "sent", Reason: "出错重试", N: 2})
 	step()
 	r.append(journal.KindFront, front.Unit(line), front.Change{Event: front.ChangeItem, Item: "i1234567", Text: "复核金额", By: string(front.FromReport)})
@@ -94,6 +103,8 @@ func TestActivity(t *testing.T) {
 	// marks. Nobody's doing: a health transition, custody's switch and a
 	// message it held back, a worktree removed, a push.
 	r.append(journal.KindFront, front.Unit("trip"), front.Change{Event: front.ChangeMade, Name: "出差"})
+	// A question that expired says why it closed.
+	r.append(journal.KindNotify, "planner:main", map[string]string{"event": "close", "id": "in_trip", "kind": "question", "source": front.AskSource("trip"), "closed_by": "auto", "reason": "Planner 就这件事重新问了"})
 	r.append(journal.KindNotify, other, map[string]string{"event": "task_state", "id": other, "state": "done", "by": "user"})
 	r.append(journal.KindCustody, other, CustodyData{Event: "sent", Reason: "出错重试", N: 1})
 	if _, err := r.n.Write(other, "别的事的旁注", ""); err != nil {
@@ -126,8 +137,10 @@ func TestActivity(t *testing.T) {
 		"task | 标为已完成（会话汇报完成） @" + a,
 		"ledger | 了结一条未了：复核金额（你划掉）",
 		"ledger | 记一条未了：复核金额（会话汇报留下的）",
-		"report | 会话向 Planner 汇报 @" + a,
 		"custody | 托管替你发了一条消息（出错重试） · 第 2 次 @" + a,
+		"ask | 你处理了提问 | 多出的实例退不退",
+		"report | 会话向 Planner 汇报 @" + a,
+		"ask | 提问：多出的实例退不退",
 		"ask | 待你决定：要不要顺手清理 @" + a,
 		"ask | 你处理了提问 | 金额按哪个口径 @" + a,
 		"ask | 提问：金额按哪个口径 @" + a,
@@ -153,8 +166,13 @@ func TestActivity(t *testing.T) {
 
 	// A line with no session yet has its own writes; another line's are its
 	// own.
-	if got := r.n.Activity(nil, "trip", r.now); len(got) != 1 || got[0].Text != "建了这件事「出差」" {
-		t.Errorf("another line's activity = %+v", got)
+	got = r.n.Activity(nil, "trip", r.now)
+	var trip []string
+	for _, x := range got {
+		trip = append(trip, x.Text+" | "+x.Why)
+	}
+	if want := []string{"建了这件事「出差」 | ", "已关闭（Planner 就这件事重新问了） | 航班改不改签", "提问：航班改不改签 | "}; !slices.Equal(trip, want) {
+		t.Errorf("another line's activity = %q, want %q", trip, want)
 	}
 	// Past the window nothing is left, and with no journal nothing is read.
 	if got := r.n.Activity([]string{a}, line, r.now.Add(ActivityWindow+3*time.Hour)); len(got) != 0 {

@@ -36,7 +36,9 @@
 // page merges in the journaled ones from GET /api/planner/notes by time.
 //
 // The Planner's own questions with answers stand at the conversation's end
-// (#pl-cards); the header pins "要你决定 N" to them (also over an opened
+// (#pl-cards), but for one about a line of work (D151), whose whole card the
+// left column keeps and that line's conversation shows; the header pins
+// "要你决定 N" to them (also over an opened
 // session, and in the drawer, which holds the same end), and a desktop's
 // left column keeps one line each that points there (UX review 9). A report
 // line in the conversation (planner_cards.js) opens what it is about
@@ -285,17 +287,34 @@ function replyHtml(it, ref) {
     '<button type="submit" class="pl-btn pri" aria-label="发送回复">发送</button></form>';
 }
 
-// lineOf is the line of work the session item it is about is one of, '' for
-// none (the Planner's own, another node's, a session of no line).
-const lineOf = (it) => (it.unit && it.unit !== PLANNER_KEY && (it.node || 'local') === plannerHost.node ? thingOf(it.unit) : '');
+// ASK_FRONT leads the source of the Planner's question about a line of work
+// (planner/front AskSource, §15.24 D151): the rest is the line's id. Such a
+// question is one a line a day, what the Planner would pick its first
+// answer; its card names the line and stands in the line's conversation too
+// (planner_thing.js), not at the end of the Planner's own.
+const ASK_FRONT = 'ask:front:';
+
+// askLine is the line of work question it is about, '' for any other item
+// and for another node's (its ledger is not this page's to read).
+function askLine(it) {
+  const src = String(it.source || '');
+  return src.startsWith(ASK_FRONT) && isLocalNode(it.node) ? src.slice(ASK_FRONT.length) : '';
+}
+
+// lineOf is the line of work item it is about: the one the Planner asked
+// about, else the one its session is one of; '' for none (the Planner's own
+// question about no line, another node's, a session of no line).
+const lineOf = (it) => askLine(it) || (it.unit && it.unit !== PLANNER_KEY && (it.node || 'local') === plannerHost.node ? thingOf(it.unit) : '');
 
 // titleHtml is a card's title. In the left column (page) the title of a
 // card about a session opens it in the middle column: the line of work it
-// is one of, else the session itself.
+// is one of, else the session itself; the title of the Planner's question
+// about a line opens that line, while the ledger lists it.
 function titleHtml(it, page) {
   const title = esc(it.title || '');
   const key = page && it.unit && it.unit !== PLANNER_KEY && (it.node || 'local') === plannerHost.node ? it.unit : '';
-  const line = key ? lineOf(it) : '';
+  const about = page ? askLine(it) : '';
+  const line = key ? lineOf(it) : thingName(about) ? about : '';
   if (line) return '<button type="button" class="pl-link pl-card-title" data-action="thing-open" data-id="' + escAttr(line) + '" data-key="' + escAttr(key) + '" title="在中栏打开这件事">' + title + '</button>';
   if (key && taskOf(key)) return '<button type="button" class="pl-link pl-card-title" data-action="planner-open-session" data-key="' + escAttr(key) + '" title="在中栏打开这个会话">' + title + '</button>';
   return '<div class="pl-card-title">' + title + '</div>';
@@ -321,7 +340,8 @@ function itemHtml(it, opts = {}) {
 
 // cardBodyHtml is a card's content: its kind and age, title, reason, source
 // and answers, or the reply box of one that takes a typed reply. In the left
-// column (page) a card about a session of a line of work names the line
+// column (page) a card about a line of work (a session of it, or the
+// Planner's question about it) names the line
 // beside its kind, and one that takes a reply leaves out the reason: that a
 // dispatched session waits on your word is what the box under it says.
 function cardBodyHtml(it, kind, ref, page) {
@@ -375,18 +395,29 @@ function waitListHtml() {
 // counts nowhere and has nothing to press but its session.
 const EXPIRED_MS = 12 * 3600 * 1000;
 
-// expiredOf picks those questions from GET /api/inbox's closed items.
+// ASK_SUPERSEDED is why a line's question closed when the Planner asked
+// about the line again (planner/action askSuperseded): the new card took
+// its place.
+const ASK_SUPERSEDED = 'Planner 就这件事重新问了';
+
+// expiredOf picks those questions from GET /api/inbox's closed items, each
+// with its node. Not a line's question a new one took the place of: the new
+// card is listed, and this one would be a second about the line with
+// nothing to press (the line's conversation keeps it).
 function expiredOf(closed) {
   const now = Date.now();
-  return closed.filter((it) => it.kind === 'question' && it.closed_why && now - (Date.parse(it.closed_at) || 0) < EXPIRED_MS);
+  return closed.filter((it) => it.kind === 'question' && it.closed_why && !(askLine(it) && it.closed_why === ASK_SUPERSEDED) &&
+    now - (Date.parse(it.closed_at) || 0) < EXPIRED_MS);
 }
 
 function expiredHtml(it) {
   const target = unitTarget(it.task, it.node);
   const closed = Date.parse(it.closed_at);
   const open = target ? '<div class="pl-card-meta"><button type="button" class="pl-link" data-action="session-select" data-key="' + escAttr(target.key) + '" data-node="' + escAttr(target.node) + '">打开会话</button></div>' : '';
+  const of = thingName(askLine(it));
   return '<div class="pl-card pl-k-question pl-card-expired" role="listitem" data-id="' + escAttr(itemRef(it)) + '">' +
     '<div class="pl-card-top"><span class="pl-kind">提问 · 已过期</span>' +
+      (of ? '<span class="pl-kind-of" title="' + escAttr('这件事：' + of) + '">' + esc(of) + '</span>' : '') +
       (isNaN(closed) ? '' : '<span class="pl-wait" title="' + escAttr(formatAbsTime(closed)) + '">' + esc(timeAgo(closed)) + '</span>') + '</div>' +
     '<div class="pl-card-title">' + esc(it.title || '') + '</div>' +
     '<div class="pl-card-why">' + esc(it.closed_why) + '，不用再回答</div>' + open +
@@ -394,8 +425,10 @@ function expiredHtml(it) {
 }
 
 // isPlannerAsk is a question of the Planner shown with its answers, which the
-// conversation's end lists (paintInlineCards) where it was asked.
-const isPlannerAsk = (it) => it.unit === PLANNER_KEY && (it.node || 'local') === plannerHost.node && !!it.decision;
+// conversation's end lists (paintInlineCards) where it was asked. One about
+// a line of work is not among them: it stands in that line's conversation,
+// and the left column keeps its whole card.
+const isPlannerAsk = (it) => it.unit === PLANNER_KEY && (it.node || 'local') === plannerHost.node && !!it.decision && !askLine(it);
 
 // waitingItems are the items that wait on you to act, as the Home's summary
 // (home_attn.js) lists them: the left column's order, each with its ref on
@@ -440,8 +473,16 @@ function paintLeftToggle() {
   $('planner-main')?.classList.toggle('pl-left-none', none);
 }
 
+// noteItems tells the page the list changed: `open` the refs of the items
+// listed (one taken off ahead of the gateway is not among them), `asked`
+// the lines of work the Planner has a question open about — a line's row
+// says 等你 (fronts.js), and the question's card in the line's conversation
+// answers while the list holds it (planner_thing.js).
 function noteItems() {
-  nzBus.dispatchEvent(new CustomEvent('inbox:items'));
+  nzBus.dispatchEvent(new CustomEvent('inbox:items', { detail: {
+    open: pl.open.map(itemRef),
+    asked: [...new Set(pl.open.map(askLine).filter(Boolean))],
+  } }));
 }
 
 // paintWaitHead writes 要你处理's heading with the count the badge gives.
@@ -711,7 +752,7 @@ export async function fetchInbox() {
   const held = listed.filter((it) => gone.has(itemRef(it)));
   pl.open = listed.filter((it) => !gone.has(itemRef(it)));
   pl.openState = 'read';
-  pl.expired = expiredOf((res && Array.isArray(res.closed)) ? res.closed : []).map((it) => Object.assign({}, it, { node: host }));
+  pl.expired = expiredOf(((res && Array.isArray(res.closed)) ? res.closed : []).map((it) => Object.assign({}, it, { node: host })));
   // Without a socket this node's notify frames do not come either: its new
   // items are told from the list too. With one, the list only marks them seen.
   if (!local || !wsm.isConnected()) notifyNewRemote(host, pl.open);

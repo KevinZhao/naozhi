@@ -9,6 +9,7 @@ import (
 
 	"github.com/naozhi/naozhi/internal/cli/clievent"
 	"github.com/naozhi/naozhi/internal/history"
+	"github.com/naozhi/naozhi/internal/notify"
 	"github.com/naozhi/naozhi/internal/planner/action"
 	"github.com/naozhi/naozhi/internal/planner/custody"
 	"github.com/naozhi/naozhi/internal/planner/note"
@@ -48,6 +49,11 @@ const (
 	// with the line named. It is of no session (Key is ""), and its words
 	// are Text.
 	TalkHanded = "handed"
+	// TalkQuestion is the Planner's question to the user about the line (an
+	// ask block naming it, D151): the card "要你处理" lists, answered there
+	// or here. It is of no session (Key is ""); Item is the inbox item, as
+	// it stands when read — open, or closed with the answer picked.
+	TalkQuestion = "question"
 )
 
 // TalkEntry is one milestone of a line's conversation: an entry of one of
@@ -73,6 +79,8 @@ type TalkEntry struct {
 	Note *note.Note `json:"note,omitempty"`
 	// Text is the user's words of a TalkHanded.
 	Text string `json:"text,omitempty"`
+	// Item is the inbox item of a TalkQuestion.
+	Item *notify.Item `json:"item,omitempty"`
 
 	// closed is Milestone.Closed.
 	closed int64
@@ -247,10 +255,12 @@ type talkView struct {
 	pending int64
 }
 
-// mergeTalk merges the milestones of recs with notes and with said, the
-// user's words to the line handed to the Planner, oldest first; entries of
-// one time keep the order of recs, and of one record its own.
-func mergeTalk(recs []talkRecord, notes []note.Note, said []note.Said) talkView {
+// mergeTalk merges the milestones of recs with notes, with said, the
+// user's words to the line handed to the Planner, and with asked, the
+// Planner's questions about the line, each at the time it was asked, oldest
+// first; entries of one time keep the order of recs, and of one record its
+// own.
+func mergeTalk(recs []talkRecord, notes []note.Note, said []note.Said, asked []notify.Item) talkView {
 	var v talkView
 	titles := map[string]string{}
 	for _, rec := range recs {
@@ -272,6 +282,9 @@ func mergeTalk(recs []talkRecord, notes []note.Note, said []note.Said) talkView 
 	}
 	for _, s := range said {
 		v.entries = append(v.entries, TalkEntry{Kind: TalkHanded, Time: s.Time.UnixMilli(), Text: s.Text})
+	}
+	for _, it := range asked {
+		v.entries = append(v.entries, TalkEntry{Kind: TalkQuestion, Time: it.Created.UnixMilli(), Item: &it})
 	}
 	slices.SortStableFunc(v.entries, func(a, b TalkEntry) int { return cmp.Compare(a.Time, b.Time) })
 	return v
@@ -347,19 +360,23 @@ func pageAfter(v talkView, after int64, limit int) (entries []TalkEntry, more bo
 	return es[:cut], true, es[cut-1].Time
 }
 
-// lateReplies are the replies of v written before after that a reader with
-// everything up to after may not have: the ones whose turn ended at after or
-// later, and the ones the record's end closed (a session that stopped with
-// no result). They are found only in records read from before after, which
-// is what a caller's hold is for (fronts_talk.go). At most one per record: a
-// turn's last reply before after whose turn ended since.
+// lateReplies are the entries of v from before after that a reader with
+// everything up to after may not have as they stand now. The replies whose
+// turn ended at after or later, and the ones the record's end closed (a
+// session that stopped with no result): they are found only in records read
+// from before after, which is what a caller's hold is for (fronts_talk.go),
+// at most one per record, a turn's last reply before after whose turn ended
+// since. And the Planner's questions that closed at after or later: the
+// reader has the card open, and takes it again closed, with its answer.
 func lateReplies(v talkView, after int64) []TalkEntry {
 	var out []TalkEntry
 	for _, e := range v.entries {
 		if e.Time >= after {
 			break
 		}
-		if (e.Kind == TalkReply || e.Kind == TalkReport) && (e.closed == 0 || e.closed >= after) {
+		switch {
+		case (e.Kind == TalkReply || e.Kind == TalkReport) && (e.closed == 0 || e.closed >= after),
+			e.Kind == TalkQuestion && e.Item.State == notify.StateClosed && e.Item.ClosedAt.UnixMilli() >= after:
 			out = append(out, e)
 		}
 	}

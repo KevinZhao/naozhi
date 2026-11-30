@@ -63,6 +63,9 @@ const (
 	// finding's question leaves room for.
 	maxFindingOptions = 4
 	optionRunes       = 80
+	// askWhyRunes caps an ask's why, "…" included: a few lines on the card,
+	// and the push's body with the question.
+	askWhyRunes       = 200
 	workspaceRefRunes = 128
 	// goalRunes caps a dispatch's goal (D103).
 	goalRunes = 60
@@ -172,6 +175,14 @@ type Ask struct {
 	// Finding is the patrol finding the question is about, by its ref: it
 	// counts against the day's cap of findings put to the user.
 	Finding string `json:"finding,omitempty"`
+	// Front is the line of work the question is about, by its ID in the
+	// ledger (§15.24, D151): what waits on the user's word there, put as one
+	// question with what the Planner would pick as the first option. A line
+	// is asked about once a day.
+	Front string `json:"front,omitempty"`
+	// Why is what the first option goes by, the card's line under the
+	// question; "" leaves the card's own.
+	Why string `json:"why,omitempty"`
 	// Trimmed is how many options were cut to optionRunes, "…" included: a
 	// question is worth asking even if an option ran long, so the Planner is
 	// told in the receipt instead of the block refused.
@@ -1060,6 +1071,22 @@ func (a *Ask) validate() error {
 			return fmt.Errorf("第 %d 个选项超过 %d 字，截断后与第 %d 个相同，请缩短", long+1, optionRunes, other+1)
 		}
 		a.Options[i] = o
+	}
+	// A reason that ran long is cut, as an option is: the question is worth
+	// asking all the same, and the card shows what is left of it.
+	a.Front, a.Why = strings.TrimSpace(a.Front), strings.Join(strings.Fields(a.Why), " ")
+	if utf8.RuneCountInString(a.Why) > askWhyRunes {
+		a.Why = textutil.TruncateRunesNoEllipsis(a.Why, askWhyRunes-1) + "…"
+	}
+	switch {
+	case a.Front == "":
+	case !front.ValidID(a.Front):
+		return errors.New("front 要写已有工作线的 id（快照里方括号中的那个）；不是哪条线上的事就不填")
+	case a.Finding != "":
+		// A finding's question is the patrol's to count, by the finding.
+		return errors.New("带 finding 的 ask 不带 front（巡查的发现不按工作线算），去掉 front 重发")
+	case len(a.Options) == 0:
+		return errors.New("带 front 的 ask 要给 options（你建议的排第一个，依据写在 why）")
 	}
 	a.Task = strings.TrimSpace(a.Task)
 	if a.Task == "" {

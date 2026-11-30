@@ -401,6 +401,21 @@ func (n *Notifier) Item(id string) (Item, bool) {
 	return Item{}, false
 }
 
+// Sourced returns the items source opened that are open or still kept
+// closed, the oldest first.
+func (n *Notifier) Sourced(source string) []Item {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var out []Item
+	for _, it := range n.items {
+		if it.Source == source {
+			out = append(out, it)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Item) int { return a.Created.Compare(b.Created) })
+	return out
+}
+
 // Counts returns the open counts the inbox_count frame carries.
 func (n *Notifier) Counts() Counts {
 	n.mu.Lock()
@@ -728,7 +743,12 @@ func (n *Notifier) closeLocked(i int, by Closer, answer Action) journalLine {
 	it := &n.items[i]
 	it.State, it.ClosedBy, it.ClosedAt = StateClosed, by, n.cfg.Clock.Now()
 	if answer != "" {
-		it.Decision.Answer = answer
+		// A new Decision, the old one left as it was: the items List, Item
+		// and Sourced handed out share it, and their callers read them (an
+		// HTTP answer being encoded) without the lock.
+		d := *it.Decision
+		d.Answer = answer
+		it.Decision = &d
 	}
 	return journalLine{it.Unit, it.WS, notifyData{Event: "close", ID: it.ID, Kind: it.Kind, Source: it.Source, ClosedBy: by, Answer: answer}}
 }

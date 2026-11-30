@@ -558,10 +558,16 @@ function actionCardHtml(raw) {
       (a.why ? '<div class="pl-act-why">' + esc(str(a.why)) + '</div>' : '') +
       (link ? '<div class="pl-act-link">' + link + '</div>' : '') + '</div>';
   }
+  // A question about a line of work (its "front", D151) names the line, and
+  // says why the first answer is the one put forward.
   const opts = (Array.isArray(a.options) ? a.options : []).filter(isStr).map((o) => '<span class="pl-act-opt">' + esc(o) + '</span>').join('');
   const task = str(a.task);
-  return '<div class="pl-act pl-act-ask"><div class="pl-act-h">问你' + findingTagHtml(a) + '</div>' +
+  const line = FRONT_CODE_RE.test('front:' + str(a.front)) ? str(a.front) : '';
+  const why = oneLine(str(a.why));
+  return '<div class="pl-act pl-act-ask"><div class="pl-act-h">问你' + findingTagHtml(a) +
+      (line ? ' · <span class="pl-fname" data-id="' + escAttr(line) + '">' + esc('「' + frontLine(line).name + '」') + '</span>' : '') + '</div>' +
     '<div class="pl-act-q">' + esc(str(a.question)) + '</div>' +
+    (why ? '<div class="pl-act-why">' + esc(why) + '</div>' : '') +
     (opts ? '<div class="pl-act-opts">' + opts + '</div>' : '') +
     (task ? '<div class="pl-act-why">你的回答会直接送到：</div><div class="pl-scards">' + sessionCardHtml(task) + '</div>' : '') + '</div>';
 }

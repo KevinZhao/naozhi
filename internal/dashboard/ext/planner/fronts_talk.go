@@ -9,6 +9,7 @@ import (
 
 	"github.com/naozhi/naozhi/internal/cli/clievent"
 	"github.com/naozhi/naozhi/internal/dashboard/httputil"
+	"github.com/naozhi/naozhi/internal/notify"
 	"github.com/naozhi/naozhi/internal/planner/front"
 	"github.com/naozhi/naozhi/internal/planner/note"
 	"github.com/naozhi/naozhi/internal/planner/task"
@@ -22,8 +23,12 @@ import (
 // dispatch's first message, each turn's last reply, the question cards, the
 // reports, the Planner's notes) merged by time, each with its session's key
 // and title, and with them what the user said to the line that went to the
-// Planner because no session could take it (kind "handed", of no session). A session put away is read from the event log kept for it; one
-// that is gone with no such record has nothing to read and is only listed.
+// Planner because no session could take it (kind "handed", of no session)
+// and the Planner's questions to the user about the line (kind "question",
+// of no session: the inbox item, answered through POST /api/inbox/decide as
+// the card in "要你处理" is). A session put away is read from the event log
+// kept for it; one that is gone with no such record has nothing to read and
+// is only listed.
 //
 //   - no cursor: the latest page, with the line's sessions and what each
 //     is doing, and "mark" to ask the next news from;
@@ -41,7 +46,9 @@ import (
 // is given with the news. Asked without it, such a reply shows only on a
 // fresh read. The mark itself is re-admitted and a late reply may come
 // twice: a caller drops the entries it has already (by key and the event's
-// uuid, the note's ID, or the time of words handed over).
+// uuid, the note's ID, or the time of words handed over). A question the
+// caller has open comes again once it closed, as it then stands: the caller
+// puts it in the open one's place (by the item's ID).
 //
 // It reads like the ledger does: to any caller past the page's auth, and
 // not through a reverse node's `api` routes.
@@ -79,6 +86,10 @@ func (h *Handler) SetTasks(b *task.Board) { h.tasks = b }
 // SetNotes wires the session side notes, for the Planner's in a line's
 // conversation; nil shows none.
 func (h *Handler) SetNotes(n *note.Notes) { h.notes = n }
+
+// SetInbox wires the inbox, for the Planner's questions about a line in its
+// conversation; nil shows none.
+func (h *Handler) SetInbox(n *notify.Notifier) { h.inbox = n }
 
 // SetSessions wires the router and the send engine (Sessions); nil reads no
 // record and refuses a message to a line.
@@ -192,7 +203,7 @@ func (h *Handler) HandleFrontTalk(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		notes, said := h.journaled(keys, f.ID, time.UnixMilli(after), now)
-		v := mergeTalk(recs, notes, said)
+		v := mergeTalk(recs, notes, said, h.asked(f.ID))
 		entries, more, next := pageAfter(v, after, limit)
 		resp.Entries, resp.HasMore = append(lateReplies(v, after), entries...), more
 		if resp.Mark = next; !more {
@@ -212,10 +223,11 @@ func (h *Handler) HandleFrontTalk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	notes, said := h.journaled(keys, f.ID, time.Time{}, now)
+	asked := h.asked(f.ID)
 	var v talkView
 	var p talkPage
 	for {
-		v = mergeTalk(recs, notes, said)
+		v = mergeTalk(recs, notes, said, asked)
 		if p = pageBefore(v, before, limit); !p.short || r.Context().Err() != nil {
 			break
 		}
@@ -276,6 +288,15 @@ func (h *Handler) journaled(keys []string, line string, since, now time.Time) ([
 		return nil, nil
 	}
 	return h.notes.Talk(keys, line, since, now)
+}
+
+// asked are the Planner's questions to the user about line, open or still
+// kept closed (the inbox keeps a closed item a week), the oldest first.
+func (h *Handler) asked(line string) []notify.Item {
+	if h.inbox == nil {
+		return nil
+	}
+	return h.inbox.Sourced(front.AskSource(line))
 }
 
 // writeTalk writes resp, its events as the wire shows a record's entries
