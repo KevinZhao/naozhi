@@ -187,9 +187,10 @@ func (h *Habits) Dispatched(workspace, topic, title, key string) {
 	if !due || h.cfg.Inbox == nil || h.named(topic, runs) {
 		return
 	}
-	// Asked once the card stands, the one this call opened or one still
-	// open from before: a card not opened is tried again at the next
-	// dispatch.
+	// Add leaves a card standing either way, the one this call opened or
+	// one of this topic still open from before, so the topic is asked about
+	// from here on. Not marked before it: a dispatch that got no further
+	// than the count is asked about at the next one.
 	h.cfg.Inbox.Add(h.card(workspace, topic, runs, now))
 	h.mu.Lock()
 	h.topicLocked(workspace, topic).Asked = now
