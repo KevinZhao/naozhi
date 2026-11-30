@@ -3,11 +3,13 @@ package server
 import (
 	"context"
 	"errors"
-	"github.com/naozhi/naozhi/internal/cli"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/naozhi/naozhi/internal/cli"
+	"github.com/naozhi/naozhi/internal/sessionkey"
 
 	"github.com/naozhi/naozhi/internal/cli/clievent"
 	"github.com/naozhi/naozhi/internal/planner/agent"
@@ -53,7 +55,7 @@ func TestPlannerTurnSources(t *testing.T) {
 	s := &Server{hub: &Hub{engine: &sendEngine{}}}
 	turns := &s.hub.engine.plannerTurns
 	origin := func(src agent.Source) *plannerOrigin {
-		return &plannerOrigin{key: agent.Key, src: src, turns: turns, notify: nopNotifier{}}
+		return &plannerOrigin{key: sessionkey.PlannerMainKey, src: src, turns: turns, notify: nopNotifier{}}
 	}
 	user, scout, receipt := origin(agent.SourceUser), origin(agent.SourceScout), origin(agent.SourceReceipt)
 	steps := []struct {
@@ -72,7 +74,7 @@ func TestPlannerTurnSources(t *testing.T) {
 	}
 	for _, st := range steps {
 		st.do()
-		if got := s.PlannerTurnSources(agent.Key); !slices.Equal(got, st.want) {
+		if got := s.PlannerTurnSources(sessionkey.PlannerMainKey); !slices.Equal(got, st.want) {
 			t.Errorf("%s: sources = %q, want %q", st.name, got, st.want)
 		}
 		if got := s.PlannerTurnSources("task:0a1b2c3d4e5f"); len(got) != 0 {
@@ -92,27 +94,27 @@ func TestPlannerTurnsCarriedOver(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			var before plannerTurns
 			before.load(ctx, path)
-			o := &plannerOrigin{key: agent.Key, src: src, turns: &before, notify: nopNotifier{}}
+			o := &plannerOrigin{key: sessionkey.PlannerMainKey, src: src, turns: &before, notify: nopNotifier{}}
 			o.Begin(ctx, turn.TurnInfo{Role: turn.RoleHead})
 			cancel() // shutdown: the shim keeps the turn, the Send gives up
 			o.Finish(ctx, turn.Outcome{Err: context.Canceled})
 
 			var after plannerTurns
 			after.load(context.Background(), path)
-			if got := after.sources(agent.Key); !slices.Equal(got, []agent.Source{src}) {
+			if got := after.sources(sessionkey.PlannerMainKey); !slices.Equal(got, []agent.Source{src}) {
 				t.Fatalf("carried over = %q, want [%s]", got, src)
 			}
 			after.resulted("task:0a1b2c3d4e5f")
-			if got := after.sources(agent.Key); len(got) != 1 {
+			if got := after.sources(sessionkey.PlannerMainKey); len(got) != 1 {
 				t.Errorf("another key's result answered it: %q", got)
 			}
-			after.resulted(agent.Key)
-			if got := after.sources(agent.Key); len(got) != 0 {
+			after.resulted(sessionkey.PlannerMainKey)
+			if got := after.sources(sessionkey.PlannerMainKey); len(got) != 0 {
 				t.Errorf("after its result = %q, want none", got)
 			}
 			var again plannerTurns
 			again.load(context.Background(), path)
-			if got := again.sources(agent.Key); len(got) != 0 {
+			if got := again.sources(sessionkey.PlannerMainKey); len(got) != 0 {
 				t.Errorf("answered request carried over again: %q", got)
 			}
 		})
@@ -147,8 +149,8 @@ func TestSettlePlannerTurns(t *testing.T) {
 			var before plannerTurns
 			before.load(context.Background(), path)
 			// Two requests side by side, cut across by the restart.
-			before.begin(agent.Key, agent.SourceScout, nil, "")
-			before.begin(agent.Key, agent.SourceScout, nil, "")
+			before.begin(sessionkey.PlannerMainKey, agent.SourceScout, nil, "")
+			before.begin(sessionkey.PlannerMainKey, agent.SourceScout, nil, "")
 
 			s := &Server{hub: &Hub{engine: &sendEngine{}}}
 			turns := &s.hub.engine.plannerTurns
@@ -156,7 +158,7 @@ func TestSettlePlannerTurns(t *testing.T) {
 			var replayed string
 			var judged []agent.Source
 			s.SettlePlannerTurns(func(key string, _ cli.TurnWatermark, _ bool) (string, bool, bool) {
-				if key != agent.Key {
+				if key != sessionkey.PlannerMainKey {
 					t.Errorf("asked about %q", key)
 				}
 				return tc.turn.text, tc.turn.ended, tc.turn.running
@@ -167,13 +169,13 @@ func TestSettlePlannerTurns(t *testing.T) {
 			if replayed != tc.wantReplay || !slices.Equal(judged, tc.wantJudged) {
 				t.Errorf("delivered %q judged by %q, want %q by %q", replayed, judged, tc.wantReplay, tc.wantJudged)
 			}
-			turns.begin(agent.Key, agent.SourceUser, nil, "")
-			if got := s.PlannerTurnSources(agent.Key); !slices.Equal(got, tc.wantSources) {
+			turns.begin(sessionkey.PlannerMainKey, agent.SourceUser, nil, "")
+			if got := s.PlannerTurnSources(sessionkey.PlannerMainKey); !slices.Equal(got, tc.wantSources) {
 				t.Errorf("user turn's sources = %q, want %q", got, tc.wantSources)
 			}
 			var again plannerTurns
 			again.load(context.Background(), path)
-			if got := again.sources(agent.Key); !tc.turn.running && !slices.Equal(got, []agent.Source{agent.SourceUser}) {
+			if got := again.sources(sessionkey.PlannerMainKey); !tc.turn.running && !slices.Equal(got, []agent.Source{agent.SourceUser}) {
 				t.Errorf("ledger after settling = %q, want the user turn only", got)
 			}
 		})
@@ -221,20 +223,20 @@ func TestPlannerTurnWords(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "turns.json")
 	var before plannerTurns
 	before.load(context.Background(), path)
-	before.begin(agent.Key, agent.SourceUser, &agent.Words{Text: "都合并"}, "")
-	before.begin(agent.Key, agent.SourceReceipt, nil, "")
+	before.begin(sessionkey.PlannerMainKey, agent.SourceUser, &agent.Words{Text: "都合并"}, "")
+	before.begin(sessionkey.PlannerMainKey, agent.SourceReceipt, nil, "")
 
 	s := &Server{hub: &Hub{engine: &sendEngine{}}}
 	turns := &s.hub.engine.plannerTurns
 	turns.load(context.Background(), path)
-	id := turns.begin(agent.Key, agent.SourceAnswer, &agent.Words{Text: "发", Question: "发版吗"}, "")
-	got := s.PlannerTurnWords(agent.Key)
+	id := turns.begin(sessionkey.PlannerMainKey, agent.SourceAnswer, &agent.Words{Text: "发", Question: "发版吗"}, "")
+	got := s.PlannerTurnWords(sessionkey.PlannerMainKey)
 	if len(got) != 2 || got[0].Text != "都合并" || got[1].Text != "发" || got[1].Question != "发版吗" {
 		t.Fatalf("words = %+v", got)
 	}
 	turns.finish(id)
-	s.PlannerResult(agent.Key)
-	if got := s.PlannerTurnWords(agent.Key); len(got) != 0 {
+	s.PlannerResult(sessionkey.PlannerMainKey)
+	if got := s.PlannerTurnWords(sessionkey.PlannerMainKey); len(got) != 0 {
 		t.Errorf("words after the turns ended = %+v", got)
 	}
 }
@@ -247,8 +249,8 @@ func TestPlannerResult_AnswersMergedBatch(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var before plannerTurns
 	before.load(ctx, path)
-	receipt := &plannerOrigin{key: agent.Key, src: agent.SourceUnrun, turns: &before, notify: nopNotifier{}}
-	user := &plannerOrigin{key: agent.Key, src: agent.SourceUser, said: &agent.Words{Text: "发吧"}, turns: &before, notify: nopNotifier{}}
+	receipt := &plannerOrigin{key: sessionkey.PlannerMainKey, src: agent.SourceUnrun, turns: &before, notify: nopNotifier{}}
+	user := &plannerOrigin{key: sessionkey.PlannerMainKey, src: agent.SourceUser, said: &agent.Words{Text: "发吧"}, turns: &before, notify: nopNotifier{}}
 	receipt.Begin(ctx, turn.TurnInfo{Role: turn.RoleHead})
 	user.Begin(ctx, turn.TurnInfo{Role: turn.RoleHead})
 	cancel() // shutdown: the shim keeps the merged turn
@@ -261,13 +263,13 @@ func TestPlannerResult_AnswersMergedBatch(t *testing.T) {
 	s.SettlePlannerTurns(func(string, cli.TurnWatermark, bool) (string, bool, bool) {
 		return "", false, true // still running on the reattached CLI
 	}, func(string, string) { t.Error("nothing ended while down") })
-	s.PlannerResult(agent.Key) // the merged batch's one result
+	s.PlannerResult(sessionkey.PlannerMainKey) // the merged batch's one result
 
-	turns.begin(agent.Key, agent.SourceReminder, nil, "")
-	if got := s.PlannerTurnWords(agent.Key); len(got) != 0 {
+	turns.begin(sessionkey.PlannerMainKey, agent.SourceReminder, nil, "")
+	if got := s.PlannerTurnWords(sessionkey.PlannerMainKey); len(got) != 0 {
 		t.Errorf("next turn's words = %+v, want none", got)
 	}
-	if got := s.PlannerTurnSources(agent.Key); !slices.Equal(got, []agent.Source{agent.SourceReminder}) {
+	if got := s.PlannerTurnSources(sessionkey.PlannerMainKey); !slices.Equal(got, []agent.Source{agent.SourceReminder}) {
 		t.Errorf("next turn's sources = %q, want [reminder]", got)
 	}
 }
@@ -283,7 +285,7 @@ func TestRelayTarget(t *testing.T) {
 		{"task:ab12", true, ""},
 		{"dashboard:direct:u:general", true, ""},
 		{"task:gone", false, "找不到会话"},
-		{agent.Key, true, "不接收转达"},
+		{sessionkey.PlannerMainKey, true, "不接收转达"},
 		{"scout:r1", true, "不接收转达"},
 		{"cron:j1", true, "不接收转达"},
 		{"sys:d1", true, "不接收转达"},

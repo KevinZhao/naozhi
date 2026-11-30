@@ -17,6 +17,7 @@ import (
 	"github.com/naozhi/naozhi/internal/datadir"
 	"github.com/naozhi/naozhi/internal/planner/agent"
 	"github.com/naozhi/naozhi/internal/session/sessionview"
+	"github.com/naozhi/naozhi/internal/sessionkey"
 )
 
 // plannerFileSessions is the router as the Planner sees it: planner:main
@@ -26,7 +27,7 @@ type plannerFileSessions struct{}
 const plannerFileRef = "dashboard:direct:a:general"
 
 func (plannerFileSessions) State(key string) agent.SessionState {
-	if key == agent.Key || key == plannerFileRef {
+	if key == sessionkey.PlannerMainKey || key == plannerFileRef {
 		return agent.SessionState{Exists: true, Alive: true, SessionID: "sid"}
 	}
 	return agent.SessionState{}
@@ -57,6 +58,7 @@ func (*plannerFileTurns) PlannerTurnWords(string) []agent.Words    { return nil 
 func (*plannerFileTurns) PlannerReceipt(string, string)            {}
 func (*plannerFileTurns) PlannerNote(string, string)               {}
 func (*plannerFileTurns) DropPlannerQueue(string)                  {}
+func (*plannerFileTurns) PlannerPending(string) int                { return 0 }
 
 func (f *plannerFileTurns) sent() ([]string, [][]clievent.Attachment) {
 	f.mu.Lock()

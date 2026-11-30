@@ -112,41 +112,6 @@ func TestReportAlsoSentByPeer(t *testing.T) {
 	})
 }
 
-// TestStoppedProgressWhileChatting (D114): progress from a session stopped
-// asks the Planner to act on what holds at the turn's end, so while the
-// user is chatting with the Planner its check waits, the turn end left
-// unchecked on disk, and runs afresh once they are quiet: still stopped, the
-// line says so; with a turn of the session's own since, it does not.
-func TestStoppedProgressWhileChatting(t *testing.T) {
-	for _, later := range []bool{false, true} {
-		e := endedRunner(t)
-		quiet := e.now.Add(5 * time.Minute)
-		e.r.cfg.ChatQuiet = func() time.Time { return quiet }
-		e.reportEnd(reportReply("progress", "跑了一半"))
-		if len(e.g.told) != 0 || len(e.held) != 1 {
-			t.Fatalf("while chatting: told %q, held %d, want the check waiting", e.g.told, len(e.held))
-		}
-		if m, _ := e.side.Get(e.key); m.Turn == nil || !m.Turn.Check {
-			t.Fatalf("turn = %+v, want it unchecked on disk", m.Turn)
-		}
-		if later {
-			// The user has the session go another way; that turn's own
-			// receipt is told as ever.
-			e.wait(time.Minute)
-			e.end("换了个做法，在跑")
-		}
-		e.wait(5 * time.Minute)
-		e.fire()
-		i := slices.IndexFunc(e.g.told, func(x string) bool { return strings.Contains(x, "汇报：进度") })
-		if i < 0 {
-			t.Fatalf("later %v: told %q, want the line once quiet", later, e.g.told)
-		}
-		if got := strings.Contains(e.g.told[i], "不会自己接着做"); got == later {
-			t.Errorf("later %v: line = %q, want the stopped hint: %v", later, e.g.told[i], !later)
-		}
-	}
-}
-
 // TestProgressClassLater (D114): a progress report's line and a dispatch's
 // receipt go through TellLater, the one the agent holds while the user is
 // chatting; done, blocked and need_user, and a failed dispatch, are told at

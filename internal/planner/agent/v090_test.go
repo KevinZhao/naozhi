@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -152,10 +151,10 @@ func TestShiftChangeParks(t *testing.T) {
 		sess.mu.Lock()
 		sess.st.SessionID = "s1" // the new conversation said something
 		sess.mu.Unlock()
-		oldPrompt(a)
+		bigConversation(t, a, sess, now)
 		a.reconcile(ctx)
 	}
-	saved, err := os.ReadFile(filepath.Join(lay.PlannerHandoffRoot(), fmt.Sprintf("2026-11-18-v%d.md", PromptVersion)))
+	saved, err := os.ReadFile(filepath.Join(lay.PlannerHandoffRoot(), "2026-11-18-c1.md"))
 	if err != nil || string(saved) != "## 等你定\n- 搁置 1 条，见 parked.md" {
 		t.Fatalf("11-18 handoff = %q, %v", saved, err)
 	}

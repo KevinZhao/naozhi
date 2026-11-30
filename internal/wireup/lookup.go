@@ -7,17 +7,17 @@ import (
 
 // LookupDeliver is reader.Config.Deliver over the Planner: a lookup's
 // answer as a turn of its own from agent.SourceLookup, which may only
-// notify, promise and ask.
-func LookupDeliver(a *agent.Agent) func(block string) error {
-	return func(block string) error { return a.Wake(agent.SourceLookup, nil, block) }
+// notify, promise and ask, in the session that asked for it.
+func LookupDeliver(p *agent.Pair) func(by, block string) error {
+	return func(by, block string) error { return p.WakeFor(by, agent.SourceLookup, nil, block) }
 }
 
 // PlannerLookup is action.Config.Lookup over the readers. A question asked
 // today, or running, starts no run; its answer still comes as a turn of its
 // own, which says so, so the receipt says nothing of it.
-func PlannerLookup(r *reader.Reader) func(q, why string) error {
-	return func(q, why string) error {
-		_, err := r.Lookup(q, why)
+func PlannerLookup(r *reader.Reader) func(q, why, by string) error {
+	return func(q, why, by string) error {
+		_, err := r.Lookup(q, why, by)
 		return err
 	}
 }

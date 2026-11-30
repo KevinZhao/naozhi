@@ -17,7 +17,9 @@ import (
 // Snapshot budget: the whole block stays near 2k tokens, so the Planner's
 // context grows by a bounded amount per message whatever the fleet size.
 // Every open promise's ID is listed past it all the same: the Planner closes
-// a promise by its ID, and has no other place to read it from.
+// a promise by its ID, and has no other place to read it from. So are the
+// sessions just dispatched: the snapshot is the one place the front is told
+// their keys, and they are forgotten once a turn ran with it.
 const (
 	// snapshotMaxRunes leaves the sessions the 2,000 runes they had before
 	// the fronts and routines were listed (§15.17).
@@ -29,6 +31,9 @@ const (
 	snapshotMaxFronts   = 10
 	snapshotMaxRoutines = 8
 	cutNoticeRunes      = 32
+	// dispatchedTitleRunes caps a dispatched session's title in its line,
+	// which is kept whole.
+	dispatchedTitleRunes = 60
 	// promiseRunes is what the promise lines take before their texts are
 	// cut, to no less than promiseTextRunes each.
 	promiseRunes     = snapshotMaxRunes / 2
@@ -82,6 +87,9 @@ type snapshotInput struct {
 	// line has, and how many are under none.
 	Items []front.Item
 	Units []health.Unit
+	// Dispatched are the sessions the front dispatched that no snapshot
+	// listed yet.
+	Dispatched []Dispatched
 	// Label is a unit's title, Name its cross-session name, Workspace a
 	// workspace ID's name; any may return "".
 	Label     func(id string) string
@@ -112,7 +120,7 @@ func running(u health.Unit) bool {
 // renderSnapshot renders the deterministic <naozhi-snapshot> block the
 // gateway puts before each user message: the same input gives the same
 // bytes. Over the budget, trailing lines give way to a count, save the
-// promise lines, which are always kept.
+// promise lines and the sessions just dispatched, which are always kept.
 func renderSnapshot(in snapshotInput) string {
 	full, _ := renderSnapshotKey(in)
 	return full
@@ -128,7 +136,9 @@ func renderSnapshotKey(in snapshotInput) (full, key string) {
 	// times[i] is lines[i]'s time, left out of the key, and tails[i] what
 	// follows it (a session's conclusion), kept in the key.
 	var times, tails []string
-	keepFrom, keepTo := 0, 0 // the promise section, lines[keepFrom:keepTo]
+	// kept are the sections never cut, each lines[from:to]: the promises,
+	// the sessions just dispatched.
+	var kept [][2]int
 	if in.Waiting != nil {
 		items := slices.Clone(in.Waiting)
 		slices.SortStableFunc(items, func(a, b Waiting) int { return a.Created.Compare(b.Created) })
@@ -157,10 +167,10 @@ func renderSnapshotKey(in snapshotInput) (full, key string) {
 			}
 			return a.Due.Compare(b.Due)
 		})
-		keepFrom = len(lines)
+		from := len(lines)
 		lines = append(lines, fmt.Sprintf("未完成的承诺（%d）：", len(items)))
 		lines = append(lines, promiseLines(items, in.Now.Location())...)
-		keepTo = len(lines)
+		kept = append(kept, [2]int{from, len(lines)})
 	}
 	if in.Fronts != nil {
 		left := map[string]int{}
@@ -188,6 +198,15 @@ func renderSnapshotKey(in snapshotInput) (full, key string) {
 			}
 			lines = append(lines, routineLine(r))
 		}
+	}
+
+	if len(in.Dispatched) > 0 {
+		from := len(lines)
+		lines = append(lines, fmt.Sprintf("刚派出的会话（%d，派活不另起回合，这里是它们的 key 与所在的工作线）：", len(in.Dispatched)))
+		for _, d := range in.Dispatched {
+			lines = append(lines, dispatchedLine(d))
+		}
+		kept = append(kept, [2]int{from, len(lines)})
 	}
 
 	var units []health.Unit
@@ -236,9 +255,15 @@ func renderSnapshotKey(in snapshotInput) (full, key string) {
 	head := textutil.SnapshotOpen + in.Now.Format("2006-01-02 15:04 MST") + "\">"
 	const tail = textutil.SnapshotClose
 	budget := snapshotMaxRunes - utf8.RuneCountInString(head) - utf8.RuneCountInString(tail) - 2
-	// The promise lines are kept, the rest share what they leave.
-	for _, line := range lines[keepFrom:keepTo] {
-		budget -= utf8.RuneCountInString(line) + 1
+	// The kept lines are written whatever they take, the rest share what
+	// they leave.
+	keep := func(i int) bool {
+		return slices.ContainsFunc(kept, func(r [2]int) bool { return i >= r[0] && i < r[1] })
+	}
+	for i, line := range lines {
+		if keep(i) {
+			budget -= utf8.RuneCountInString(line) + 1
+		}
 	}
 	// The session lines come last, so the last line is one that may be cut.
 	last := len(lines) - 1
@@ -247,7 +272,7 @@ func renderSnapshotKey(in snapshotInput) (full, key string) {
 	b.WriteString(head + "\n")
 	cut := 0
 	for i, line := range lines {
-		if i >= keepFrom && i < keepTo {
+		if keep(i) {
 			b.WriteString(line + "\n")
 			keyLines = append(keyLines, line)
 			continue
@@ -306,6 +331,21 @@ func frontLine(f front.Front, left int) string {
 	// The Planner often writes the verb itself ("等客户确认").
 	if w := strings.TrimSpace(strings.TrimPrefix(f.Waiting, "等")); w != "" {
 		line += "（等 " + w + "）"
+	}
+	return line
+}
+
+// dispatchedLine is a session just dispatched as the snapshot lists it: its
+// title and key, and the line of work it went on.
+func dispatchedLine(d Dispatched) string {
+	line := "- " + textutil.TruncateRunes(d.Title, dispatchedTitleRunes) + "（" + d.Key + "）"
+	switch {
+	case d.Front != "" && d.FrontName != "":
+		line += " · 工作线 [" + d.Front + "] " + d.FrontName
+	case d.Front != "":
+		line += " · 工作线 [" + d.Front + "]"
+	default:
+		line += " · 没有挂工作线"
 	}
 	return line
 }

@@ -45,6 +45,7 @@ import (
 	"github.com/naozhi/naozhi/internal/selfupdate"
 	"github.com/naozhi/naozhi/internal/server"
 	"github.com/naozhi/naozhi/internal/session"
+	"github.com/naozhi/naozhi/internal/sessionkey"
 	"github.com/naozhi/naozhi/internal/shim"
 	"github.com/naozhi/naozhi/internal/sysession"
 	"github.com/naozhi/naozhi/internal/transcribe"
@@ -336,11 +337,13 @@ func main() {
 	// the front blocks and the user, and closed by the hourly GitHub
 	// refresh once their pull request or issue is.
 	fronts := front.New(sessionLayout.PlannerFrontsPath(), nil)
-	// The global Planner (planner:main); Start below, once the turn entry and
-	// the health machine exist. Built even when planner.enabled is off, so
-	// /api/planner answers "off" rather than 404.
+	// The Planner's two sessions (planner:main for the user, planner:bg for the
+	// rest, D148) behind one set of methods, each source's turns going to its
+	// session; Start below, once the turn entry and the health machine exist.
+	// Built even when planner.enabled is off, so /api/planner answers "off"
+	// rather than 404.
 	home, _ := os.UserHomeDir()
-	plannerAgent := agent.New(agent.Config{
+	plannerAgent := agent.NewPair(agent.Config{
 		Enabled:    cfg.Planner.Enabled,
 		Layout:     sessionLayout,
 		Home:       home,
@@ -771,7 +774,7 @@ func main() {
 		Outputs:          activities,
 		Notes:            notes,
 		Digests:          digests,
-		Planner:          plannerAgent,
+		Planner:          plannerAgent.Front,
 		Scout:            scouter,
 		Lookups:          lookups,
 		Fronts:           fronts,
@@ -900,29 +903,32 @@ func main() {
 	go notifier.Run(ctx)
 	promises.SetReminder(wireup.PromiseReminder{Notify: notifier, Note: plannerAgent.Note, Planner: plannerAgent.Wake})
 	go promises.Run(ctx)
-	// The Planner's action blocks (§6.2): parsed from planner:main's turn
-	// results; a dispatch starts a task: session at once (D88), and a task left
-	// 进行中 after it reported, or that ended a turn without reporting, gets
-	// the Planner a receipt.
+	// The Planner's action blocks (§6.2): parsed from the turn results of its
+	// two sessions; a dispatch starts a task: session at once (D88), and a task
+	// left 进行中 after it reported, or that ended a turn without reporting,
+	// gets the back Planner a receipt.
 	actions = action.New(action.Config{
-		Planner:          agent.Key,
-		Inbox:            notifier,
-		Promises:         promises,
-		Workspaces:       plannerState.Workspaces,
-		Sessions:         sidecars,
-		Tasks:            tasks,
-		Brief:            briefer.Hold,
-		Spawn:            wireup.TaskSpawner{Router: router, Opts: taskOpts, Submit: srv.SubmitPlanner, Digests: digests}.Spawn,
-		Note:             plannerAgent.Note,
-		Tell:             plannerAgent.Tell,
-		TellLater:        plannerAgent.TellLater,
-		TellAlong:        plannerAgent.TellAlong,
-		ChatQuiet:        plannerAgent.ChatQuietAt,
+		Planner:    sessionkey.PlannerMainKey,
+		Back:       sessionkey.PlannerBgKey,
+		Inbox:      notifier,
+		Promises:   promises,
+		Workspaces: plannerState.Workspaces,
+		Sessions:   sidecars,
+		Tasks:      tasks,
+		Brief:      briefer.Hold,
+		Spawn:      wireup.TaskSpawner{Router: router, Opts: taskOpts, Submit: srv.SubmitPlanner, Digests: digests}.Spawn,
+		Note:       plannerAgent.Note,
+		Tell:       plannerAgent.TellTo,
+		TellLater:  plannerAgent.TellLater,
+		TellAlong:  plannerAgent.TellAlong,
+		Dispatched: func(d action.Dispatched) {
+			plannerAgent.RecordDispatched(agent.Dispatched{Key: d.Key, Title: d.Title, Front: d.Front, FrontName: d.FrontName})
+		},
 		Reports:          wireup.PlannerReports(router),
 		Digests:          digests,
 		Outside:          plannerAgent.OutsideTurn,
-		TellRefused:      plannerAgent.TellRefused,
-		TellUnrun:        plannerAgent.TellUnrun,
+		TellRefused:      plannerAgent.TellRefusedTo,
+		TellUnrun:        plannerAgent.TellUnrunTo,
 		UnrunTurn:        plannerAgent.UnrunTurn,
 		PlannerBusy:      plannerAgent.Busy,
 		Background:       sources.Background,
@@ -935,7 +941,7 @@ func main() {
 		Asking:           sources.Asking,
 		TellWatch:        plannerAgent.TellWatch,
 		WatchTurn:        plannerAgent.WatchTurn,
-		TellWatchRefused: plannerAgent.TellWatchRefused,
+		TellWatchRefused: plannerAgent.TellWatchRefusedTo,
 		SessionDir:       sources.Dir,
 		Words:            wireup.PlannerWords(plannerAgent),
 		Relay:            srv.SubmitRelay,
@@ -956,7 +962,7 @@ func main() {
 		// The blocks naming a patrol finding, and the turns its findings
 		// start.
 		PatrolTurn:        plannerAgent.PatrolTurn,
-		TellPatrolRefused: plannerAgent.TellPatrolRefused,
+		TellPatrolRefused: plannerAgent.TellPatrolRefusedTo,
 		// The receipts about a task dispatched to fix a finding, and the
 		// turns they start: held to the patrol's limits as well.
 		PatrolTaskTurn:  plannerAgent.PatrolTaskTurn,

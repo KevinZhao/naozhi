@@ -111,10 +111,11 @@ func sessionReports(m sidecar.Meta, ok bool, peer func() []time.Time) []time.Tim
 }
 
 // PlannerReports is action.Config.Reports over the router: the senders of
-// the peer_message entries planner:main's history took in (from, to].
+// the peer_message entries planner:bg's history took in (from, to]: the
+// sessions dispatched are told to report to the back Planner.
 func PlannerReports(router *session.Router) func(from, to time.Time) []string {
 	return func(from, to time.Time) []string {
-		s := router.SessionFor(sessionkey.PlannerMainKey)
+		s := router.SessionFor(sessionkey.PlannerBgKey)
 		if s == nil {
 			return nil
 		}
@@ -130,10 +131,10 @@ func PlannerReports(router *session.Router) func(from, to time.Time) []string {
 }
 
 // plannerReports are the times key's cross-session messages reached
-// planner:main: the peer_message entries of its history whose sender
+// planner:bg: the peer_message entries of its history whose sender
 // resolved to key on arrival.
 func plannerReports(router *session.Router, key string) []time.Time {
-	s := router.SessionFor(sessionkey.PlannerMainKey)
+	s := router.SessionFor(sessionkey.PlannerBgKey)
 	if s == nil {
 		return nil
 	}
@@ -147,11 +148,12 @@ func plannerReports(router *session.Router, key string) []time.Time {
 }
 
 // PlannerWords is action.Config.Words over the Planner: the user's words of
-// the turn in flight (agent.Agent.TurnWords) in the runner's terms.
-func PlannerWords(a *agent.Agent) func() []action.Words {
-	return func() []action.Words {
+// the turn in flight on session key (agent.Pair.TurnWords) in the runner's
+// terms.
+func PlannerWords(a *agent.Pair) func(key string) []action.Words {
+	return func(key string) []action.Words {
 		var out []action.Words
-		for _, w := range a.TurnWords() {
+		for _, w := range a.TurnWords(key) {
 			out = append(out, action.Words(w))
 		}
 		return out
@@ -159,7 +161,7 @@ func PlannerWords(a *agent.Agent) func() []action.Words {
 }
 
 // PlannerTellAnswer is action.Config.TellAnswer over the Planner
-// (agent.Agent.TellAnswer).
-func PlannerTellAnswer(a *agent.Agent) func(string, action.Words) error {
-	return func(text string, w action.Words) error { return a.TellAnswer(text, agent.Words(w)) }
+// (agent.Pair.TellAnswerTo): the answer goes to the session that asked.
+func PlannerTellAnswer(a *agent.Pair) func(key, text string, w action.Words) error {
+	return func(key, text string, w action.Words) error { return a.TellAnswerTo(key, text, agent.Words(w)) }
 }

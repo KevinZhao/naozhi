@@ -135,7 +135,7 @@ func (h *Handler) HandleFrontSend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err, consumed)
 		return
 	}
-	httputil.WriteJSONStatus(w, http.StatusAccepted, map[string]string{"status": "accepted", "route": routeHanded, "key": agent.Key})
+	httputil.WriteJSONStatus(w, http.StatusAccepted, map[string]string{"status": "accepted", "route": routeHanded, "key": sessionkey.PlannerMainKey})
 }
 
 // reach picks from sessions, the most recently active first, the first one

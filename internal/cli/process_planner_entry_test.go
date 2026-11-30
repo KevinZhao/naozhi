@@ -80,6 +80,28 @@ func TestSend_PlannerEntryKeepsUserWords(t *testing.T) {
 	}
 }
 
+// The back Planner's turns carry the gateway's snapshot too (a wake is a block
+// followed by one): its entry leaves the body out as the front's does.
+func TestSend_PlannerBackEntryLeavesSnapshotsOut(t *testing.T) {
+	const words = "现在都在干什么？"
+	text := plannerMessage(words)
+	if n := utf8.RuneCountInString(text) - utf8.RuneCountInString(words); n <= clievent.EventDetailMaxRunes {
+		t.Fatalf("snapshot is %d runes, want one past the detail cap", n)
+	}
+	written, e := sendLogged(t, sessionkey.PlannerBgKey, text)
+	if written != text {
+		t.Errorf("CLI was written %d bytes, want the message whole (%d)", len(written), len(text))
+	}
+	// The rule history/merged pairs the transcript's copy by.
+	if want := textutil.ElideSnapshots(text); e.Detail != want {
+		t.Errorf("detail is %d runes ending %q, want ElideSnapshots of the message (%d runes)",
+			utf8.RuneCountInString(e.Detail), tail(e.Detail), utf8.RuneCountInString(want))
+	}
+	if !strings.HasSuffix(e.Detail, words) || !strings.HasSuffix(e.Summary, words) {
+		t.Errorf("detail ends %q, summary ends %q: the user's words are not in the entry", tail(e.Detail), tail(e.Summary))
+	}
+}
+
 // Any other session's entry is the message as sent: a snapshot there is the
 // user's own text.
 func TestSend_OtherSessionEntryKeepsSnapshot(t *testing.T) {

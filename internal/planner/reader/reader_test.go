@@ -126,7 +126,7 @@ func TestLookupLongAnswer(t *testing.T) {
 	shift := "s"
 	now := time.Date(2026, 11, 10, 17, 0, 0, 0, time.Local)
 	r, blocks := newReader(t, sess, &shift, &now)
-	tk, err := r.Lookup("Fable 5.2 相比 5.1 的新特性", "")
+	tk, err := r.Lookup("Fable 5.2 相比 5.1 的新特性", "", "by")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func newReaderMCP(t *testing.T, sess *fakeSession, shift *string, now *time.Time
 		Layout:    datadir.FromRoot(root),
 		MCPConfig: mcp,
 		Session:   sess.run,
-		Deliver:   func(b string) error { blocks <- b; return nil },
+		Deliver:   func(_, b string) error { blocks <- b; return nil },
 		Shift:     func() string { return *shift },
 		Now:       func() time.Time { return *now },
 	})
@@ -201,7 +201,7 @@ func TestLookupCacheAndLimit(t *testing.T) {
 	now := time.Date(2026, 11, 10, 9, 0, 0, 0, time.Local)
 	r, blocks := newReader(t, sess, &shift, &now)
 
-	tk, err := r.Lookup("M4 Max 内存带宽", "用户问")
+	tk, err := r.Lookup("M4 Max 内存带宽", "用户问", "by")
 	if err != nil || tk.Cached {
 		t.Fatalf("Lookup = %+v, %v", tk, err)
 	}
@@ -221,7 +221,7 @@ func TestLookupCacheAndLimit(t *testing.T) {
 		t.Errorf("reader MCP config carries another server: %s", data)
 	}
 
-	tk2, err := r.Lookup("  m4 max   内存带宽 ", "")
+	tk2, err := r.Lookup("  m4 max   内存带宽 ", "", "by")
 	if err != nil || !tk2.Cached || tk2.Run != tk.Run {
 		t.Fatalf("same question again = %+v, %v; want the cache's", tk2, err)
 	}
@@ -233,22 +233,22 @@ func TestLookupCacheAndLimit(t *testing.T) {
 	}
 
 	now = now.Add(24 * time.Hour)
-	if tk3, err := r.Lookup("M4 Max 内存带宽", ""); err != nil || tk3.Cached {
+	if tk3, err := r.Lookup("M4 Max 内存带宽", "", "by"); err != nil || tk3.Cached {
 		t.Fatalf("next day = %+v, %v; want a fresh run", tk3, err)
 	}
 	wait(t, blocks)
 
 	for i := 2; i < MaxPerShift; i++ {
-		if _, err := r.Lookup("问题 "+string(rune('A'+i)), ""); err != nil {
+		if _, err := r.Lookup("问题 "+string(rune('A'+i)), "", "by"); err != nil {
 			t.Fatalf("lookup %d: %v", i+1, err)
 		}
 		wait(t, blocks)
 	}
-	if _, err := r.Lookup("再一个", ""); err != ErrLimit {
+	if _, err := r.Lookup("再一个", "", "by"); err != ErrLimit {
 		t.Fatalf("lookup past the limit: err = %v, want ErrLimit", err)
 	}
 	shift = "2026-11-11@b"
-	if _, err := r.Lookup("再一个", ""); err != nil {
+	if _, err := r.Lookup("再一个", "", "by"); err != nil {
 		t.Fatalf("next shift: %v", err)
 	}
 	wait(t, blocks)
@@ -260,7 +260,7 @@ func TestLookupBadOutput(t *testing.T) {
 	shift := "s"
 	now := time.Date(2026, 11, 10, 9, 0, 0, 0, time.Local)
 	r, blocks := newReader(t, sess, &shift, &now)
-	tk, err := r.Lookup("q", "")
+	tk, err := r.Lookup("q", "", "by")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestLookupBadOutput(t *testing.T) {
 		t.Fatalf("record state = %q", run.State)
 	}
 	// A failed answer is not cached.
-	if tk2, _ := r.Lookup("q", ""); tk2.Cached {
+	if tk2, _ := r.Lookup("q", "", "by"); tk2.Cached {
 		t.Fatal("failed answer served from the cache")
 	}
 	wait(t, blocks)
@@ -295,9 +295,9 @@ func TestLookupAskAgainOnFailure(t *testing.T) {
 		Layout:    datadir.FromRoot(root),
 		MCPConfig: mcp,
 		Session:   sess.run,
-		Deliver: func(b string) error {
+		Deliver: func(_, b string) error {
 			if strings.Contains(b, `state="failed"`) && asked.CompareAndSwap(false, true) {
-				tk, err := r.Lookup("q", "")
+				tk, err := r.Lookup("q", "", "by")
 				if err != nil {
 					t.Errorf("ask again: %v", err)
 				}
@@ -309,7 +309,7 @@ func TestLookupAskAgainOnFailure(t *testing.T) {
 		Now:   func() time.Time { return now },
 	})
 	t.Cleanup(r.Stop)
-	first, err := r.Lookup("q", "")
+	first, err := r.Lookup("q", "", "by")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +333,7 @@ func TestLookupInternalSource(t *testing.T) {
 	sess := &fakeSession{reply: goodReply}
 	r, blocks := newReaderMCP(t, sess, &shift, &now,
 		`{"mcpServers":{"exa":{"type":"stdio","command":"x"},"builder-mcp":{"type":"stdio","command":"b"},"slack-mcp":{"type":"stdio","command":"s"}}}`)
-	if _, err := r.Lookup("w.amazon.com 上 trn3 的页面", ""); err != nil {
+	if _, err := r.Lookup("w.amazon.com 上 trn3 的页面", "", "by"); err != nil {
 		t.Fatal(err)
 	}
 	wait(t, blocks)
@@ -352,7 +352,7 @@ func TestLookupInternalSource(t *testing.T) {
 
 	plain := &fakeSession{reply: goodReply}
 	r2, blocks2 := newReader(t, plain, &shift, &now)
-	if _, err := r2.Lookup("q", ""); err != nil {
+	if _, err := r2.Lookup("q", "", "by"); err != nil {
 		t.Fatal(err)
 	}
 	wait(t, blocks2)

@@ -49,7 +49,7 @@ func newAskRig(t *testing.T) *askRig {
 // ask has the Planner ask q about key at the rig's now; it returns the card.
 func (a *askRig) ask(key, q string, options string) notify.Item {
 	a.t.Helper()
-	a.r.Result(a.r.cfg.Planner, block(`{"type":"ask","question":"`+q+`","options":[`+options+`],"task":"`+key+`"}`))
+	a.r.Result(a.r.cfg.Back, block(`{"type":"ask","question":"`+q+`","options":[`+options+`],"task":"`+key+`"}`))
 	a.r.handle(<-a.r.ch)
 	open, _ := a.inbox.List(0)
 	for _, it := range open {

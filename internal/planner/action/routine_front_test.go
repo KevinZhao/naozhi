@@ -50,7 +50,7 @@ func TestRoutineUserTurn(t *testing.T) {
 	userTurn(r, said)
 	rt := &fakeRoutines{}
 	r.cfg.Routines = rt
-	r.Result(r.cfg.Planner, "好，每个工作日早上查一次。\n"+
+	r.Result(turnKey(r), "好，每个工作日早上查一次。\n"+
 		block(`{"type":"routine","title":"内网模型动态","workspace":"`+filepath.Base(dir)+`","schedule":" 0 9 * * 1-5 ","prompt":"查内网 Anthropic 新模型动态"}`)+"\n"+
 		block(`{"type":"routine","id":"1cc584f384db82fc","off":true}`)+"\n"+
 		block(`{"type":"routine","id":"aa11","schedule":"0 8 * * *"}`)+"\n"+
@@ -95,7 +95,7 @@ func TestRoutineRefused(t *testing.T) {
 				userTurn(r, said)
 			}
 			if c.outside != "" {
-				r.cfg.Outside = func() string { return c.outside }
+				r.cfg.Outside = func(string) string { return c.outside }
 			}
 			rt := &fakeRoutines{err: c.err}
 			r.cfg.Routines = rt
@@ -103,7 +103,7 @@ func TestRoutineRefused(t *testing.T) {
 			if ws == "" {
 				ws = filepath.Base(dir)
 			}
-			r.Result(r.cfg.Planner, block(`{"type":"routine","title":"t","workspace":"`+ws+`","schedule":"@daily","prompt":"p"}`))
+			r.Result(turnKey(r), block(`{"type":"routine","title":"t","workspace":"`+ws+`","schedule":"@daily","prompt":"p"}`))
 			r.handle(<-r.ch)
 			if c.err == nil && len(rt.added) != 0 {
 				t.Fatalf("added %q, want none", rt.added)
@@ -160,7 +160,7 @@ func TestFrontTurns(t *testing.T) {
 			userTurn(r, said)
 		}
 		out := fronter(r, nil)
-		r.Result(r.cfg.Planner, block(`{"type":"front","id":"jd-tgw","name":"JD TGW 迁移","state":" 方案被否 ","waiting":"","sessions":["dashboard:direct:a:general"],"decision":"先迁回 JDOS VPC"}`))
+		r.Result(turnKey(r), block(`{"type":"front","id":"jd-tgw","name":"JD TGW 迁移","state":" 方案被否 ","waiting":"","sessions":["dashboard:direct:a:general"],"decision":"先迁回 JDOS VPC"}`))
 		r.handle(<-r.ch)
 		if len(*out) != 1 {
 			t.Fatalf("words %v: updates = %+v", words, *out)
@@ -192,10 +192,10 @@ func TestFrontRefused(t *testing.T) {
 			r, g, _, _, _ := newRunner(t)
 			userTurn(r, said)
 			if c.outside != "" {
-				r.cfg.Outside = func() string { return c.outside }
+				r.cfg.Outside = func(string) string { return c.outside }
 			}
 			out := fronter(r, c.err)
-			r.Result(r.cfg.Planner, block(`{"type":"front","id":"x","state":"s"}`))
+			r.Result(turnKey(r), block(`{"type":"front","id":"x","state":"s"}`))
 			r.handle(<-r.ch)
 			if c.err == nil && len(*out) != 0 {
 				t.Fatalf("wrote %+v, want none", *out)

@@ -158,13 +158,24 @@ func (l Layout) PlannerWorkspacesPath() string { return l.Join("planner", "works
 // every session (<root>/planner/index.json, docs/rfc/planner.md §6.2).
 func (l Layout) PlannerIndexPath() string { return l.Join("planner", "index.json") }
 
-// PlannerWorkDir is the global Planner session's working directory
+// PlannerBgWorkDir is the back Planner session's working directory
+// (<root>/planner/bg), apart from the front's so each keeps its own
+// transcripts and auto-memory.
+func (l Layout) PlannerBgWorkDir() string { return l.Join("planner", "bg") }
+
+// PlannerBgAgentPath is the back Planner's own state (<root>/planner/agent-bg.json):
+// what the front keeps in agent.json, minus the stop switch, which is the
+// front's alone.
+func (l Layout) PlannerBgAgentPath() string { return l.Join("planner", "agent-bg.json") }
+
+// PlannerWorkDir is the front Planner session's working directory
 // (<root>/planner/main): inside the state root, so the Planner loads no
 // repository's CLAUDE.md, skills or .mcp.json.
 func (l Layout) PlannerWorkDir() string { return l.Join("planner", "main") }
 
-// PlannerAgentPath is the global Planner's own state: the runtime stop switch
-// and the day of its last shift change (<root>/planner/agent.json).
+// PlannerAgentPath is the front Planner's own state: the runtime stop switch
+// (for both sessions) and the day of its last shift change
+// (<root>/planner/agent.json).
 func (l Layout) PlannerAgentPath() string { return l.Join("planner", "agent.json") }
 
 // PlannerTurnsPath is the sources of the Planner requests in flight, kept

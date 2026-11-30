@@ -143,7 +143,7 @@ func (a *Agent) flushWatch(now time.Time) {
 	if len(due) == 0 || !quiet || shifting {
 		return
 	}
-	if st := a.cfg.Sessions.State(Key); !st.Alive || st.Running {
+	if st := a.cfg.Sessions.State(a.key); !st.Alive || st.Running {
 		return
 	}
 	type batch struct {
@@ -230,17 +230,6 @@ func (a *Agent) tellAlong(text string, patrol bool) {
 	a.mu.Unlock()
 }
 
-// ChatQuietAt is when the user's chat on the Planner page goes quiet,
-// chatQuiet after their last message; zero before any since the start.
-func (a *Agent) ChatQuietAt() time.Time {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.userAt.IsZero() {
-		return time.Time{}
-	}
-	return a.userAt.Add(chatQuiet)
-}
-
 // holdLocked appends h to the receipts waiting and saves them. a.mu held.
 func (a *Agent) holdLocked(h heldReceipt) {
 	a.state.Held = append(a.state.Held, h)
@@ -262,10 +251,11 @@ func (a *Agent) tellable() error {
 	if !a.cfg.Enabled {
 		return ErrOff
 	}
+	stopped := a.stopped()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	switch {
-	case a.state.Stopped:
+	case stopped:
 		return ErrStopped
 	case a.turns == nil:
 		return ErrNotReady
@@ -343,7 +333,7 @@ func (a *Agent) flushHeld(now time.Time) {
 	}
 	a.mu.Unlock()
 	if due && quiet && !shifting {
-		if st := a.cfg.Sessions.State(Key); st.Alive && !st.Running {
+		if st := a.cfg.Sessions.State(a.key); st.Alive && !st.Running {
 			if err := a.Tell(""); err != nil {
 				slog.Warn("planner: held receipts not sent", "err", err)
 			}

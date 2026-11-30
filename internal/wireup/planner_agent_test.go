@@ -6,8 +6,8 @@ import (
 
 	"github.com/naozhi/naozhi/internal/cli"
 	"github.com/naozhi/naozhi/internal/cli/clievent"
-	"github.com/naozhi/naozhi/internal/planner/agent"
 	"github.com/naozhi/naozhi/internal/session"
+	"github.com/naozhi/naozhi/internal/sessionkey"
 )
 
 // The Planner's snapshot mark relies on CompactedSince: a compaction the
@@ -18,16 +18,16 @@ func TestPlannerCompactedSince(t *testing.T) {
 	r := session.NewRouter(session.RouterConfig{})
 	t.Cleanup(r.Shutdown)
 	proc := session.NewTestProcess()
-	r.InjectSession(agent.Key, proc)
+	r.InjectSession(sessionkey.PlannerMainKey, proc)
 	p := PlannerSessions{Router: r}
 
 	base := time.Now().Add(-time.Hour)
 	at := func(d time.Duration) int64 { return base.Add(d).UnixMilli() }
 	proc.EventLog.Append(clievent.EventEntry{Type: clievent.KindText, Summary: "hi", Time: at(0)})
-	if !p.CompactedSince(agent.Key, base.Add(-time.Minute)) {
+	if !p.CompactedSince(sessionkey.PlannerMainKey, base.Add(-time.Minute)) {
 		t.Error("a log starting after t ruled a compaction out")
 	}
-	if p.CompactedSince(agent.Key, base) {
+	if p.CompactedSince(sessionkey.PlannerMainKey, base) {
 		t.Error("compacted with none in the log")
 	}
 
@@ -40,13 +40,39 @@ func TestPlannerCompactedSince(t *testing.T) {
 		t.Fatalf("compact_boundary kept as %d entries", len(entries))
 	}
 	proc.EventLog.Append(entries[0])
-	if !p.CompactedSince(agent.Key, base.Add(5*time.Minute)) {
+	if !p.CompactedSince(sessionkey.PlannerMainKey, base.Add(5*time.Minute)) {
 		t.Error("a compaction after t not seen")
 	}
-	if p.CompactedSince(agent.Key, base.Add(20*time.Minute)) {
+	if p.CompactedSince(sessionkey.PlannerMainKey, base.Add(20*time.Minute)) {
 		t.Error("a compaction before t counted")
 	}
 	if !p.CompactedSince("dashboard:direct:none:general", base) {
 		t.Error("no session ruled a compaction out")
+	}
+}
+
+// The sessions the Planner dispatches report to the back: the cross-session
+// messages counted are those the back's history took, none of the front's
+// (which only notes them, and tells nothing of what they said).
+func TestPlannerReportsReadTheBack(t *testing.T) {
+	r := session.NewRouter(session.RouterConfig{})
+	t.Cleanup(r.Shutdown)
+	front, back := session.NewTestProcess(), session.NewTestProcess()
+	r.InjectSession(sessionkey.PlannerMainKey, front)
+	r.InjectSession(sessionkey.PlannerBgKey, back)
+	base := time.Now().Add(-time.Hour)
+	at := func(d time.Duration) int64 { return base.Add(d).UnixMilli() }
+	front.EventLog.Append(clievent.EventEntry{Type: clievent.KindPeerMessage, PeerKey: "task:front", Time: at(time.Minute)})
+	back.EventLog.Append(clievent.EventEntry{Type: clievent.KindPeerMessage, PeerKey: "task:back", Time: at(2 * time.Minute)})
+
+	got := PlannerReports(r)(base, base.Add(10*time.Minute))
+	if len(got) != 1 || got[0] != "task:back" {
+		t.Errorf("reports = %q, want the back's only", got)
+	}
+	if ts := plannerReports(r, "task:back"); len(ts) != 1 {
+		t.Errorf("task:back reported %d times, want 1", len(ts))
+	}
+	if ts := plannerReports(r, "task:front"); len(ts) != 0 {
+		t.Errorf("task:front reported %d times to the back, want 0", len(ts))
 	}
 }

@@ -96,7 +96,7 @@ func stalled(sess *session.ManagedSession, now time.Time) *scout.TimeoutError {
 // scout.ErrPlannerOff, so the findings count as seen; anything else (not
 // started yet, busy, closing) is worth another try at the next run. A later
 // block's outcome reaches sent the same way.
-func ScoutWake(a *agent.Agent, src agent.Source) func(sent func(block int, err error), blocks ...string) error {
+func ScoutWake(a Waker, src agent.Source) func(sent func(block int, err error), blocks ...string) error {
 	off := func(err error) error {
 		if errors.Is(err, agent.ErrOff) || errors.Is(err, agent.ErrStopped) || errors.Is(err, agent.ErrTooLong) {
 			return fmt.Errorf("%w: %w", scout.ErrPlannerOff, err)
@@ -112,8 +112,14 @@ func ScoutWake(a *agent.Agent, src agent.Source) func(sent func(block int, err e
 	}
 }
 
+// Waker starts a Planner turn from a source (agent.Agent's and agent.Pair's
+// Wake): a Pair sends it to the session the source belongs to.
+type Waker interface {
+	Wake(src agent.Source, sent func(block int, err error), blocks ...string) error
+}
+
 // PlannerOn is scout.Config.PlannerOn: the Planner on and not stopped.
-func PlannerOn(a *agent.Agent) func() bool {
+func PlannerOn(a interface{ Status() agent.Status }) func() bool {
 	return func() bool {
 		st := a.Status()
 		return st.Enabled && !st.Stopped

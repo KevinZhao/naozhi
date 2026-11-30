@@ -11,7 +11,7 @@ import (
 	"github.com/naozhi/naozhi/internal/cli/clievent"
 	"github.com/naozhi/naozhi/internal/dashboard/auth"
 	"github.com/naozhi/naozhi/internal/datadir"
-	"github.com/naozhi/naozhi/internal/planner/agent"
+	"github.com/naozhi/naozhi/internal/sessionkey"
 )
 
 // plannerFiles is dashplanner.Files over the upload store the session send
@@ -79,7 +79,7 @@ func (p plannerFiles) Take(w http.ResponseWriter, r *http.Request, ids []string)
 		for j, i := range refs {
 			sub[j] = images[i]
 		}
-		resolved, rb, perr := persistFileRefs(p.workspace(), sub, agent.Key, owner)
+		resolved, rb, perr := persistFileRefs(p.workspace(), sub, sessionkey.PlannerMainKey, owner)
 		if perr != nil {
 			writeSendError(w, perr.status, perr.msg, true)
 			return nil, nil, false
@@ -101,7 +101,7 @@ func (p plannerFiles) Take(w http.ResponseWriter, r *http.Request, ids []string)
 		}
 		st, err := attachment.PersistIn(p.imageDir, a.Data, ext, attachment.Meta{
 			OrigName: a.OrigName, MimeType: a.MimeType, Size: int64(len(a.Data)),
-			SessionKey: agent.Key, Owner: owner,
+			SessionKey: sessionkey.PlannerMainKey, Owner: owner,
 		})
 		if err != nil {
 			slog.Debug("planner send: image original not kept", "err", err)

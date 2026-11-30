@@ -24,7 +24,7 @@ func TestRememberUserTurn(t *testing.T) {
 	r, g, _, _, _ := newRunner(t)
 	userTurn(r, said)
 	out := rememberer(r, nil)
-	r.Result(r.cfg.Planner, "记下了。\n"+block(`{"type":"remember","workspace":"global","name":"frankfurt-az","text":"法兰克福用 az2"}`))
+	r.Result(turnKey(r), "记下了。\n"+block(`{"type":"remember","workspace":"global","name":"frankfurt-az","text":"法兰克福用 az2"}`))
 	r.handle(<-r.ch)
 	if len(*out) != 1 || (*out)[0] != (remembered{"global", "frankfurt-az", "法兰克福用 az2"}) {
 		t.Fatalf("remembered = %+v", *out)
@@ -54,10 +54,10 @@ func TestRememberRefused(t *testing.T) {
 				userTurn(r, said)
 			}
 			if c.outside != "" {
-				r.cfg.Outside = func() string { return c.outside }
+				r.cfg.Outside = func(string) string { return c.outside }
 			}
 			out := rememberer(r, c.err)
-			r.Result(r.cfg.Planner, block(`{"type":"remember","workspace":"w","name":"n","text":"t"}`))
+			r.Result(turnKey(r), block(`{"type":"remember","workspace":"w","name":"n","text":"t"}`))
 			r.handle(<-r.ch)
 			if c.err == nil && len(*out) != 0 {
 				t.Fatalf("remembered %+v, want none", *out)

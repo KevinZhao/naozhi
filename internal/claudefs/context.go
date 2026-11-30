@@ -4,8 +4,11 @@
 package claudefs
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 
 	"github.com/naozhi/naozhi/internal/osutil"
 )
@@ -39,6 +42,38 @@ func LastContextTokens(path string) (tokens int64, found bool, err error) {
 		}
 	}
 	return 0, false, nil
+}
+
+// firstContextWindow bounds how much of a transcript's head FirstContextTokens
+// reads: the first call follows the first message, which is a few kilobytes.
+const firstContextWindow = 4 << 20
+
+// FirstContextTokens is LastContextTokens for the first main-chain assistant
+// line of the transcript at path sent with any context: what its conversation
+// began with, the system prompt, the tools' definitions and the first message.
+// A call that failed before the model answered is written as an assistant line
+// with a usage of zeros; taken for the first call, it would make the whole
+// context read as growth. found is false when no such line is within the head
+// window.
+func FirstContextTokens(path string) (tokens int64, found bool, err error) {
+	f, _, err := osutil.OpenRegular(path, 0)
+	if err != nil {
+		return 0, false, err
+	}
+	defer f.Close()
+	r := bufio.NewReaderSize(io.LimitReader(f, firstContextWindow), 64<<10)
+	for {
+		line, err := r.ReadBytes('\n')
+		if n, ok := contextOf(bytes.TrimSuffix(line, []byte{'\n'})); ok && n > 0 {
+			return n, true, nil
+		}
+		switch {
+		case errors.Is(err, io.EOF):
+			return 0, false, nil
+		case err != nil:
+			return 0, false, err
+		}
+	}
 }
 
 // contextOf is a main-chain assistant line's context size.

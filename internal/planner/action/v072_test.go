@@ -70,7 +70,7 @@ func TestRelayToDoneTaskKeepsState(t *testing.T) {
 			e.wait(time.Minute)
 			out := userTurn(e.r, said)
 			e.r.cfg.RelayTarget = func(string) error { return nil }
-			e.r.Result(e.r.cfg.Planner, block(`{"type":"relay","key":"`+e.key+`","text":"用户要它把文档也补上"}`))
+			e.r.Result(turnKey(e.r), block(`{"type":"relay","key":"`+e.key+`","text":"用户要它把文档也补上"}`))
 			e.r.handle(<-e.r.ch)
 			if len(*out) != 1 {
 				t.Fatalf("relayed = %q", *out)
