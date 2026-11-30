@@ -332,6 +332,34 @@ func detectVersionCtx(parent context.Context, cliPath string) string {
 	return parseVersionOutput(string(out))
 }
 
+// KnowsFlag reports whether `<cli> --help` lists flag among its options. The
+// CLI exits on a flag it does not know, so a caller about to pass one that
+// only newer CLIs have asks first. The version is no guide: a vendor build
+// numbers its own. A probe that fails or runs past the 5s cap answers false,
+// the side on which the session still starts.
+func (w *Wrapper) KnowsFlag(ctx context.Context, flag string) bool {
+	if w == nil || w.CLIPath == "" || ctx.Err() != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, w.CLIPath, "--help")
+	// As detectVersionCtx: a relative binary name must not resolve to a file
+	// in naozhi's working directory.
+	cmd.Dir = "/"
+	// A launcher's child that outlives the kill still holds the pipe.
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	return err == nil && helpListsFlag(string(out), flag)
+}
+
+// helpListsFlag reports whether help names flag as a word of its own, as the
+// line defining an option does ("--flag <value>  …"). A longer flag it is
+// the prefix of is another word.
+func helpListsFlag(help, flag string) bool {
+	return slices.Contains(strings.Fields(help), flag)
+}
+
 // detectCLI finds the CLI binary via known install paths then PATH (binary
 // name from knownBackends; unknown ids fall back to "claude"). When nothing
 // resolves it returns "" rather than the bare basename: a bare name would be

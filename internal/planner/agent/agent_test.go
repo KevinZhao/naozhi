@@ -158,6 +158,7 @@ func newTestAgent(t *testing.T, sess *fakeSessions, now *time.Time) (*Agent, dat
 		Home:        t.TempDir(),
 		Sessions:    sess,
 		OwnSettings: true,
+		PromptFresh: true,
 		Now:         func() time.Time { return *now },
 	})
 	// A Planner alive at the start is one this agent started.
@@ -225,7 +226,7 @@ func TestFrontLaunchArgv(t *testing.T) {
 	base := sessionview.AgentOpts{Model: "some-other-model", Effort: "high", ExtraArgs: []string{"--debug"}, SystemPrompt: "通用会话的约定。",
 		AccessProfile: "work", DefaultBackend: "claude", PermissionsDeny: []string{"Bash(rm:*)"}}
 	a := New(Config{Enabled: true, Layout: lay, Home: t.TempDir(), Sessions: &fakeSessions{}, Base: base, OwnSettings: true,
-		MCPConfig: "/state/mcp.json", Now: func() time.Time { return now }})
+		MCPConfig: "/state/mcp.json", PromptFresh: true, Now: func() time.Time { return now }})
 	o := a.Opts()
 	got := argvOf(o)
 	for _, want := range []string{
@@ -280,7 +281,7 @@ func TestFrontLaunchArgv(t *testing.T) {
 		other := base
 		other.DefaultBackend = backend
 		o := New(Config{Enabled: true, Layout: datadir.FromRoot(t.TempDir()), Home: t.TempDir(), Sessions: &fakeSessions{}, Base: other,
-			Now: func() time.Time { return now }}).Opts()
+			PromptFresh: true, Now: func() time.Time { return now }}).Opts()
 		if !slices.Equal(o.ExtraArgs, promptFresh) || o.Backend != "claude" || o.DefaultBackend != "" {
 			t.Errorf("general on %s: args %q, backend %q, default %q; want only the Planner's own on claude", backend, o.ExtraArgs, o.Backend, o.DefaultBackend)
 		}
@@ -293,7 +294,7 @@ func TestFrontLaunchArgv(t *testing.T) {
 	unnamed := base
 	unnamed.DefaultBackend = ""
 	if o := New(Config{Enabled: true, Layout: datadir.FromRoot(t.TempDir()), Home: t.TempDir(), Sessions: &fakeSessions{}, Base: unnamed,
-		Now: func() time.Time { return now }}).Opts(); !slices.Equal(o.ExtraArgs, append([]string{"--debug"}, promptFresh...)) {
+		PromptFresh: true, Now: func() time.Time { return now }}).Opts(); !slices.Equal(o.ExtraArgs, append([]string{"--debug"}, promptFresh...)) {
 		t.Errorf("general with no backend named: args %q", o.ExtraArgs)
 	}
 }
@@ -1445,6 +1446,138 @@ func TestFrontPromptUpgradeWithUnknownSessionID(t *testing.T) {
 	a.reconcile(context.Background())
 	if sess.st.Alive || sess.recreated != 0 {
 		t.Fatalf("alive %v, recreated %d: want the process released, the conversation kept", sess.st.Alive, sess.recreated)
+	}
+}
+
+// newStaleCLIAgent is newTestAgent on a claude CLI that does not know
+// --system-prompt-snapshot (Config.PromptFresh false).
+func newStaleCLIAgent(t *testing.T, sess *fakeSessions, now *time.Time, base sessionview.AgentOpts) (*Agent, datadir.Layout) {
+	t.Helper()
+	lay := datadir.FromRoot(t.TempDir())
+	a := New(Config{Enabled: true, Layout: lay, Home: t.TempDir(), Sessions: sess, OwnSettings: true, Base: base,
+		Now: func() time.Time { return *now }})
+	a.state.Scope = a.cur.sum()
+	return a, lay
+}
+
+// TestFrontOnCLIWithoutPromptFresh: a claude CLI that does not know
+// --system-prompt-snapshot exits on it, so the front starts without the flag.
+// A resume there keeps the conversation's first prompt, so a new prompt
+// version is not taken on the conversation: the recorded version stays the
+// one the conversation runs on through a restart of its process, and the
+// shift changes, with a handoff, as soon as the front is idle.
+func TestFrontOnCLIWithoutPromptFresh(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	now := time.Date(2026, 11, 30, 21, 0, 0, 0, loc)
+	// The process is gone (naozhi restarted without its shim), the
+	// conversation is there to resume.
+	sess := &fakeSessions{st: SessionState{Exists: true, SessionID: "s1"}}
+	a, lay := newStaleCLIAgent(t, sess, &now, sessionview.AgentOpts{ExtraArgs: []string{"--debug"}})
+	turns := &fakeTurns{reply: "## 进行中\n- 线 A"}
+	a.turns = turns
+	if o := a.Opts(); !slices.Equal(o.ExtraArgs, []string{"--debug"}) || strings.Contains(argvOf(o), PromptFreshFlag) {
+		t.Fatalf("args %q: the flag this CLI exits on is passed", o.ExtraArgs)
+	}
+	a.mu.Lock()
+	a.state.Shift, a.state.Prompt = shiftDay(now), PromptVersionFront-1
+	// A summary just failed: the change of shift waits.
+	a.shiftRetryAt = now.Add(time.Hour)
+	a.mu.Unlock()
+	ctx := context.Background()
+
+	a.reconcile(ctx) // resumed on the conversation, which still runs on its first prompt
+	a.mu.Lock()
+	got := a.state.Prompt
+	a.shiftRetryAt = time.Time{}
+	a.mu.Unlock()
+	if !sess.st.Alive || sess.recreated != 0 || len(sess.opts) != 1 || len(turns.sent) != 0 {
+		t.Fatalf("after the resume: %+v, recreated %d, starts %d, turns %q", sess.st, sess.recreated, len(sess.opts), turns.sent)
+	}
+	if got != PromptVersionFront-1 {
+		t.Fatalf("prompt recorded as %d after a resume that kept the old one (%d)", got, PromptVersionFront-1)
+	}
+
+	sess.mu.Lock()
+	sess.st.Running = true
+	sess.mu.Unlock()
+	a.reconcile(ctx) // a turn in flight is waited out
+	if sess.recreated != 0 || len(turns.sent) != 0 {
+		t.Fatalf("shift changed during a turn: recreated %d, turns %q", sess.recreated, turns.sent)
+	}
+	sess.mu.Lock()
+	sess.st.Running = false
+	sess.mu.Unlock()
+	a.reconcile(ctx) // idle: handoff, new conversation
+	want := fmt.Sprintf("%s-v%d", shiftDay(now), PromptVersionFront)
+	if sess.recreated != 1 || len(turns.sent) != 2 || turns.sent[0] != handoffPrompt || !strings.Contains(turns.sent[1], `<naozhi-handoff day="`+want+`">`) {
+		t.Fatalf("recreated %d, turns %q: want the handoff asked for and handed to a new conversation", sess.recreated, turns.sent)
+	}
+	if _, err := os.Stat(filepath.Join(lay.PlannerHandoffRoot(), want+".md")); err != nil {
+		t.Errorf("handoff not stored: %v", err)
+	}
+	if o := sess.opts[len(sess.opts)-1]; !slices.Equal(o.ExtraArgs, []string{"--debug"}) ||
+		!strings.Contains(o.SystemPrompt, fmt.Sprintf("前台，提示词版本 %d", PromptVersionFront)) {
+		t.Errorf("the new conversation started with args %q", o.ExtraArgs)
+	}
+	a.mu.Lock()
+	got = a.state.Prompt
+	a.mu.Unlock()
+	if got != PromptVersionFront {
+		t.Errorf("prompt = %d after the change of shift, want %d", got, PromptVersionFront)
+	}
+	a.reconcile(ctx)
+	a.reconcile(ctx)
+	if sess.recreated != 1 || len(turns.sent) != 2 || !sess.st.Alive {
+		t.Errorf("changed again: recreated %d, turns %d, alive %v", sess.recreated, len(turns.sent), sess.st.Alive)
+	}
+}
+
+// TestFrontTakesPromptFreshOnceTheCLIKnowsIt: what the CLI knows is asked
+// once per run of naozhi, so the argv of a run never moves. After an upgrade
+// of the CLI the next run finds the front a shim kept, started without the
+// flag: its recorded scope is not this run's, and once idle it is restarted
+// on its conversation with the flag, a turn in flight waited out, and from
+// then on takes a new prompt there.
+func TestFrontTakesPromptFreshOnceTheCLIKnowsIt(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	now := time.Date(2026, 11, 30, 21, 0, 0, 0, loc)
+	sess := &fakeSessions{st: SessionState{Exists: true, Alive: true, SessionID: "s1", Running: true}}
+	cfg := Config{Enabled: true, Layout: datadir.FromRoot(t.TempDir()), Home: t.TempDir(), Sessions: sess, OwnSettings: true,
+		Now: func() time.Time { return now }}
+	lay := cfg.Layout
+	// What the last run, on the CLI before its upgrade, recorded.
+	was := New(cfg).cur.sum()
+	cfg.PromptFresh = true
+	a := New(cfg)
+	turns := &fakeTurns{reply: "## 进行中\n无"}
+	a.turns = turns
+	if was == a.cur.sum() {
+		t.Fatal("the front with the flag and the one without have one fingerprint")
+	}
+	a.mu.Lock()
+	a.state.Shift, a.state.Prompt, a.state.Scope = shiftDay(now), PromptVersionFront, was
+	a.mu.Unlock()
+	ctx := context.Background()
+
+	a.reconcile(ctx)
+	if !sess.st.Alive {
+		t.Fatal("restarted during a turn")
+	}
+	sess.mu.Lock()
+	sess.st.Running = false
+	sess.mu.Unlock()
+	a.reconcile(ctx) // idle: released
+	a.reconcile(ctx) // resumed with the flag
+	if !sess.st.Alive || sess.st.SessionID != "s1" || sess.recreated != 0 || len(turns.sent) != 0 || len(sess.opts) != 1 ||
+		!slices.Equal(sess.opts[0].ExtraArgs, promptFresh) {
+		t.Fatalf("after the restart: %+v, recreated %d, turns %q, starts %+v", sess.st, sess.recreated, turns.sent, sess.opts)
+	}
+	if files, _ := os.ReadDir(lay.PlannerHandoffRoot()); len(files) != 0 {
+		t.Errorf("a handoff was stored: %v", files)
+	}
+	a.reconcile(ctx)
+	if !sess.st.Alive || len(sess.opts) != 1 {
+		t.Errorf("restarted again: alive %v, starts %d", sess.st.Alive, len(sess.opts))
 	}
 }
 

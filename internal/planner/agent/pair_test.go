@@ -81,6 +81,7 @@ func newTestPair(t *testing.T, now *time.Time) (*Pair, *pairSessions, *recTurns,
 		Home:        t.TempDir(),
 		Sessions:    ps,
 		OwnSettings: true,
+		PromptFresh: true,
 		Now:         func() time.Time { return *now },
 	})
 	rt := &recTurns{}

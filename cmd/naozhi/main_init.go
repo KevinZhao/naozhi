@@ -15,6 +15,7 @@ import (
 	"github.com/naozhi/naozhi/internal/datadir"
 	"github.com/naozhi/naozhi/internal/node"
 	"github.com/naozhi/naozhi/internal/osutil"
+	"github.com/naozhi/naozhi/internal/planner/agent"
 	"github.com/naozhi/naozhi/internal/project"
 	"github.com/naozhi/naozhi/internal/server"
 	"github.com/naozhi/naozhi/internal/session"
@@ -156,6 +157,24 @@ func plannerBase(agents map[string]session.AgentOpts, defaultBackend string) ses
 	base := agents["general"]
 	base.DefaultBackend = cmp.Or(base.DefaultBackend, defaultBackend)
 	return base
+}
+
+// plannerPromptFresh asks the claude CLI the Planner runs on (the claude
+// backend's, whatever the default backend is) whether it knows the flag the
+// front takes a new prompt on its conversation with. Asked once per run, so
+// every spawn of the run builds the same argv; not at all with the Planner
+// off, or with no claude backend for it to run on.
+func plannerPromptFresh(ctx context.Context, enabled bool, runtimes map[string]session.BackendRuntime) bool {
+	w := runtimes["claude"].Wrapper
+	if !enabled || w == nil {
+		return false
+	}
+	if w.KnowsFlag(ctx, agent.PromptFreshFlag) {
+		return true
+	}
+	slog.Info("planner: the claude CLI does not list "+agent.PromptFreshFlag+"; the front starts without it, and a new prompt version reaches it with a change of shift (handoff, new conversation) rather than on its conversation",
+		"path", w.CLIPath, "version", w.CLIVersion)
+	return false
 }
 
 // buildRouting is the routing the server and the upstream connector share: the

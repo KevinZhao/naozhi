@@ -119,7 +119,7 @@ func (a *Agent) frontScope() scope {
 	b := a.cfg.Base
 	return scope{tools: b.Tools, allow: b.PermissionsAllow, mcpPath: b.MCPConfig, inbound: a.pol.inbound,
 		deny: slices.Concat(b.PermissionsDeny, frontDeny, a.denyRules(a.cfg.Workspaces.LocalAliases())),
-		base: append([]string{b.SystemPrompt, b.AccessProfile}, a.baseArgs()...)}
+		base: append([]string{b.SystemPrompt, b.AccessProfile}, a.frontArgs()...)}
 }
 
 // frontDeny are the tools the front is left without. AskUserQuestion: its
