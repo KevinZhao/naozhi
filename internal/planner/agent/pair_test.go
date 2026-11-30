@@ -107,7 +107,6 @@ func TestHomeOf(t *testing.T) {
 		{SourceAnswer, HomeAsker},
 		{SourceUnrun, HomeAsker},
 		{SourceRefusal, HomeAsker},
-		{SourceWatchRefusal, HomeAsker},
 		{SourcePatrolRefusal, HomeAsker},
 		// Outside content: the back's, whoever asked for it (D149).
 		{SourceLookup, HomeBack},
@@ -117,7 +116,6 @@ func TestHomeOf(t *testing.T) {
 		{SourceBriefing, HomeBack},
 		{SourceMorning, HomeBack},
 		{SourceWatch, HomeBack},
-		{SourceWatchOutside, HomeBack},
 		{SourcePatrol, HomeBack},
 		{SourcePatrolReceipt, HomeBack},
 		// A source nobody listed does not take the user's conversation.
@@ -130,8 +128,8 @@ func TestHomeOf(t *testing.T) {
 	}
 	// The table covers every source the package defines.
 	for _, s := range []Source{SourceUser, SourceHandover, SourceReceipt, SourceReminder, SourceShift, SourceScout, SourceBriefing,
-		SourceRefusal, SourceUnrun, SourceLookup, SourceMorning, SourceAnswer, SourceWatch, SourceWatchOutside,
-		SourceWatchRefusal, SourcePatrol, SourcePatrolRefusal, SourcePatrolReceipt} {
+		SourceRefusal, SourceUnrun, SourceLookup, SourceMorning, SourceAnswer, SourceWatch,
+		SourcePatrol, SourcePatrolRefusal, SourcePatrolReceipt} {
 		if !slices.ContainsFunc(cases, func(c struct {
 			src  Source
 			want Home
@@ -167,7 +165,7 @@ func TestPairRoutesBySource(t *testing.T) {
 	must(p.WakeEnded(SourcePatrol, nil, nil, "p"))
 	must(p.Tell("一个任务汇报了"))
 	must(p.TellPatrol("巡查任务汇报了"))
-	must(p.TellWatch("dashboard:direct:u:general", `{"key":"k"}`, false))
+	must(p.TellWatch("dashboard:direct:u:general", `{"key":"k"}`))
 	// The back is idle and nobody is chatting on it: the watch line goes at once.
 
 	// A lookup's answer is outside content: the back's, whoever is named.
@@ -192,7 +190,7 @@ func TestPairRoutesBySource(t *testing.T) {
 		{bg, SourceScout}, {bg, SourceBriefing}, {bg, SourceMorning}, {bg, SourceReminder}, {bg, SourcePatrol},
 		{bg, SourceReceipt}, {bg, SourcePatrolReceipt}, {bg, SourceWatch},
 		{bg, SourceLookup}, {bg, SourceLookup},
-		{main, SourceReceipt}, {main, SourceUnrun}, {bg, SourceUnrun}, {bg, SourceRefusal}, {bg, SourceWatchRefusal}, {bg, SourcePatrolRefusal},
+		{main, SourceReceipt}, {main, SourceUnrun}, {bg, SourceUnrun}, {bg, SourceRefusal}, {bg, SourceWatch}, {bg, SourcePatrolRefusal},
 		{main, SourceAnswer}, {bg, SourceAnswer},
 	}
 	if len(rt.keys) != len(want) {
@@ -470,7 +468,7 @@ func TestPairRunsTogether(t *testing.T) {
 	run(40, func(int) { _ = p.Front.Send("你好", "", nil) })
 	run(40, func(int) { _ = p.Tell("一个汇报") })
 	run(40, func(i int) { _ = p.Wake(SourceScout, nil, "x") })
-	run(40, func(i int) { _ = p.TellWatch("dashboard:direct:u:a"+string(rune('a'+i%5)), `{"k":1}`, i%2 == 0) })
+	run(40, func(i int) { _ = p.TellWatch("dashboard:direct:u:a"+string(rune('a'+i%5)), `{"k":1}`) })
 	run(40, func(int) { _ = p.TellTo(sessionkey.PlannerMainKey, "派出失败") })
 	run(40, func(int) { p.RecordDispatched(Dispatched{Key: "task:a", Title: "t"}); _ = p.Front.Snapshot() })
 	run(20, func(int) { p.Front.reconcile(ctx) })
@@ -480,7 +478,7 @@ func TestPairRunsTogether(t *testing.T) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	for _, s := range rt.srcs2[sessionkey.PlannerMainKey] {
-		if s == SourceScout || s == SourceWatch || s == SourceWatchOutside || s == SourcePatrolReceipt {
+		if s == SourceScout || s == SourceWatch || s == SourcePatrolReceipt {
 			t.Fatalf("the front ran a %s turn", s)
 		}
 	}

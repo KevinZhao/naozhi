@@ -462,6 +462,10 @@ func (s *Store) reconcile(match func(Item) bool, want []Item, by string, key fun
 func (s *Store) Items() []Item {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.itemsLocked()
+}
+
+func (s *Store) itemsLocked() []Item {
 	open := map[string]bool{}
 	bySession := map[string]string{}
 	var latest map[string]time.Time
@@ -492,6 +496,18 @@ func (s *Store) Items() []Item {
 	}
 	slices.SortStableFunc(out, func(a, b Item) int { return a.Created.Compare(b.Created) })
 	return out
+}
+
+// itemLinesLocked is the open lines an open item shows under, as Items
+// resolves them.
+func (s *Store) itemLinesLocked() map[string]bool {
+	lines := map[string]bool{}
+	for _, it := range s.itemsLocked() {
+		if it.Front != "" {
+			lines[it.Front] = true
+		}
+	}
+	return lines
 }
 
 // Sources the gateway closes an item by. Both take the canonical GitHub

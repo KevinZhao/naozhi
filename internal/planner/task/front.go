@@ -196,6 +196,60 @@ func (b *Board) Fronts(lines []front.Front) (members map[string][]FrontSession, 
 	return members, loose
 }
 
+// Over lists those of lines whose sessions are all over for the user and
+// quiet since since: every session of the line that the 任务 list knows of
+// has left the list — a dispatched one done and its result looked at, one
+// the user opened done or long idle (left) — none was active after since,
+// and none still has a turn or background work going: a session marked
+// done leaves the list whatever it left running, and a line with work
+// still going is not over. A session the list has no row of (gone, another
+// node's, one the gateway neither dispatched nor observes) holds a line
+// only by its last activity. What the gateway ends a line it made by
+// (front.Store.End): the ledger knows nothing of the sessions. With no
+// sidecars none is known to be over, and no line is.
+func (b *Board) Over(lines []front.Front, since time.Time) []front.Front {
+	if b.cfg.Sessions == nil || len(lines) == 0 {
+		return nil
+	}
+	v := b.view(true)
+	var out []front.Front
+	for _, f := range lines {
+		if !slices.ContainsFunc(b.members(v, f), func(s FrontSession) bool {
+			t, listed := v.rows[s.Key]
+			return s.LastActive.After(since) || s.Status == StatusRunning || listed && !left(t, v.now)
+		}) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// Lines is the ledger as EndIdle reads and ends the lines the gateway made
+// (front.Store).
+type Lines interface {
+	Idle(before time.Time) []front.Front
+	End(id string, before time.Time) (front.Front, bool)
+}
+
+// EndIdle ends the lines of work the gateway made that nothing is left of
+// (§15.24: a dispatch that named no line got one of the gateway's making,
+// and nobody else closes it): no open item under it, every session of it
+// over for the user (Over), and nothing written to it nor done in its
+// sessions for front.IdleEnd. A rule with no model in it; a line the
+// Planner or the user made is never ended here. It returns the lines ended.
+func (b *Board) EndIdle(l Lines) []front.Front {
+	before := b.cfg.Now().Add(-front.IdleEnd)
+	var out []front.Front
+	for _, f := range b.Over(l.Idle(before), before) {
+		// Asked again as it is ended: a session may have been dispatched
+		// under it since the list was read.
+		if f, ok := l.End(f.ID, before); ok {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 // Reach is each of keys as FrontReach lists a line's session, in the order
 // given: whether a message reaches it, or would once it is reopened.
 func (b *Board) Reach(keys []string) []FrontSession {

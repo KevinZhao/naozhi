@@ -104,8 +104,11 @@ func paren(s string) string {
 func ledgerAct(c front.Change) (Act, bool) {
 	a := Act{Kind: ActLedger}
 	who := "Planner "
-	if c.By == front.ByUser {
+	switch c.By {
+	case front.ByUser:
 		who = "你"
+	case front.ByGateway:
+		who = "网关"
 	}
 	var parts []string
 	if c.Name != "" && c.Event != front.ChangeMade {
@@ -142,6 +145,10 @@ func ledgerAct(c front.Change) (Act, bool) {
 	case front.ChangeClosed:
 		a.Text = who + "结束了这件事"
 		a.Why = detail
+		if c.By == front.ByGateway {
+			// The one rule it ends a line by (front.Store.End).
+			a.Why = "名下的会话都做完并看过，没有未了事项，三天没有动静"
+		}
 	case front.ChangeReopened:
 		a.Text = who + "重新打开了这件事"
 		a.Why = detail

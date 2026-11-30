@@ -754,8 +754,13 @@ func main() {
 	// background work going on (§15.22 ④, D141), on the health loop's minute;
 	// only with the Planner on, as the notes they join are.
 	progressNotes := func() {}
+	// The lines of work the gateway made for dispatches that named none are
+	// its own to end once nothing is left of them (§15.24), on the same
+	// loop, hourly.
+	idleFronts := func() {}
 	if cfg.Planner.Enabled {
 		progressNotes = wireup.ProgressNotes(notes, router, watched)
+		idleFronts = wireup.IdleFronts(tasks, fronts, time.Now)
 	}
 
 	routing := buildRouting(cfg, agents, projectMgr, scheduler)
@@ -888,6 +893,7 @@ func main() {
 			notifier.WatchPeer()
 			briefer.Poke()
 			progressNotes()
+			idleFronts()
 		},
 	})
 	routerEvents.BindMonitor(healthMon.Poke)

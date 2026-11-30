@@ -128,6 +128,11 @@ func TestDispatchMakesFront(t *testing.T) {
 	if !ok || f.Name != "费用跟踪" || !f.Open() || !front.ValidID(f.ID) || !slices.Equal(f.Sessions, []string{first}) {
 		t.Fatalf("the line made: %+v, %v (sidecar front %q)", f, ok, m.Front)
 	}
+	// Marked the gateway's own: the one kind of line it ends by itself once
+	// nothing is left of it (task.Board.EndIdle).
+	if !f.Auto {
+		t.Error("the line the gateway made is not marked its own")
+	}
 	// The user's turn is the front's: no receipt, a line in the conversation
 	// and the session, with its line, for the next snapshot.
 	if len(g.notes) != 1 || g.notes[0] != "已派出：费用跟踪（工作线「费用跟踪」）" {

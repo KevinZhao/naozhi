@@ -55,21 +55,15 @@ const (
 	SourceAnswer Source = "answer"
 	// SourceWatch is a session the user opened (观察中) ending a turn
 	// normally (TellWatch, §15.22 ①, D138): the gateway's line of it, its
-	// last reply's first sentence the session's output. Its turn may only
-	// write a side note, notify and update the ledger of lines of work.
+	// last reply the session's output. Its turn may only write a side note,
+	// notify and update the ledger of lines of work, whether or not the
+	// session read outside content (§15.24, D150): what a session read is
+	// said in its line, and does not make the turn one outside content
+	// started. The receipt of the blocks such a turn did not run is from
+	// here as well (TellWatchRefused): its turn is a watch turn, so a block
+	// refused is not run on a second asking, which a receipt from
+	// SourceUnrun would let it be.
 	SourceWatch Source = "watch"
-	// SourceWatchOutside is SourceWatch for a session that read outside
-	// content (its digest headed 含外部内容): what it wrote may carry a line
-	// of a web page or a mail, so its turn is held to an outside turn's
-	// limits as well and may not write the ledger. A source of its own, so
-	// the limit is in turns.json with the request and holds across a restart.
-	SourceWatchOutside Source = "watch_outside"
-	// SourceWatchRefusal is the receipt of the action blocks a watch turn
-	// did not run (TellWatchRefused). Its turn is a watch turn and an
-	// outside one both, so it runs only note and notify: a block the watch
-	// turn was refused is not run on a second asking, which a receipt from
-	// SourceUnrun would let it be. It gets no receipt of its own.
-	SourceWatchRefusal Source = "watch_refusal"
 	// SourcePatrol is the new findings of a workspace's weekly deep check
 	// (Wake, §15.23 ③, D142). They are the user's own repository's content,
 	// so the turn is not held to an outside turn's limits and may dispatch;
@@ -93,6 +87,19 @@ const (
 	SourcePatrolReceipt Source = "patrol_receipt"
 )
 
+// Carried is the source a request the turn ledger carried over from the
+// last run is judged by. A build before D150 recorded a watch turn of a
+// session that read outside content, and the receipt of a watch turn's
+// blocks, under sources of their own: both are a watch turn's, and a name
+// this build no longer knows would leave the turn held to no limit.
+func (s Source) Carried() Source {
+	switch s {
+	case "watch_outside", "watch_refusal":
+		return SourceWatch
+	}
+	return s
+}
+
 // Words is what the user said in a Planner turn, as the gateway recorded it
 // (D98): what they typed, or the answer they picked to Question. A turn
 // carrying words is one the user started; only such a turn may pass the
@@ -109,17 +116,14 @@ type Words struct {
 // and a session you handed over, the user's own as on any session; the
 // source's name for the rest, your answer among them. A turn merging
 // requests of different sources carries "" (turn.startTurn), which the page
-// reads part by part. Both watch sources write "watch", and the receipt of
-// a watch turn's blocks "refusal", as does that of a patrol turn's, and a
-// receipt about a patrol's task "receipt": the page lays each pair out
-// alike.
+// reads part by part. The receipt of a patrol turn's blocks writes
+// "refusal", and a receipt about a patrol's task "receipt": the page lays
+// each pair out alike.
 func (s Source) Entry() string {
 	switch s {
 	case SourceUser, SourceHandover:
 		return ""
-	case SourceWatchOutside:
-		return string(SourceWatch)
-	case SourceWatchRefusal, SourcePatrolRefusal:
+	case SourcePatrolRefusal:
 		return string(SourceRefusal)
 	case SourcePatrolReceipt:
 		return string(SourceReceipt)
@@ -142,11 +146,9 @@ func DynamicSources() []string {
 // Slack messages, tasks other people wrote, a web lookup's answer), or
 // answer a turn that did: a line in one could pose as a request, so their
 // turns may only notify, promise and ask, and write the user a side note
-// (note), which reaches no session. A watched session that read outside
-// content is among them, and the receipt of any watch turn's blocks, their
-// turns held to a watch turn's limits besides.
-var outsideLabels = map[Source]string{SourceScout: "巡检", SourceBriefing: "会前简报", SourceRefusal: "被拒动作的回执", SourceLookup: "网页查询结果",
-	SourceWatchOutside: "读过外部内容的会话", SourceWatchRefusal: "被拒动作的回执"}
+// (note), which reaches no session. A watch turn is not among them, even of
+// a session that read outside content: the watch turn's own limits hold it.
+var outsideLabels = map[Source]string{SourceScout: "巡检", SourceBriefing: "会前简报", SourceRefusal: "被拒动作的回执", SourceLookup: "网页查询结果"}
 
 // Outside reports whether a turn from s carries outside content (or answers
 // a turn that did).
@@ -155,10 +157,10 @@ func (s Source) Outside() bool { return outsideLabels[s] != "" }
 // Alone reports whether the gateway runs a request from s as a turn of its
 // own, never merged with the user's message: an outside turn, whose limits
 // would refuse what the user asked for in the same turn, and a watch turn
-// or a patrol turn (and the receipt of its blocks, and a receipt about a
-// task of the patrol's), which merged would either refuse the user's blocks
-// or run its own by the user's leave — a patrol's dispatch with the user's
-// words.
+// (and the receipt of its blocks) or a patrol turn (and the receipt of its
+// blocks, and a receipt about a task of the patrol's), which merged would
+// either refuse the user's blocks or run its own by the user's leave — a
+// patrol's dispatch with the user's words.
 func (s Source) Alone() bool {
 	return s.Outside() || s == SourceWatch || s == SourcePatrol || s == SourcePatrolRefusal || s == SourcePatrolReceipt
 }
@@ -215,14 +217,15 @@ func (a *Agent) OutsideTurn() string {
 }
 
 // UnrunTurn reports whether the turn in flight answers a receipt of action
-// blocks not run (TellUnrun, TellRefused, TellWatchRefused,
-// TellPatrolRefused). The action
+// blocks not run (TellUnrun, TellRefused, TellPatrolRefused). The action
 // runner reads it as a turn's result arrives: such a turn's own blocks not
 // run get no receipt, so the two do not go round, while any other turn's do,
-// however the turns queued up between.
+// however the turns queued up between. A watch turn's receipt is a watch
+// turn (TellWatchRefused), not told apart here: the runner knows its turn
+// by its place instead, the next watch turn after it.
 func (a *Agent) UnrunTurn() bool {
 	for _, src := range a.TurnSources() {
-		if src == SourceUnrun || src == SourceRefusal || src == SourceWatchRefusal || src == SourcePatrolRefusal {
+		if src == SourceUnrun || src == SourceRefusal || src == SourcePatrolRefusal {
 			return true
 		}
 	}
@@ -233,14 +236,7 @@ func (a *Agent) UnrunTurn() bool {
 // session's turn end (TellWatch), or answers the receipt of such a turn's
 // blocks (TellWatchRefused). The action runner reads it as a turn's result
 // arrives: such a turn runs only its note, notify and front blocks.
-func (a *Agent) WatchTurn() bool {
-	for _, src := range a.TurnSources() {
-		if src == SourceWatch || src == SourceWatchOutside || src == SourceWatchRefusal {
-			return true
-		}
-	}
-	return false
-}
+func (a *Agent) WatchTurn() bool { return slices.Contains(a.TurnSources(), SourceWatch) }
 
 // PatrolTurn reports whether the turn in flight was started by a deep
 // check's new findings (Wake from SourcePatrol), or answers the receipt of

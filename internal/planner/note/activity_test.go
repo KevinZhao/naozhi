@@ -269,6 +269,8 @@ func TestLedgerAct(t *testing.T) {
 		{name: "the user's edit", c: front.Change{Event: front.ChangeUpdate, By: front.ByUser, Waiting: s("")}, text: "你更新台账：不再等谁"},
 		{name: "renamed and sessions put", c: front.Change{Event: front.ChangeUpdate, Name: "费用", Sessions: []string{"task:a", "task:b"}}, text: "Planner 更新台账：改名为「费用」；挂上 2 个会话"},
 		{name: "reopened", c: front.Change{Event: front.ChangeReopened, State: s("接着做")}, text: "Planner 重新打开了这件事", why: "现状：接着做"},
+		{name: "ended by the user", c: front.Change{Event: front.ChangeClosed, By: front.ByUser}, text: "你结束了这件事"},
+		{name: "ended by the gateway, a line of its own", c: front.Change{Event: front.ChangeClosed, By: front.ByGateway}, text: "网关结束了这件事", why: "名下的会话都做完并看过，没有未了事项，三天没有动静"},
 		{name: "an update of nothing", c: front.Change{Event: front.ChangeUpdate}, none: true},
 		{name: "an event not known", c: front.Change{Event: "later"}, none: true},
 	} {

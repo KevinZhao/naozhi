@@ -223,6 +223,9 @@ func (t *plannerTurns) load(ctx context.Context, path string) {
 	}
 	for _, e := range f.Turns {
 		if e.Src != "" && time.Since(e.Began) < plannerTurnMaxAge {
+			// As this build judges it: an earlier one's source it no
+			// longer has would hold the turn to nothing.
+			e.Src = e.Src.Carried()
 			t.restored = append(t.restored, e)
 		}
 	}

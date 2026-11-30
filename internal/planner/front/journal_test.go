@@ -238,3 +238,39 @@ func TestChangeOf(t *testing.T) {
 		t.Errorf("ChangeOf = %q, %+v, %v", id, c, ok)
 	}
 }
+
+// The gateway ending a line of its own is journaled as the line's end, said
+// to be the gateway's; an End that ends nothing tells nothing.
+func TestJournalGatewayEnd(t *testing.T) {
+	r := newJournaled(t)
+	f, _, err := r.s.Ensure("费用跟踪")
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := r.now
+	if _, ok := r.s.End(f.ID, made.Add(-time.Second)); ok {
+		t.Fatal("a line written since was ended")
+	}
+	r.now = made.Add(IdleEnd)
+	if _, ok := r.s.End(f.ID, made); !ok {
+		t.Fatal("the idle line was not ended")
+	}
+	if _, ok := r.s.End(f.ID, made); ok {
+		t.Fatal("ended twice")
+	}
+	es, err := r.j.Read(made.Add(-time.Hour), r.now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range es {
+		id, c, ok := ChangeOf(e)
+		if !ok || id != f.ID {
+			t.Fatalf("entry %+v", e)
+		}
+		got = append(got, c.Event+" by="+c.By)
+	}
+	if want := []string{ChangeMade + " by=", ChangeClosed + " by=" + ByGateway}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("journaled %v, want %v", got, want)
+	}
+}

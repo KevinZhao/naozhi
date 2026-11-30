@@ -327,6 +327,37 @@ test('后台动态 in the "⋯" menu opens the back session\'s record, read-only
   }
 });
 
+test('后台动态 names the receipt of a watch turn\'s blocks as a receipt, not as a session of yours', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  // The gateway sends that receipt as a watch turn, so its entry's source
+  // is the watch turn's; its text is a receipt's.
+  const events = [
+    ev('wr-u1', 'user', t(20), '<naozhi-watch>\n{"key":"' + A + '","reply":"表更新好了，要不要顺手把图也换了"}\n</naozhi-watch>', { source: 'watch' }),
+    ev('wr-t1', 'text', t(19.9), '图也该换，派一个会话去做。'),
+    ev('wr-r1', 'result', t(19.8), ''),
+    ev('wr-u2', 'user', t(19), '<naozhi-receipt>\n你上一条回复里有 1 个动作块没有执行，其余的照常执行了：\n- 第 1 块（dispatch「换图」）：这一轮由用户自己开的会话一轮结束触发，只能用 note、notify、front，没有执行\n</naozhi-receipt>', { source: 'watch' }),
+    ev('wr-t2', 'text', t(18.9), '改成给你留一句旁注。\n\n' + fence({ type: 'note', key: A, text: '图还是旧的，要换的话说一声', why: '它自己提的' })),
+    ev('wr-r2', 'result', t(18.8), ''),
+  ];
+  const mock = await open(page, { keyEvents: { [BACK]: events }, planner: { ...planner } });
+  try {
+    await page.locator('#pl-more > summary').click();
+    await page.locator('#pl-tools [data-action="planner-back-open"]').click();
+    const turns = page.locator('#pl-sess-stream .pl-back-turn:not(.pl-nothing)');
+    await expect(turns).toHaveCount(2);
+    await expect(turns.locator('.tt-brief-k')).toHaveText(['你开的会话', '被拒的动作']);
+    await expect(turns.nth(1).locator('.tt-brief-goal')).toContainText('有 1 个动作块没有执行');
+    await expect(page.locator('#pl-sess-stream .event.text').nth(1).locator('.pl-act-note')).toContainText('图还是旧的');
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
 test('后台动态 with nothing to show says so: every turn answered 无, or no record yet', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await ctx.newPage();

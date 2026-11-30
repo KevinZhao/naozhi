@@ -2,33 +2,43 @@ package action
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/naozhi/naozhi/internal/apierr"
-	"github.com/naozhi/naozhi/internal/planner/digest"
 	"github.com/naozhi/naozhi/internal/textutil"
 )
 
 // A session the user opened (观察中, custody's watch switch) ending a turn
 // normally wakes the Planner too (docs/rfc/planner.md §15.22 ①, D138): the
 // gateway tells it one JSON line of the session in a <naozhi-watch> turn,
-// whether or not the user is at the session, and that turn runs only note,
-// notify and front blocks (handle). How often a session's lines go, and
-// what waits meanwhile, is the Planner's side (agent.Agent.TellWatch): it
-// alone knows when a line went. It lives here, not in custody's Ended:
-// the reply reaches the gateway only through the result sink, and the
-// receipt of a session in custody, which this must not double, is sent
-// from here as well.
+// whether or not the user is at the session, with the session's last reply
+// in it (§15.24, D150), and that turn runs only note, notify and front
+// blocks (handle), whether or not the session read outside content. How
+// often a session's lines go, and what waits meanwhile, is the Planner's
+// side (agent.Agent.TellWatch): it alone knows when a line went. It lives
+// here, not in custody's Ended: the reply reaches the gateway only through
+// the result sink, and the receipt of a session in custody, which this must
+// not double, is sent from here as well.
 
 const (
 	// watchQueue bounds the watched sessions' turn ends waiting for a
 	// check. A channel of their own: a burst of sessions ending together
 	// must not push a dispatched session's check out of endCh.
 	watchQueue = 64
-	// watchLastRunes caps the session's last reply's first sentence in the
-	// line.
-	watchLastRunes = 200
+	// watchReplyRunes caps the session's last reply in the line (D150): the
+	// Planner judges by what the session said, which its first sentence
+	// seldom holds, and a line waits with up to heldMax others in
+	// agent-bg.json and goes in one turn with those due. A longer reply
+	// keeps its first watchReplyHead runes and its end, and says how much
+	// was left out between: a long reply says what it did, what it left and
+	// what is next where it ends, and the digest keeps only the start of
+	// each reply, so the end would be nowhere the Planner is told to look.
+	watchReplyRunes = 1500
+	watchReplyHead  = 500
 	// watchDigestWait bounds how long a line waits for its session's digest
 	// to show the turn, checked every watchDigestPoll: a session the health
 	// table has not judged yet has none written, and the line goes without.
@@ -45,10 +55,12 @@ type watchLine struct {
 	// Digest is the session's digest file, left out until one is written.
 	Digest string `json:"digest,omitempty"`
 	Ended  string `json:"ended"`
-	// Last is the first sentence of the session's last reply: its output.
-	Last string `json:"last,omitempty"`
+	// Reply is the session's last reply, its output, up to watchReplyRunes
+	// of it (watchReply); Cut says its middle was left out.
+	Reply string `json:"reply,omitempty"`
+	Cut   bool   `json:"reply_cut,omitempty"`
 	// Outside is a session that read outside content (its digest headed
-	// 含外部内容).
+	// 含外部内容): its reply may carry a line of a web page or a mail.
 	Outside bool `json:"outside,omitempty"`
 	// Nearby is the user at the session as the line goes out.
 	Nearby bool `json:"nearby,omitempty"`
@@ -67,8 +79,8 @@ func (r *Runner) watchEnded(key, text string) {
 	if !r.watching(key) || apierr.IsEnvelope(text) {
 		return
 	}
-	last := textutil.TruncateRunes(digest.FirstSentence(textutil.TruncateRunes(text, endTextRunes)), watchLastRunes)
-	e := ended{key: key, text: last, at: r.cfg.Now()}
+	body, cut := watchReply(text)
+	e := ended{key: key, text: body, cut: cut, at: r.cfg.Now()}
 	r.after(r.reportGrace, func() {
 		// The Planner is told to read the digest, whose writes are MinGap
 		// apart: one written while the turn ran would show the turn before.
@@ -79,6 +91,27 @@ func (r *Runner) watchEnded(key, text string) {
 		r.cfg.Digests.TouchNow(key)
 		r.queueWatch(e)
 	})
+}
+
+// watchReply is a session's reply as its line carries it: whole up to
+// watchReplyRunes, else its first watchReplyHead runes and its last
+// watchReplyRunes-watchReplyHead with a line between saying how many were
+// left out, and cut true.
+func watchReply(text string) (body string, cut bool) {
+	reply := strings.TrimSpace(text)
+	n := utf8.RuneCountInString(reply)
+	if n <= watchReplyRunes {
+		return reply, false
+	}
+	head := textutil.TruncateRunesNoEllipsis(reply, watchReplyHead)
+	// The tail by walking back from the end: a reply may be far longer
+	// than what is kept of it.
+	at := len(reply)
+	for range watchReplyRunes - watchReplyHead {
+		_, size := utf8.DecodeLastRuneInString(reply[:at])
+		at -= size
+	}
+	return head + fmt.Sprintf("\n…（中间略去 %d 字）…\n", n-watchReplyRunes) + reply[at:], true
 }
 
 // watching reports whether key's turn ends are told the Planner: a session
@@ -118,29 +151,29 @@ func (r *Runner) checkWatch(e ended) {
 		r.after(watchDigestPoll, func() { r.queueWatch(e) })
 		return
 	}
-	l := watchLine{Key: e.key, Ended: e.at.In(now.Location()).Format("15:04"), Last: e.text}
+	l := watchLine{Key: e.key, Ended: e.at.In(now.Location()).Format("15:04"), Reply: e.text, Cut: e.cut}
 	r.watchState(&l)
-	if err := r.cfg.TellWatch(e.key, l.encode(), l.Outside); err != nil {
+	if err := r.cfg.TellWatch(e.key, l.encode()); err != nil {
 		slog.Debug("planner actions: a watched session's turn end not told the Planner", "key", e.key, "err", err)
 	}
 }
 
 // WatchNow is agent.Agent.SetWatchNow's check of a line the Planner held:
-// line as key's session stands now, whether it has read outside content,
-// and false once its turn ends are no longer told (观察 turned off, in
-// custody, the session gone). Safe from any goroutine: it reads the
-// gateway's state and none of the runner's own.
-func (r *Runner) WatchNow(key, line string) (string, bool, bool) {
+// line as key's session stands now, the turn's own (when it ended, the
+// reply) kept as it was handed in, and false once its turn ends are no
+// longer told (观察 turned off, in custody, the session gone). Safe from any
+// goroutine: it reads the gateway's state and none of the runner's own.
+func (r *Runner) WatchNow(key, line string) (string, bool) {
 	var l watchLine
 	if !r.watching(key) || json.Unmarshal([]byte(line), &l) != nil || l.Key != key {
-		return "", false, false
+		return "", false
 	}
 	r.watchState(&l)
-	return l.encode(), l.Outside, true
+	return l.encode(), true
 }
 
 // watchState fills in what l says of its session as it stands now: all but
-// the turn's own (Key, Ended, Last). Outside is never taken back.
+// the turn's own (Key, Ended, Reply, Cut). Outside is never taken back.
 func (r *Runner) watchState(l *watchLine) {
 	l.Digest, l.Nearby, l.Background = r.cfg.Digests.Path(l.Key), r.cfg.Custody.Nearby(l.Key), r.background(l.Key).Count()
 	l.Name = ""

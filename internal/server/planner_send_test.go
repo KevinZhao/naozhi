@@ -86,9 +86,15 @@ func TestPlannerTurnSources(t *testing.T) {
 // TestPlannerTurnsCarriedOver: a request in flight when the engine shut
 // down stays on disk, and the next run counts it until a result answers it.
 // A watched session's turn end is carried by its own source, so the turn a
-// restart cut across is still held to a watch turn's blocks (D138).
+// restart cut across is still held to a watch turn's blocks (D138). The
+// restart may be an upgrade: a turn an earlier build recorded under one of
+// the two watch sources this one no longer has (D150) is carried over as a
+// watch turn, not as one of a source nothing knows and no limit holds.
 func TestPlannerTurnsCarriedOver(t *testing.T) {
-	for _, src := range []agent.Source{agent.SourceScout, agent.SourceWatch, agent.SourceWatchOutside, agent.SourceWatchRefusal} {
+	for src, want := range map[agent.Source]agent.Source{
+		agent.SourceScout: agent.SourceScout, agent.SourceWatch: agent.SourceWatch,
+		"watch_outside": agent.SourceWatch, "watch_refusal": agent.SourceWatch,
+	} {
 		t.Run(string(src), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "planner", "turns.json")
 			ctx, cancel := context.WithCancel(context.Background())
@@ -101,8 +107,8 @@ func TestPlannerTurnsCarriedOver(t *testing.T) {
 
 			var after plannerTurns
 			after.load(context.Background(), path)
-			if got := after.sources(sessionkey.PlannerMainKey); !slices.Equal(got, []agent.Source{src}) {
-				t.Fatalf("carried over = %q, want [%s]", got, src)
+			if got := after.sources(sessionkey.PlannerMainKey); !slices.Equal(got, []agent.Source{want}) {
+				t.Fatalf("carried over = %q, want [%s]", got, want)
 			}
 			after.resulted("task:0a1b2c3d4e5f")
 			if got := after.sources(sessionkey.PlannerMainKey); len(got) != 1 {

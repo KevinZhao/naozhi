@@ -62,7 +62,8 @@ type Change struct {
 	Item string `json:"item,omitempty"`
 	Text string `json:"text,omitempty"`
 	// By is who: ByUser for the user's own edit of a line (the Planner's
-	// goes unsaid), an item's From when filed, who closed it when closed.
+	// goes unsaid), ByGateway for a line of its own the gateway ended, an
+	// item's From when filed, who closed it when closed.
 	By string `json:"by,omitempty"`
 }
 
@@ -187,12 +188,19 @@ func (s *Store) noteItemLocked(log *changes, event string, it Item, now time.Tim
 
 // Handed journals what the user said to line id that none of its sessions
 // could take, as the gateway hands it to the Planner: the line's
-// conversation shows it from then on, whatever page reads it.
+// conversation shows it from then on, whatever page reads it. An open line
+// is written to by it (Updated): the user speaking to a line is the line
+// moving, and no session of it holds the words for the gateway to see it by
+// (End), while the Planner may answer without a block.
 func (s *Store) Handed(id, text string) {
 	text = textutil.TruncateRunes(strings.TrimSpace(text), HandedRunes)
 	now := s.now()
 	var log changes
 	s.mu.Lock()
+	if i := slices.IndexFunc(s.fronts, func(f Front) bool { return f.ID == id }); i >= 0 && s.fronts[i].Open() {
+		s.fronts[i].Updated = now
+		s.saveLocked(now)
+	}
 	s.noteLocked(&log, id, Change{Event: ChangeHanded, Text: text}, now)
 	s.mu.Unlock()
 	log.write()

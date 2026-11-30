@@ -38,7 +38,7 @@ func HomeOf(src Source) Home {
 	switch src {
 	case SourceUser, SourceHandover, SourceShift:
 		return HomeFront
-	case SourceAnswer, SourceUnrun, SourceRefusal, SourceWatchRefusal, SourcePatrolRefusal:
+	case SourceAnswer, SourceUnrun, SourceRefusal, SourcePatrolRefusal:
 		return HomeAsker
 	}
 	return HomeBack
@@ -160,18 +160,16 @@ func (p *Pair) RecordDispatched(d Dispatched) { p.Front.RecordDispatched(d) }
 
 // Tell, TellLater, TellAlong, TellPatrol, TellPatrolLater, TellPatrolAlong and
 // TellWatch are the receipts about sessions and what they did: the back's.
-func (p *Pair) Tell(text string) error         { return p.Back.Tell(text) }
-func (p *Pair) TellLater(text string) error    { return p.Back.TellLater(text) }
-func (p *Pair) TellAlong(text string)          { p.Back.TellAlong(text) }
-func (p *Pair) TellPatrol(text string) error   { return p.Back.TellPatrol(text) }
-func (p *Pair) TellPatrolLater(t string) error { return p.Back.TellPatrolLater(t) }
-func (p *Pair) TellPatrolAlong(text string)    { p.Back.TellPatrolAlong(text) }
-func (p *Pair) TellWatch(key, line string, outside bool) error {
-	return p.Back.TellWatch(key, line, outside)
-}
+func (p *Pair) Tell(text string) error           { return p.Back.Tell(text) }
+func (p *Pair) TellLater(text string) error      { return p.Back.TellLater(text) }
+func (p *Pair) TellAlong(text string)            { p.Back.TellAlong(text) }
+func (p *Pair) TellPatrol(text string) error     { return p.Back.TellPatrol(text) }
+func (p *Pair) TellPatrolLater(t string) error   { return p.Back.TellPatrolLater(t) }
+func (p *Pair) TellPatrolAlong(text string)      { p.Back.TellPatrolAlong(text) }
+func (p *Pair) TellWatch(key, line string) error { return p.Back.TellWatch(key, line) }
 
 // SetWatchNow wires what a waiting watch line is checked against (the back's).
-func (p *Pair) SetWatchNow(now func(key, line string) (fresh string, outside, ok bool)) {
+func (p *Pair) SetWatchNow(now func(key, line string) (fresh string, ok bool)) {
 	p.Back.SetWatchNow(now)
 }
 
