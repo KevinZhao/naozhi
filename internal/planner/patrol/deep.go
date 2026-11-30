@@ -371,6 +371,8 @@ func (p *Patrol) runDeep(ctx context.Context, t target, id, trig string, started
 	} else {
 		run.Error = clip(err.Error(), runErrRunes)
 	}
+	// again are the listed findings handed back to the Planner as small ones.
+	var again []string
 	err = p.editDeepLocked(t.ID, now, func(st *deepState) bool {
 		if trig == TriggerSchedule {
 			if week := weekLabel(started); st.Week != week {
@@ -401,11 +403,15 @@ func (p *Patrol) runDeep(ctx context.Context, t target, id, trig string, started
 				if r != nil {
 					// The same thing found again: its record goes on.
 					r.Finding, r.Links, r.Seen = f, links, now
-					if r.State == StateListed && !large(*r) {
+					if r.State == StateListed && !large(*r) && r.Surfaced.IsZero() && r.Disposed.IsZero() {
 						// Judged small this time: no longer the user's list's,
 						// it goes to the Planner as a small one does, which may
-						// have it fixed.
+						// have it fixed. Not one the user was asked about or
+						// answered a question of: that one is theirs to settle,
+						// and a fix started beside their answer would go round
+						// it.
 						r.State, r.Pending, r.Sent = StateNew, true, 0
+						again = append(again, Ref(t.ID, r.ID))
 					}
 					continue
 				}
@@ -420,6 +426,11 @@ func (p *Patrol) runDeep(ctx context.Context, t target, id, trig string, started
 	p.deepMu.Unlock()
 	if err != nil {
 		slog.Warn("planner patrol: deep check not recorded", "run", id, "workspace", t.ID, "err", err)
+	} else {
+		// A question put in a turn the user started is on no record
+		// (Surface): its card must not stay open beside a fix that may now
+		// start without the answer.
+		p.closeCards(again, "这条发现这次判成了小的，已交回 Planner 按小发现处理")
 	}
 	slog.Info("planner patrol: deep check ended", "run", id, "workspace", t.ID, "trigger", trig, "state", run.State,
 		"findings", run.Findings, "new", run.New, "dropped", run.Dropped, "err", run.Error)

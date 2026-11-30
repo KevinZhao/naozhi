@@ -197,17 +197,18 @@ func TestBriefLines(t *testing.T) {
 		{"Midway good until the afternoon", func(f *fixture) {
 			f.midway = at(3, 15, 0)
 		}, nil, []string{"Midway"}, nil},
-		// What waits on the user's say is listed, each by itself; the errors
-		// are counted, as the badge counts them.
+		// What waits on the user's say is listed, each by itself, one with
+		// no session to open linked to its card; the failures still open
+		// are counted, under the word the left column has for them.
 		{"what waits on the user is listed", func(f *fixture) {
 			f.inbox = append(f.inbox,
 				notify.Item{Kind: notify.KindQuestion, State: notify.StateOpen, Unit: s, Source: "custody:stopped:" + s, Title: "托管已停", Created: at(3, 8, 0)},
-				notify.Item{Kind: notify.KindDecision, State: notify.StateOpen, Source: "d", Title: "要不要合", Created: at(3, 7, 0)},
+				notify.Item{ID: "in_d1", Kind: notify.KindDecision, State: notify.StateOpen, Source: "d", Title: "要不要合", Created: at(3, 7, 0)},
 				notify.Item{Kind: notify.KindNotice, State: notify.StateOpen, Source: "n", Title: "一条通知", Created: at(3, 8, 0)})
-		}, []string{"以来：要你定 2 · 出错 1 · 通知 1\n\n### 要你定的（2）\n- 要不要合 · 已等 1 小时\n" +
-			"- [托管已停](#session=dashboard%3Adirect%3Aa%3Ageneral) · 已等 30 分钟\n\n出错的 1 条在「要你处理」里\n\n### 通知（1）\n"},
-			[]string{"未关闭的错误", "见左栏", "等你 "}, nil},
-		{"only errors", func(f *fixture) {}, []string{"以来：出错 1\n\n出错的 1 条在「要你处理」里\n"}, []string{"要你定"}, nil},
+		}, []string{"以来：要你定 2 · 失败 1 · 通知 1\n\n### 要你定的（2）\n- [要不要合](#planner&item=in_d1) · 已等 1 小时\n" +
+			"- [托管已停](#session=dashboard%3Adirect%3Aa%3Ageneral) · 已等 30 分钟\n\n「要你处理」里有 1 条失败\n\n### 通知（1）\n"},
+			[]string{"未关闭的错误", "见左栏", "等你 ", "出错"}, nil},
+		{"only errors", func(f *fixture) {}, []string{"以来：失败 1\n\n「要你处理」里有 1 条失败\n"}, []string{"要你定", "出错"}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

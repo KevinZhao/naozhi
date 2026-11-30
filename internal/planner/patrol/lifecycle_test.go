@@ -225,10 +225,15 @@ func TestPass(t *testing.T) {
 			t.Errorf("Pass(%s) = %v, %v", id, known, err)
 		}
 	}
+	d.cardsClosed()
 	for _, id := range []string{"bug-asked", "bug-pr"} {
 		if known, err := d.p.Pass(ref(id)); !known || err == nil {
 			t.Errorf("Pass(%s) = %v, %v; want it refused", id, known, err)
 		}
+	}
+	// Refused, the question the user is still to answer stays open.
+	if got := d.cardsClosed(); len(got) != 0 {
+		t.Errorf("cards closed by a Pass refused: %q", got)
 	}
 	// Over already: nothing to do, and no error.
 	if known, err := d.p.Pass(ref("bug-no")); !known || err != nil {
