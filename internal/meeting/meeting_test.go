@@ -140,8 +140,10 @@ type harness struct {
 	mu       sync.Mutex
 	notices  []string
 	promises []string
-	journal  []string
-	prompts  []string
+	// lines is the line of work each promise was registered under, "" for none.
+	lines   []string
+	journal []string
+	prompts []string
 }
 
 const summaryReply = "## 结论\n上线定在下周。\n\n```json\n{\"todos\":[{\"owner\":\"你\",\"text\":\"发报价单\",\"due\":\"2026-11-20\",\"mine\":true},{\"owner\":\"Bob\",\"text\":\"准备演示\",\"due\":\"\",\"mine\":false}]}\n```\n"
@@ -175,10 +177,11 @@ func newHarness(t *testing.T, mut func(*Config, *fakeHelper)) *harness {
 		Clues: func() Clues {
 			return Clues{Workspaces: []ClueWorkspace{{Name: "naozhi", Path: wsDir}}, PlannerDir: "/state/planner"}
 		},
-		Promise: func(text string, due time.Time) (string, error) {
+		Promise: func(text string, due time.Time, front string) (string, error) {
 			x.mu.Lock()
 			defer x.mu.Unlock()
 			x.promises = append(x.promises, text+"@"+due.Format("01-02 15:04"))
+			x.lines = append(x.lines, front)
 			return fmt.Sprintf("p%d", len(x.promises)), nil
 		},
 		Notify: func(key, title, body string) {
@@ -899,5 +902,93 @@ func TestDropHintEchoes(t *testing.T) {
 	}
 	if want := []string{"Tiger Team Meeting 今天先到这里。", "会议开始吧。", "Tiger Team Meeting"}; !slices.Equal(got, want) {
 		t.Errorf("kept %q, want %q", got, want)
+	}
+}
+
+// TestTodoLineOfWork: the summary session is shown the user's lines of work in progress and
+// may put one of the user's own to-dos under one (planner RFC §15.24). Its word is checked
+// against the lines as they stand: a line it made up, one that is over, and a line named for
+// somebody else's to-do are as if none were named.
+func TestTodoLineOfWork(t *testing.T) {
+	reply := "## 结论\n月底前对完账。\n\n```json\n{\"todos\":[" +
+		`{"owner":"你","text":"对 11 月的账单","due":"2026-11-20","mine":true,"front":" cost "},` +
+		`{"owner":"你","text":"订周三的机票","due":"","mine":true},` +
+		`{"owner":"你","text":"问法务合同","due":"","mine":true,"front":"legal"},` +
+		`{"owner":"你","text":"收尾旧项目","due":"","mine":true,"front":"old"},` +
+		`{"owner":"Bob","text":"准备演示","due":"","mine":false,"front":"cost"}` +
+		"]}\n```\n"
+	x := newHarness(t, func(c *Config, _ *fakeHelper) {
+		// The line "old" ended: the ledger lists only the ones in progress.
+		c.Fronts = func() []Front { return []Front{{ID: "cost", Name: "费用\n跟踪"}, {ID: "trip", Name: "出差"}} }
+		summarize := c.Summarize
+		c.Summarize = func(ctx context.Context, key, dir, text string) (string, error) {
+			_, _ = summarize(ctx, key, dir, text)
+			return reply, nil
+		}
+	})
+	x.record(t)
+	waitFor(t, "recording", func() bool { r := x.m.Status().Recording; return r != nil && r.Segments == 3 })
+	x.m.StopRecording("user")
+	waitFor(t, "done", func() bool { return x.only(t).State == StateDone })
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	// The prompt lists the lines, each on one line, and says when to name one.
+	for _, want := range []string{"<fronts>\ncost：费用 跟踪\ntrip：出差\n</fronts>", `"front":"<那件事的 id>"`, "拿不准、或哪件都不属于，就不加"} {
+		if !strings.Contains(x.prompts[0], want) {
+			t.Errorf("prompt lacks %q", want)
+		}
+	}
+	if want := []string{"cost", "", "", ""}; !slices.Equal(x.lines, want) {
+		t.Errorf("promises registered under %q, want %q", x.lines, want)
+	}
+	var got []string
+	for _, td := range x.only(t).Todos {
+		got = append(got, td.Text+"|"+td.Front+"|"+td.Promise)
+	}
+	if want := []string{"对 11 月的账单|cost|p1", "订周三的机票||p2", "问法务合同||p3", "收尾旧项目||p4", "准备演示||"}; !slices.Equal(got, want) {
+		t.Errorf("todos = %q, want %q", got, want)
+	}
+}
+
+// TestSummaryPromptWithoutFronts: with no line of work in progress (or no ledger) the summary
+// is asked for none.
+func TestSummaryPromptWithoutFronts(t *testing.T) {
+	p := summaryPrompt(Meeting{Title: "周会"}, "[00:01] 你：开始吧\n", Clues{}, nil, time.Date(2026, 11, 9, 10, 0, 0, 0, time.Local))
+	if strings.Contains(p, "fronts") || strings.Contains(p, `"front"`) {
+		t.Errorf("prompt names lines of work with none in progress:\n%s", p)
+	}
+}
+
+// TestRetranscribeKeepsTheLine: a meeting recognised again keeps each to-do's promise, and the
+// line the promise was registered under, whatever the new summary says of it.
+func TestRetranscribeKeepsTheLine(t *testing.T) {
+	front := "cost"
+	var mu sync.Mutex
+	x := newHarness(t, func(c *Config, _ *fakeHelper) {
+		c.Fronts = func() []Front { return []Front{{ID: "cost", Name: "费用跟踪"}, {ID: "trip", Name: "出差"}} }
+		c.Summarize = func(context.Context, string, string, string) (string, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return "纪要\n\n```json\n{\"todos\":[{\"owner\":\"你\",\"text\":\"对账\",\"due\":\"\",\"mine\":true,\"front\":\"" + front + "\"}]}\n```\n", nil
+		}
+	})
+	x.record(t)
+	waitFor(t, "recording", func() bool { r := x.m.Status().Recording; return r != nil && r.Segments == 3 })
+	x.m.StopRecording("user")
+	waitFor(t, "done", func() bool { return x.only(t).State == StateDone })
+	mu.Lock()
+	front = "trip"
+	mu.Unlock()
+	if err := x.m.Retranscribe(context.Background(), x.only(t).ID, "English"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "done again", func() bool {
+		mt := x.only(t)
+		return mt.State == StateDone && mt.Language == "English" && len(x.asrCalls()) == 4
+	})
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if td := x.only(t).Todos; len(x.promises) != 1 || len(td) != 1 || td[0].Promise != "p1" || td[0].Front != "cost" {
+		t.Fatalf("promises = %q under %q, todos = %+v; want the one promise still under cost", x.promises, x.lines, td)
 	}
 }

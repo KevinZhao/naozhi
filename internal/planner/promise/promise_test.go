@@ -308,3 +308,96 @@ func TestDueWakeOwed(t *testing.T) {
 		t.Errorf("closed promise %+v woken again (%d → %d)", got, n, len(w2.woke))
 	}
 }
+
+// The user's own to-do is theirs to do (§15.24): its due time reminds them
+// once and wakes nobody, whatever its close condition says, and it stays
+// open until it is closed; what the Planner took on wakes it as before.
+func TestTodoRemindsOnly(t *testing.T) {
+	s, clock, _ := newTest(t, "")
+	w := &fakeWaker{}
+	s.SetReminder(w)
+	due := t0.Add(time.Minute)
+	meeting := mustAdd(t, s, Promise{Text: "发会议纪要", Due: due, Source: SourceUser, CloseWhen: "你做完这件事"})
+	noted := mustAdd(t, s, Promise{Text: "交报告", Due: due, Source: SourceUser})
+	undated := mustAdd(t, s, Promise{Text: "约一次评审", Source: SourceUser})
+	planners := mustAdd(t, s, Promise{Text: "复查 CI", Due: due, CloseWhen: "CI 绿了"})
+	clock.advance(time.Minute)
+	s.Check()
+	s.Check()
+	if !slices.Equal(w.woke, []string{planners.ID}) {
+		t.Fatalf("woke %q, want only the Planner's own %q", w.woke, planners.ID)
+	}
+	if !slices.Equal(w.due, []string{"发会议纪要", "交报告", "复查 CI"}) {
+		t.Errorf("reminded %q, want each due one once", w.due)
+	}
+	for _, p := range []Promise{meeting, noted, undated} {
+		if got, _ := s.Get(p.ID); got.State != StateOpen || got.WakeOwed || !got.Todo() {
+			t.Errorf("to-do %+v: want it open, owed no wake", got)
+		}
+	}
+	// Reminded of, it is no longer 待提醒 but still the user's to close.
+	if got, _ := s.Get(noted.ID); got.RemindedAt.IsZero() {
+		t.Errorf("to-do %+v not marked reminded", got)
+	}
+	if err := s.Close(noted.ID, SourceUser, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A to-do an earlier version owed the Planner a wake for (it woke on every
+// promise with a condition) is owed none: nothing is woken, and the debt is
+// dropped.
+func TestTodoOwedWakeDropped(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "promises.json")
+	old := `{"v":1,"promises":[
+  {"id":"pr_meeting001","text":"发会议纪要（会议「周会」）","due":"2026-11-04T09:00:00+08:00","close_when":"你做完这件事","state":"open","created":"2026-11-03T15:00:00+08:00","source":"user","reminded_at":"2026-11-04T09:00:10+08:00","wake_owed":true},
+  {"id":"pr_planner001","text":"复查 CI","due":"2026-11-04T09:00:00+08:00","close_when":"CI 绿了","state":"open","created":"2026-11-03T15:00:00+08:00","source":"planner","reminded_at":"2026-11-04T09:00:10+08:00","wake_owed":true}
+]}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, _, _ := newTest(t, path)
+	w := &fakeWaker{}
+	s.SetReminder(w)
+	s.Check()
+	if !slices.Equal(w.woke, []string{"pr_planner001"}) || len(w.due) != 0 {
+		t.Fatalf("woke %q, reminded %q: want the Planner's own woken, nobody reminded again", w.woke, w.due)
+	}
+	// Written with the Planner's wake taken.
+	s2, _, _ := newTest(t, path)
+	for _, id := range []string{"pr_meeting001", "pr_planner001"} {
+		if got, ok := s2.Get(id); !ok || got.WakeOwed || got.State != StateOpen {
+			t.Errorf("%s reloaded as %+v (found %v): want it open, owed no wake", id, got, ok)
+		}
+	}
+}
+
+// A promise keeps the line of work it is listed under across restarts, and
+// a file written before promises had one reads as it did: on no line.
+func TestFrontPersisted(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "promises.json")
+	old := `{"v":1,"promises":[
+  {"id":"pr_old0000001","text":"提交周报","due":"2026-11-05T09:00:00+08:00","state":"open","created":"2026-11-03T15:00:00+08:00","source":"planner"},
+  {"id":"pr_old0000002","text":"发会议纪要（会议「周会」）","close_when":"你做完这件事","state":"closed","created":"2026-11-03T15:00:00+08:00","closed_at":"2026-11-04T08:00:00+08:00","closed_by":"user","source":"user","task":"task:ab12"}
+]}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, _, _ := newTest(t, path)
+	open, closed := s.List(10)
+	if len(open) != 1 || len(closed) != 1 || open[0].ID != "pr_old0000001" || open[0].Front != "" || open[0].Todo() ||
+		closed[0].ID != "pr_old0000002" || closed[0].Front != "" || !closed[0].Todo() || closed[0].Task != "task:ab12" {
+		t.Fatalf("an earlier version's file read as open %+v closed %+v", open, closed)
+	}
+	p := mustAdd(t, s, Promise{Text: "约一次评审", Source: SourceUser, Front: " cost-tracking "})
+	if p.Front != "cost-tracking" {
+		t.Errorf("front = %q, want it trimmed", p.Front)
+	}
+	s2, _, _ := newTest(t, path)
+	if got, ok := s2.Get(p.ID); !ok || got.Front != "cost-tracking" || !got.Todo() {
+		t.Errorf("reloaded %+v (found %v), want it on its line", got, ok)
+	}
+	if got, _ := s2.Get("pr_old0000001"); got.Front != "" || got.Text != "提交周报" {
+		t.Errorf("the earlier promise reloaded as %+v", got)
+	}
+}

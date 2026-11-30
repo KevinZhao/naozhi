@@ -17,8 +17,9 @@ const promiseTitleRunes = 60
 // PromiseReminder is promise.Reminder: a due promise opens a "通知" item
 // pushed past the daily cap (§3.6) and shows a reminder in the Planner
 // conversation; the Planner or the user closing the promise closes its item.
-// It is a promise.Waker too: a due promise with a close condition wakes the
-// Planner (Wake), which a Note never does.
+// It is a promise.Waker too: a due promise of the Planner's own with a close
+// condition wakes the Planner (Wake), which a Note never does; the store
+// asks for no wake on the user's own to-do.
 type PromiseReminder struct {
 	Notify *notify.Notifier
 	// Note writes text into the Planner conversation as a gateway event
@@ -30,11 +31,16 @@ type PromiseReminder struct {
 
 func promiseSource(p promise.Promise) string { return "promise:" + p.ID }
 
-// Due implements promise.Reminder.
+// Due implements promise.Reminder. The user's own to-do is said as theirs,
+// not as something promised to them.
 func (r PromiseReminder) Due(p promise.Promise) {
 	at := p.Due.Local().Format("1/2 15:04")
+	kind := "承诺"
+	if p.Todo() {
+		kind = "你的待办"
+	}
 	if r.Notify != nil {
-		why := "承诺到期 " + at
+		why := kind + "到期 " + at
 		if p.CloseWhen != "" {
 			why += "；完成条件：" + p.CloseWhen
 		}
@@ -42,7 +48,7 @@ func (r PromiseReminder) Due(p promise.Promise) {
 			Source: promiseSource(p), Title: "到点提醒：" + textutil.TruncateRunes(p.Title(), promiseTitleRunes), Why: why})
 	}
 	if r.Note != nil {
-		r.Note("到点提醒（承诺，到期 " + at + "）：" + p.Title())
+		r.Note("到点提醒（" + kind + "，到期 " + at + "）：" + p.Title())
 	}
 }
 

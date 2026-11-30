@@ -10,6 +10,8 @@ import (
 
 	"github.com/naozhi/naozhi/internal/node"
 	"github.com/naozhi/naozhi/internal/planner/front"
+	"github.com/naozhi/naozhi/internal/planner/promise"
+	"github.com/naozhi/naozhi/internal/planner/task"
 )
 
 func strp(s string) *string { return &s }
@@ -230,5 +232,82 @@ func TestHandleFrontItemEdit(t *testing.T) {
 	h.HandleFrontEdit(w, frontReq("POST", `{"item_done":"`+id+`"}`, local, nil))
 	if w.Code != http.StatusOK {
 		t.Errorf("strike again: %d %s", w.Code, w.Body)
+	}
+}
+
+// Each line lists the promises under it (§15.24: the user's to-dos, and
+// what the Planner took on, that belong to that line of work), as the 任务
+// list rows them. One under no line, or under a line that is over, is under
+// none: the 任务 list shows those.
+func TestHandleFrontsTodos(t *testing.T) {
+	h, s := frontsHandler(t)
+	for _, u := range []front.Update{{ID: "trip", Name: "出差"}, {ID: "old", Name: "旧事"}, {ID: "old", Close: true}} {
+		if _, err := s.Apply(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	proms := promise.New(promise.Config{})
+	var ids []string
+	for _, p := range []promise.Promise{
+		{Text: "把方案发给客户（会议「周会」）", Source: promise.SourceUser, CloseWhen: "你做完这件事", Front: "jd-tgw"},
+		{Text: "盯着客户的回复", CloseWhen: "客户回复了", Front: "jd-tgw"},
+		{Text: "订机票", Source: promise.SourceUser},
+		{Text: "收尾", Source: promise.SourceUser, Front: "old"},
+	} {
+		p, err := proms.Add(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, p.ID)
+	}
+	h.SetTasks(task.New(task.Config{Promises: proms}))
+
+	w := httptest.NewRecorder()
+	h.HandleFronts(w, frontReq("GET", "", "127.0.0.1:50000", nil))
+	var got struct {
+		Fronts []struct {
+			ID    string `json:"id"`
+			Todos []struct {
+				ID        string `json:"id"`
+				Kind      string `json:"kind"`
+				Title     string `json:"title"`
+				State     string `json:"state"`
+				Mine      bool   `json:"mine"`
+				CloseWhen string `json:"close_when"`
+			} `json:"todos"`
+		} `json:"fronts"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	by := map[string][]string{}
+	for _, f := range got.Fronts {
+		by[f.ID] = []string{}
+		for _, td := range f.Todos {
+			if td.Kind != "promise" || td.State != "doing" {
+				t.Errorf("todo %+v, want an open promise's row", td)
+			}
+			mine := ""
+			if td.Mine {
+				mine = "|mine"
+			}
+			by[f.ID] = append(by[f.ID], td.ID+mine)
+		}
+	}
+	if len(by) != 2 || len(by["trip"]) != 0 || len(by["jd-tgw"]) != 2 {
+		t.Fatalf("todos by line = %v, want the two of jd-tgw and none of trip", by)
+	}
+	for _, want := range []string{ids[0] + "|mine", ids[1]} {
+		found := false
+		for _, g := range by["jd-tgw"] {
+			found = found || g == want
+		}
+		if !found {
+			t.Errorf("line jd-tgw's todos = %v, lack %s", by["jd-tgw"], want)
+		}
+	}
+	// A line with none still answers a list, for the page to read.
+	if !strings.Contains(w.Body.String(), `"todos":[]`) {
+		t.Errorf("a line with no promise under it has no list: %s", w.Body)
 	}
 }

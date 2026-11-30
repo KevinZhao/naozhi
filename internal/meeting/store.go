@@ -75,6 +75,10 @@ type Todo struct {
 	Due     string `json:"due,omitempty"`
 	Mine    bool   `json:"mine"`
 	Promise string `json:"promise,omitempty"`
+	// Front is the line of work the summary put one of the user's own under (planner RFC
+	// §15.24), by its ID; "" for none. The summary's word is checked against the lines in
+	// progress before it is kept (process): what was said in a meeting is not the ledger's.
+	Front string `json:"front,omitempty"`
 }
 
 var idRE = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}-[0-9a-f]{6}$`)

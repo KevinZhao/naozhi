@@ -7,6 +7,7 @@ import (
 
 	"github.com/naozhi/naozhi/internal/notify"
 	"github.com/naozhi/naozhi/internal/planner/agent"
+	"github.com/naozhi/naozhi/internal/planner/front"
 	"github.com/naozhi/naozhi/internal/planner/promise"
 )
 
@@ -109,5 +110,68 @@ func TestPromiseReminder_WakeErrors(t *testing.T) {
 	}
 	if err := (PromiseReminder{}).Wake(promise.Promise{}); err != nil {
 		t.Errorf("no Planner: %v", err)
+	}
+}
+
+// A meeting's to-do is the user's own (§15.24): registered under the line of
+// work the summary put it under, its due time reminds the user — in the
+// notices, said as their to-do — and starts no Planner turn, and it stays
+// open until they mark it done. What the Planner took on wakes it as before.
+func TestMeetingTodoRemindsOnly(t *testing.T) {
+	now := time.Date(2026, 11, 19, 9, 0, 0, 0, time.Local)
+	clock := now
+	s := promise.New(promise.Config{Now: func() time.Time { return clock }})
+	inbox := notify.New(notify.Config{System: func(string, string) error { return nil }})
+	var blocks []string
+	s.SetReminder(PromiseReminder{
+		Notify: inbox,
+		Planner: func(_ agent.Source, _ func(int, error), b ...string) error {
+			blocks = append(blocks, b...)
+			return nil
+		},
+	})
+	id, err := MeetingTodo(s)("发报价单（会议「周会」）", now.Add(time.Hour), "cost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Add(promise.Promise{Text: "复查 CI", Due: now.Add(time.Hour), CloseWhen: "CI 绿了"}); err != nil {
+		t.Fatal(err)
+	}
+	todo, _ := s.Get(id)
+	if !todo.Todo() || todo.Front != "cost" {
+		t.Fatalf("to-do %+v, want it the user's own on line cost", todo)
+	}
+	clock = clock.Add(time.Hour)
+	s.Check()
+	s.Check()
+	if len(blocks) != 1 || !strings.Contains(blocks[0], "复查 CI") || strings.Contains(blocks[0], "发报价单") {
+		t.Fatalf("Planner woken with %q, want only its own promise", blocks)
+	}
+	if got, _ := s.Get(id); got.State != promise.StateOpen || got.RemindedAt.IsZero() {
+		t.Errorf("to-do %+v, want it reminded of and still open", got)
+	}
+	var said bool
+	open, _ := inbox.List(0)
+	for _, it := range open {
+		if it.Source == "promise:"+id {
+			said = it.Title == "到点提醒：发报价单（会议「周会」）" && strings.HasPrefix(it.Why, "你的待办到期 11/19 10:00")
+		}
+	}
+	if !said || len(open) != 2 {
+		t.Errorf("notices = %+v, want the to-do's reminder said as the user's own", open)
+	}
+}
+
+// The summary is given the lines of work in progress, not the ones over.
+func TestMeetingFronts(t *testing.T) {
+	fronts := front.New("", nil)
+	for _, u := range []front.Update{{ID: "cost", Name: "费用跟踪"}, {ID: "old", Name: "旧事"}, {ID: "old", Close: true}} {
+		if _, err := fronts.Apply(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := MeetingFronts(fronts)()
+	if len(got) != 1 || got[0].ID != "cost" || got[0].Name != "费用跟踪" {
+		t.Errorf("fronts = %+v, want the one in progress", got)
 	}
 }

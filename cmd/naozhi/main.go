@@ -752,6 +752,7 @@ func main() {
 		Layout:   sessionLayout,
 		Router:   router,
 		Promises: promises,
+		Fronts:   fronts,
 		Notifier: notifier,
 		Journal:  plannerState.Journal,
 		Calendar: scouter.Calendar,

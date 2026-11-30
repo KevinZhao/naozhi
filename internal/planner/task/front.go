@@ -200,6 +200,48 @@ func (b *Board) Fronts(lines []front.Front) (members map[string][]FrontSession, 
 	return members, loose
 }
 
+// Todos lists the promises listed under each of lines by the line's ID
+// (docs/rfc/planner.md §15.24: the user's to-dos, and what the Planner took
+// on, that belong to a line of work), as the 任务 list rows them and in its
+// order — what is yet to be done before what is done — the archived ones
+// left out. Pass the lines in progress: a promise under a line that is over,
+// or that the ledger no longer has, is under none of them, and the 任务
+// list's own readers show it with the promises on no line.
+func (b *Board) Todos(lines []front.Front) map[string][]Task {
+	now := b.cfg.Now()
+	on := make(map[string]bool, len(lines))
+	for _, f := range lines {
+		on[f.ID] = true
+	}
+	var rows []Task
+	for _, t := range b.promiseRows(now) {
+		if on[t.Front] && !left(t, now) {
+			rows = append(rows, t)
+		}
+	}
+	slices.SortStableFunc(rows, compare)
+	out := map[string][]Task{}
+	for _, t := range rows {
+		out[t.Front] = append(out[t.Front], t)
+	}
+	return out
+}
+
+// todoLines are the lines an open promise is listed under.
+func (b *Board) todoLines() map[string]bool {
+	out := map[string]bool{}
+	if b.cfg.Promises == nil {
+		return out
+	}
+	open, _ := b.cfg.Promises.List(0)
+	for _, p := range open {
+		if p.Front != "" {
+			out[p.Front] = true
+		}
+	}
+	return out
+}
+
 // Over lists those of lines whose sessions are all over for the user and
 // quiet since since: every session of the line that the 任务 list knows of
 // has left the list — a dispatched one done and its result looked at, one
@@ -237,14 +279,20 @@ type Lines interface {
 
 // EndIdle ends the lines of work the gateway made that nothing is left of
 // (§15.24: a dispatch that named no line got one of the gateway's making,
-// and nobody else closes it): no open item under it, nobody it says it
-// waits on, every session of it over for the user (Over), and nothing
-// written to it nor done in its sessions for front.IdleEnd. A rule with no model in it; a line the
-// Planner or the user made is never ended here. It returns the lines ended.
+// and nobody else closes it): no open item under it, no open promise listed
+// under it (a to-do of the user's still to be done is something left),
+// nobody it says it waits on, every session of it over for the user (Over),
+// and nothing written to it nor done in its sessions for front.IdleEnd. A
+// rule with no model in it; a line the Planner or the user made is never
+// ended here. It returns the lines ended.
 func (b *Board) EndIdle(l Lines) []front.Front {
 	before := b.cfg.Now().Add(-front.IdleEnd)
+	held := b.todoLines()
 	var out []front.Front
 	for _, f := range b.Over(l.Idle(before), before) {
+		if held[f.ID] {
+			continue
+		}
 		// Asked again as it is ended: a session may have been dispatched
 		// under it since the list was read.
 		if f, ok := l.End(f.ID, before); ok {
