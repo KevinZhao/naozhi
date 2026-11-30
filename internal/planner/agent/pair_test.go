@@ -44,9 +44,10 @@ func (p *pairSessions) Ensure(ctx context.Context, key string, o sessionview.Age
 func (p *pairSessions) Recreate(ctx context.Context, key string, o sessionview.AgentOpts) error {
 	return p.f(key).Recreate(ctx, key, o)
 }
-func (p *pairSessions) Release(key string) bool { return p.f(key).Release(key) }
-func (p *pairSessions) Label(key string) string { return p.f(key).Label(key) }
-func (p *pairSessions) Name(key string) string  { return p.f(key).Name(key) }
+func (p *pairSessions) Release(key string) bool    { return p.f(key).Release(key) }
+func (p *pairSessions) Background(key string) bool { return p.f(key).Background(key) }
+func (p *pairSessions) Label(key string) string    { return p.f(key).Label(key) }
+func (p *pairSessions) Name(key string) string     { return p.f(key).Name(key) }
 func (p *pairSessions) CompactedSince(key string, t time.Time) bool {
 	return p.f(key).CompactedSince(key, t)
 }
@@ -427,8 +428,9 @@ func TestPairLaunchSpecs(t *testing.T) {
 	if b.PermissionMode != "dontAsk" || !slices.Equal(b.Tools, append(slices.Clone(Tools), "Bash")) || !b.StrictMCPConfig || len(b.PermissionsAllow) == 0 {
 		t.Errorf("the back is not on the read tools: mode %q, tools %q, strict %v, allow %q", b.PermissionMode, b.Tools, b.StrictMCPConfig, b.PermissionsAllow)
 	}
-	// Both stop at the credentials with the same rules.
-	if len(f.PermissionsDeny) == 0 || !slices.Equal(f.PermissionsDeny, b.PermissionsDeny) {
+	// Both stop at the credentials with the same rules; the front's one
+	// more takes a tool out (frontDeny).
+	if len(b.PermissionsDeny) == 0 || !slices.Equal(f.PermissionsDeny, slices.Concat(frontDeny, b.PermissionsDeny)) {
 		t.Errorf("deny rules differ: front %d, back %d", len(f.PermissionsDeny), len(b.PermissionsDeny))
 	}
 	if !strings.HasPrefix(f.SystemPrompt, "你是 Planner（前台") || !strings.HasPrefix(b.SystemPrompt, "你是 Planner 的后台会话") {

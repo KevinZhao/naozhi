@@ -345,11 +345,10 @@ func main() {
 	home, _ := os.UserHomeDir()
 	agents, cronAgents := buildAgentOpts(cfg)
 	plannerAgent := agent.NewPair(agent.Config{
-		Enabled: cfg.Planner.Enabled,
-		Layout:  sessionLayout,
-		Home:    home,
-		// The front starts as a session the user opens does (D149).
-		Base:       agents["general"],
+		Enabled:    cfg.Planner.Enabled,
+		Layout:     sessionLayout,
+		Home:       home,
+		Base:       plannerBase(agents, defaultBackend),
 		DenyPaths:  []string{absConfigPath(*configPath), shimMgr.StateDir()},
 		Sessions:   wireup.PlannerSessions{Router: router},
 		Workspaces: plannerState.Workspaces,

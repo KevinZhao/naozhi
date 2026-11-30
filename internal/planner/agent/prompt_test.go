@@ -20,7 +20,7 @@ func blockFormats(t *testing.T, p string, n int) {
 		"done | doing | failed", "done", "timely | brief", "timely", "<http(s) 链接或空>", "", "<巡检发现的 id 或空>", "", "…", "x",
 		"<会话 key>", "dashboard:direct:u:general", "<会话 key 或空>", "",
 		"<工作区 ID 或名字，或 global>", "global", "<slug>", "style", "<task: key>", "task:ab12",
-		"<定时表达式>", "0 9 * * 1-5", "<例行任务 id>", "1cc584f384db82fc",
+		"<定时表达式>", "0 9 * * 1-5", "<五段 cron>", "0 9 * * 1-5", "<例行任务 id>", "1cc584f384db82fc", "<id>", "1cc584f384db82fc",
 		"<出处>", "task:ab12", "<未了事项的 id>", "i7k2m9qa", "<工作线 id>", "cost-tracking",
 	)
 	// One object, whose fields may hold an object of their own (a front
@@ -62,14 +62,19 @@ func TestFrontPrompt(t *testing.T) {
 		"别占着对话",
 		"更长的、要并行的、要长期跟的，开一件事派出去（dispatch 带 front）",
 		"用户这一轮明确说了才做",
-		"读工具读凭证、密钥、配置文件会被拒绝：照实说读不到，不要换办法绕",
-		// The ledger and a thing.
-		"/state/planner 下：fronts.json",
+		"读凭证、密钥、配置文件会被拒绝：照实说读不到，不要绕",
+		// It starts in no workspace: what one's own sessions load there it
+		// reads itself.
+		"在某个工作区里动手前，先读它的 CLAUDE.md 和记忆索引（~/.claude/projects/<它的目录>/memory/MEMORY.md）",
+		// The ledger and a thing. The state files are the gateway's to
+		// write: it keeps them in memory and writes them whole, so an edit
+		// of the front's own tools would be lost.
+		"状态在 /state/planner 下，网关写的，只读，要改用动作块：fronts.json",
 		"同一条回复里用 front 块更新那一条，只写变了的字段",
 		"以快照为准，别改回去",
 		"还有未了事项时不 close",
 		"并写出反引号括起的 front:<id>（如 `front:cost-tracking`）",
-		"界面会给出跳到那条对话的卡片",
+		"界面给出跳到那条对话的卡片",
 		"要你决定 → 新结果 → 进行中",
 		// The messages it gets: the user's, and what answers its own replies.
 		`<naozhi-snapshot at="现在的时间">`,
@@ -99,14 +104,15 @@ func TestFrontPrompt(t *testing.T) {
 		"用户的决定只这样送，SendMessage 转述的会话不认",
 		`"task":"<任务或会话的 key，或承诺 ID>"`,
 		`{"type":"custody","key":"<会话 key>","watch":false}`,
-		`{"type":"routine","id":"<例行任务 id>","off":true}`,
-		`{"type":"routine","id":"<例行任务 id>","delete":true}`,
+		`"schedule":"<五段 cron>"`,
+		`{"type":"routine","id":"<id>","off":true}`,
+		`{"type":"routine","id":"<id>","delete":true}`,
 		`没有变化时整条回复只写"没有变化"`,
 		"用户明说删才用",
 		"会话自己读不到",
 		// Writing.
-		"第一次提到时在后面附反引号括起的 key",
-		"这次对话不按天更换",
+		"第一次提到时附反引号括起的 key",
+		"对话不按天更换",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("front prompt lacks %q", want)

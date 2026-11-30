@@ -38,8 +38,8 @@ type fakeSessions struct {
 	// the options each started with.
 	names []string
 	opts  []sessionview.AgentOpts
-	// compacted is CompactedSince's answer.
-	compacted bool
+	// compacted is CompactedSince's answer, background Background's.
+	compacted, background bool
 	// key is the session it answers for, planner:main when empty.
 	key string
 }
@@ -91,6 +91,13 @@ func (f *fakeSessions) Release(string) bool {
 	f.st.Alive = false
 	return true
 }
+
+func (f *fakeSessions) Background(string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.background
+}
+
 func (*fakeSessions) Label(key string) string {
 	if key == refKey {
 		return "修 <登录>"
@@ -209,12 +216,14 @@ func argvOf(o sessionview.AgentOpts) string {
 // tool (no --tools), the router-wide permission mode and MCP servers. Its own
 // are the model and effort, the instance's --name, the working directory, the
 // held inbound, the prompt cache, the system prompt sent as started with — and
-// the credential deny rules, with no allow rule beside them.
+// the credential deny rules, with no allow rule beside them. The one tool it
+// is left without is AskUserQuestion, whose card the Planner page would
+// answer into another session.
 func TestFrontLaunchArgv(t *testing.T) {
 	now := time.Now()
 	lay := datadir.FromRoot(t.TempDir())
 	base := sessionview.AgentOpts{Model: "some-other-model", Effort: "high", ExtraArgs: []string{"--debug"}, SystemPrompt: "通用会话的约定。",
-		AccessProfile: "work", DefaultBackend: "kiro", PermissionsDeny: []string{"Bash(rm:*)"}}
+		AccessProfile: "work", DefaultBackend: "claude", PermissionsDeny: []string{"Bash(rm:*)"}}
 	a := New(Config{Enabled: true, Layout: lay, Home: t.TempDir(), Sessions: &fakeSessions{}, Base: base, OwnSettings: true,
 		MCPConfig: "/state/mcp.json", Now: func() time.Time { return now }})
 	o := a.Opts()
@@ -251,7 +260,7 @@ func TestFrontLaunchArgv(t *testing.T) {
 	// The read tools still stop at the credentials, and the general agent's
 	// own deny rules stay.
 	for _, rule := range []string{"Bash(rm:*)", "Read(~/.aws/**)", "Read(~/.ssh/**)", "Read(~/.naozhi/*.yaml)", "Read(//**/.env)",
-		absRule("Read", filepath.Join(lay.Root(), "session-settings", "**"))} {
+		absRule("Read", filepath.Join(lay.Root(), "session-settings", "**")), "AskUserQuestion"} {
 		if !slices.Contains(o.PermissionsDeny, rule) {
 			t.Errorf("deny lacks %s: %v", rule, o.PermissionsDeny)
 		}
@@ -263,6 +272,109 @@ func TestFrontLaunchArgv(t *testing.T) {
 	// Nothing of the back's restricted spec is written for it.
 	if _, err := os.Stat(lay.PlannerMCPConfigPath()); err == nil {
 		t.Error("the front wrote a cut-down MCP config")
+	}
+
+	// A general agent on another backend: its arguments are that CLI's, and
+	// the claude one would not start with them. Its prompt and profile stay.
+	for _, backend := range []string{"kiro", "codex"} {
+		other := base
+		other.DefaultBackend = backend
+		o := New(Config{Enabled: true, Layout: datadir.FromRoot(t.TempDir()), Home: t.TempDir(), Sessions: &fakeSessions{}, Base: other,
+			Now: func() time.Time { return now }}).Opts()
+		if !slices.Equal(o.ExtraArgs, promptFresh) || o.Backend != "claude" || o.DefaultBackend != "" {
+			t.Errorf("general on %s: args %q, backend %q, default %q; want only the Planner's own on claude", backend, o.ExtraArgs, o.Backend, o.DefaultBackend)
+		}
+		if !strings.HasPrefix(o.SystemPrompt, "通用会话的约定。") || o.AccessProfile != "work" {
+			t.Errorf("general on %s: prompt %q, profile %q", backend, textutil.TruncateRunes(o.SystemPrompt, 12), o.AccessProfile)
+		}
+	}
+	// With no backend named the general agent runs on the router's default,
+	// which main fills in: an empty one here is claude.
+	unnamed := base
+	unnamed.DefaultBackend = ""
+	if o := New(Config{Enabled: true, Layout: datadir.FromRoot(t.TempDir()), Home: t.TempDir(), Sessions: &fakeSessions{}, Base: unnamed,
+		Now: func() time.Time { return now }}).Opts(); !slices.Equal(o.ExtraArgs, append([]string{"--debug"}, promptFresh...)) {
+		t.Errorf("general with no backend named: args %q", o.ExtraArgs)
+	}
+}
+
+// TestFrontFollowsGeneralAgent: the front keeps its process for weeks, with
+// no idle expiry to pick up a change of agents.general at as the sessions it
+// starts like do. What it takes of that agent is in its fingerprint: a
+// restart of naozhi on other arguments, another prompt or another profile
+// finds the live front, and restarts it on its conversation once idle. The
+// back takes nothing of the general agent, and is left running.
+func TestFrontFollowsGeneralAgent(t *testing.T) {
+	now := time.Now()
+	lay := datadir.FromRoot(t.TempDir())
+	home := t.TempDir()
+	start := func(base sessionview.AgentOpts, back bool, sess *fakeSessions) *Agent {
+		return New(Config{Enabled: true, Back: back, Layout: lay, Home: home, Sessions: sess, Base: base, OwnSettings: true,
+			Now: func() time.Time { return now }})
+	}
+	was := sessionview.AgentOpts{ExtraArgs: []string{"--debug"}, SystemPrompt: "通用会话的约定。", AccessProfile: "work"}
+	for name, change := range map[string]func(*sessionview.AgentOpts){
+		"the arguments":      func(b *sessionview.AgentOpts) { b.ExtraArgs = []string{"--debug", "--verbose"} },
+		"the system prompt":  func(b *sessionview.AgentOpts) { b.SystemPrompt = "通用会话的新约定。" },
+		"the access profile": func(b *sessionview.AgentOpts) { b.AccessProfile = "" },
+		"the backend":        func(b *sessionview.AgentOpts) { b.DefaultBackend = "kiro" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, back := range []bool{false, true} {
+				sess := &fakeSessions{st: SessionState{Exists: true, Alive: true, SessionID: "s1"}}
+				if back {
+					sess.key = sessionkey.PlannerBgKey
+				}
+				recorded := start(was, back, sess).cur.sum()
+				// naozhi restarted on the same configuration: the process stays.
+				same := start(was, back, sess)
+				same.state.Scope, same.state.Prompt = recorded, same.promptVersion
+				same.refreshScope(sess.State(same.key))
+				if !sess.st.Alive {
+					t.Fatalf("back %v: restarted with nothing changed", back)
+				}
+				changed := was
+				change(&changed)
+				a := start(changed, back, sess)
+				a.state.Scope, a.state.Prompt = recorded, a.promptVersion
+				a.refreshScope(sess.State(a.key))
+				if released := !sess.st.Alive; released == back {
+					t.Errorf("back %v: released %v after a change of the general agent's", back, released)
+				}
+			}
+		})
+	}
+}
+
+// TestScopeRestartWaitsForBackground: the front has a shell, and its deny
+// rules move with the workspaces' aliases. A change of scope restarts its
+// process once idle, which would end what it left running in the background
+// (a build, a Monitor): the restart waits until that is over.
+func TestScopeRestartWaitsForBackground(t *testing.T) {
+	now := time.Now()
+	sess := &fakeSessions{st: SessionState{Exists: true, Alive: true, SessionID: "s1"}, background: true}
+	a, _ := newTestAgent(t, sess, &now)
+	a.turns = &fakeTurns{}
+	a.mu.Lock()
+	a.state.Shift, a.state.Prompt, a.state.Scope = shiftDay(now), PromptVersionFront, "another scope"
+	a.mu.Unlock()
+	ctx := context.Background()
+
+	a.reconcile(ctx)
+	a.reconcile(ctx)
+	if !sess.st.Alive || len(sess.opts) != 0 {
+		t.Fatalf("restarted with background work running: alive %v, starts %d", sess.st.Alive, len(sess.opts))
+	}
+	sess.mu.Lock()
+	sess.background = false
+	sess.mu.Unlock()
+	a.reconcile(ctx) // nothing left running: the process goes
+	if sess.st.Alive {
+		t.Fatal("the process on the old scope still runs")
+	}
+	a.reconcile(ctx)
+	if !sess.st.Alive || sess.st.SessionID != "s1" || sess.recreated != 0 || len(sess.opts) != 1 {
+		t.Errorf("after the restart: %+v, recreated %d, starts %d", sess.st, sess.recreated, len(sess.opts))
 	}
 }
 
@@ -625,7 +737,7 @@ func TestRenderSnapshot(t *testing.T) {
 	body := "上一轮派出的（2，各自的 key 与所在的事）：\n" +
 		"- 「费用跟踪 周报」（task:0123456789ab）· [cost-tracking]\n" +
 		"- 「清 worktree」（task:ba9876543210）· 没挂到事上\n" +
-		"承诺（未完成 5，下面是最近到期的 3 条，其余见 promises.json）：\n" +
+		"承诺（未完成 5，下面是最近到期的，其余见 promises.json）：\n" +
 		"- [pr_a]「已经过期的」（到期 11-30 08:00）\n" +
 		"- [pr_b]「提交周报」（到期 11-30 13:00）\n" +
 		"- [pr_c]「复查 CI」（到期 12-01 06:00）\n" +
@@ -718,66 +830,132 @@ func TestSnapshotQuotesLedgerText(t *testing.T) {
 	}
 }
 
-// TestSnapshotCap: whatever the ledger holds, the block stays inside
-// snapshotMaxRunes. What does not fit is cut from the least needed section
-// up — the standing tasks, then the things, then the promises — each cut
-// said in a line naming where the rest is; the sessions just dispatched are
-// listed whole, their keys being nowhere else the front reads.
-func TestSnapshotCap(t *testing.T) {
-	// A ledger with texts of length runes each, as people write them.
-	full := func(length, fronts, routines, promises, dispatched int) snapshotInput {
-		in := snapshotInput{Now: snapAt}
-		for i := range fronts {
-			in.Fronts = append(in.Fronts, front.Front{ID: fmt.Sprintf("thing-%02d", i), Name: "某件事" + strings.Repeat("名", length/4),
-				State: strings.Repeat("况", length), Waiting: strings.Repeat("谁", length/4)})
-			in.Items = append(in.Items, front.Item{ID: fmt.Sprintf("i%d", i), Front: in.Fronts[i].ID})
+// snapLedger is a ledger as people write one: lines of work whose states run
+// from 78 to 185 runes (every one past its line's cap), some waiting on
+// someone, some with an open item; promises of 40 runes and up; standing
+// tasks; sessions just dispatched, each on a line of work while there are any.
+func snapLedger(fronts, routines, promises, dispatched int) snapshotInput {
+	in := snapshotInput{Now: snapAt, Items: []front.Item{{ID: "loose"}}}
+	for i := range fronts {
+		f := front.Front{ID: fmt.Sprintf("some-thing-%02d", i), Name: "某件事" + strings.Repeat("名", i%8), State: strings.Repeat("况", 78+i*37%108)}
+		if i%3 != 2 {
+			f.Waiting = "等" + strings.Repeat("谁", 2+i%6)
 		}
-		for i := range routines {
-			in.Routines = append(in.Routines, Routine{ID: fmt.Sprintf("%016x", i), Title: strings.Repeat("题", length), Schedule: "0 9 * * 1-5", Failed: true})
+		if i%2 == 0 {
+			in.Items = append(in.Items, front.Item{ID: fmt.Sprintf("i%d", i), Front: f.ID})
 		}
-		for i := range promises {
-			in.Promises = append(in.Promises, Promise{ID: fmt.Sprintf("pr_%010d", i), Text: strings.Repeat("诺", length), Due: snapAt.Add(time.Duration(i) * time.Hour)})
-		}
-		for i := range dispatched {
-			in.Dispatched = append(in.Dispatched, Dispatched{Key: fmt.Sprintf("task:%012x", i), Title: strings.Repeat("标", 10*length), Front: in.frontID(i)})
-		}
-		return in
+		in.Fronts = append(in.Fronts, f)
 	}
-	count := func(s, sub string) int { return strings.Count(s, sub) }
+	for i := range routines {
+		in.Routines = append(in.Routines, Routine{ID: fmt.Sprintf("%016x", i), Title: strings.Repeat("题", 12), Schedule: "0 9 * * 1-5", Failed: true})
+	}
+	for i := range promises {
+		in.Promises = append(in.Promises, Promise{ID: fmt.Sprintf("pr_%010d", i), Text: strings.Repeat("诺", 40+10*i), Due: snapAt.Add(time.Duration(i) * time.Hour)})
+	}
+	for i := range dispatched {
+		in.Dispatched = append(in.Dispatched, Dispatched{Key: fmt.Sprintf("task:%012x", i), Title: strings.Repeat("标", 8+3*i), Front: in.frontID(i)})
+	}
+	return in
+}
+
+// snapCounts are the lines of work, promises and standing tasks snap lists.
+func snapCounts(snap string) (fronts, promises, routines int) {
+	return strings.Count(snap, "\n- [some-thing-"), strings.Count(snap, "\n- [pr_"), strings.Count(snap, "\n- [00000000")
+}
+
+// TestSnapshotCap: whatever the ledger holds, the block stays inside
+// snapshotMaxRunes, and what does not fit gives way from the least needed up,
+// each cut said in a line naming where the rest is: the standing tasks, then
+// the lines of work's states (all alike, the ID, the name, who it waits on
+// and the count of open items kept), then the promises' texts, and only then
+// a line of work. Its ID is what a dispatch names it by: left out, the front
+// would open the same thing a second time. The sessions just dispatched are
+// listed whole, their keys being told nowhere else.
+func TestSnapshotCap(t *testing.T) {
+	// The ledger of one person's week: nine lines of work, eleven promises.
+	// Every line of work is listed, whatever was just dispatched.
+	for _, dispatched := range []int{0, 1, 2, 4, 6} {
+		in := snapLedger(9, 0, 11, dispatched)
+		got := renderSnapshot(in)
+		if fronts, promises, _ := snapCounts(got); fronts != 9 || promises != snapshotPromises || strings.Contains(got, "没列出") ||
+			!strings.Contains(got, "- 没挂到事上的未了事项：1 条") {
+			t.Errorf("%d dispatched: %d of 9 lines of work, %d promises listed:\n%s", dispatched, fronts, promises, got)
+		}
+		for _, f := range in.Fronts {
+			if !strings.Contains(got, "\n- ["+f.ID+"]「"+f.Name+"」：「况") {
+				t.Errorf("%d dispatched: %s lost its state:\n%s", dispatched, f.ID, got)
+			}
+		}
+	}
+
 	for _, c := range []struct {
-		name                                           string
-		length, fronts, routines, promises, dispatched int
-		check                                          func(t *testing.T, got string)
+		name                                   string
+		fronts, routines, promises, dispatched int
+		check                                  func(t *testing.T, in snapshotInput, got string)
 	}{
-		{"an ordinary ledger fits whole", 20, 9, 2, 12, 1, func(t *testing.T, got string) {
-			if strings.Contains(got, "没列出") || count(got, "\n- [thing-") != 9 || count(got, "\n- [pr_") != 3 || count(got, "\n- [00000000") != 2 {
+		{"a small ledger fits whole", 3, 4, 2, 1, func(t *testing.T, _ snapshotInput, got string) {
+			if fronts, promises, routines := snapCounts(got); fronts != 3 || promises != 2 || routines != 4 || strings.Contains(got, "没列出") {
 				t.Errorf("something was cut:\n%s", got)
 			}
 		}},
-		{"the standing tasks give way first", 30, 8, 12, 12, 0, func(t *testing.T, got string) {
-			if count(got, "\n- [thing-") != 8 || count(got, "\n- [pr_") != 3 {
-				t.Errorf("a thing or a promise was cut before the standing tasks:\n%s", got)
+		{"the standing tasks give way first", 6, 12, 11, 0, func(t *testing.T, in snapshotInput, got string) {
+			fronts, promises, routines := snapCounts(got)
+			if fronts != 6 || promises != snapshotPromises {
+				t.Errorf("a line of work or a promise was cut before the standing tasks:\n%s", got)
 			}
-			if n := count(got, "\n- [00000000"); n >= 12 || !strings.Contains(got, fmt.Sprintf("- …另有 %d 个没列出，见“自动化”", 12-n)) {
-				t.Errorf("standing tasks: %d listed, the cut not said:\n%s", n, got)
+			if routines == 0 || routines >= 12 || !strings.Contains(got, fmt.Sprintf("- …另有 %d 个没列出，见“自动化”", 12-routines)) {
+				t.Errorf("standing tasks: %d listed, the cut not said:\n%s", routines, got)
 			}
-		}},
-		{"then the things", 30, 30, 12, 12, 0, func(t *testing.T, got string) {
-			n := count(got, "\n- [thing-")
-			if n == 0 || n >= 30 || !strings.Contains(got, fmt.Sprintf("- …另有 %d 件没列出，见 fronts.json", 30-n)) {
-				t.Errorf("things: %d listed, the cut not said:\n%s", n, got)
-			}
-			if !strings.Contains(got, "进行中的事（30）：") || !strings.Contains(got, "例行任务：12 个，没列出") || count(got, "\n- [pr_") != 3 {
-				t.Errorf("the count of things, the standing tasks' one line or a promise is missing:\n%s", got)
+			// No state gave way for them: each is as long as its line allows.
+			if want := frontSection(in).lines[0]; !strings.Contains(got, "\n"+want+"\n") {
+				t.Errorf("a state was cut before the standing tasks; want the line %q:\n%s", want, got)
 			}
 		}},
-		{"ten dispatched sessions are all listed", 200, 30, 12, 50, dispatchedMax, func(t *testing.T, got string) {
+		{"then the states, all alike", 9, 12, 11, 6, func(t *testing.T, in snapshotInput, got string) {
+			if fronts, promises, routines := snapCounts(got); fronts != 9 || promises != snapshotPromises || routines != 0 ||
+				!strings.Contains(got, "例行任务：12 个，没列出") {
+				t.Errorf("%d lines of work, %d promises, %d standing tasks listed:\n%s", fronts, promises, routines, got)
+			}
+			states := map[int]bool{}
+			for _, f := range in.Fronts {
+				_, rest, _ := strings.Cut(got, "\n- ["+f.ID+"]「"+f.Name+"」：「")
+				state, tail, _ := strings.Cut(rest, "」")
+				states[utf8.RuneCountInString(state)] = true
+				line, _, _ := strings.Cut(tail, "\n")
+				if w := strings.TrimPrefix(f.Waiting, "等"); w != "" && !strings.HasPrefix(line, "（等「"+w+"」）") {
+					t.Errorf("%s lost who it waits on: %q", f.ID, line)
+				}
+			}
+			if len(states) != 1 || states[0] {
+				t.Errorf("the states are cut to %v runes, want one length for all:\n%s", states, got)
+			}
+			if n := strings.Count(got, " · 未了 1\n"); n != 5 {
+				t.Errorf("%d counts of open items kept, want 5:\n%s", n, got)
+			}
+		}},
+		{"then the promises' texts", 14, 3, 11, 6, func(t *testing.T, _ snapshotInput, got string) {
+			if fronts, promises, _ := snapCounts(got); fronts != 14 || promises != 0 || !strings.Contains(got, "\n承诺：未完成 11 条，见 promises.json\n") {
+				t.Errorf("%d of 14 lines of work, %d promises listed, want every line of work and the promises' count alone:\n%s", fronts, promises, got)
+			}
+		}},
+		{"then the lines of work", 40, 12, 12, 0, func(t *testing.T, _ snapshotInput, got string) {
+			fronts, promises, routines := snapCounts(got)
+			// The loose items' line is one of the section's, cut with them.
+			if fronts == 0 || fronts >= 40 || !strings.Contains(got, fmt.Sprintf("- …另有 %d 行没列出，见 fronts.json", 41-fronts)) {
+				t.Errorf("lines of work: %d listed, the cut not said:\n%s", fronts, got)
+			}
+			if promises != 0 || routines != 0 || !strings.Contains(got, "进行中的事（40）：") || !strings.Contains(got, "承诺：未完成 12 条，见 promises.json") ||
+				!strings.Contains(got, "例行任务：12 个，没列出") {
+				t.Errorf("a promise or a standing task is listed with lines of work left out, or a count is missing:\n%s", got)
+			}
+		}},
+		{"ten dispatched sessions are all listed", 30, 12, 50, dispatchedMax, func(t *testing.T, _ snapshotInput, got string) {
 			for i := range dispatchedMax {
-				if !strings.Contains(got, fmt.Sprintf("（task:%012x）· [thing-%02d]", i, i)) {
+				if !strings.Contains(got, fmt.Sprintf("（task:%012x）· [some-thing-%02d]", i, i)) {
 					t.Fatalf("dispatched session %d is not listed with its key and line:\n%s", i, got)
 				}
 			}
-			for _, want := range []string{"承诺", "进行中的事", "例行任务：12 个，没列出"} {
+			for _, want := range []string{"承诺：未完成 50 条", "进行中的事", "例行任务：12 个，没列出"} {
 				if !strings.Contains(got, want) {
 					t.Errorf("no word of %q:\n%s", want, got)
 				}
@@ -785,19 +963,44 @@ func TestSnapshotCap(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			in := full(c.length, c.fronts, c.routines, c.promises, c.dispatched)
-			got := renderSnapshot(in)
-			if n := utf8.RuneCountInString(got); n > snapshotMaxRunes {
-				t.Errorf("snapshot is %d runes, cap %d", n, snapshotMaxRunes)
-			}
-			if !strings.HasPrefix(got, `<naozhi-snapshot at="2026-11-30 10:00 CST">`) || !strings.HasSuffix(got, "\n</naozhi-snapshot>") {
-				t.Errorf("the frame is broken:\n%s", got)
-			}
-			if len(listedDispatched(got, in.Dispatched)) != c.dispatched {
-				t.Errorf("listed %d of %d dispatched sessions", len(listedDispatched(got, in.Dispatched)), c.dispatched)
-			}
-			c.check(t, got)
+			in := snapLedger(c.fronts, c.routines, c.promises, c.dispatched)
+			c.check(t, in, renderSnapshot(in))
 		})
+	}
+
+	// Whatever the sizes: inside the cap, the frame whole, every session just
+	// dispatched listed, and nothing listed of a section while one needed
+	// more is short of lines.
+	for _, fronts := range []int{0, 1, 5, 9, 14, 20, 40} {
+		for _, routines := range []int{0, 2, 12, 40} {
+			for _, promises := range []int{0, 2, 11} {
+				for _, dispatched := range []int{0, 3, dispatchedMax} {
+					in := snapLedger(fronts, routines, promises, dispatched)
+					// Titles as long as a session's can be.
+					for i := range in.Dispatched {
+						in.Dispatched[i].Title = strings.Repeat("标", 200)
+					}
+					got := renderSnapshot(in)
+					name := fmt.Sprintf("%d lines of work, %d standing tasks, %d promises, %d dispatched", fronts, routines, promises, dispatched)
+					if n := utf8.RuneCountInString(got); n > snapshotMaxRunes {
+						t.Errorf("%s: %d runes, cap %d", name, n, snapshotMaxRunes)
+					}
+					if !strings.HasPrefix(got, `<naozhi-snapshot at="2026-11-30 10:00 CST">`+"\n") || !strings.HasSuffix(got, "\n</naozhi-snapshot>") || strings.Contains(got, "\n\n") {
+						t.Errorf("%s: the frame is broken:\n%s", name, got)
+					}
+					if n := len(listedDispatched(got, in.Dispatched)); n != dispatched {
+						t.Errorf("%s: listed %d dispatched sessions", name, n)
+					}
+					listedFronts, listedPromises, listedRoutines := snapCounts(got)
+					if listedFronts < fronts && listedPromises+listedRoutines > 0 {
+						t.Errorf("%s: %d lines of work left out with %d promises and %d standing tasks listed:\n%s", name, fronts-listedFronts, listedPromises, listedRoutines, got)
+					}
+					if listedPromises < min(promises, snapshotPromises) && listedRoutines > 0 {
+						t.Errorf("%s: a promise left out with %d standing tasks listed:\n%s", name, listedRoutines, got)
+					}
+				}
+			}
+		}
 	}
 }
 

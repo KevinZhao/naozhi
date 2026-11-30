@@ -47,6 +47,9 @@ const (
 	// turns are often more than the default 5 minutes apart, and each miss
 	// rewrites a context of 100k+ tokens.
 	PromptCacheTTL = "1h"
+	// backendClaude is the backend both sessions run on: their launch spec
+	// is the claude CLI's.
+	backendClaude = "claude"
 )
 
 // NameFor is the front Planner's --name for the state root root: "planner-"
@@ -176,6 +179,10 @@ type Sessions interface {
 	// Release stops key's process and keeps the session for a later resume;
 	// false while a turn runs.
 	Release(key string) bool
+	// Background reports whether key's process still runs something in the
+	// background (a shell command, a Monitor, a sub-agent): a Release would
+	// end it with the process.
+	Background(key string) bool
 	// Label is a session's title, "" when unknown.
 	Label(key string) string
 	// Name is a session's cross-session name, "" when unknown.
@@ -542,10 +549,10 @@ func (a *Agent) buildOpts() sessionview.AgentOpts {
 		// router-wide permission mode and MCP servers, every built-in tool.
 		opts = a.cfg.Base
 		opts.DefaultBackend = ""
-		opts.ExtraArgs = slices.Concat(opts.ExtraArgs, promptFresh)
+		opts.ExtraArgs = slices.Concat(a.baseArgs(), promptFresh)
 		opts.SystemPrompt = strings.TrimSpace(opts.SystemPrompt + "\n\n" + frontPrompt(a.promptVersion, root))
 	}
-	opts.Model, opts.Effort, opts.Backend = Model, Effort, "claude"
+	opts.Model, opts.Effort, opts.Backend = Model, Effort, backendClaude
 	opts.Workspace, opts.Exempt, opts.Name = a.workDir(), true, a.name
 	opts.CrossSessionInbound, opts.PromptCacheTTL = a.pol.inbound, PromptCacheTTL
 	a.cur = a.scope()
@@ -1052,7 +1059,10 @@ func (a *Agent) refreshScope(st SessionState) {
 	stale := a.state.Scope != want.sum() || !a.cfg.Back && a.state.Prompt != a.promptVersion
 	shifting := a.shifting
 	a.mu.Unlock()
-	if !stale || !st.Alive || st.Running || shifting {
+	// What the process runs in the background would end with it: the front
+	// has a shell, and its rules move with the workspaces' aliases. The next
+	// reconcile looks again; bgtask's quiet limits bound the wait.
+	if !stale || !st.Alive || st.Running || shifting || a.cfg.Sessions.Background(a.key) {
 		return
 	}
 	if a.cfg.Sessions.Release(a.key) {

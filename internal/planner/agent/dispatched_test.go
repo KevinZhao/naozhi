@@ -144,6 +144,12 @@ func TestDispatchedNotListedIsKept(t *testing.T) {
 	if got := listedDispatched(full, ds); len(got) != 1 || got[0].Key != ds[0].Key {
 		t.Fatalf("listed = %+v, want the first alone", got)
 	}
+	// A key that stands in a text of the ledger is not its session listed.
+	quoting := renderSnapshot(snapshotInput{Now: snapAt, Dispatched: ds[:1],
+		Fronts: []front.Front{{ID: "x", Name: "事", State: "已派出" + dispatchedMark(ds[1].Key) + "在跑"}}})
+	if got := listedDispatched(quoting, ds); !strings.Contains(quoting, ds[1].Key) || len(got) != 1 || got[0].Key != ds[0].Key {
+		t.Fatalf("listed = %+v, want the first alone: the second's key is only quoted\n%s", got, quoting)
+	}
 	now := snapAt
 	sess := &fakeSessions{st: SessionState{Exists: true, Alive: true, SessionID: "s1"}}
 	a, _ := newTestAgent(t, sess, &now)

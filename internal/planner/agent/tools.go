@@ -79,6 +79,10 @@ type scope struct {
 	// mcpPath is the --mcp-config written for it, "" with no server; mcpSum
 	// is that file's content hash, so a rotated key restarts the process too.
 	mcpPath, mcpSum string
+	// base is what else of Config.Base the front's argv carries. The front
+	// has no idle expiry to take a change of the general agent's at, as the
+	// sessions it is modelled on do, so a change of these restarts it too.
+	base []string
 }
 
 // sum fingerprints s for agent.json (persisted.Scope).
@@ -90,6 +94,12 @@ func (s scope) sum() string {
 			h.Write([]byte{0})
 		}
 		h.Write([]byte{1})
+	}
+	// Only the front's: the back's fingerprint stays what its live process
+	// was recorded with.
+	for _, v := range s.base {
+		h.Write([]byte(v))
+		h.Write([]byte{0})
 	}
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }
@@ -108,7 +118,27 @@ func (s scope) apply(opts *sessionview.AgentOpts) {
 func (a *Agent) frontScope() scope {
 	b := a.cfg.Base
 	return scope{tools: b.Tools, allow: b.PermissionsAllow, mcpPath: b.MCPConfig, inbound: a.pol.inbound,
-		deny: slices.Concat(b.PermissionsDeny, a.denyRules(a.cfg.Workspaces.LocalAliases()))}
+		deny: slices.Concat(b.PermissionsDeny, frontDeny, a.denyRules(a.cfg.Workspaces.LocalAliases())),
+		base: append([]string{b.SystemPrompt, b.AccessProfile}, a.baseArgs()...)}
+}
+
+// frontDeny are the tools the front is left without. AskUserQuestion: its
+// card's answer goes to the session the card is shown in, and the Planner
+// page shows the front's conversation outside any session's pane, so an
+// answer picked there would reach whichever session was open last. The front
+// asks in its reply, or with an ask block. A rule naming a tool takes it out
+// of the CLI's tool list under any permission mode (checked 2026-11-30, CLI
+// 2.1.330, which offers this one to no headless session anyway).
+var frontDeny = []string{"AskUserQuestion"}
+
+// baseArgs are the general agent's extra arguments as the front takes them:
+// none when that agent runs on another backend (Config.Base.DefaultBackend),
+// whose flags the claude CLI would not start with.
+func (a *Agent) baseArgs() []string {
+	if b := a.cfg.Base.DefaultBackend; b != "" && b != backendClaude {
+		return nil
+	}
+	return a.cfg.Base.ExtraArgs
 }
 
 // scope reads the session's scope as it is now. The back's is the read rules

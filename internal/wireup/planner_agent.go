@@ -50,6 +50,11 @@ func (p PlannerSessions) Release(key string) bool {
 	return s.ReleaseIdleProcess()
 }
 
+func (p PlannerSessions) Background(key string) bool {
+	s := p.Router.SessionFor(key)
+	return s != nil && BackgroundOpen(s)
+}
+
 func (p PlannerSessions) Label(key string) string {
 	s := p.Router.SessionFor(key)
 	if s == nil {

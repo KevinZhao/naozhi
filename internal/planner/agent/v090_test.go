@@ -271,7 +271,7 @@ func TestReadScopeHome(t *testing.T) {
 	a, lay := newTestBack(t, &fakeSessions{}, &now)
 	o, home := a.Opts(), a.cfg.Home
 	front := New(Config{Enabled: true, Layout: lay, Home: home, Sessions: &fakeSessions{}, Now: func() time.Time { return now }})
-	if fo := front.Opts(); len(fo.PermissionsAllow) != 0 || !slices.Equal(fo.PermissionsDeny, o.PermissionsDeny) {
+	if fo := front.Opts(); len(fo.PermissionsAllow) != 0 || !slices.Equal(fo.PermissionsDeny, slices.Concat(frontDeny, o.PermissionsDeny)) {
 		t.Errorf("the front: %d allow rules, %d deny rules; want none and the back's %d", len(fo.PermissionsAllow), len(fo.PermissionsDeny), len(o.PermissionsDeny))
 	}
 	for _, p := range []string{

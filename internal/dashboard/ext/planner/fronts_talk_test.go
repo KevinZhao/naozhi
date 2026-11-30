@@ -92,6 +92,7 @@ func (plannerSessions) State(key string) agent.SessionState {
 func (plannerSessions) Ensure(context.Context, string, sessionview.AgentOpts) error   { return nil }
 func (plannerSessions) Recreate(context.Context, string, sessionview.AgentOpts) error { return nil }
 func (plannerSessions) Release(string) bool                                           { return true }
+func (plannerSessions) Background(string) bool                                        { return false }
 func (plannerSessions) Label(string) string                                           { return "" }
 func (plannerSessions) Name(string) string                                            { return "" }
 func (plannerSessions) CompactedSince(string, time.Time) bool                         { return false }

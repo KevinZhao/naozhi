@@ -19,7 +19,7 @@ type LaunchSpec struct {
 	// no settings overrides.
 	SettingsFile string
 	// ProjectSettings loads the workspace's project settings (CLAUDE.md,
-	// .claude/); every session but planner:main.
+	// .claude/); every session but the Planner's and the one-shot ones.
 	ProjectSettings bool
 }
 

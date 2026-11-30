@@ -76,3 +76,26 @@ func TestPlannerReportsReadTheBack(t *testing.T) {
 		t.Errorf("task:front reported %d times to the back, want 0", len(ts))
 	}
 }
+
+// The front has a shell: a background command of its own still running is
+// what the Planner's lifecycle asks after before it restarts the process on
+// a new scope, as the restart would end it.
+func TestPlannerSessionsBackground(t *testing.T) {
+	r := newDigestRouter(t)
+	now := time.Now()
+	_, proc := bgSession(r, sessionkey.PlannerMainKey, now.Add(-time.Hour),
+		clievent.EventEntry{Type: clievent.KindToolUse, Tool: "Bash", Time: now.Add(-10 * time.Minute).UnixMilli()},
+		taskStart("b1", "local_bash", "make test", now.Add(-10*time.Minute)),
+		clievent.EventEntry{Type: clievent.KindResult, Time: now.Add(-9 * time.Minute).UnixMilli()})
+	p := PlannerSessions{Router: r}
+	if !p.Background(sessionkey.PlannerMainKey) {
+		t.Error("Background = false with a background command running")
+	}
+	proc.EventLog.Append(taskDone("b1", now))
+	if p.Background(sessionkey.PlannerMainKey) {
+		t.Error("Background = true after the command ended")
+	}
+	if p.Background(sessionkey.PlannerBgKey) {
+		t.Error("Background = true for a session the router does not have")
+	}
+}

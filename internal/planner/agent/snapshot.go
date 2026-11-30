@@ -3,6 +3,7 @@ package agent
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -22,12 +23,18 @@ import (
 // notes, and the front that reads them has a session's own tools (D149). A
 // quote can neither close the block nor pass for the gateway's words.
 const (
-	// snapshotMaxRunes is the whole block's cap. What does not fit is cut
-	// from the least needed section up, each cut said in a line.
+	// snapshotMaxRunes is the whole block's cap. What does not fit gives way
+	// from the least needed up (renderSnapshotKey), each cut said in a line.
 	snapshotMaxRunes  = 1200
 	snapshotLineRunes = 100
-	// snapshotPromises is how many promises are listed, the soonest due.
+	// snapshotPromises is how many promises are listed, the soonest due, and
+	// promiseLineRunes the cap of each one's line: enough to tell it by, so
+	// the three leave the lines of work their room.
 	snapshotPromises = 3
+	promiseLineRunes = 60
+	// stateMinRunes is the least of a line of work's state worth its place:
+	// squeezed under it, the line goes without.
+	stateMinRunes = 8
 	// dispatchedLineRunes caps a dispatched session's line. With dispatchedMax
 	// of them the section stays inside the block's cap, so it is never cut:
 	// the snapshot is the one place the front is told their keys.
@@ -91,11 +98,25 @@ const quoteRunes = 2
 type section struct {
 	head  string
 	lines []string
+	// tight is the lines again for a room they did not fit, each giving up
+	// what it can spare; nil when a line has nothing to spare.
+	tight func(room int) []string
 	// cut is the line said for rest lines left out; gone the one line that
 	// stands for the section when not even its heading and a cut line fit.
 	cut  func(rest int) string
 	gone string
 }
+
+// oneLine is s as the one line standing for it, "" staying none.
+func (s section) oneLine() section { return section{head: s.gone, gone: s.gone} }
+
+// How a section came out of fit: whole, with every line but less of each
+// (tightened), or with lines left out (short).
+const (
+	fitWhole = iota
+	fitTight
+	fitShort
+)
 
 // renderSnapshot renders the deterministic <naozhi-snapshot> block the
 // gateway puts before each user message: the same input gives the same
@@ -114,23 +135,17 @@ func renderSnapshotKey(in snapshotInput) (full, key string) {
 	const tail = textutil.SnapshotClose
 	budget := snapshotMaxRunes - utf8.RuneCountInString(head) - utf8.RuneCountInString(tail) - 1
 
-	// In the order they give way, last first: the standing tasks, then the
-	// lines of work, then the promises. The sessions just dispatched come
-	// first and fit whole (dispatchedLineRunes).
-	secs := []section{dispatchedSection(in), promiseSection(in), frontSection(in), routineSection(in)}
-	secs = slices.DeleteFunc(secs, func(s section) bool { return s.head == "" })
-	var lines []string
-	for i, s := range secs {
-		// What comes after keeps room for the one line each can shrink to.
-		room := budget
-		for _, later := range secs[i+1:] {
-			room -= runes(later.gone)
-		}
-		out := fit(s, room)
-		for _, l := range out {
-			budget -= runes(l)
-		}
-		lines = append(lines, out...)
+	// The sessions just dispatched fit whole (dispatchedLineRunes). Of the
+	// rest, what gives way first is the standing tasks, then the lines of
+	// work's states, then the promises' texts, and only then a line of work:
+	// its ID is what the front names it by in a dispatch, and one it cannot
+	// see it would open a second time.
+	dispatched, promises, fronts, routines := dispatchedSection(in), promiseSection(in), frontSection(in), routineSection(in)
+	lines, how := layout(budget, dispatched, promises, fronts, routines)
+	// A line of work left out with the promises' texts still listed: those
+	// go first, and with them what is needed less.
+	if how[2] == fitShort && len(promises.lines) > 0 {
+		lines, _ = layout(budget, dispatched, promises.oneLine(), fronts, routines.oneLine())
 	}
 	body := strings.Join(lines, "\n")
 	if body != "" {
@@ -139,32 +154,67 @@ func renderSnapshotKey(in snapshotInput) (full, key string) {
 	return head + "\n" + body + tail, body
 }
 
+// layout is the sections' lines as they fit budget, in order, and how each
+// came out. A section takes what it needs of what the ones before left, less
+// the one line each later one can shrink to; once one did not fit whole, the
+// later ones, each needed less, are their one line.
+func layout(budget int, secs ...section) (lines []string, how []int) {
+	how = make([]int, len(secs))
+	squeezed := false
+	for i, s := range secs {
+		if s.head == "" {
+			continue
+		}
+		room := budget
+		for _, later := range secs[i+1:] {
+			if later.head != "" {
+				room -= runes(later.gone)
+			}
+		}
+		out, got := []string{s.gone}, fitShort
+		if !squeezed {
+			out, got = fit(s, room)
+		}
+		how[i] = got
+		squeezed = squeezed || got != fitWhole
+		budget -= total(out)
+		lines = append(lines, out...)
+	}
+	return lines, how
+}
+
 // runes is what line takes of the budget, its newline included.
 func runes(line string) int { return utf8.RuneCountInString(line) + 1 }
 
-// fit is s's lines as they fit room: all of them, or its heading, the first
-// of them and the cut line, or, with room for none, the one line standing
-// for it.
-func fit(s section, room int) []string {
-	all := append([]string{s.head}, s.lines...)
-	need := 0
-	for _, l := range all {
-		need += runes(l)
+// total is what lines take of the budget.
+func total(lines []string) int {
+	n := 0
+	for _, l := range lines {
+		n += runes(l)
 	}
-	if need <= room {
-		return all
+	return n
+}
+
+// fit is s's lines as they fit room: all of them; all of them tightened; its
+// heading, the first of them and the cut line; or, with room for none, the
+// one line standing for it.
+func fit(s section, room int) ([]string, int) {
+	room -= runes(s.head)
+	lines := s.lines
+	if total(lines) <= room {
+		return append([]string{s.head}, lines...), fitWhole
 	}
-	for n := len(s.lines) - 1; n > 0; n-- {
-		out := append(slices.Clone(all[:1+n]), s.cut(len(s.lines)-n))
-		need = 0
-		for _, l := range out {
-			need += runes(l)
+	if s.tight != nil {
+		if lines = s.tight(room); total(lines) <= room {
+			return append([]string{s.head}, lines...), fitTight
 		}
-		if need <= room {
-			return out
+	}
+	for n := len(lines) - 1; n > 0; n-- {
+		if rest := s.cut(len(lines) - n); total(lines[:n])+runes(rest) <= room {
+			return append(append([]string{s.head}, lines[:n]...), rest), fitShort
 		}
 	}
-	return []string{s.gone}
+	return []string{s.gone}, fitShort
 }
 
 // dispatchedSection lists the sessions just dispatched: a dispatch that went
@@ -202,11 +252,13 @@ func dispatchedLine(d Dispatched) string {
 // dispatchedMark is how a dispatched session's key stands in its line.
 func dispatchedMark(key string) string { return "（" + key + "）" }
 
-// listedDispatched are those of ds the snapshot full lists.
+// listedDispatched are those of ds the snapshot full lists: by their own
+// lines, whole, as a key may also stand in a text of the ledger quoted on
+// another.
 func listedDispatched(full string, ds []Dispatched) []Dispatched {
 	var out []Dispatched
 	for _, d := range ds {
-		if strings.Contains(full, dispatchedMark(d.Key)) {
+		if strings.Contains(full, "\n"+dispatchedLine(d)+"\n") {
 			out = append(out, d)
 		}
 	}
@@ -237,7 +289,8 @@ func promiseSection(in snapshotInput) section {
 		gone: fmt.Sprintf("承诺：未完成 %d 条，见 promises.json", n),
 	}
 	if n > snapshotPromises {
-		s.head = fmt.Sprintf("承诺（未完成 %d，下面是最近到期的 %d 条，其余见 promises.json）：", n, snapshotPromises)
+		// No count of the lines below: fewer are listed when they are cut.
+		s.head = fmt.Sprintf("承诺（未完成 %d，下面是最近到期的，其余见 promises.json）：", n)
 		items = items[:snapshotPromises]
 	}
 	for _, p := range items {
@@ -246,7 +299,7 @@ func promiseSection(in snapshotInput) section {
 			tail = "（到期 " + p.Due.In(in.Now.Location()).Format("01-02 15:04") + "）"
 		}
 		lead := "- [" + p.ID + "]"
-		room := max(snapshotLineRunes-quoteRunes-utf8.RuneCountInString(lead)-utf8.RuneCountInString(tail), 8)
+		room := max(promiseLineRunes-quoteRunes-utf8.RuneCountInString(lead)-utf8.RuneCountInString(tail), 8)
 		s.lines = append(s.lines, lead+quoted(p.Text, room)+tail)
 	}
 	return s
@@ -271,13 +324,31 @@ func frontSection(in snapshotInput) section {
 		cut:  func(rest int) string { return fmt.Sprintf("- …另有 %d 件没列出，见 fronts.json", rest) },
 		gone: fmt.Sprintf("进行中的事：%d 件，见 fronts.json", n),
 	}
-	for _, f := range in.Fronts {
-		s.lines = append(s.lines, frontLine(f, left[f.ID]))
+	// The lines with at most state runes of each one's state.
+	lines := func(state int) []string {
+		var out []string
+		for _, f := range in.Fronts {
+			out = append(out, frontLine(f, left[f.ID], state))
+		}
+		if loose := left[""]; loose > 0 {
+			// Counted as a line of the section, so cut with them: the cut
+			// line names fronts.json, where these are too.
+			out = append(out, fmt.Sprintf("- 没挂到事上的未了事项：%d 条（见 fronts.json 的 items）", loose))
+		}
+		return out
 	}
-	if loose := left[""]; loose > 0 {
-		// Counted as a line of the section, so cut with them: the cut line
-		// names fronts.json, where these are too.
-		s.lines = append(s.lines, fmt.Sprintf("- 没挂到事上的未了事项：%d 条（见 fronts.json 的 items）", loose))
+	s.lines = lines(snapshotLineRunes)
+	// Every state gives way alike, down to none, before a line is left out.
+	s.tight = func(room int) []string {
+		// The longest state that fits: a shorter one never takes more.
+		const longest = snapshotLineRunes - 1
+		i := sort.Search(longest-stateMinRunes+1, func(i int) bool { return total(lines(longest-i)) <= room })
+		if state := longest - i; state >= stateMinRunes {
+			return lines(state)
+		}
+		return lines(0)
+	}
+	if left[""] > 0 {
 		s.cut = func(rest int) string { return fmt.Sprintf("- …另有 %d 行没列出，见 fronts.json", rest) }
 	}
 	return s
@@ -286,10 +357,11 @@ func frontSection(in snapshotInput) section {
 // frontLine is a line of work as the snapshot lists it: its ID (what a front
 // block and a dispatch name), its name, where it stands, who it waits on and
 // how many open items it has (left, said only when there are some). The
-// state gives way to the line's cap; the count, last, does not. The next
-// step, the sessions, the decisions and the items themselves stay in
+// state gives way: to the line's cap, and to state runes when the section is
+// squeezed, left out under stateMinRunes; the rest of the line does not. The
+// next step, the sessions, the decisions and the items themselves stay in
 // fronts.json.
-func frontLine(f front.Front, left int) string {
+func frontLine(f front.Front, left, state int) string {
 	lead := "- [" + f.ID + "]" + quoted(f.Name, front.NameRunes)
 	tail := ""
 	// The Planner often writes the verb itself ("等客户确认").
@@ -299,11 +371,11 @@ func frontLine(f front.Front, left int) string {
 	if left > 0 {
 		tail += fmt.Sprintf(" · 未了 %d", left)
 	}
-	if f.State == "" {
+	if f.State == "" || state < stateMinRunes {
 		return lead + tail
 	}
-	room := max(snapshotLineRunes-1-quoteRunes-utf8.RuneCountInString(lead)-utf8.RuneCountInString(tail), 8)
-	return lead + "：" + quoted(f.State, room) + tail
+	room := max(snapshotLineRunes-1-quoteRunes-utf8.RuneCountInString(lead)-utf8.RuneCountInString(tail), stateMinRunes)
+	return lead + "：" + quoted(f.State, min(room, state)) + tail
 }
 
 // routineSection lists the standing tasks by the IDs a routine block names.
