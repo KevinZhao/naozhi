@@ -792,6 +792,20 @@ export function openThing(id, key = '') {
   }));
 }
 
+// openThingRead is openThing for a line named by a card rather than a row:
+// the ledger still being read (the page just opened) is waited for, and a
+// line it does not list is asked for once more before it is said to be
+// over — the Planner names a line in the reply that makes it, which the
+// page may show before it reads the ledger again.
+export async function openThingRead(id, key = '') {
+  await frontsRead();
+  if (id && !byId(id)) {
+    refreshFronts();
+    await frontsRead();
+  }
+  openThing(id, key);
+}
+
 // revealFixer brings the finding session key was dispatched to fix into
 // view under 其他's 巡查 — the fold and the item opened, the item lit — and
 // reports whether the fold lists one. The page opens 其他 around it.
@@ -1038,12 +1052,7 @@ const find = (sel) => mount?.querySelector(sel) || itemsMount?.querySelector(sel
 registerActions({
   // A row chosen: its line in the middle column ('' is Planner 总览); a
   // card of 要你处理 names the session of the line it is about (data-key).
-  // Asked right after the page opened (a card in the conversation), the
-  // ledger still being read says which lines there are once it is in.
-  'thing-open': async (el) => {
-    await frontsRead();
-    openThing(el.dataset.id || '', el.dataset.key || '');
-  },
+  'thing-open': (el) => openThingRead(el.dataset.id || '', el.dataset.key || ''),
   'front-more': (el) => {
     const id = el.dataset.id || '';
     openId = openId === id ? '' : id;

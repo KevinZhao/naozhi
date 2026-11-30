@@ -48,11 +48,12 @@ const SESSION_KEY_RE = /\b(?:dashboard|feishu|slack|discord|weixin):[a-z]+:[\w.#
 // WORKSPACE_ID_RE is a workspace registry ID (planner/workspace), named by
 // GET /api/planner's workspaces.
 const WORKSPACE_ID_RE = /^ws_[a-z0-9]{8}$/;
-// TURN_START opens a turn: your bubble, a session's report, or a time
-// divider. A session is carded where the turn's replies and lines (a report
+// TURN_START opens a turn: your bubble, a session's report, a time divider,
+// or the card of what started a turn of the back session (planner_layers.js
+// turnCardHtml). A session is carded where the turn's replies and lines (a report
 // among them) first name it, and after that only named; a session you hand
 // over keeps its card in your bubble too.
-const TURN_START = '.user, .peer_message, .event-time-divider';
+const TURN_START = '.user, .peer_message, .event-time-divider, .pl-back-turn';
 
 const pc = {
   health: new Map(), // unit id → health.Unit
@@ -122,9 +123,10 @@ export function noteWorkspaces(names) {
 const FRONT_CODE_RE = /^front:([a-z0-9][a-z0-9_-]{0,39})$/;
 
 // frontLine is what a line's card says of it: its name, or its ID while
-// the ledger has not been read; gone, the ledger read no longer lists it
-// (ended); away, the page shows another node's Planner, whose ledger this
-// page cannot read: the line is that machine's.
+// the ledger has not been read; gone, the ledger as last read does not list
+// it (ended, or made since that read: the Planner names a line in the very
+// reply that makes it); away, the page shows another node's Planner, whose
+// ledger this page cannot read: the line is that machine's.
 function frontLine(id) {
   if (!isLocalNode(plannerHost.node)) return { name: id, gone: false, away: true };
   const name = pc.fronts ? pc.fronts.get(id) : '';
@@ -132,15 +134,16 @@ function frontLine(id) {
 }
 
 // frontCardHtml is the card that jumps to line id's conversation
-// (fronts.js thing-open). One the ledger no longer lists has nowhere to go,
-// and one of another machine opens on that machine's page.
+// (fronts.js thing-open). One the ledger as last read does not list still
+// opens: the click reads the ledger again, which lists a line made since
+// and says of one that ended that it did. One of another machine opens on
+// that machine's page.
 function frontCardHtml(id) {
   const { name, gone, away } = frontLine(id);
-  const off = gone || away;
-  return '<button type="button" class="pl-scard pl-fcard" data-action="thing-open" data-id="' + escAttr(id) + '"' + (off ? ' disabled' : '') +
-    ' title="' + (away ? '这件事记在那台机器的台账里：在那台机器上打开页面看它的对话' : gone ? '这件事已经结束，或不在台账里' : '跳到这件事的对话') + '">' +
+  return '<button type="button" class="pl-scard pl-fcard" data-action="thing-open" data-id="' + escAttr(id) + '"' + (away ? ' disabled' : '') +
+    ' title="' + (away ? '这件事记在那台机器的台账里：在那台机器上打开页面看它的对话' : gone ? '台账里刚才没有读到这件事：点一下重读台账再打开；它已经结束的话会告诉你' : '跳到这件事的对话') + '">' +
     '<span class="pl-scard-line"><span class="pl-fcard-k">事</span><span class="pl-scard-name">' + esc(name) + '</span></span>' +
-    '<span class="pl-fcard-go">' + (away ? '在那台机器的页面上看' : gone ? '已结束' : '跳到这件事的对话') + '</span>' +
+    '<span class="pl-fcard-go">' + (away ? '在那台机器的页面上看' : gone ? '打开这件事' : '跳到这件事的对话') + '</span>' +
     '<span class="pl-scard-open" aria-hidden="true">›</span></button>';
 }
 
@@ -580,7 +583,7 @@ function mcpToolsText(tools) {
 export function decorateEvents(root) {
   if (!root) return;
   let turn = new Set(); // the keys carded in the turn so far
-  root.querySelectorAll('.event, .event-time-divider').forEach((ev) => {
+  root.querySelectorAll('.event, .event-time-divider, .pl-back-turn').forEach((ev) => {
     // A 动态 entry unfolded (planner_layers.js) is a copy of bubbles
     // decorated already.
     if (ev.closest('.pl-dyn, .pl-shift')) return;

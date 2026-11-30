@@ -270,7 +270,7 @@ function defaultGitStates() {
  * @param {object} [overrides.frontTalk] - the conversations of the lines of work, by line id:
  *   {front, sessions, entries}, entries oldest first, each {key, title, kind, time, event | note,
  *   report} as GET /api/planner/fronts/talk gives them (kind: user | brief | relay | reply | report |
- *   ask | note). The route pages them as the gateway does: no cursor is the latest `limit` (100)
+ *   ask | note | handed — the last of no session: {key: '', kind, time, text}). The route pages them as the gateway does: no cursor is the latest `limit` (100)
  *   with has_more, `before` (the cursor to go back with) and `mark`; ?before= the page before it;
  *   ?after= what came from that mark on (the mark's own time included), oldest first, with the
  *   next mark and, as the gateway answers it, no `sessions`; after=0 is a 400. `hold` (a time, a
@@ -287,8 +287,15 @@ function defaultGitStates() {
  *   frontTalk, else planner:main (always planner:main when handed). `fail: {status, error,
  *   files_consumed}` answers that instead; a ledger that is not writable (overrides.fronts.writable
  *   false) answers 403 as a request not from loopback does. A message that reached a session is
- *   added to the line's frontTalk entries as what you said, so the next read shows it. Read on each
- *   request: a test changes route / fail between sends. Unset, the route 404s.
+ *   added to the line's frontTalk entries as what you said, so the next read shows it; one handed
+ *   to the Planner is added as a `handed` entry, as the gateway journals it with the line (a line
+ *   overrides.fronts lists gets a conversation for it), and leads the line's frontActivity. Read on
+ *   each request: a test changes route / fail between sends. Unset, the route 404s.
+ * @param {object} [overrides.frontActivity] - GET /api/planner/fronts/activity?id=: what was done
+ *   for each line, by line id, the latest first: [{id, time (ISO), kind, key, title, text, why}],
+ *   served as {activity}. A line overrides.fronts lists with none here has an empty list; any other
+ *   id is a 404. `frontActivityFail` (a status) answers that instead while set. Every read's id
+ *   lands in frontActivityCalls. With neither this nor overrides.fronts the route 404s.
  * @param {object} [overrides.fronts] - GET /api/planner/fronts body ({fronts, items, writable}; each
  *   line may carry `members`, its sessions [{key, title, live, reopen, last_active, status, task}],
  *   and the body `loose`, the sessions on no line, as the gateway lists them — served as given); POST
@@ -430,6 +437,7 @@ function startMockServer(overrides = {}) {
   const frontsCalls = [];
   const frontTalkCalls = [];
   const frontSendCalls = [];
+  const frontActivityCalls = [];
   const patrolCalls = [];
   const taskStopCalls = [];
   const tasksSeenCalls = [];
@@ -1523,8 +1531,21 @@ function startMockServer(overrides = {}) {
           const { status, ...rest } = cfg.fail;
           return json(status || 403, rest);
         }
-        const talk = (overrides.frontTalk || {})[req2.id];
+        let talk = (overrides.frontTalk || {})[req2.id];
         const route = cfg.route || 'sent';
+        if (route === 'handed' && req2.id) {
+          // The gateway journals the words with the line: its conversation
+          // holds them from here on, and its activity says so.
+          const listed = overrides.fronts && (overrides.fronts.fronts || []).find(f => f.id === req2.id);
+          if (!talk && listed) {
+            talk = { front: listed, sessions: listed.members || [], entries: [] };
+            (overrides.frontTalk || (overrides.frontTalk = {}))[req2.id] = talk;
+          }
+          const time = Date.now();
+          if (talk) (talk.entries || (talk.entries = [])).push({ key: '', kind: 'handed', time, text: req2.text || '' });
+          const acts = (overrides.frontActivity || {})[req2.id];
+          if (acts) acts.unshift({ id: 'front' + time, time: new Date(time).toISOString(), kind: 'handed', text: '这件事没有能接着聊的会话，你的话交给了 Planner 续派', why: req2.text || '' });
+        }
         const first = talk && talk.sessions && talk.sessions[0] ? talk.sessions[0].key : '';
         const key = route === 'handed' ? 'planner:main' : cfg.key || req2.key || first || 'planner:main';
         if (talk && route !== 'handed') {
@@ -1537,6 +1558,19 @@ function startMockServer(overrides = {}) {
         }
         json(202, { status: cfg.status || 'accepted', route, key });
       });
+      return;
+    }
+    // What was done for a line of work (overrides.frontActivity, by line id).
+    if (pathname === NZ_CONTRACT.API.planner_fronts_activity && req.method === 'GET' && (overrides.frontActivity || overrides.fronts)) {
+      if (!checkAuth()) return;
+      const id = url.searchParams.get('id') || '';
+      frontActivityCalls.push(id);
+      const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      if (overrides.frontActivityFail) { json(overrides.frontActivityFail, { error: '读不到' }); return; }
+      const listed = overrides.fronts && (overrides.fronts.fronts || []).some(f => f.id === id);
+      const acts = (overrides.frontActivity || {})[id];
+      if (!acts && !listed) { json(404, { error: '没有这条工作线' }); return; }
+      json(200, { activity: acts || [] });
       return;
     }
     if (pathname === NZ_CONTRACT.API.planner_patrol_decide && req.method === 'POST' && overrides.fronts) {
@@ -1822,6 +1856,7 @@ function startMockServer(overrides = {}) {
         get frontsCalls() { return frontsCalls; },
         get frontTalkCalls() { return frontTalkCalls; },
         get frontSendCalls() { return frontSendCalls; },
+        get frontActivityCalls() { return frontActivityCalls; },
         get patrolCalls() { return patrolCalls; },
         get taskStopCalls() { return taskStopCalls; },
         get tasksSeenCalls() { return tasksSeenCalls; },

@@ -179,6 +179,8 @@ func (s *Store) AddItem(it Item) (out Item, added bool, err error) {
 		return Item{}, false, err
 	}
 	now := s.now()
+	var log changes
+	defer log.write()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if it.Front != "" && !s.hasLocked(it.Front) {
@@ -195,6 +197,7 @@ func (s *Store) AddItem(it Item) (out Item, added bool, err error) {
 	}
 	out = s.addLocked(it, now)
 	s.saveLocked(now)
+	s.noteItemLocked(&log, ChangeItem, out, now)
 	return out, true, nil
 }
 
@@ -288,6 +291,8 @@ func (s *Store) EditItem(id string, text, source, front *string) (Item, error) {
 // now.
 func (s *Store) CloseItem(id, by string) (Item, error) {
 	now := s.now()
+	var log changes
+	defer log.write()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i := slices.IndexFunc(s.items, func(o Item) bool { return o.ID == id })
@@ -295,8 +300,18 @@ func (s *Store) CloseItem(id, by string) (Item, error) {
 		return Item{}, ErrNoItem
 	}
 	if it := &s.items[i]; it.Open() || by == ByUser && it.ClosedBy != ByUser {
+		// The user striking one that closed already takes it over, which
+		// is no second closing to tell of.
+		was := it.Open()
 		it.Closed, it.ClosedBy = now, by
+		// Copied before the save, which may drop the items closed long ago
+		// from under the index.
+		closed := *it
 		s.saveLocked(now)
+		if was {
+			s.noteItemLocked(&log, ChangeItemDone, closed, now)
+		}
+		return closed, nil
 	}
 	return s.items[i], nil
 }
@@ -305,6 +320,8 @@ func (s *Store) CloseItem(id, by string) (Item, error) {
 // them. match runs under the store's lock: it must not call the store.
 func (s *Store) CloseItems(match func(Item) bool, by string) []Item {
 	now := s.now()
+	var log changes
+	defer log.write()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var closed []Item
@@ -316,6 +333,9 @@ func (s *Store) CloseItems(match func(Item) bool, by string) []Item {
 	}
 	if len(closed) > 0 {
 		s.saveLocked(now)
+	}
+	for _, it := range closed {
+		s.noteItemLocked(&log, ChangeItemDone, it, now)
 	}
 	return closed
 }
@@ -359,6 +379,8 @@ func (s *Store) ReconcileText(match func(Item) bool, want []Item, by string) (ad
 // Front the ledger lacks is dropped, the item kept.
 func (s *Store) reconcile(match func(Item) bool, want []Item, by string, key func(Item) string) (added, closed []Item, full int) {
 	now := s.now()
+	var log changes
+	defer log.write()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	wanted := map[string]bool{}
@@ -420,6 +442,12 @@ func (s *Store) reconcile(match func(Item) bool, want []Item, by string, key fun
 	}
 	if changed || len(added)+len(closed) > 0 {
 		s.saveLocked(now)
+	}
+	for _, it := range closed {
+		s.noteItemLocked(&log, ChangeItemDone, it, now)
+	}
+	for _, it := range added {
+		s.noteItemLocked(&log, ChangeItem, it, now)
 	}
 	return added, closed, full
 }

@@ -27,6 +27,7 @@ import (
 
 	"github.com/naozhi/naozhi/internal/osutil"
 	"github.com/naozhi/naozhi/internal/osutil/jsonfile"
+	"github.com/naozhi/naozhi/internal/planner/journal"
 	"github.com/naozhi/naozhi/internal/textutil"
 )
 
@@ -98,6 +99,9 @@ type Update struct {
 	Decision string
 	// Close closes the front; an update without it reopens a closed one.
 	Close bool
+	// By is who makes the change, for the journal: ByUser for the user's
+	// own edit on the page, "" for the Planner's.
+	By string
 }
 
 var idRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,39}$`)
@@ -156,6 +160,9 @@ type Store struct {
 	items []Item
 	// readOnly keeps a file this build cannot read from being overwritten.
 	readOnly bool
+	// j is the Planner journal the writes are told to (journal.go); nil
+	// tells none.
+	j *journal.Journal
 }
 
 // New loads the ledger at path; "" keeps it in memory. now nil is time.Now.
@@ -192,10 +199,13 @@ var ErrTooMany = fmt.Errorf("进行中的工作线已有 %d 条，先关掉做�
 // name.
 func (s *Store) Apply(u Update) (Front, error) {
 	now := s.now()
+	var log changes
+	defer log.write()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i := slices.IndexFunc(s.fronts, func(f Front) bool { return f.ID == u.ID })
-	if i < 0 {
+	made := i < 0
+	if made {
 		if u.Name == "" {
 			return Front{}, ErrNoName
 		}
@@ -209,6 +219,7 @@ func (s *Store) Apply(u Update) (Front, error) {
 	if !u.Close && !f.Open() && s.openLocked() >= MaxOpen {
 		return Front{}, ErrTooMany
 	}
+	was := *f
 	if u.Name != "" {
 		f.Name = u.Name
 	}
@@ -234,6 +245,9 @@ func (s *Store) Apply(u Update) (Front, error) {
 	}
 	out := *f
 	s.saveLocked(now)
+	if c, ok := applied(was, out, made, u); ok {
+		s.noteLocked(&log, out.ID, c, now)
+	}
 	return out, nil
 }
 
@@ -270,6 +284,8 @@ func (s *Store) Attach(id, key string) (Front, error) {
 		return Front{}, errors.New("空的或太长的会话 key")
 	}
 	now := s.now()
+	var log changes
+	defer log.write()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i := slices.IndexFunc(s.fronts, func(f Front) bool { return f.ID == id })
@@ -289,6 +305,7 @@ func (s *Store) Attach(id, key string) (Front, error) {
 	// then points at another.
 	out := *f
 	s.saveLocked(now)
+	s.noteLocked(&log, id, Change{Event: ChangeSession, Sessions: []string{key}}, now)
 	return out, nil
 }
 
@@ -302,6 +319,8 @@ func (s *Store) Ensure(name string) (f Front, made bool, err error) {
 		return Front{}, false, ErrNoName
 	}
 	now := s.now()
+	var log changes
+	defer log.write()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	found := -1
@@ -319,6 +338,7 @@ func (s *Store) Ensure(name string) (f Front, made bool, err error) {
 	f = Front{ID: s.newIDLocked(), Name: name, Created: now, Updated: now}
 	s.fronts = append(s.fronts, f)
 	s.saveLocked(now)
+	s.noteLocked(&log, f.ID, Change{Event: ChangeMade, Name: f.Name}, now)
 	return f, true, nil
 }
 

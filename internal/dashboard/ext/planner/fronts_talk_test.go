@@ -218,7 +218,15 @@ func newLineRig(t *testing.T) *lineRig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { j.Close() })
-	r.notes = note.New(note.Config{Journal: j, Now: clock})
+	// The ledger's writes from here on are journaled, as the gateway wires
+	// it; the line the rig starts with was made before.
+	r.fronts.SetJournal(j)
+	r.notes = note.New(note.Config{Journal: j, Now: clock, Dispatched: func(key string) time.Time {
+		if m, ok := r.side.Get(key); ok && m.Purpose == sidecar.PurposeTask {
+			return m.Created
+		}
+		return time.Time{}
+	}})
 
 	lay := datadir.FromRoot(t.TempDir())
 	r.agent = agent.New(agent.Config{Enabled: true, Layout: lay, Home: t.TempDir(), Sessions: plannerSessions{}})
@@ -275,6 +283,8 @@ func lines(es []TalkEntry) []string {
 			text = e.Note.Text
 		case e.Event != nil:
 			text = e.Event.Summary
+		default:
+			text = e.Text
 		}
 		out[i] = e.Kind + " " + e.Key + " " + text
 	}

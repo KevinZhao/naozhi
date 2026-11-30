@@ -18,7 +18,10 @@
 // tool calls): all but a watch turn the Planner had nothing to say on,
 // which shows neither way (§15.24 第 0 期: one comes every ten minutes). The
 // choice is this device's (localStorage). The page, the Alt+P drawer and a
-// phone share the one stream (#pl-center), so it holds for all three.
+// phone share the one stream (#pl-center), so it holds for all three; the
+// switch itself is the page's only — the drawer has no "⋯" menu, by design
+// (it is the quick way to say something to the Planner), and its 完整页面
+// button says where the switch is.
 //
 // A turn is told by what started it, never by the model: its user entry's
 // source (planner/agent Source.Entry, contract.js PLANNER_TURN_*), a
@@ -202,6 +205,94 @@ export function plannerHead(e) {
   return head;
 }
 
+// isNothing reports whether text is the Planner's whole reply to a turn it
+// had nothing to say on (the prompt's 无).
+export const isNothing = (text) => NOTHING_RE.test(String(text || '').trim());
+
+// turnCardHtml is the entry that started a turn of the Planner's back
+// session, as its record shows it (planner_chat.js, 后台动态): the gateway
+// wrote it, so it is never your bubble but a folded card naming what brought
+// the turn — where it came from, the session it is about, its first
+// sentence (your answer: the question and what you answered) — with the
+// text as it was sent inside, and a word layBackTurns writes when nothing
+// follows it. '' for an entry that starts no turn.
+export function turnCardHtml(e) {
+  if (!e || e.type !== 'user') return '';
+  const h = plannerHead(e);
+  if (!h) return '';
+  const text = String(e.detail || e.summary || '');
+  const answer = h.kind === ANSWER ? answerOf(text) : null;
+  // The goal reads without the gateway's envelope, and names a session by
+  // its title, never its key (D91): the key and the name the gateway wrote
+  // after it go. What is left of a block of data (a scout's findings, a
+  // watched session's line) is no sentence.
+  const inner = text.replace(SNAPSHOT_ANY_RE, ' ').replace(/<\/?naozhi-[a-z-]+[^>]*>/g, ' ')
+    .replace(new RegExp('(?:' + KEY_RE.source + ')(?:（[^）]*）)?', 'g'), ' ').replace(/\s+/g, ' ').trim();
+  const name = SOURCE_NAME[h.kind] || (h.kind === ANSWER ? '你的回答' : h.kind === 'shift' ? '换班' : '网关');
+  // The gateway tells the Planner "你问用户的「…」，用户的回答：…": read
+  // under 你的回答 its 你 would be somebody else.
+  const said = answer ? '「' + firstSentence(answer.question) + '」→ ' + firstSentence(answer.answer)
+    : /^[{[]/.test(inner) ? '' : firstSentence(inner);
+  const goal = [h.key ? sessionTitle(h.key) : '', said].filter(Boolean).join(' · ');
+  return '<details class="tt-brief pl-back-turn" data-time="' + (h.at || 0) + '" data-kind="' + escAttr(h.kind) + '">' +
+    '<summary title="' + escAttr(formatAbsTime(h.at)) + '"><span class="tt-brief-k">' + esc(name) + '</span>' +
+    '<span class="tt-brief-goal">' + esc(goal) + '</span><span class="pl-back-state"></span>' +
+    '<span class="pl-back-at">' + esc(formatTimeShort(h.at)) + '</span></summary>' +
+    '<div class="md"><pre><code>' + esc(text) + '</code></pre></div></details>';
+}
+
+// backMarkHtml is the invisible element a back turn's event leaves where it
+// shows no bubble but tells of the turn: a reply that only says there is
+// nothing to say (.pl-back-none), a result (.pl-end). '' for any other.
+export function backMarkHtml(e) {
+  if (e && e.type === 'text' && isNothing(e.detail || e.summary)) return '<div class="pl-back-none" hidden></div>';
+  return endHtml(e);
+}
+
+// BACK_QUIET is what the back session's record says when every turn it
+// holds is one the Planner had nothing to say on.
+const BACK_QUIET = '<div class="pl-empty pl-back-quiet">后台这段时间没有要说的<span>它看过的每一轮都在“原始记录”里</span></div>';
+
+// layBackTurns reads the back session's record (box, its milestones) turn
+// by turn, each card with what follows it up to the next. A turn the
+// Planner had nothing to say on — it ended, or another came after it, and
+// its last reply is 无 with no card and no line of the gateway's before
+// it — shows nothing, its card included (.pl-nothing): most of what wakes
+// the back is a session of yours ending a turn, and most of those end so.
+// A card that shows with nothing under it says why: 处理中… for the turn
+// under way (busy: the back session has work, as the status says), 没有要
+// 说的 for one whose reply was only blocks that show nothing, 没有回答 for
+// one that ended, or was cut off, without a reply. Idempotent.
+export function layBackTurns(box, busy) {
+  if (!box) return;
+  const turns = [];
+  let cur = null;
+  for (const c of box.children) {
+    if (c.matches('.pl-back-turn')) { cur = { card: c, els: [], ended: false }; turns.push(cur); continue; }
+    if (!cur) continue;
+    if (c.matches('.pl-end')) cur.ended = true;
+    else if (!c.matches('.pl-empty')) cur.els.push(c);
+  }
+  let shown = false;
+  turns.forEach((t, i) => {
+    const over = t.ended || i < turns.length - 1;
+    const bubbles = t.els.filter((el) => el.matches('.event:not(.pl-ev-empty)'));
+    const replies = t.els.filter((el) => el.matches('.event.text:not(.pl-ev-empty), .pl-back-none'));
+    const last = replies[replies.length - 1];
+    const nothing = over && !!last && last.matches('.pl-back-none') &&
+      bubbles.every((el) => el.matches('.event.text') && !el.querySelector('.pl-act'));
+    for (const el of [t.card, ...t.els]) el.classList.toggle('pl-nothing', nothing);
+    if (!nothing) shown = true;
+    const replied = t.els.some((el) => el.matches('.event.text'));
+    const word = nothing || bubbles.length ? '' : !over ? (busy ? '处理中…' : '') : replied ? '没有要说的' : '没有回答';
+    const state = t.card.querySelector('.pl-back-state');
+    if (state && state.textContent !== word) state.textContent = word;
+  });
+  const quiet = box.querySelector(':scope > .pl-back-quiet');
+  if (quiet && (shown || !turns.length)) quiet.remove();
+  else if (!quiet && !shown && turns.length) box.insertAdjacentHTML('beforeend', BACK_QUIET);
+}
+
 // markerHtml is the invisible element a turn's rendering starts with; its
 // data-time places a morning brief before it, not inside the turn.
 export function markerHtml(h) {
@@ -223,10 +314,6 @@ export function endHtml(e) {
 export function noteRunning(on) {
   lay.running = typeof on === 'boolean' ? on : null;
 }
-
-// plannerBusy reports whether the Planner is on a turn you did not start
-// (处理汇报中), as the last layerStream saw it.
-export const plannerBusy = () => lay.busy;
 
 // fullTimeline reports whether 完整时间线 is on; setFullTimeline switches
 // it, for this device. The caller folds the stream again.
@@ -250,7 +337,8 @@ function itemOf(m) {
 const shows = (c) => !c.matches('.pl-ev-empty, .event-time-divider, .pl-turn, .pl-end');
 
 // layerStream folds the stream (#pl-stream), unless 完整时间线 is on, and
-// works out whether the Planner is on a turn you did not start.
+// works out whether the Planner is on a turn you did not start (its entry
+// then says 处理中…).
 export function layerStream(box) {
   if (!box) return;
   // A row built again as events stream in: its button holding the focus

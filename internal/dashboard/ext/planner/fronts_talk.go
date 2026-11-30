@@ -21,7 +21,8 @@ import (
 // the milestones of the line's sessions (talk.go: what the user said, a
 // dispatch's first message, each turn's last reply, the question cards, the
 // reports, the Planner's notes) merged by time, each with its session's key
-// and title. A session put away is read from the event log kept for it; one
+// and title, and with them what the user said to the line that went to the
+// Planner because no session could take it (kind "handed", of no session). A session put away is read from the event log kept for it; one
 // that is gone with no such record has nothing to read and is only listed.
 //
 //   - no cursor: the latest page, with the line's sessions and what each
@@ -40,7 +41,7 @@ import (
 // is given with the news. Asked without it, such a reply shows only on a
 // fresh read. The mark itself is re-admitted and a late reply may come
 // twice: a caller drops the entries it has already (by key and the event's
-// uuid, or the note's ID).
+// uuid, the note's ID, or the time of words handed over).
 //
 // It reads like the ledger does: to any caller past the page's auth, and
 // not through a reverse node's `api` routes.
@@ -190,7 +191,8 @@ func (h *Handler) HandleFrontTalk(w http.ResponseWriter, r *http.Request) {
 				recs = append(recs, talkRecord{key: s.Key, title: s.Title, Record: rec})
 			}
 		}
-		v := mergeTalk(recs, h.plannerNotes(keys, time.UnixMilli(after), now))
+		notes, said := h.journaled(keys, f.ID, time.UnixMilli(after), now)
+		v := mergeTalk(recs, notes, said)
 		entries, more, next := pageAfter(v, after, limit)
 		resp.Entries, resp.HasMore = append(lateReplies(v, after), entries...), more
 		if resp.Mark = next; !more {
@@ -209,11 +211,11 @@ func (h *Handler) HandleFrontTalk(w http.ResponseWriter, r *http.Request) {
 			depth = append(depth, talkDepth)
 		}
 	}
-	notes := h.plannerNotes(keys, time.Time{}, now)
+	notes, said := h.journaled(keys, f.ID, time.Time{}, now)
 	var v talkView
 	var p talkPage
 	for {
-		v = mergeTalk(recs, notes)
+		v = mergeTalk(recs, notes, said)
 		if p = pageBefore(v, before, limit); !p.short || r.Context().Err() != nil {
 			break
 		}
@@ -266,12 +268,14 @@ func (h *Handler) record(ctx context.Context, key string, since int64, limit int
 	return h.sessions.Record(ctx, key, since, limit)
 }
 
-// plannerNotes are the Planner's notes on the sessions keys from since on.
-func (h *Handler) plannerNotes(keys []string, since, now time.Time) []note.Note {
+// journaled is what line's conversation takes from the Planner journal from
+// since on: the Planner's notes on the sessions keys, and the user's words
+// to the line that were handed to the Planner.
+func (h *Handler) journaled(keys []string, line string, since, now time.Time) ([]note.Note, []note.Said) {
 	if h.notes == nil {
-		return nil
+		return nil, nil
 	}
-	return h.notes.Planners(keys, since, now)
+	return h.notes.Talk(keys, line, since, now)
 }
 
 // writeTalk writes resp, its events as the wire shows a record's entries

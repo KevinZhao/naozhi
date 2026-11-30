@@ -580,6 +580,39 @@ func TestStrikeClosedItem(t *testing.T) {
 	}
 }
 
+// Closing an item returns that item, also when the write drops one closed
+// long ago that was listed before it.
+func TestCloseItemPastADroppedOne(t *testing.T) {
+	now := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
+	s := New("", func() time.Time { return now })
+	old, _, err := s.AddItem(Item{Text: "复核金额", From: FromUser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, _, err := s.AddItem(Item{Text: "补发票", From: FromUser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CloseItem(old.ID, ByUser); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(itemRetention + time.Hour)
+	if it, err := s.CloseItem(kept.ID, ByUser); err != nil || it.ID != kept.ID || it.Text != "补发票" || !it.Closed.Equal(now) {
+		t.Fatalf("closed %+v, %v; want %s", it, err, kept.ID)
+	}
+	// And the one before it, with one more behind: not the neighbour.
+	now = now.Add(time.Hour)
+	a, _, _ := s.AddItem(Item{Text: "问商务", From: FromUser})
+	b, _, _ := s.AddItem(Item{Text: "订机票", From: FromUser})
+	now = now.Add(itemRetention)
+	if it, err := s.CloseItem(a.ID, ByUser); err != nil || it.ID != a.ID {
+		t.Fatalf("closed %+v, %v; want %s", it, err, a.ID)
+	}
+	if open := s.Items(); len(open) != 1 || open[0].ID != b.ID {
+		t.Fatalf("left open %+v", open)
+	}
+}
+
 // ReconcileText takes what one source says is left as the whole of it: said
 // again an item keeps its ID, no longer said it is closed, and one the user
 // struck is not filed again for a week however often it is said.

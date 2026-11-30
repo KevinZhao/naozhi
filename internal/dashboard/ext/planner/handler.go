@@ -1,7 +1,8 @@
 // Package planner hosts the dashboard endpoints of the global Planner
 // (internal/planner/agent, docs/rfc/planner.md §15.1):
 //
-//	GET  /api/planner        status: planner.enabled, the stop switch, the session
+//	GET  /api/planner        status: planner.enabled, the stop switch, the session,
+//	                         and how many requests the back session has under way
 //	POST /api/planner/state  {"stopped": bool} — the runtime "停用 Planner" switch
 //	POST /api/planner/send   {"text": "...", "ref": "<session key>",
 //	                         "file_ids": [...]} — a message to the Planner (ref:
@@ -24,6 +25,9 @@
 //	                         the user says to a line, or to one session of
 //	                         the page, only straight from loopback
 //	                         (fronts_send.go)
+//	GET  /api/planner/fronts/activity ?id=<line> — what was done for the
+//	                         line behind the user's back, the latest first
+//	                         (fronts_activity.go)
 //	POST /api/scout/run      a scout run now, outside the schedule (§15.6);
 //	                         202 with the run ID, the record lands in
 //	                         <state root>/planner/scout/runs

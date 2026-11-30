@@ -281,7 +281,7 @@
           <summary class="files-dl-btn" title="更多" aria-label="更多">⋯</summary>
           <div class="pl-tools" id="pl-tools"></div>
         </details>
-        <button type="button" class="files-dl-btn pl-drawer-only" data-action="planner-drawer-page" title="打开 Planner 页面">完整页面</button>
+        <button type="button" class="files-dl-btn pl-drawer-only" data-action="planner-drawer-page" title="打开 Planner 页面：完整时间线的开关、后台动态、暂停与停用都在页面头部的“⋯”里，抽屉里不提供">完整页面</button>
         <button type="button" class="btn-close pl-drawer-only" data-action="planner-drawer-close" title="收起（Esc 或 Alt+P）" aria-label="收起 Planner 抽屉">&times;</button>
       </header>
       <div class="pl-note" id="pl-note" hidden></div>
@@ -299,7 +299,7 @@
           <div class="pl-thing-title"><b id="pl-thing-name"></b><span class="pl-thing-where" id="pl-thing-where"></span></div>
           <span class="pl-head-sp"></span>
           <button type="button" class="files-dl-btn" id="pl-thing-stop" data-action="task-stop" hidden>停止</button>
-          <button type="button" class="files-dl-btn pl-panel-b" id="pl-panel-b" data-action="thing-panel" aria-pressed="false" aria-controls="pl-panel" title="这件事的未了事项、会话与产出">面板</button>
+          <button type="button" class="files-dl-btn pl-panel-b" id="pl-panel-b" data-action="thing-panel" aria-pressed="false" aria-controls="pl-panel" title="这件事的未了事项、会话、产出与活动">面板</button>
           <details class="pl-more" id="pl-thing-more">
             <summary class="files-dl-btn" title="更多" aria-label="更多">⋯</summary>
             <div class="pl-tools" id="pl-thing-tools"></div>
@@ -329,15 +329,17 @@
       <div class="pl-composer" id="pl-composer" hidden></div>
     </section>
     <!-- The panel of the line of work shown (planner_thing.js): 未了 and 会话
-         filled from the ledger (fronts.js), 产出 from its sessions' outputs.
+         filled from the ledger (fronts.js), 产出 from its sessions' outputs,
+         活动 from what the journal holds of what was done for it.
          It stays on the page when the drawer takes #pl-center; on a phone
          it opens over the page from the line's "⋯". -->
-    <aside class="pl-panel" id="pl-panel" aria-label="这件事的未了事项、会话与产出" hidden>
+    <aside class="pl-panel" id="pl-panel" aria-label="这件事的未了事项、会话、产出与活动" hidden>
       <header class="pl-panel-head">
         <div class="pl-panel-tabs" role="tablist" aria-label="这件事">
           <button type="button" class="pl-panel-tab" role="tab" id="pl-tab-items" data-action="thing-tab" data-tab="items" aria-selected="true" aria-controls="pl-panel-items">未了<span class="tk-n"></span></button>
           <button type="button" class="pl-panel-tab" role="tab" id="pl-tab-sess" data-action="thing-tab" data-tab="sess" aria-selected="false" aria-controls="pl-panel-sess">会话<span class="tk-n"></span></button>
           <button type="button" class="pl-panel-tab" role="tab" id="pl-tab-out" data-action="thing-tab" data-tab="out" aria-selected="false" aria-controls="pl-panel-out">产出<span class="tk-n"></span></button>
+          <button type="button" class="pl-panel-tab" role="tab" id="pl-tab-act" data-action="thing-tab" data-tab="act" aria-selected="false" aria-controls="pl-panel-act">活动</button>
         </div>
         <button type="button" class="btn-close" data-action="thing-panel" title="收起面板" aria-label="收起面板">&times;</button>
       </header>
@@ -345,6 +347,7 @@
         <div class="pl-panel-pane" id="pl-panel-items" role="tabpanel" aria-labelledby="pl-tab-items"></div>
         <div class="pl-panel-pane" id="pl-panel-sess" role="tabpanel" aria-labelledby="pl-tab-sess" hidden></div>
         <div class="pl-panel-pane" id="pl-panel-out" role="tabpanel" aria-labelledby="pl-tab-out" hidden></div>
+        <div class="pl-panel-pane" id="pl-panel-act" role="tabpanel" aria-labelledby="pl-tab-act" hidden></div>
       </div>
     </aside>
   </main>
