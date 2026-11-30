@@ -297,6 +297,14 @@ const STATUS_MARK = { done: '✓', failed: '✗' };
 
 const isStr = (v) => typeof v === 'string';
 const str = (v) => (isStr(v) ? v : '');
+// topicName is a dispatch's topic as the gateway counts it (habit.Name), ''
+// for one it counts as none: the card says what was counted, not what was
+// written.
+const TOPIC_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+function topicName(v) {
+  const s = str(v).trim().toLowerCase().replace(/[_ ]/g, '-');
+  return TOPIC_RE.test(s) ? s : '';
+}
 
 // LINE_MAX caps a dispatch's one line in characters, as the gateway caps
 // its goal (planner/action goalRunes, D103): one past it is cut to the
@@ -399,7 +407,7 @@ function actionCardHtml(raw) {
         (line ? '<span class="pl-act-goal" title="' + escAttr(line) + '"> · ' + esc(line) + '</span>' : '') + '</summary>' +
       rowsHtml([['工作区', name], ['目标', goal], ['模型', str(a.model)], ['附上', a.with_user_words === true ? '你这一轮的原话' : ''],
         ['放行写工具', mcpToolsText(a.mcp_tools)], ['模式', a.ultracode === true ? 'ultracode（每一轮可多代理编排）' : ''],
-        ['第一条消息', str(a.message)]]) + '</details>';
+        ['同类的事', topicName(a.topic)], ['第一条消息', str(a.message)]]) + '</details>';
   }
   if (a.type === 'relay') {
     // One line like a dispatch (转达你的决定 · 会话 · 说明的第一句); the

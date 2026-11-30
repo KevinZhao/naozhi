@@ -74,10 +74,12 @@ const SHIFT_ASK_RE = /^现在换班：/;
 // "-c<n>" after it for a change an upgrade or the size forced
 // (agent.changeShift).
 const HANDOFF_RE = /^<naozhi-handoff day="(\d{4}-\d\d-\d\d)[^"]*">\n?([\s\S]*?)(?:<\/naozhi-handoff>|$)/;
-// ANSWER_RE is your answer as the gateway tells it (planner/action decideAsk):
-// the question, the answer, then what became of a relay, which starts with
-// one of the gateway's own sentences.
-const ANSWER_RE = /^<naozhi-receipt>\s*你问用户的「([\s\S]*?)」，用户的回答：([\s\S]*?)(?:。(?:网关|它已经收起|task:)[\s\S]*)?\s*(?:<\/naozhi-receipt>)?\s*$/;
+// ANSWER_RE is your answer as the gateway tells it: to a question of the
+// Planner's (planner/action decideAsk) or to one the gateway put itself
+// (planner/habit handover). The question, the answer, then what became of a
+// relay or what the Planner is to do about it, which starts with one of the
+// gateway's own sentences.
+const ANSWER_RE = /^<naozhi-receipt>\s*(?:你问用户的|网关问用户：)「([\s\S]*?)」，用户的回答：([\s\S]*?)(?:。(?:网关|它已经收起|task:|\n这类事是)[\s\S]*)?\s*(?:<\/naozhi-receipt>)?\s*$/;
 const COALESCE_HEAD = '[以下是用户在你处理上一条消息期间追加发送的内容]\n';
 const COALESCE_SPLIT_RE = /\n\[\d\d:\d\d\] /;
 // REPORT_NOTE_RE is the gateway's line for a session's report (planner/action

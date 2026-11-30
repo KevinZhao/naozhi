@@ -36,6 +36,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/naozhi/naozhi/internal/planner/front"
+	"github.com/naozhi/naozhi/internal/planner/habit"
 	"github.com/naozhi/naozhi/internal/planner/promise"
 	"github.com/naozhi/naozhi/internal/planner/scout"
 	"github.com/naozhi/naozhi/internal/sessionkey"
@@ -143,6 +144,11 @@ type Dispatch struct {
 	// that line, and in a turn the user started makes a line for one that
 	// names none.
 	Front string `json:"front,omitempty"`
+	// Topic is the kind of thing the task is, by the short name the Planner
+	// gives every dispatch of that kind (habit.Name), "" for a one-off: the
+	// gateway counts them by workspace and topic, and offers the user a
+	// standing task for one that keeps coming up (§15.24, D152).
+	Topic string `json:"topic,omitempty"`
 }
 
 // findingRE is a patrol finding's ref, "<workspace ID>/<finding ID>"
@@ -885,6 +891,7 @@ func (d *Dispatch) validate() error {
 	if d.Front = strings.TrimSpace(d.Front); d.Front != "" && !front.ValidID(d.Front) {
 		return errors.New("front 要写已有工作线的 id（快照里方括号中的那个）；是新的事就不填")
 	}
+	d.Topic = habit.Name(d.Topic)
 	return validMCPTools(d.MCPTools)
 }
 

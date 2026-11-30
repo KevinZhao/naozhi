@@ -41,6 +41,10 @@ const (
 	dispatchedLineRunes = 90
 	// waitingRunes caps who a line waits on within its line.
 	waitingRunes = 24
+	// snapshotTopics is how many topics lately dispatched are listed, and
+	// topicTitleRunes what is kept of the title that tells each one by.
+	snapshotTopics  = 5
+	topicTitleRunes = 12
 )
 
 // Promise is one open promise the Planner made (PR ⑫); ID is what its
@@ -62,6 +66,14 @@ type Routine struct {
 	Failed bool
 }
 
+// Topic is a topic the Planner's dispatches named in the last thirty days
+// (planner/habit, §15.24 D152): N of them, the latest titled Title.
+type Topic struct {
+	Name  string
+	Title string
+	N     int
+}
+
 // snapshotInput is what one snapshot is rendered from; a section with
 // nothing in it is left out.
 type snapshotInput struct {
@@ -77,6 +89,9 @@ type snapshotInput struct {
 	// Dispatched are the sessions the front dispatched that no snapshot
 	// listed yet.
 	Dispatched []Dispatched
+	// Topics are the topics lately dispatched, the latest used first: a
+	// dispatch of the same kind is to carry the same one.
+	Topics []Topic
 }
 
 // quoted is s on one line, cut to max runes, as data (textutil.QuoteData): a
@@ -147,11 +162,34 @@ func renderSnapshotKey(in snapshotInput) (full, key string) {
 	if how[2] == fitShort && len(promises.lines) > 0 {
 		lines, _ = layout(budget, dispatched, promises.oneLine(), fronts, routines.oneLine())
 	}
+	// The topics take what the rest left, the least lately used going first:
+	// a dispatch that names a new one where an old one would do only counts
+	// apart.
+	if line := topicLine(in.Topics, budget-total(lines)); line != "" {
+		lines = append(lines, line)
+	}
 	body := strings.Join(lines, "\n")
 	if body != "" {
 		body += "\n"
 	}
 	return head + "\n" + body + tail, body
+}
+
+// topicLine lists the topics lately dispatched on one line, as many of the
+// first snapshotTopics as fit room: each one's name, how many times, and the
+// latest's title, quoted as the ledger's texts are. "" when none fits.
+func topicLine(topics []Topic, room int) string {
+	const head = "派活用过的 topic（近 30 天的次数；同类的事再用同一个）："
+	var parts []string
+	for _, t := range topics[:min(len(topics), snapshotTopics)] {
+		parts = append(parts, fmt.Sprintf("%s ×%d%s", t.Name, t.N, quoted(t.Title, topicTitleRunes)))
+	}
+	for n := len(parts); n > 0; n-- {
+		if line := head + strings.Join(parts[:n], "、"); runes(line) <= room {
+			return line
+		}
+	}
+	return ""
 }
 
 // layout is the sections' lines as they fit budget, in order, and how each

@@ -198,6 +198,11 @@ func (l Layout) PlannerParkedPath() string { return l.Join("planner", "parked.md
 // its read scope.
 func (l Layout) PlannerFrontsPath() string { return l.Join("planner", "fronts.json") }
 
+// PlannerHabitPath counts the dispatches the Planner gave a topic, by
+// workspace and topic, and keeps which were put to the user as a standing
+// task (<root>/planner/habit.json, docs/rfc/planner.md §15.24, D152).
+func (l Layout) PlannerHabitPath() string { return l.Join("planner", "habit.json") }
+
 // PlannerDecidePath is when each "等你定" item of the handoffs was first
 // written as it now reads (<root>/planner/handoff/decide.json), which is
 // what judges an item untouched.
