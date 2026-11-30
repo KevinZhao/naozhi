@@ -71,7 +71,7 @@ import { clearAck, clearPending, mountComposer, noteAck, notePlannerStatus, open
 import './planner_thing.js';
 import { onSessionsApplied } from './session_list.js';
 import { countHeadHtml, ensureTasks, inProgress, mountTasks, newResultIds, newResults, refreshTasks, revealTask, taskCounts, taskOf } from './tasks.js';
-import { frontCounts, frontsRead, frontsWritable, mountFronts, openThing, paintFronts, refreshFronts, revealFixer, shownThing, thingName, thingOf } from './fronts.js';
+import { frontCounts, frontsRead, frontsWritable, mountFronts, openThing, openThingRead, paintFronts, refreshFronts, revealFixer, shownThing, thingName, thingOf } from './fronts.js';
 import { initPlannerResize } from './planner_resize.js';
 import { custody, holdCustodyPaused, refreshCustody, setCustodyPaused } from './custody.js';
 import { workbench } from './workbench.js';
@@ -80,9 +80,13 @@ import { WS_STATES, wsm } from './ws_manager.js';
 import { shell } from './shell.js';
 import { followPane, notePane, placedPane, settlePane } from './scroll_follow.js';
 import { EARLIER_PAGE_LIMIT, EVENT_DIVIDER_GAP_MS, formatAbsTime, formatMonthDayTime, lastDividerTime, timeAgo, timeDividerHtml } from './utilities.js';
-import { answerOf, endHtml, fullTimeline, layerStream, markerHtml, noteRunning, plannerBusy, plannerHead, setFullTimeline } from './planner_layers.js';
+import { answerOf, endHtml, fullTimeline, layerStream, markerHtml, noteRunning, plannerHead, setFullTimeline } from './planner_layers.js';
 
 const PLANNER_KEY = 'planner:main';
+// BACK_KEY is the Planner's back session (D148): what the gateway and the
+// sessions bring in runs there, out of this conversation. The header says
+// how much of it is under way, and 后台动态 in the "⋯" menu opens its record.
+const BACK_KEY = 'planner:bg';
 // EVENTS_LIMIT is the first page of the conversation; later events come in
 // by the subscription or the poll's `after` cursor.
 const EVENTS_LIMIT = 200;
@@ -932,7 +936,7 @@ function paintTools() {
   // Repainting under the custom-pause input would drop what is typed; only
   // the input holding focus counts (Chromium focuses the clicked 自定义).
   if (pl.customPause && document.activeElement?.id === 'pl-pause-hours') return;
-  box.innerHTML = timelineToolHtml() + newsToolHtml() + notifyToolHtml() +
+  box.innerHTML = timelineToolHtml() + backToolHtml() + newsToolHtml() + notifyToolHtml() +
     '<div class="pl-tool" title="暂停期间不推送，也不替任何会话回话；正在跑的回合不受影响"><span class="pl-tool-l">暂停推送与托管</span><div class="pl-tool-btns">' + pauseToolHtml() + '</div></div>' +
     '<div class="pl-tool">' + stopToolHtml() + '</div>' +
     '<div class="pl-tool"><button type="button" class="pl-link" data-action="memory-open" data-node="' + escAttr(plannerHost.node) + '" title="这台机器的 Planner 和各项目会话记住的事">懂你（记忆）›</button></div>';
@@ -943,6 +947,16 @@ function paintTools() {
 function timelineToolHtml() {
   return '<div class="pl-tool" title="回执、巡检、观察这些机器触发的回合也逐条展开；关掉时它们折成动态行"><label class="pl-switch">' +
     '<input type="checkbox" id="pl-timeline" data-action-change="planner-timeline"' + (fullTimeline() ? ' checked' : '') + '><span>完整时间线</span></label></div>';
+}
+
+// backToolHtml is the "⋯" menu's 后台动态: the record of the Planner's back
+// session, read-only, opened in the middle column (planner_chat.js). With
+// the Planner off there is none.
+function backToolHtml() {
+  const s = pl.status;
+  if (!s || !s.enabled) return '';
+  return '<div class="pl-tool"><button type="button" class="pl-link" data-action="planner-back-open" ' +
+    'title="汇报、观察、巡检、到点的提醒这些不是你发起的事，Planner 在后台会话里处理；这里看它的记录，只读">后台动态 ›</button></div>';
 }
 
 // newsToolHtml is 全部已读 in the "⋯" menu, where a phone has it: its
@@ -1047,17 +1061,22 @@ function paintStatus() {
   const s = pl.status;
   const chip = $('pl-status');
   const note = $('pl-note');
-  let text = '', cls = '';
+  let text = '', cls = '', busy = false;
   const away = hostRemote() && !hostOnline();
   if (away) { text = '离线'; cls = 'off'; } else if (s) {
     if (!s.enabled) { text = '未开启'; cls = 'off'; }
     else if (s.stopped) { text = '已停用'; cls = 'off'; }
-    // Running is the normal case and goes unsaid; a turn you did not
-    // start is worked on out of the timeline's sight (D113).
-    else if (s.alive) { text = plannerBusy() ? '处理汇报中' : ''; }
+    // Running is the normal case and goes unsaid. What you did not start
+    // is worked on in the back session, out of this conversation's sight
+    // (D148): how much of it is under way is said, and no more.
+    else if (s.alive) { text = s.back > 0 ? '后台在处理 ' + s.back + ' 件' : ''; busy = !!text; }
     else { text = '启动中'; cls = 'wait'; }
   }
-  if (chip) { chip.textContent = text; chip.className = 'pl-status' + (cls ? ' ' + cls : ''); }
+  if (chip) {
+    chip.textContent = text;
+    chip.className = 'pl-status' + (cls ? ' ' + cls : '');
+    chip.title = busy ? '汇报、观察、巡检这些不是你发起的事在后台会话里处理，不占这条对话；头部“⋯”里的“后台动态”看它做了什么' : '';
+  }
   if (note) {
     // The drawer has neither the left column nor the "⋯" menu: point at the
     // page instead.
@@ -1352,13 +1371,11 @@ function renderPlanner(events, prevTime) {
 }
 
 // relayer folds the stream, unless 完整时间线 is on, and repaints what
-// follows from it: the empty conversation's text, which goes by what
-// the fold left to read, and the status, which says 处理汇报中 while a turn
-// you did not start runs.
+// follows from it: the empty conversation's text, which goes by what the
+// fold left to read.
 function relayer() {
   layerStream($('pl-stream'));
   paintStreamEmpty();
-  paintStatus();
 }
 
 // ACK_TEXT is the gateway's "got it" for a message you sent (planner/agent
@@ -1632,7 +1649,11 @@ function startConversation() {
     pl.timer = setInterval(() => {
       if (document.hidden || !pl.host) return;
       if (!(pl.sub === 'live' && wsm.isConnected())) loadEvents(false);
-      if (++pl.ticks % SLOW_TICKS === 0) {
+      // The back at work: how much is left is read each tick until none
+      // is (its turn's end may reach the page before the count drops).
+      const slow = ++pl.ticks % SLOW_TICKS === 0;
+      if (!slow && pl.status && pl.status.back > 0) fetchStatus();
+      if (slow) {
         // A list that failed is read again: with the socket up nothing else
         // re-reads this node's until it changes.
         if (pl.openState === 'failed') fetchInbox();
@@ -1709,9 +1730,10 @@ export function openPlannerPanel() {
 // jumps to a line goes to the page for it.
 export async function showThingOnPage(id) {
   if (pl.host !== 'page') shell.setActivityView('planner');
-  // The page just opened is still reading the ledger.
+  // The page just opened is still reading the ledger; a line it does not
+  // list is asked for once more (openThingRead).
   await frontsRead();
-  if (ui.activeView === 'planner') openThing(id);
+  if (ui.activeView === 'planner') await openThingRead(id);
 }
 
 // closePlannerPanel runs on leaving the page (ui.activeView already moved):
@@ -1848,7 +1870,19 @@ wsm.on(NZ_CONTRACT.WS.session_state, (msg) => {
   else if (pl.sub && (msg.state === 'dead' || msg.reason === 'subscription_timeout')) pl.sub = '';
 }, ours);
 
+// The back session took up a turn, or ended one (session_list.js tells
+// every session's state): how much it has under way is read again.
+nzBus.addEventListener('session:state', (e) => {
+  const msg = e.detail || {};
+  if (pl.host && msg.key === BACK_KEY && (msg.node || 'local') === plannerHost.node) fetchStatus();
+});
+
 registerActions({
+  // 后台动态: the back session's record in the middle column, read-only.
+  'planner-back-open': () => {
+    closeMenu();
+    openPlannerSession(BACK_KEY);
+  },
   'planner-open-task': (el) => openReport(el.dataset.key || ''),
   'planner-jump-ask': (el) => jumpToAsk(el.dataset.id || ''),
   // Closing takes the card off at once; an item the gateway has closed

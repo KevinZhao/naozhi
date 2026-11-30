@@ -285,6 +285,11 @@
     "handler_type": "*dashplanner.Handler"
   },
   {
+    "method": "GET",
+    "path": "/api/planner/fronts/activity",
+    "handler_type": "*dashplanner.Handler"
+  },
+  {
     "method": "POST",
     "path": "/api/planner/fronts/send",
     "handler_type": "*dashplanner.Handler"

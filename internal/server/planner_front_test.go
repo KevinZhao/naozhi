@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/naozhi/naozhi/internal/cli/clievent"
+	"github.com/naozhi/naozhi/internal/session"
 )
 
 // frontPutAway is the record kept of the sessions put away, by key.
@@ -149,5 +150,36 @@ func TestFrontRecord(t *testing.T) {
 	}
 	if _, ok := (frontSessions{s: h.srv}).Record(ctx, away, 0, 10); ok {
 		t.Error("a session put away was read with no records wired")
+	}
+}
+
+// TestFrontActivityBehindAuth: what was done for a line of work is read
+// through the page's auth like the rest of the ledger. Through the real mux
+// an anonymous request, or one with another token, is refused by the auth
+// link; one with the token reaches the handler (which, with no ledger wired
+// here, has no such line).
+func TestFrontActivityBehindAuth(t *testing.T) {
+	t.Parallel()
+	const token = "front-activity-token"
+	srv := NewWithOptions(ServerOptions{Addr: ":0", Router: session.NewRouter(session.RouterConfig{}), Backend: "claude", DashboardToken: token})
+	t.Cleanup(srv.appCancel)
+	get := func(bearer string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "http://naozhi.example/api/planner/fronts/activity?id=cost", nil)
+		req.Host = "naozhi.example"
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		w := httptest.NewRecorder()
+		srv.mux.ServeHTTP(w, req)
+		return w
+	}
+	if w := get(""); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "unauthorized") {
+		t.Errorf("anonymous: %d %s, want the auth link's 401", w.Code, w.Body)
+	}
+	if w := get("not-the-token"); w.Code != http.StatusUnauthorized {
+		t.Errorf("a wrong token: %d, want 401", w.Code)
+	}
+	if w := get(token); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "no ledger") {
+		t.Errorf("with the token: %d %s, want the handler's answer", w.Code, w.Body)
 	}
 }

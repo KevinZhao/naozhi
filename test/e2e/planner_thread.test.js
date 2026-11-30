@@ -324,23 +324,36 @@ test('what you say to a line: sent to its session, handed to the Planner, refuse
     await expect(stream(page).locator('.tt-e')).toHaveCount(10);
 
     // Handed to the Planner (no session of the line could take it): your
-    // bubble stays, and a line says where it went, with the way there.
+    // bubble stays, and a line says where it went, with the way there. The
+    // gateway keeps the words with the line: they come with its news, in
+    // place of the stand-in bubble.
     delete send.fail;
     send.route = 'handed';
     await input.fill('再核一遍九月的');
     await input.press('Enter');
     const handed = stream(page).locator('.tt-handed');
     await expect(handed.locator('.event.user .event-content')).toHaveText('再核一遍九月的');
-    await expect(handed.locator('.tt-sys')).toContainText('这件事没有能接着聊的会话，已交给 Planner 续派');
+    await expect(handed.locator('.tt-sys')).toContainText('这件事没有能接着聊的会话，这句话已交给 Planner 续派');
     await expect(stream(page).locator('.pl-pending')).toHaveCount(0);
+    await expect(handed).toHaveCount(1);
     expect(mock.frontSendCalls.at(-1)).toEqual({ id: 'cost', text: '再核一遍九月的' });
     expect(mock.plannerSendCalls).toEqual([]);
-    // Another line and back: the page still has it, where it was said.
+    // Another line and back: it is there, where it was said.
     await pick(page, 'dev');
     await expect(stream(page).locator('.tt-handed')).toHaveCount(0);
     await pick(page, 'cost');
     await expect(stream(page).locator('.tt-handed .event.user .event-content')).toHaveText('再核一遍九月的');
     expect((await shown(page)).at(-1)).toBe('handed');
+    // And after the page is loaded anew: nothing of it was the page's own
+    // to remember.
+    await page.reload();
+    await waitForWs(page, 'CONNECTED');
+    await page.click('#abnav-planner');
+    await pick(page, 'cost');
+    await expect(stream(page).locator('.tt-handed .event.user .event-content')).toHaveText('再核一遍九月的');
+    await expect(stream(page).locator('.tt-handed .tt-sys')).toContainText('这句话已交给 Planner 续派');
+    expect((await shown(page)).at(-1)).toBe('handed');
+    await expect(stream(page).locator('.tt-e')).toHaveCount(11);
     // Its link is the Planner's own conversation.
     await stream(page).locator('.tt-handed .tt-sys button').click();
     await expect(page.locator('#pl-thing')).toBeHidden();
@@ -353,8 +366,17 @@ test('what you say to a line: sent to its session, handed to the Planner, refuse
     await input.fill('订下周三的票');
     await input.press('Enter');
     await expect(stream(page).locator('.tt-handed .event.user .event-content')).toHaveText('订下周三的票');
+    await expect(stream(page).locator('.pl-pending')).toHaveCount(0);
     await expect(stream(page).locator('.pl-empty')).toHaveCount(0);
     expect(mock.frontSendCalls.at(-1)).toEqual({ id: 'trip', text: '订下周三的票' });
+    // Loaded anew, the line with no session shows what was said to it,
+    // not "还没有会话".
+    await page.reload();
+    await waitForWs(page, 'CONNECTED');
+    await page.click('#abnav-planner');
+    await pick(page, 'trip');
+    await expect(stream(page).locator('.tt-handed .event.user .event-content')).toHaveText('订下周三的票');
+    await expect(stream(page).locator('.pl-empty')).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally {
     await ctx.close();
@@ -435,9 +457,10 @@ test('front:<id> in a Planner reply is a card that jumps to that line; from the 
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const mock = await open(page, { plannerEvents: [
+  const fronts = ledger();
+  const mock = await open(page, { fronts, plannerEvents: [
     { type: 'user', detail: '<naozhi-snapshot at="x">\n</naozhi-snapshot>\n\n继续费用那件事', time: t(30), uuid: 'fc-u1' },
-    { type: 'text', detail: '费用那件事在 `front:cost` 这条线上，复核金额的会话还在跑；`front:cost` 里接着说就行。另一件 `front:gone-line` 上周结束了。', time: t(29), uuid: 'fc-t1' },
+    { type: 'text', detail: '费用那件事在 `front:cost` 这条线上，复核金额的会话还在跑；`front:cost` 里接着说就行。另一件 `front:gone-line` 上周结束了，报销我新开了 `front:claim`。', time: t(29), uuid: 'fc-t1' },
     { type: 'result', time: t(28), uuid: 'fc-r1' },
     // What you said in a line with no session to take it, as the Planner got it.
     { type: 'user', detail: '<naozhi-front-ref>{"id":"trip","name":"出差安排"}</naozhi-front-ref>\n<naozhi-snapshot at="x">\n</naozhi-snapshot>\n\n订下周三的票', time: t(20), uuid: 'fc-u2' },
@@ -450,12 +473,35 @@ test('front:<id> in a Planner reply is a card that jumps to that line; from the 
     await expect(reply).toContainText('费用那件事在 「费用跟踪」 这条线上');
     await expect(reply).not.toContainText('front:cost');
     const cards = reply.locator('.pl-fcard');
-    await expect(cards).toHaveCount(2);
+    await expect(cards).toHaveCount(3);
     await expect(cards.nth(0).locator('.pl-scard-name')).toHaveText('费用跟踪');
     await expect(cards.nth(0)).toContainText('跳到这件事的对话');
-    // A line the ledger does not list has nowhere to go.
-    await expect(cards.nth(1)).toBeDisabled();
-    await expect(cards.nth(1)).toContainText('已结束');
+    // A line the ledger as last read does not list is not said to be over:
+    // it may have been made since (the Planner names a line in the reply
+    // that makes it). Its card opens, reading the ledger again first.
+    for (const i of [1, 2]) {
+      await expect(cards.nth(i)).toBeEnabled();
+      await expect(cards.nth(i)).toContainText('打开这件事');
+      await expect(cards.nth(i)).not.toContainText('已结束');
+    }
+    // One that did end: the ledger read again still has none, and says so.
+    const reads = [];
+    page.on('request', (r) => { if (r.method() === 'GET' && new URL(r.url()).pathname === '/api/planner/fronts') reads.push(r.url()); });
+    await cards.nth(1).click();
+    await expect(page.locator('#toast')).toHaveText('这件事已经结束，或不在台账里');
+    expect(reads.length).toBe(1);
+    await expect(page.locator('#pl-thing')).toBeHidden();
+    // One made since the page read the ledger: the click finds it, and
+    // opens its conversation; its card then reads by its name.
+    fronts.fronts.push({ id: 'claim', name: '报销', sessions: [], created: iso(t(1)), updated: iso(t(1)), members: [] });
+    await cards.nth(2).click();
+    await expect(page.locator('#pl-thing-name')).toHaveText('报销');
+    await expect(row(page, 'claim')).toHaveClass(/\bsel\b/);
+    await page.locator('#pl-thing-more > summary').click();
+    await page.locator('#pl-thing-tools [data-action="thing-open"][data-id=""]').click();
+    await expect(page.locator('#pl-thing')).toBeHidden();
+    await expect(cards.nth(2).locator('.pl-scard-name')).toHaveText('报销');
+    await expect(cards.nth(2)).toContainText('跳到这件事的对话');
 
     // Your message handed over from a line names the line, as its card;
     // neither the block nor the snapshot shows.
@@ -492,7 +538,7 @@ test('front:<id> in a Planner reply is a card that jumps to that line; from the 
 
 const file = (key, path, ago) => ({ key, type: 'file', path, root: 'session:' + key, time: iso(t(ago)) });
 
-test('the panel: three tabs beside the conversation; 产出 is the line\'s sessions\' outputs, previewed in the workbench', async ({ browser }) => {
+test('the panel: its tabs beside the conversation; 产出 is the line\'s sessions\' outputs, previewed in the workbench', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
   const errors = [];
@@ -521,7 +567,7 @@ test('the panel: three tabs beside the conversation; 产出 is the line\'s sessi
     const mid = await page.locator('#pl-center').boundingBox();
     expect(Math.round(box.width)).toBe(300);
     expect(box.x).toBeGreaterThanOrEqual(mid.x + mid.width - 1);
-    await expect(page.locator('#pl-panel .pl-panel-tab')).toHaveText(['未了2', '会话2', '产出3']);
+    await expect(page.locator('#pl-panel .pl-panel-tab')).toHaveText(['未了2', '会话2', '产出3', '活动']);
     await expect(page.locator('#pl-tab-items')).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('#pl-panel-items .fr-item-t')).toHaveText(['复核两处对不上的金额', '问商务十一月的折扣']);
     await expect(page.locator('#pl-panel-items .fr-add input')).toBeVisible();
@@ -563,6 +609,9 @@ test('the panel: three tabs beside the conversation; 产出 is the line\'s sessi
     await expect(page.locator('#pl-tab-sess')).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('#pl-tab-out')).toHaveAttribute('tabindex', '-1');
     await page.keyboard.press('End');
+    await expect(page.locator('#pl-tab-act')).toBeFocused();
+    await expect(page.locator('#pl-panel-act')).toBeVisible();
+    await page.keyboard.press('ArrowLeft');
     await expect(page.locator('#pl-tab-out')).toBeFocused();
     await expect(page.locator('#pl-panel-out')).toBeVisible();
 
@@ -591,7 +640,7 @@ test('the panel: three tabs beside the conversation; 产出 is the line\'s sessi
 
     // Another line: its own; the tab chosen stays.
     await pick(page, 'dev');
-    await expect(page.locator('#pl-panel .pl-panel-tab')).toHaveText(['未了', '会话1', '产出1']);
+    await expect(page.locator('#pl-panel .pl-panel-tab')).toHaveText(['未了', '会话1', '产出1', '活动']);
     await expect(rows).toHaveCount(1);
     await expect(rows).toContainText('handler.go');
     await pick(page, 'trip');
@@ -728,7 +777,7 @@ test('phone: a line takes the screen under the folded left row; its panel opens 
     const box = await panel.boundingBox();
     expect(Math.round(box.width)).toBe(390);
     expect(box.x).toBe(0);
-    await expect(page.locator('#pl-panel .pl-panel-tab')).toHaveText(['未了2', '会话2', '产出']);
+    await expect(page.locator('#pl-panel .pl-panel-tab')).toHaveText(['未了2', '会话2', '产出', '活动']);
     for (const tab of await page.locator('#pl-panel .pl-panel-tab').all()) expect((await tab.boundingBox()).height).toBeGreaterThanOrEqual(44);
     // A session opened from it shows, the panel out of its way, on its raw
     // record under the line's name.

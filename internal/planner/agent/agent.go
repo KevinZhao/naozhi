@@ -275,10 +275,14 @@ type Status struct {
 	Stopped bool   `json:"stopped"`
 	Key     string `json:"key"`
 	Alive   bool   `json:"alive"`
-	// Running is a turn in flight: the page says 处理汇报中 while it is one
-	// you did not start (§15.14 ②), a turn cut off without a result
-	// included.
+	// Running is a turn of this session in flight, a turn cut off without
+	// a result included.
 	Running bool `json:"running"`
+	// Back is how many requests the back session has under way, the one
+	// running and the ones waiting behind it; 0 while it is idle. The page
+	// says 后台在处理 N 件 (§15.24 第 2 期): what the gateway and the
+	// sessions bring in is worked on out of the conversation's sight.
+	Back int `json:"back,omitempty"`
 	// Shift is the day of the current conversation's shift (YYYY-MM-DD).
 	Shift string `json:"shift,omitempty"`
 	// Workspaces names the registered workspaces by ID, for the page to
@@ -1613,9 +1617,21 @@ func (a *Agent) Status() Status {
 	st := Status{Enabled: a.cfg.Enabled, Stopped: a.stopped(), Key: a.key}
 	a.mu.Lock()
 	st.Shift = a.state.Shift
+	turns, backs := a.turns, slices.Clone(a.followers)
 	a.mu.Unlock()
 	ss := a.cfg.Sessions.State(a.key)
 	st.Alive, st.Running = ss.Alive, ss.Running
+	for _, b := range backs {
+		n := 0
+		if turns != nil {
+			n = turns.PlannerPending(b.key)
+		}
+		// A turn carried over a restart is in no count of this run's.
+		if n == 0 && a.cfg.Sessions.State(b.key).Running {
+			n = 1
+		}
+		st.Back += n
+	}
 	st.Workspaces = a.workspaceNames()
 	return st
 }

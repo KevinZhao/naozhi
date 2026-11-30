@@ -33,6 +33,10 @@ func SessionNotes(j *journal.Journal, inbox *notify.Notifier, sidecars *sidecar.
 			it, ok := inbox.Item(id)
 			return it.Title, ok
 		},
+		About: func(id string) string {
+			it, _ := inbox.Item(id)
+			return it.Task
+		},
 		Dispatched: func(key string) time.Time {
 			m, ok := sidecars.Get(key)
 			if !ok || !m.DispatchedByPlanner() {

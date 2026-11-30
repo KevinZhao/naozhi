@@ -6,13 +6,16 @@
 // unfolds to one line each (time, task or source, the reply's first
 // sentence, "→ 等你" for a turn that asked you) and a line to its whole
 // reply; the shift change is one separator, not your bubble, its fold the
-// handoff; the Planner on a turn you did not start says 处理汇报中 and
-// writes nothing into the timeline; a session you opened ending a turn
+// handoff; a turn you did not start writes nothing into the timeline and
+// leaves the header alone — what the gateway and the sessions bring in runs
+// in the back session (planner:bg, D148), and the header says how much of
+// it is under way (后台在处理 N 件); a session you opened ending a turn
 // (§15.22 ①, D138) is an entry only when the Planner had something to say.
 // 完整时间线, a switch in the "⋯" menu (there is no 对话 | 含动态 in the header
 // any more), is the timeline with those turns unfolded too, all but the
 // watch turns that said 无 (§15.24 第 0 期), remembered on this device. The
-// page, the Alt+P drawer and a phone alike.
+// page, the Alt+P drawer and a phone alike; the drawer has no switch of its
+// own, and its 完整页面 button says where the switch is.
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
@@ -194,24 +197,45 @@ for (const vp of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phone'
   });
 }
 
-test('a turn you did not start says 处理汇报中 and adds to its row, yours streams as before', async ({ browser }) => {
+test('a turn you did not start adds to its row and leaves the header alone; the header says what the back session has under way', async ({ browser }) => {
   test.setTimeout(60000);
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await ctx.newPage();
   const events = plannerEvents().slice(0, 3);
-  const mock = await startMockServer({ ws: true, plannerEvents: events, tasks: tasks(), planner });
+  const status = { ...planner };
+  const mock = await startMockServer({ ws: true, plannerEvents: events, tasks: tasks(), planner: status });
   try {
     await openPlanner(page, mock);
     const stream = page.locator('#pl-stream');
-    await expect(page.locator('#pl-status')).toHaveText('');
+    const chip = page.locator('#pl-status');
+    await expect(chip).toHaveText('');
+    // The back session takes up a turn: the header says how much it has
+    // under way, without a word in the conversation; and nothing once it
+    // is through, though its turn's end reaches the page before the count
+    // drops.
+    const back = (state) => { for (const c of mock.wsConnections) c.send({ type: 'session_state', key: 'planner:bg', state }); };
+    status.back = 2;
+    back('running');
+    await expect(chip).toHaveText('后台在处理 2 件');
+    await expect(chip).toHaveAttribute('title', /后台动态/);
+    await expect(stream.locator('.pl-dyn')).toHaveCount(0);
+    back('ready');
+    status.back = 1;
+    await expect(chip).toHaveText('后台在处理 1 件');
+    status.back = 0;
+    await expect(chip).toHaveText('');
+    await expect(chip).toHaveAttribute('title', '');
+    // A turn of the Planner's own conversation that you did not start (an
+    // old record, a receipt of its own blocks) folds into its row; the
+    // header has nothing to say of it.
     const t0 = Date.now();
     events.push({ type: 'user', source: 'receipt', detail: receipt(FIX + '（iso 修复批次）汇报：进行中 · iso 在跑测试'), time: t0, uuid: 'ly-live-u' },
       { type: 'text', detail: 'iso 修复批次还在跑测试。', time: t0 + 1, uuid: 'ly-live-t' });
-    await expect(page.locator('#pl-status')).toHaveText('处理汇报中');
     await expect(stream.locator('.pl-dyn .pl-dyn-h')).toContainText('1 条动态（iso 修复批次）');
+    await expect(chip).toHaveText('');
     await expect(stream.locator('.event.text', { hasText: 'iso 修复批次还在跑测试。' })).toBeHidden();
     events.push({ type: 'result', time: t0 + 2, uuid: 'ly-live-r' });
-    await expect(page.locator('#pl-status')).toHaveText('');
+    await expect(chip).toHaveText('');
     // Your message's answer streams into the timeline as before.
     events.push({ type: 'user', detail: snap + 'iso 现在呢', time: t0 + 3, uuid: 'ly-live-u2' },
       { type: 'text', detail: 'iso 我看一下。', time: t0 + 4, uuid: 'ly-live-t2' });
@@ -223,7 +247,7 @@ test('a turn you did not start says 处理汇报中 and adds to its row, yours s
   }
 });
 
-test('the drawer folds as the page does', async ({ browser }) => {
+test('the drawer folds as the page does; it has no 完整时间线 of its own, and says where the switch is', async ({ browser }) => {
   test.setTimeout(60000);
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await ctx.newPage();
@@ -237,9 +261,11 @@ test('the drawer folds as the page does', async ({ browser }) => {
     await expect(drawer.locator('#pl-stream .pl-dyn')).toHaveCount(1);
     await expect(drawer.locator('#pl-stream .pl-shift')).toHaveCount(1);
     await expect(drawer.locator('#pl-stream .event.user:visible')).toHaveCount(3);
-    // The drawer has no "⋯" menu: it shows the timeline as the page's
-    // switch was last left on this device.
-    await expect(drawer.locator('[data-layer], .pl-layer, #pl-more:visible')).toHaveCount(0);
+    // The drawer has no "⋯" menu, and so no 完整时间线 of its own, by design:
+    // it shows the timeline as the page's switch was last left on this
+    // device, and its way to the page says the switch is there.
+    await expect(drawer.locator('[data-layer], .pl-layer, #pl-more:visible, #pl-timeline:visible')).toHaveCount(0);
+    await expect(drawer.locator('[data-action="planner-drawer-page"]')).toHaveAttribute('title', /完整时间线的开关.*抽屉里不提供/);
     await page.keyboard.press('Alt+KeyP');
     await page.click('#abnav-planner');
     await fullTimeline(page, true);
@@ -247,7 +273,7 @@ test('the drawer folds as the page does', async ({ browser }) => {
     await page.keyboard.press('Alt+KeyP');
     await expect(drawer).toBeVisible();
     await expect(drawer.locator('#pl-stream .pl-dyn')).toHaveCount(0);
-    await expect(drawer.getByText('iso 修复批次完成了，PR 已合并。')).toBeVisible();
+    await expect(drawer.locator('#pl-stream .event.text', { hasText: 'iso 修复批次完成了，PR 已合并。' })).toBeVisible();
   } finally {
     await ctx.close();
     await new Promise((r) => mock.server.close(r));
@@ -282,7 +308,7 @@ test('a SendMessage that came into your turn stays out of your answer', async ({
       { type: 'text', detail: 'iso 文档那边写完了。', time: at(5.1), uuid: 'mt-t3' });
     await expect(stream.locator('.pl-dyn')).toHaveCount(2);
     await expect(stream.locator('.event.text', { hasText: 'iso 文档那边写完了。' })).toBeHidden();
-    await expect(page.locator('#pl-status')).toHaveText('处理汇报中');
+    await expect(page.locator('#pl-status')).toHaveText('');
     const order = await stream.evaluate((box) => [...box.children].filter((c) => c.offsetParent !== null)
       .map((c) => (c.matches('.pl-dyn') ? 'row' : c.matches('.event.user') ? 'you' : c.matches('.event.text') ? 'reply' : '')).filter(Boolean));
     expect(order).toEqual(['you', 'reply', 'row', 'reply', 'row']);
@@ -325,10 +351,11 @@ test('a turn cut off without a result is over once the Planner is idle', async (
   test.setTimeout(60000);
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await ctx.newPage();
-  // The last turn, a receipt's, has no result: the watchdog killed it.
+  // The last turn, a receipt's, has no result and said nothing: the
+  // watchdog killed it.
   const events = plannerEvents().slice(0, 3).concat([
-    { type: 'user', source: 'receipt', detail: receipt(FIX + '（iso 修复批次）汇报：进行中 · iso 在跑测试'), time: at(20), uuid: 'cut-u' },
-    { type: 'text', detail: 'iso 修复批次还在跑测试。', time: at(20.1), uuid: 'cut-t' },
+    { type: 'system', summary: '📨 ' + FIX + ' 汇报：进行中 · iso 在跑测试', time: at(20), uuid: 'cut-s' },
+    { type: 'user', source: 'receipt', detail: receipt(FIX + '（iso 修复批次）汇报：进行中 · iso 在跑测试'), time: at(20.1), uuid: 'cut-u' },
   ]);
   const status = { ...planner, running: false };
   const mock = await startMockServer({ ws: true, plannerEvents: events, tasks: tasks(), planner: status });
@@ -338,11 +365,15 @@ test('a turn cut off without a result is over once the Planner is idle', async (
     await expect(stream.locator('.pl-dyn .pl-dyn-h')).toContainText('1 条动态（iso 修复批次）');
     await expect(page.locator('#pl-status')).toHaveText('');
     await stream.locator('.pl-dyn-h').click();
-    await expect(stream.locator('.pl-dyn-one')).toHaveText('iso 修复批次还在跑测试。');
-    // On a turn again, and idle: as the server says.
+    // Idle, the entry reads by the report's line, not as one being worked on.
+    await expect(stream.locator('.pl-dyn-one')).toHaveText('进行中 · iso 在跑测试');
+    // On a turn again, and idle: as the server says. The header says
+    // nothing either way: it speaks of the back session only.
     for (const c of mock.wsConnections) c.send({ type: 'session_state', key: PLANNER, state: 'running' });
-    await expect(page.locator('#pl-status')).toHaveText('处理汇报中');
+    await expect(stream.locator('.pl-dyn-one')).toHaveText('处理中…');
+    await expect(page.locator('#pl-status')).toHaveText('');
     for (const c of mock.wsConnections) c.send({ type: 'session_state', key: PLANNER, state: 'ready' });
+    await expect(stream.locator('.pl-dyn-one')).toHaveText('进行中 · iso 在跑测试');
     await expect(page.locator('#pl-status')).toHaveText('');
   } finally {
     await ctx.close();
@@ -407,11 +438,11 @@ test('a session you opened ending a turn: the Planner saying 无 leaves nothing,
     await expect(rows.locator('.pl-dyn-full .pl-act-note')).toContainText('iso 修复批次已经改成方案 B');
     await expect(page.locator('#pl-status')).toHaveText('');
 
-    // A watch turn under way says 处理汇报中 and adds no entry until it has
-    // something to show; 无 leaves the timeline as it was.
+    // A watch turn under way adds no entry until it has something to
+    // show; 无 leaves the timeline as it was.
     const t0 = Date.now();
     events.push({ type: 'user', source: 'watch', detail: watch('iso 第四轮。'), time: t0, uuid: 'wt-live-u' });
-    await expect(page.locator('#pl-status')).toHaveText('处理汇报中');
+    await expect(stream.locator('.pl-turn[data-pl-id="wt-live-u"]')).toHaveCount(1);
     await expect(rows).toHaveCount(1);
     // What it says on the way to 无 (before it reads the digest) is not
     // something to show either: no entry comes and then goes.
@@ -420,7 +451,7 @@ test('a session you opened ending a turn: the Planner saying 无 leaves nothing,
     await expect(rows).toHaveCount(1);
     await expect(rows.locator('.pl-dyn-h')).toContainText('1 条动态（hello world）');
     events.push({ type: 'text', detail: '无', time: t0 + 2, uuid: 'wt-live-t' }, { type: 'result', time: t0 + 3, uuid: 'wt-live-r' });
-    await expect(page.locator('#pl-status')).toHaveText('');
+    await expect(stream.locator('.pl-end[data-time="' + (t0 + 3) + '"]')).toHaveCount(1);
     await expect(rows).toHaveCount(1);
     await expect(rows.locator('.pl-dyn-h')).toContainText('1 条动态（hello world）');
 
@@ -445,10 +476,10 @@ test('a session you opened ending a turn: the Planner saying 无 leaves nothing,
     const t1 = Date.now();
     events.push({ type: 'user', source: 'watch', detail: watch('iso 第五轮。'), time: t1, uuid: 'wt-all-u' },
       { type: 'text', detail: 'iso 再看一下摘要。', time: t1 + 1, uuid: 'wt-all-t0' });
-    await expect(page.locator('#pl-status')).toHaveText('处理汇报中');
+    await expect(stream.locator('.event.text', { hasText: 'iso 再看一下摘要。' })).toHaveCount(1);
     await expect(stream.locator('.event.text', { hasText: 'iso 再看一下摘要。' })).toBeHidden();
     events.push({ type: 'text', detail: '无', time: t1 + 2, uuid: 'wt-all-t' }, { type: 'result', time: t1 + 3, uuid: 'wt-all-r' });
-    await expect(page.locator('#pl-status')).toHaveText('');
+    await expect(stream.locator('.pl-end[data-time="' + (t1 + 3) + '"]')).toHaveCount(1);
     expect(await shown()).toEqual(whole);
     events.push({ type: 'user', source: 'watch', detail: watch('iso 第六轮。'), time: t1 + 10, uuid: 'wt-all-u2' },
       { type: 'text', detail: 'iso 第六轮和修复批次撞了。', time: t1 + 11, uuid: 'wt-all-t2' }, { type: 'result', time: t1 + 12, uuid: 'wt-all-r2' });

@@ -26,7 +26,9 @@ import (
 // reaches — in the router as it is, or put away with what resuming it
 // needs, which is reopened first. With none, the words go to the Planner
 // with the line named (agent.SendFront): the user's own message, on which
-// it dispatches a session under the line or answers. With key the words go
+// it dispatches a session under the line or answers; the words are journaled
+// under the line (front.Store.Handed), so its conversation keeps showing
+// them. With key the words go
 // to that session, one the Planner dispatched or one the user opened that
 // the gateway observes (the reply box of a "要你处理" card), reopened first
 // when put away; there is no line to hand to the Planner, so a session that
@@ -135,6 +137,8 @@ func (h *Handler) HandleFrontSend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err, consumed)
 		return
 	}
+	// No session's record holds these words: the line's own does.
+	h.fronts.Handed(f.ID, req.Text)
 	httputil.WriteJSONStatus(w, http.StatusAccepted, map[string]string{"status": "accepted", "route": routeHanded, "key": sessionkey.PlannerMainKey})
 }
 

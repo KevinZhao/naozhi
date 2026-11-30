@@ -21,6 +21,11 @@
 //     (tasks.js's task-stop): its status line, then its milestones (the
 //     bubbles the chat view shows), and 原始记录 adds the tool calls. Its
 //     events are polled while the page is visible; the workbench follows it.
+//   - 后台动态 (the "⋯" menu of the Planner's own conversation) opens the
+//     Planner's back session the same way, read-only: what brought each of
+//     its turns is a folded card (the gateway wrote it, not you), its
+//     replies show with their action blocks as cards, a turn it had nothing
+//     to say on shows its card alone, and there is no input box.
 //   - 交给 Planner, beside the chat view's input, sends the session's
 //     reference with what is typed and the attachments in that input. A
 //     session opened here is already in front of the Planner, so its input
@@ -38,7 +43,8 @@ import { eventHtml } from './event_render.js';
 import { hydrateAskAnsweredFromHistory, lockRenderedAskCards } from './ask_card.js';
 import { runPendingAsync } from './render_md.js';
 import { ICONS } from './icons.js';
-import { refreshHealth, sessionStatusHtml, sessionTitle } from './planner_cards.js';
+import { decorateEvents, refreshHealth, sessionStatusHtml, sessionTitle } from './planner_cards.js';
+import { isNothing, turnCardHtml } from './planner_layers.js';
 import { closeTaskActs, isRunningTask, seenTask, taskOf } from './tasks.js';
 import { followPlannerSubject, noteWorkbenchEvent } from './workbench_panes.js';
 import { closePlannerScratch } from './aside_drawer.js';
@@ -50,6 +56,11 @@ import { awaitPendingOrients, clearFiles, createFileTray, filesBlockSend, handle
 import { eventsURL, hostOnline, hostRemote, isLocalNode, plannerAPI, plannerHost } from './planner_host.js';
 
 const PLANNER_KEY = 'planner:main';
+// BACK_KEY is the Planner's back session (D148): its record opens here as
+// 后台动态, read-only — nothing is said to it from the page.
+const BACK_KEY = 'planner:bg';
+const BACK_NAME = '后台动态';
+const isBack = (key) => key === BACK_KEY;
 // SESS_LIMIT is the opened session's first page; SESS_KEEP the events kept
 // to re-render when 原始记录 flips; SESS_POLL_MS its poll.
 const SESS_LIMIT = 200;
@@ -367,6 +378,11 @@ function paintComposer() {
   const send = $('pl-send');
   if (!to || !input || !send) return;
   const note = $('pl-target-note');
+  // The back session's record is read-only: no box under it at all.
+  const box = $('pl-composer');
+  const none = !!st.sess && isBack(st.sess.key);
+  if (box && box.hidden !== none) box.hidden = none;
+  if (none) return;
   // The row above the input takes room only while it says something.
   const row = () => { const r = $('pl-target'); if (r) r.hidden = !to.textContent && !(note && note.textContent); };
   if (st.sess) {
@@ -421,7 +437,7 @@ async function sendFromComposer() {
   if (!text && !tray.files.length) return;
   const thing = st.sess ? null : st.thing;
   const key = st.sess ? st.sess.key : PLANNER_KEY;
-  if (st.sess && !sessionListed(key)) return;
+  if (st.sess && (isBack(key) || !sessionListed(key))) return;
   if (thing && thing.blocked()) return;
   if (filesBlockSend(tray)) return;
   st.sending = true;
@@ -503,7 +519,14 @@ function sessEvents(evs) {
 function sessHtml(events) {
   const p = st.sess;
   const opts = { key: p.key, includeInternal: p.raw };
-  return events.map((e) => eventHtml(e, opts)).join('');
+  if (!isBack(p.key) || p.raw) return events.map((e) => eventHtml(e, opts)).join('');
+  // The back session's record: what brought a turn is the gateway's, not
+  // your bubble, and a reply that says it has nothing to say is left out.
+  return events.map((e) => {
+    if (e.type === 'user') return turnCardHtml(e);
+    if (e.type === 'text' && isNothing(e.detail || e.summary)) return '';
+    return eventHtml(e, opts);
+  }).join('');
 }
 
 function paintSessionPane(reset, fresh) {
@@ -529,6 +552,9 @@ function paintSessionPane(reset, fresh) {
     }
     fresh.forEach(noteWorkbenchEvent);
   }
+  // The Planner's own replies carry action blocks: cards, as in its
+  // conversation.
+  if (isBack(p.key) && !p.raw) decorateEvents(box);
   runPendingAsync();
   paintSessionStatus();
   // Opened at the newest; after that the pane follows until its reader
@@ -541,7 +567,7 @@ function paintSessionStatus() {
   const p = st.sess;
   if (!p) return;
   const name = $('pl-sess-name');
-  if (name) name.textContent = sessionTitle(p.key);
+  if (name) name.textContent = isBack(p.key) ? BACK_NAME : sessionTitle(p.key);
   // Opened from a line of work, the breadcrumb names the line before it:
   // the way back to its conversation.
   const of = $('pl-sess-thing');
@@ -555,10 +581,12 @@ function paintSessionStatus() {
   if (line) {
     // The breadcrumb names it. A session put away says so, with the way
     // back: its status would read as one that is simply gone.
-    const html = putAway(p.key)
-      ? '<span class="pl-sess-away">已收起</span><span class="pl-sess-away-why">做完后收进了历史，记录都在</span>' +
-        '<button type="button" class="pl-btn" data-action="task-reopen" data-id="' + escAttr(p.key) + '" title="放回会话列表，下一条消息接着上下文继续">重新打开</button>'
-      : sessionStatusHtml(p.key, false);
+    const html = isBack(p.key)
+      ? '<span class="pl-sess-away-why" title="汇报、观察、巡检、到点的提醒这些不是你发起的事，Planner 在这个后台会话里处理；这里只能看">不是你发起的事在这里处理，只读</span>'
+      : putAway(p.key)
+        ? '<span class="pl-sess-away">已收起</span><span class="pl-sess-away-why">做完后收进了历史，记录都在</span>' +
+          '<button type="button" class="pl-btn" data-action="task-reopen" data-id="' + escAttr(p.key) + '" title="放回会话列表，下一条消息接着上下文继续">重新打开</button>'
+        : sessionStatusHtml(p.key, false);
     if (line.innerHTML !== html) line.innerHTML = html;
   }
   paintStop();
@@ -644,7 +672,7 @@ export function openPlannerSession(key, opts) {
   showPlannerLeft(false, true);
   // Opening it looks at its new result (§15.12 ④), also a remote node's,
   // which no viewing frame reaches.
-  seenTask(key);
+  if (!isBack(key)) seenTask(key);
   if (st.sess && st.sess.key === key) {
     if (thing && st.sess.thing !== thing) {
       st.sess.thing = thing;

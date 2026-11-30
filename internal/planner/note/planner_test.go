@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/naozhi/naozhi/internal/planner/front"
 	"github.com/naozhi/naozhi/internal/planner/journal"
 )
 
@@ -415,10 +416,11 @@ func TestPlannerNoJournal(t *testing.T) {
 	}
 }
 
-// The Planner's notes on the sessions of one line of work come in one read:
-// only the Planner's own words, only the sessions asked for, only from the
-// time asked, oldest first, with the user's "没用" marks whenever made.
-func TestPlanners(t *testing.T) {
+// What a line's conversation takes from the journal comes in one read: the
+// Planner's own words on the sessions asked for, from the time asked, oldest
+// first, with the user's "没用" marks whenever made; and what the user said
+// to the line that the gateway handed to the Planner.
+func TestTalk(t *testing.T) {
 	r := newPlannerRig(t)
 	const a, b, other = "task:aaaaaaaaaaaa", "dashboard:direct:u:general", "task:cccccccccccc"
 	first := r.write(a, "账单比上月多了三成")
@@ -430,29 +432,54 @@ func TestPlanners(t *testing.T) {
 	if err := r.j.Append(journal.Entry{TS: r.now, Kind: journal.KindHealth, Unit: a, Data: data}); err != nil {
 		t.Fatal(err)
 	}
+	// Words handed to the Planner, on this line and on another; a write of
+	// the ledger about the line is not words.
+	handed := func(line, event, text string) {
+		t.Helper()
+		data, _ := json.Marshal(front.Change{Event: event, Text: text})
+		if err := r.j.Append(journal.Entry{TS: r.now, Kind: journal.KindFront, Unit: front.Unit(line), Data: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handed("cost", front.ChangeHanded, "那几台还在吗")
+	handed("trip", front.ChangeHanded, "别的事的话")
+	handed("cost", front.ChangeItem, "复核金额")
+	said := r.now
 	r.now = r.now.Add(10 * time.Minute)
 	third := r.write(a, "PR 已合并")
 	if _, err := r.n.Useless(a, first.ID); err != nil {
 		t.Fatal(err)
 	}
 
-	got := r.n.Planners([]string{a, b}, time.Time{}, r.now)
+	got, words := r.n.Talk([]string{a, b}, "cost", time.Time{}, r.now)
 	if len(got) != 3 || got[0].ID != first.ID || got[1].ID != second.ID || got[2].ID != third.ID {
 		t.Fatalf("notes = %+v, want the three of the two sessions, oldest first", got)
 	}
 	if !got[0].Useless || got[1].Useless || got[2].Useless || got[0].Text != "账单比上月多了三成" || got[1].Key != b {
 		t.Errorf("notes = %+v", got)
 	}
+	if len(words) != 1 || words[0].Text != "那几台还在吗" || !words[0].Time.Equal(said) {
+		t.Errorf("words handed over = %+v, want the line's one", words)
+	}
 	// From a time on: the mark on an earlier note is not needed, the later
-	// ones come.
-	if got := r.n.Planners([]string{a, b}, third.Time, r.now); len(got) != 1 || got[0].ID != third.ID {
-		t.Errorf("notes since the last = %+v", got)
+	// ones come; the words said before it do not.
+	if got, words := r.n.Talk([]string{a, b}, "cost", third.Time, r.now); len(got) != 1 || got[0].ID != third.ID || len(words) != 0 {
+		t.Errorf("since the last: notes = %+v, words = %+v", got, words)
 	}
-	// Past the window nothing is read; no session asked, nothing either.
-	if got := r.n.Planners([]string{a}, time.Time{}, r.now.Add(Window+time.Hour)); len(got) != 0 {
-		t.Errorf("notes past the window = %+v", got)
+	// A line with no session yet still has what was said to it; no line
+	// named, no words.
+	if got, words := r.n.Talk(nil, "cost", time.Time{}, r.now); len(got) != 0 || len(words) != 1 {
+		t.Errorf("a line with no session: notes = %+v, words = %+v", got, words)
 	}
-	if got := r.n.Planners(nil, time.Time{}, r.now); got != nil {
-		t.Errorf("notes of no session = %+v", got)
+	if _, words := r.n.Talk([]string{a}, "", time.Time{}, r.now); len(words) != 0 {
+		t.Errorf("no line named: words = %+v", words)
+	}
+	// Past the window nothing is read; neither sessions nor a line asked,
+	// nothing either.
+	if got, words := r.n.Talk([]string{a}, "cost", time.Time{}, r.now.Add(Window+time.Hour)); len(got) != 0 || len(words) != 0 {
+		t.Errorf("past the window: notes = %+v, words = %+v", got, words)
+	}
+	if got, words := r.n.Talk(nil, "", time.Time{}, r.now); got != nil || words != nil {
+		t.Errorf("nothing asked: notes = %+v, words = %+v", got, words)
 	}
 }

@@ -67,11 +67,16 @@ const (
 	// marking one useless, and the gateway's progress note on a session's
 	// background work (planner/note, §15.22 ② ④).
 	KindNote Kind = "note"
+	// KindFront is the ledger of the lines of work written — a line made,
+	// changed or ended, a session put on it, an open item filed or closed —
+	// and the user's words to a line that the gateway handed to the Planner
+	// (planner/front, §15.24).
+	KindFront Kind = "front"
 )
 
 func (k Kind) known() bool {
 	switch k {
-	case KindHealth, KindNotify, KindBrief, KindHeartbeat, KindActivity, KindDialog, KindCustody, KindReap, KindTurn, KindHandoff, KindNote:
+	case KindHealth, KindNotify, KindBrief, KindHeartbeat, KindActivity, KindDialog, KindCustody, KindReap, KindTurn, KindHandoff, KindNote, KindFront:
 		return true
 	}
 	return false

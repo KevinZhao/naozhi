@@ -23,15 +23,21 @@
 //   - the input box (planner_chat.js setThingTarget) reads "对「名字」说…"
 //     and sends to POST /api/planner/fronts/send: the gateway picks the
 //     session, reopening one put away. What you said shows at once; when no
-//     session could take it the gateway hands it to the Planner, and a line
-//     says so with the way to the Planner's conversation, where it answers.
+//     session could take it the gateway hands it to the Planner and keeps
+//     the words with the line (a 'handed' entry of the conversation, so a
+//     page opened later shows them too): your bubble, and a line saying
+//     where it went, with the way to the Planner's conversation.
 //
 // Beside the column stands the line's panel (#pl-panel), opened and closed
 // from the header and remembered on this device (closed by default under
 // PANEL_MIN_PX; a phone opens it over the page from the "⋯" menu): 未了 and
 // 会话 are the ledger's (fronts.js mountThingPanel), 产出 the outputs of its
 // sessions (GET /api/sessions/outputs, each session's own list), each
-// previewed in the workbench, whose other tabs then describe that session.
+// previewed in the workbench, whose other tabs then describe that session;
+// 活动 what was done for the line behind your back, the latest first (GET
+// /api/planner/fronts/activity: the Planner's notes, the ledger's writes,
+// questions, dispatches and reports, what custody sent for you, tasks
+// marked done and put away), read while that tab shows.
 //
 // What the page shows of a line it tells as a session view would: a result
 // is looked at once its session's latest entry is on screen (§15.12 ④,
@@ -92,9 +98,16 @@ const OUTPUTS_AT_ONCE = 4;
 // REPORT_FENCE_RE finds the lines a report block may open with; the last
 // one is the block the gateway read (planner/action ParseReport).
 const REPORT_FENCE_RE = /^[ \t]*`{3,}[ \t]*naozhi-report[ \t]*$/gm;
-// HANDED is the route of a message no session could take: it went to the
-// Planner with the line named.
+// HANDED is the route of a message no session could take, and the kind of
+// the conversation's entry that keeps it: it went to the Planner with the
+// line named.
 const HANDED = 'handed';
+// ACT_MS is the least time between two reads of 活动 that nobody asked for
+// (the ledger painted again, a turn ended): one that comes sooner waits
+// for it.
+const ACT_MS = 5000;
+// ACT_WORD names each kind of thing done (planner/note ActKind).
+const ACT_WORD = { note: '旁注', ledger: '台账', ask: '要你处理', dispatch: '派出', report: '汇报', custody: '托管', task: '任务', reap: '收起', handed: '你说的' };
 // GONE is said of a line asked for that the ledger does not list.
 const GONE = '这件事已经结束，或不在台账里';
 
@@ -141,6 +154,16 @@ const th = {
   outReading: false,
   outNext: '',
   outputsTimer: 0,
+  // acts is what was done for the line as last read, null before a read;
+  // actFailed a read that failed; actAt when it was last read; actReading
+  // a read under way, actAgain one asked for meanwhile; actTimer the read
+  // put off to ACT_MS after the last.
+  acts: null,
+  actFailed: false,
+  actAt: 0,
+  actReading: false,
+  actAgain: false,
+  actTimer: 0,
 };
 
 // seenTried are the results a mark was sent for, by session: the result's
@@ -150,12 +173,9 @@ const seenTried = new Map();
 
 // tab is the panel's tab shown; panelOpen whether the panel is open for
 // the lines shown (a phone starts closed each time, and keeps nothing).
-const TABS = ['items', 'sess', 'out'];
+const TABS = ['items', 'sess', 'out', 'act'];
 let tab = 'items';
 let panelOpen = false;
-// handed are the messages the gateway handed to the Planner, by line: no
-// session's record holds them, so the page keeps them while it lives.
-const handed = new Map();
 
 const stream = () => $('pl-thing-stream');
 const scroller = () => $('pl-thing-events');
@@ -173,10 +193,11 @@ function inView() {
 
 // ---- entries ----
 
-// entryId names an entry for the dedup: a note by its own ID, a record's
-// entry by its session and uuid.
+// entryId names an entry for the dedup: a note by its own ID, words handed
+// to the Planner by their time, a record's entry by its session and uuid.
 function entryId(e) {
   if (e.kind === 'note') return 'n ' + ((e.note && e.note.id) || e.time);
+  if (e.kind === HANDED) return 'h ' + e.time;
   const ev = e.event || {};
   return e.key + ' ' + (ev.uuid || e.kind + ':' + e.time);
 }
@@ -225,11 +246,13 @@ function noteHtml(e) {
   return plannerNoteHtml({ id: n.id || '', text: n.text, why: n.why, useless: n.useless, ms: e.time }, { action: 'thing-note-useless', key: e.key });
 }
 
-// handedHtml is a message of yours the gateway handed to the Planner: your
-// bubble, and the page's line saying where it went.
+// handedHtml is a message of yours the gateway handed to the Planner (the
+// line keeps it: no session's record does): your bubble, and the line
+// saying where it went. Words with nothing typed came with files only.
 function handedHtml(h) {
-  return '<div class="tt-handed">' + eventHtml({ type: 'user', time: h.time, detail: h.text, summary: h.text }, { key: 'planner:main' }) +
-    '<div class="tt-sys" role="note">这件事没有能接着聊的会话，已交给 Planner 续派' +
+  const text = h.text || '（附件）';
+  return '<div class="tt-handed">' + eventHtml({ type: 'user', time: h.time, detail: text, summary: text }, { key: 'planner:main' }) +
+    '<div class="tt-sys" role="note">这件事没有能接着聊的会话，这句话已交给 Planner 续派' +
     '<button type="button" class="pl-link" data-action="thing-open" data-id="">去 Planner 总览看它怎么接 ›</button></div></div>';
 }
 
@@ -468,8 +491,7 @@ async function load(keep) {
   box.innerHTML = '';
   th.seen = new Set();
   th.byKey = new Map();
-  const mine = (handed.get(th.id) || []).map((h) => ({ kind: HANDED, key: '', time: h.time, text: h.text }));
-  render(take((Array.isArray(res.entries) ? res.entries : []).concat(mine).sort((a, b) => a.time - b.time)));
+  render(take(Array.isArray(res.entries) ? res.entries : []));
   if (pending) box.append(pending);
   paintEmpty(Array.isArray(res.sessions) ? res.sessions.length > 0 : members().length > 0);
   if (fromEnd) {
@@ -511,12 +533,15 @@ async function poll() {
       if (!box || !pane) return;
       notePane(pane);
       box.querySelector(':scope > .pl-empty')?.remove();
-      // Your message is in the record now: its stand-in goes.
-      if (fresh.some((e) => e.kind === 'user')) clearPending(box);
+      // Your message is in the record now (a session's, or the line's own
+      // for one handed to the Planner): its stand-in goes.
+      if (fresh.some((e) => e.kind === 'user' || e.kind === HANDED)) clearPending(box);
       render(fresh);
       settlePane(pane);
       // A turn that ended may have written something.
       outputsLater(fresh.filter((e) => e.kind === 'reply' || e.kind === 'report').map((e) => e.key));
+      // And what came is often something done for the line.
+      readActivity();
     }
   } catch {
     // The next tick asks again from the same mark.
@@ -647,7 +672,7 @@ function paintHead() {
   }
   const tools = $('pl-thing-tools');
   if (tools) {
-    const html = '<div class="pl-tool pl-panel-tool"><button type="button" class="pl-link" data-action="thing-panel">未了 · 会话 · 产出 ›</button></div>' +
+    const html = '<div class="pl-tool pl-panel-tool"><button type="button" class="pl-link" data-action="thing-panel">未了 · 会话 · 产出 · 活动 ›</button></div>' +
       (f && f.writable ? '<div class="pl-tool"><button type="button" class="pl-link" data-action="front-close" data-id="' + escAttr(th.id) + '" title="这件事结束了；以后再提到它会重新打开">结束这件事</button></div>' : '') +
       '<div class="pl-tool"><button type="button" class="pl-link" data-action="thing-open" data-id="">回到 Planner 总览</button></div>';
     if (tools.innerHTML !== html) tools.innerHTML = html;
@@ -663,28 +688,18 @@ function blocked() {
 
 // ---- sending ----
 
-// send takes what the input box sent to line id. Sent or reopened, the
-// record soon holds it and the news brings it; handed to the Planner, no
-// record of the line's will: the page keeps it, with the line saying so.
+// send takes what the input box sent to line id. Sent or reopened, a
+// session's record soon holds it; handed to the Planner, the line's own
+// does (the gateway journals the words with the line). Either way the news
+// brings it, and takes the stand-in bubble away.
 async function send(id, text, fileIDs) {
   const body = { id, text };
   if (fileIDs.length) body.file_ids = fileIDs;
-  const res = await fetchJSON(NZ_CONTRACT.API.planner_fronts_send, {
+  await fetchJSON(NZ_CONTRACT.API.planner_fronts_send, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeoutMs: SEND_MS,
   });
   // The session takes a turn on it: the row's word and the tasks follow.
   refreshTasks();
-  if (res && res.route === HANDED) {
-    const h = { time: Date.now(), text: text || '（附件）' };
-    handed.set(id, (handed.get(id) || []).concat(h));
-    if (th.id !== id) return;
-    const box = stream();
-    clearPending(box);
-    box?.querySelector(':scope > .pl-empty')?.remove();
-    render(take([{ kind: HANDED, key: '', time: h.time, text: h.text }]));
-    followPane(scroller());
-    return;
-  }
   if (th.id === id) poll();
 }
 
@@ -712,7 +727,7 @@ function paintPanel() {
   if (btn) {
     btn.setAttribute('aria-pressed', open && !away ? 'true' : 'false');
     btn.disabled = away;
-    btn.title = away ? '工作台开着时面板先让出来；关掉工作台它回来' : '这件事的未了事项、会话与产出';
+    btn.title = away ? '工作台开着时面板先让出来；关掉工作台它回来' : '这件事的未了事项、会话、产出与活动';
   }
   for (const t of TABS) {
     const b = $('pl-tab-' + t);
@@ -723,11 +738,13 @@ function paintPanel() {
   }
 }
 
-// showTab shows tab t of the panel; 产出 reads its sessions' lists again.
+// showTab shows tab t of the panel; 产出 reads its sessions' lists again,
+// 活动 what was done.
 function showTab(t) {
   tab = TABS.includes(t) ? t : 'items';
   paintPanel();
   if (tab === 'out') readOutputs('all');
+  if (tab === 'act') readActivity(true);
 }
 
 // setCount writes how many a tab holds beside its name, none for zero.
@@ -771,6 +788,8 @@ function onLedger(counts) {
   repaintComposer();
   paintOutputs();
   readOutputs('new');
+  // The ledger moved: that is often something done for the line.
+  readActivity();
 }
 
 // readOutputs reads the outputs of the line's sessions, each session's own
@@ -840,6 +859,70 @@ function paintOutputs() {
   if (box._ttHtml !== html) { box._ttHtml = html; box.innerHTML = html; }
 }
 
+// ---- 活动 ----
+
+// readActivity reads what was done for the line, while 活动 is the tab
+// shown: nothing else shows it. force reads now (the tab chosen, the panel
+// opened); without it a read made less than ACT_MS ago stands until then.
+async function readActivity(force) {
+  if (!th.id || !panelOpen || tab !== 'act') return;
+  if (th.actReading) { th.actAgain = true; return; }
+  const wait = force ? 0 : ACT_MS - (Date.now() - th.actAt);
+  if (wait > 0) {
+    if (!th.actTimer) th.actTimer = setTimeout(() => { th.actTimer = 0; readActivity(true); }, wait);
+    return;
+  }
+  clearTimeout(th.actTimer);
+  th.actTimer = 0;
+  const gen = th.gen;
+  th.actReading = true;
+  th.actAt = Date.now();
+  if (th.acts === null) paintActivity();
+  try {
+    const res = await fetchJSON(NZ_CONTRACT.API.planner_fronts_activity + '?id=' + encodeURIComponent(th.id), { timeoutMs: 15000 });
+    if (gen !== th.gen) return;
+    th.acts = res && Array.isArray(res.activity) ? res.activity : [];
+    th.actFailed = false;
+  } catch {
+    // What was listed stays; a first read that failed says so.
+    if (gen !== th.gen) return;
+    th.actFailed = true;
+  } finally {
+    if (gen === th.gen) th.actReading = false;
+  }
+  paintActivity();
+  if (th.actAgain) { th.actAgain = false; readActivity(); }
+}
+
+// actHtml is one thing done: when, what kind, what, and the session it was
+// done on, which opens by itself on its raw record. Why (a note's ground,
+// the words a line is about) folds under it.
+function actHtml(a) {
+  const ms = Date.parse(a.time) || 0;
+  const sess = a.key ? '<button type="button" class="pl-link act-sess" data-action="planner-open-session" data-key="' + escAttr(a.key) +
+    '" data-thing="' + escAttr(th.id) + '" data-raw="1" title="打开这个会话，连工具调用一起看">' + esc(titleOf(a.key, a.title || '')) + '</button>' : '';
+  return '<li class="act-row" data-kind="' + escAttr(a.kind || '') + '" data-id="' + escAttr(a.id || '') + '">' +
+    '<div class="act-h"><span class="act-t" title="' + escAttr(formatTimeFull(ms)) + '">' + esc(formatTimeShort(ms)) + '</span>' +
+    '<span class="act-k">' + esc(ACT_WORD[a.kind] || '') + '</span>' + sess + '</div>' +
+    '<div class="act-text">' + esc(a.text || '') + '</div>' +
+    (a.why ? '<div class="act-why" title="' + escAttr(a.why) + '">' + esc(a.why) + '</div>' : '') +
+    '</li>';
+}
+
+function paintActivity() {
+  const box = $('pl-panel-act');
+  if (!box) return;
+  let html;
+  if (th.acts === null) {
+    html = th.actFailed ? '<div class="pl-none pl-act-fail">读不到这件事的活动，再点一次“活动”重读</div>' : '<div class="pl-none">正在加载…</div>';
+  } else {
+    html = (th.actFailed ? '<div class="pl-none pl-act-fail">刚才没读到新的，下面是上一次读到的</div>' : '') +
+      (th.acts.length ? '<ul class="act-list" aria-label="后台为这件事做过的事，最新的在前">' + th.acts.map(actHtml).join('') + '</ul>'
+        : '<div class="pl-none">后台还没有为这件事做过什么：Planner 的旁注、台账更新、提问、派出与汇报、托管替你发的消息会记在这里</div>');
+  }
+  if (box._ttHtml !== html) { box._ttHtml = html; box.innerHTML = html; }
+}
+
 // ---- opening and closing ----
 
 // close stops showing the line: back to the Planner's conversation, unless
@@ -863,6 +946,13 @@ function close(quiet, fromBack) {
   th.outLater = new Set();
   th.outReading = false;
   th.outNext = '';
+  clearTimeout(th.actTimer);
+  th.actTimer = 0;
+  th.acts = null;
+  th.actFailed = false;
+  th.actAt = 0;
+  th.actReading = false;
+  th.actAgain = false;
   $('planner-main')?.classList.remove('pl-thing-open');
   const pane = $('pl-thing');
   if (pane) pane.hidden = true;
@@ -933,8 +1023,10 @@ function open(id, name, key) {
   if (th.id !== id) return;
   paintHead();
   paintPanel();
+  paintActivity();
   load();
   readOutputs('all');
+  readActivity(true);
   th.timer = setInterval(() => { if (inView()) poll(); }, POLL_MS);
 }
 
@@ -981,6 +1073,7 @@ registerActions({
     if (panelOpen) {
       $('pl-tab-' + tab)?.focus({ preventScroll: true });
       readOutputs('all');
+      readActivity(true);
     } else $('pl-panel-b')?.focus({ preventScroll: true });
   },
   'thing-tab': (el) => showTab(el.dataset.tab),

@@ -43,6 +43,11 @@ const (
 	TalkAnswer = "answer"
 	// TalkNote is a side note the Planner wrote on the session.
 	TalkNote = "note"
+	// TalkHanded is what the user said to the line when none of its
+	// sessions could take a message: the gateway handed it to the Planner
+	// with the line named. It is of no session (Key is ""), and its words
+	// are Text.
+	TalkHanded = "handed"
 )
 
 // TalkEntry is one milestone of a line's conversation: an entry of one of
@@ -66,6 +71,8 @@ type TalkEntry struct {
 	Report *action.Report `json:"report,omitempty"`
 	// Note is the Planner's note of a TalkNote.
 	Note *note.Note `json:"note,omitempty"`
+	// Text is the user's words of a TalkHanded.
+	Text string `json:"text,omitempty"`
 
 	// closed is Milestone.Closed.
 	closed int64
@@ -240,9 +247,10 @@ type talkView struct {
 	pending int64
 }
 
-// mergeTalk merges the milestones of recs with notes, oldest first; entries
-// of one time keep the order of recs, and of one record its own.
-func mergeTalk(recs []talkRecord, notes []note.Note) talkView {
+// mergeTalk merges the milestones of recs with notes and with said, the
+// user's words to the line handed to the Planner, oldest first; entries of
+// one time keep the order of recs, and of one record its own.
+func mergeTalk(recs []talkRecord, notes []note.Note, said []note.Said) talkView {
 	var v talkView
 	titles := map[string]string{}
 	for _, rec := range recs {
@@ -261,6 +269,9 @@ func mergeTalk(recs []talkRecord, notes []note.Note) talkView {
 	}
 	for _, n := range notes {
 		v.entries = append(v.entries, TalkEntry{Key: n.Key, Title: titles[n.Key], Kind: TalkNote, Time: n.Time.UnixMilli(), Note: &n})
+	}
+	for _, s := range said {
+		v.entries = append(v.entries, TalkEntry{Kind: TalkHanded, Time: s.Time.UnixMilli(), Text: s.Text})
 	}
 	slices.SortStableFunc(v.entries, func(a, b TalkEntry) int { return cmp.Compare(a.Time, b.Time) })
 	return v

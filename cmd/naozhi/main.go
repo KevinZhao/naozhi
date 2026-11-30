@@ -337,6 +337,9 @@ func main() {
 	// the front blocks and the user, and closed by the hourly GitHub
 	// refresh once their pull request or issue is.
 	fronts := front.New(sessionLayout.PlannerFrontsPath(), nil)
+	// What a write changes of a line is journaled: the line's 活动 tab and
+	// its conversation read it back (§15.24 第 2 期).
+	fronts.SetJournal(plannerState.Journal)
 	// The Planner's two sessions (planner:main for the user, planner:bg for the
 	// rest, D148) behind one set of methods, each source's turns going to its
 	// session; Start below, once the turn entry and the health machine exist.

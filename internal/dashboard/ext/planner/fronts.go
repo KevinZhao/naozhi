@@ -147,7 +147,7 @@ func (h *Handler) HandleFrontEdit(w http.ResponseWriter, r *http.Request) {
 		h.itemEdit(w, e)
 		return
 	}
-	u := front.Update{ID: e.ID, Name: e.Name, State: e.State, Next: e.Next, Waiting: e.Waiting, Close: e.Close}
+	u := front.Update{ID: e.ID, Name: e.Name, State: e.State, Next: e.Next, Waiting: e.Waiting, Close: e.Close, By: front.ByUser}
 	if err := u.Validate(); err != nil {
 		httputil.WriteJSONStatus(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
