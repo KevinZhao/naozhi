@@ -1,6 +1,7 @@
 package patrol
 
 import (
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -18,7 +19,12 @@ const (
 
 // The deep check's record as v0.12 read it, key for key: that version
 // refuses a file with a key it does not know, so what this version writes
-// must still decode into it.
+// must still decode into it. This guards one thing, going back from the
+// version that brought StateListed (v0.13) to v0.12 with the records it
+// wrote. Once that is no longer a way back anyone takes — the release after
+// v0.13 is out — delete these types and the read at the end of
+// TestListedFromEarlierVersion: a key added to the record then is not a
+// regression, only a file an older naozhi does not read.
 type (
 	stateV012 struct {
 		V         int          `json:"v"`
@@ -101,10 +107,10 @@ func TestListedNotFiled(t *testing.T) {
 	if got := listed(); !slices.Equal(got, want) {
 		t.Fatalf("Listed() = %+v, want %+v", got, want)
 	}
-	// The Planner writes an item for the medium one, and asks about the
-	// large one past the day's cap: neither is filed.
-	if known, filed, err := d.p.File(ref("debt-medium"), "退避合成一份（Planner 的话）", "gateway-refactor"); !known || filed || err != nil {
-		t.Errorf("File of a listed finding = %v, %v, %v; want it known and not filed", known, filed, err)
+	// The Planner writes an item for the medium one: it is not filed, and
+	// the Planner is told why.
+	if known, filed, err := d.p.File(ref("debt-medium"), "退避合成一份（Planner 的话）", "gateway-refactor"); !known || filed || !errors.Is(err, front.ErrPatrolListed) {
+		t.Errorf("File of a listed finding = %v, %v, %v; want it known, not filed and said to be listed", known, filed, err)
 	}
 	// The turn ends having said nothing more: only the small one is filed.
 	d.over(nil)
@@ -129,6 +135,58 @@ func TestListedNotFiled(t *testing.T) {
 	}
 	if got := rep.Listed; len(got) != 2 || got[0] != (NewFinding{Title: "退避有两份实现", Kind: "debt", Workspace: "gateway"}) || got[1].Title != "会话表没有上限" {
 		t.Errorf("listed in the brief: %+v", got)
+	}
+	// One more found since: the week's sum leads with it, or every week
+	// would name the same oldest few; the page keeps them as they came.
+	d.found(finding("debt-medium", map[string]string{"kind": `"debt"`, "size": sizeM, "title": `"退避有两份实现"`}),
+		finding("debt-newer", map[string]string{"kind": `"debt"`, "size": sizeM, "title": `"重连路径没有测试"`}))
+	if got := d.p.Brief(d.now.Add(-30 * day)).Listed; len(got) != 3 || got[0].Title != "重连路径没有测试" {
+		t.Errorf("listed in the brief: %+v, want the newest first", got)
+	}
+	if got := d.p.Listed(); len(got) != 3 || got[2].Ref != ref("debt-newer") {
+		t.Errorf("Listed() = %+v, want the oldest first", got)
+	}
+}
+
+// TestListedJudgedAgain: the size is the deep check's to judge each week. A
+// listed finding it now calls small leaves the list and goes to the Planner
+// as a small one does, which may have it fixed with no word of the user's;
+// a small one filed as an open item that it now calls larger is listed, its
+// item closed.
+func TestListedJudgedAgain(t *testing.T) {
+	d := newDeep(t)
+	d.repo(wsA, "gateway", "a")
+	d.at(wsA, 0)
+	d.found(finding("bug-shrinks", map[string]string{"size": sizeM}), finding("bug-grows", nil))
+	d.over(nil)
+	d.later(handGrace + time.Minute)
+	if got := states(d.state(wsA)); got != "bug-shrinks=listed bug-grows=item" || len(d.blocks()) != 1 {
+		t.Fatalf("the first week: %s, %d blocks", got, len(d.blocks()))
+	}
+	if _, err := d.p.CanDispatch(ref("bug-shrinks"), true); err == nil {
+		t.Fatal("a medium finding may be dispatched with no word of the user's")
+	}
+
+	d.now = d.now.Add(7 * day)
+	d.found(finding("bug-shrinks", nil), finding("bug-grows", map[string]string{"size": sizeL}))
+	blocks := d.blocks()
+	if len(blocks) != 2 || !strings.Contains(blocks[1], `"ref":"`+ref("bug-shrinks")+`"`) || !strings.Contains(blocks[1], `"size":"S"`) ||
+		!strings.Contains(blocks[1], `"auto":true`) || strings.Contains(blocks[1], ref("bug-grows")) || strings.Contains(blocks[1], "上次交给你") {
+		t.Fatalf("blocks after the second check: %q; want the one now small handed over as new, alone", blocks)
+	}
+	if r, _ := d.p.Finding(ref("bug-shrinks")); r.State != StateTold || r.Sent != 1 || len(d.p.Listed()) != 0 {
+		t.Errorf("the one now small: %+v, %d listed", r, len(d.p.Listed()))
+	}
+	if _, err := d.p.CanDispatch(ref("bug-shrinks"), true); err != nil {
+		t.Errorf("the one now small may not be dispatched: %v", err)
+	}
+	// The round lists the one now large and closes its item.
+	d.later(time.Hour)
+	if r, _ := d.p.Finding(ref("bug-grows")); r.State != StateListed || r.Item != "" || len(d.open()) != 0 {
+		t.Errorf("the one now large: %+v, open items %q", r, d.open())
+	}
+	if got := d.p.Listed(); len(got) != 1 || got[0].Ref != ref("bug-grows") {
+		t.Errorf("Listed() = %+v", got)
 	}
 }
 
@@ -217,7 +275,23 @@ func TestListedSettled(t *testing.T) {
 	if r, _ := d.p.Finding(ref("debt-do")); r.State != StateItem || r.Item == "" {
 		t.Errorf("after its task ended: %+v", r)
 	}
+	// The Planner lets the one it asked about be: the question closes with
+	// it, or the card would go on asking about a finding that is over.
+	d.cardsClosed()
+	if known, err := d.p.Pass(ref("bug-ask")); !known || err != nil {
+		t.Fatalf("Pass of the one asked about = %v, %v", known, err)
+	}
+	if got := d.cardsClosed(); len(got) != 1 || !strings.HasPrefix(got[0], ref("bug-ask")+"|Planner 已放过") {
+		t.Errorf("cards closed %q, want the question about the finding let be", got)
+	}
+	if got := refs(); len(got) != 0 {
+		t.Errorf("listed %q after the Planner let the last one be", got)
+	}
 	// The workspace taken out of the patrol takes the listed ones along.
+	d.found(finding("debt-last", map[string]string{"kind": `"debt"`, "size": sizeM}))
+	if got := refs(); !slices.Equal(got, []string{"debt-last"}) {
+		t.Fatalf("listed %q", got)
+	}
 	if err := d.p.MuteWorkspace(wsA); err != nil {
 		t.Fatal(err)
 	}
@@ -290,9 +364,10 @@ func TestListedLeftByPlanner(t *testing.T) {
 
 // TestListedFromEarlierVersion: the records and the declined list an
 // earlier version wrote read as they are, and the medium and large
-// findings it left with the Planner, or filed as open items with no word
-// of the user's, are listed at the next round, their items closed. What
-// the user said to do, what a task had, and the small ones stay.
+// findings it left with the Planner, asked about, or filed as open items
+// with no word of the user's, are listed at the next round, their items
+// closed. What the user said to do or took an answer about, what a task
+// had, and the small ones stay.
 func TestListedFromEarlierVersion(t *testing.T) {
 	d := newDeep(t)
 	d.repo(wsA, "gateway", "a")
@@ -304,6 +379,7 @@ func TestListedFromEarlierVersion(t *testing.T) {
 		return it.ID
 	}
 	filed, said, tasked, small := add("退避有两份实现", "debt-filed"), add("用户说了做的", "debt-said"), add("任务留下的", "debt-task"), add("小的", "bug-small")
+	asked := add("问过又记了条目的", "debt-asked-item")
 	stamp := now.Add(-3 * day).Format(time.RFC3339)
 	rec := func(id, size, state, more string) string {
 		return `{"id":"` + id + `","title":"` + id + `","kind":"debt","evidence":["a.go:2"],"impact":"x","fix":"y","size":"` + size +
@@ -318,6 +394,8 @@ func TestListedFromEarlierVersion(t *testing.T) {
 		rec("debt-task", "L", StateItem, `,"item":"`+tasked+`","task":"task:t9"`),
 		rec("bug-small", "S", StateItem, `,"item":"`+small+`"`),
 		rec("debt-asked", "M", StateAsked, ``),
+		rec("debt-asked-item", "L", StateAsked, `,"item":"`+asked+`"`),
+		rec("debt-answered", "M", StateAsked, `,"disposed":"`+stamp+`","adopted":true`),
 	}, ",") + `]}`
 	if err := os.MkdirAll(d.cfg.Dir+"/"+deepDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -338,13 +416,14 @@ func TestListedFromEarlierVersion(t *testing.T) {
 	// Before the round has looked: the Planner's item for a medium one is
 	// not filed, whatever state the earlier version left it in.
 	for _, id := range []string{"debt-told", "debt-asked"} {
-		if known, filed, err := d.p.File(ref(id), "", ""); !known || filed || err != nil {
-			t.Errorf("File(%s) = %v, %v, %v; want it known and not filed", id, known, filed, err)
+		if known, filed, err := d.p.File(ref(id), "", ""); !known || filed || !errors.Is(err, front.ErrPatrolListed) {
+			t.Errorf("File(%s) = %v, %v, %v; want it known, not filed and said to be listed", id, known, filed, err)
 		}
 	}
 	d.round()
 	d.wait()
-	if got := states(d.state(wsA)); got != "debt-told=listed debt-new=listed debt-filed=listed debt-said=item debt-task=item bug-small=item debt-asked=asked" {
+	if got := states(d.state(wsA)); got != "debt-told=listed debt-new=listed debt-filed=listed debt-said=item debt-task=item bug-small=item "+
+		"debt-asked=listed debt-asked-item=listed debt-answered=asked" {
 		t.Fatalf("after a round: %s", got)
 	}
 	want := []string{"patrol:" + ref("bug-small") + "|小的", "patrol:" + ref("debt-said") + "|用户说了做的", "patrol:" + ref("debt-task") + "|任务留下的"}
@@ -360,7 +439,7 @@ func TestListedFromEarlierVersion(t *testing.T) {
 	if exists, err := readStrict(d.p.deepPath(wsA), &st); !exists || err != nil {
 		t.Fatalf("v0.12 would not read the record: %v", err)
 	}
-	if st.V != 1 || len(st.Findings) != 7 {
+	if st.V != 1 || len(st.Findings) != 9 {
 		t.Errorf("read as v0.12: v %d, %d findings", st.V, len(st.Findings))
 	}
 }

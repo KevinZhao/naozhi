@@ -510,7 +510,9 @@ func (p *Patrol) Reported(ref, task, state string, prs []string) {
 // Pass records that the Planner let the finding ref names be (action.Patrol):
 // it is covered already, by an issue or an open item, so nothing more
 // comes of it, and the item the gateway may have filed for it meanwhile is
-// closed. known is false for a ref no finding has. One in a task's, a pull
+// closed. So are the questions about it: a listed finding stays listed
+// while it is asked about, and a card left open would ask about one that
+// is over. known is false for a ref no finding has. One in a task's, a pull
 // request's or the user's hands is not the Planner's to pass over: the
 // error says where it is. One that is over already stays as it is.
 func (p *Patrol) Pass(ref string) (known bool, err error) {
@@ -519,6 +521,7 @@ func (p *Patrol) Pass(ref string) (known bool, err error) {
 		return false, nil
 	}
 	var held error
+	passed := false
 	err = p.editDeep(ws, func(st *deepState) bool {
 		r := st.find(id)
 		if known = r != nil; !known {
@@ -540,8 +543,12 @@ func (p *Patrol) Pass(ref string) (known bool, err error) {
 			source := ItemSource(ref)
 			p.cfg.Items.CloseItems(func(it front.Item) bool { return it.From == front.FromPatrol && it.Source == source }, front.ByPlanner)
 		}
+		passed = true
 		return true
 	})
+	if passed && err == nil {
+		p.closeCards([]string{ref}, "Planner 已放过这条发现：已有 issue 或未了事项覆盖")
+	}
 	return known, cmp.Or(err, held)
 }
 
@@ -614,9 +621,10 @@ func (p *Patrol) Surface(ref, kind string, unasked bool) error {
 // under ("" for none). known is false for a ref no finding has, or whose
 // record does not read (the error then): the caller files it as any other
 // item. filed says the finding has its item, this one or an earlier one;
-// a finding in a task's hands, or whose pull request is over, gets none,
-// and neither does a medium or large one, whose place is the user's list
-// (StateListed).
+// a finding in a task's hands, or whose pull request is over, gets none.
+// Neither does a medium or large one, whose place is the user's list
+// (StateListed): front.ErrPatrolListed then, so a Planner that wrote the
+// item does not take it for filed.
 func (p *Patrol) File(ref, text, line string) (known, filed bool, err error) {
 	ws, id, ok := SplitRef(ref)
 	if p == nil || p.cfg.Dir == "" || !ok {
@@ -628,7 +636,14 @@ func (p *Patrol) File(ref, text, line string) (known, filed bool, err error) {
 		if known = r != nil; !known {
 			return false
 		}
-		if filed = r.Item != ""; filed || large(*r) || !slices.Contains([]string{StateNew, StateTold, StateAsked}, r.State) {
+		if filed = r.Item != ""; filed {
+			return false
+		}
+		open := slices.Contains([]string{StateNew, StateTold, StateAsked}, r.State)
+		if large(*r) && (open || r.State == StateListed) {
+			failed = front.ErrPatrolListed
+		}
+		if !open || large(*r) {
 			return false
 		}
 		if failed = p.fileLocked(st, r, text, line); failed != nil {

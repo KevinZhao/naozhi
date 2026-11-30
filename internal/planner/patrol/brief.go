@@ -19,7 +19,8 @@ type Report struct {
 	// still to be settled, but for the listed ones.
 	New []NewFinding
 	// Listed are the findings that wait on the user's say under 其他 · 巡查
-	// (StateListed), the oldest first: what the week's first brief sums up.
+	// (StateListed), the newest first: what the week's first brief sums up,
+	// leading with what the week brought.
 	Listed []NewFinding
 	// Stopped are the kinds the gateway stopped reporting that no brief
 	// has said yet.
@@ -30,8 +31,9 @@ type Report struct {
 type ReadyPR struct {
 	// Title is the finding's, URL the pull request's, CI its checks as
 	// last looked at ("" before the first look, and when that was more
-	// than ciFresh ago), Workspace the workspace's name.
-	Title, URL, CI, Workspace string
+	// than ciFresh ago), Workspace the workspace's name, Ref the finding's
+	// ref.
+	Title, URL, CI, Workspace, Ref string
 	// Fresh says it became ready in the brief's window.
 	Fresh bool
 }
@@ -72,7 +74,7 @@ func (p *Patrol) Brief(since time.Time) Report {
 				if now.Sub(r.Looked) > ciFresh {
 					ci = ""
 				}
-				rep.PRs = append(rep.PRs, ReadyPR{Title: r.Title, URL: r.PR, CI: ci, Workspace: name, Fresh: !r.Ready.Before(since)})
+				rep.PRs = append(rep.PRs, ReadyPR{Title: r.Title, URL: r.PR, CI: ci, Workspace: name, Ref: Ref(st.Workspace, r.ID), Fresh: !r.Ready.Before(since)})
 			case r.State == StateListed:
 				listed = append(listed, found{NewFinding{Title: r.Title, Kind: r.Kind, Workspace: name}, r.First})
 			case !r.First.Before(since) && (unsettled(r.State) || r.State == StateDispatched) && !r.Pending:
@@ -85,7 +87,7 @@ func (p *Patrol) Brief(since time.Time) Report {
 	for _, f := range fresh {
 		rep.New = append(rep.New, f.NewFinding)
 	}
-	slices.SortStableFunc(listed, oldest)
+	slices.SortStableFunc(listed, func(a, b found) int { return b.first.Compare(a.first) })
 	for _, f := range listed {
 		rep.Listed = append(rep.Listed, f.NewFinding)
 	}

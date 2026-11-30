@@ -302,7 +302,7 @@ func BriefProjects(p *patrol.Patrol) func(since time.Time) brief.ProjectPatrol {
 		rep := p.Brief(since)
 		var out brief.ProjectPatrol
 		for _, pr := range rep.PRs {
-			out.PRs = append(out.PRs, brief.ProjectPR{Title: pr.Title, URL: pr.URL, CI: pr.CI, Workspace: pr.Workspace, Fresh: pr.Fresh})
+			out.PRs = append(out.PRs, brief.ProjectPR{Title: pr.Title, URL: pr.URL, CI: pr.CI, Workspace: pr.Workspace, Fresh: pr.Fresh, Finding: pr.Ref})
 		}
 		for _, f := range rep.New {
 			out.New = append(out.New, brief.ProjectFinding{Title: f.Title, Kind: f.Kind, Workspace: f.Workspace})

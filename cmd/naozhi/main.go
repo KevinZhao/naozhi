@@ -655,6 +655,13 @@ func main() {
 		CloseCards: wireup.PatrolCloseCards(notifier),
 	})
 	notifier.HandleDecisions(patrol.Handler, patroller.DecideCard)
+	// What the user has looked at is known only with the Planner on (custody
+	// observes their sessions then): off, the brief lists the sessions that
+	// finished in its window.
+	var briefMembers func([]front.Front) (map[string][]task.FrontSession, []task.FrontSession)
+	if cfg.Planner.Enabled {
+		briefMembers = tasks.Fronts
+	}
 	briefer := brief.New(brief.Config{
 		Journal: plannerState.Journal,
 		Health:  func() health.Snapshot { return healthMon.Snapshot() },
@@ -676,7 +683,7 @@ func main() {
 		// about; the Planner brings the ledger up to date first (§15.18,
 		// D133; §15.24, D152).
 		Fronts:  fronts.Open,
-		Members: tasks.Fronts,
+		Members: briefMembers,
 		// The patrol's parts (§15.23 ⑤; §15.24, D151).
 		Projects:        wireup.BriefProjects(patroller),
 		ProjectsBriefed: patroller.Briefed,

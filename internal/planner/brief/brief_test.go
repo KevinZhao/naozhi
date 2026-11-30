@@ -42,9 +42,9 @@ type fixture struct {
 	loose   []task.FrontSession
 }
 
-// fresh is a session with a result the user has not looked at.
-func fresh(key, title string) task.FrontSession {
-	return task.FrontSession{Key: key, Title: title, Status: task.StatusNew}
+// fresh is a session with a result of at the user has not looked at.
+func fresh(key, title string, at time.Time) task.FrontSession {
+	return task.FrontSession{Key: key, Title: title, Status: task.StatusNew, ResultAt: at}
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -249,18 +249,20 @@ func TestRender(t *testing.T) {
 	}}
 	// The lines of work, the latest updated first, and their sessions as
 	// the 任务 list has them. Nothing of where each stands is in the brief.
+	// A session on two lines (task:ab12) is of the latest updated.
 	f.fronts = []front.Front{
 		{ID: "gateway-refactor", Name: "网关重构", State: "迁了一半", Next: "迁剩下的三个包", Sessions: []string{"task:ab12"}, Updated: at(3, 8, 0)},
 		{ID: "cost-tracking", Name: "费用 *跟踪*", State: "等报表", Waiting: "财务", Updated: at(2, 9, 0)},
-		{ID: "docs", Name: "文档", State: "没有新结果的线", Updated: at(1, 9, 0)},
+		{ID: "docs", Name: "文档", State: "没有新结果的线", Sessions: []string{"task:ab12"}, Updated: at(1, 9, 0)},
 	}
 	f.members = map[string][]task.FrontSession{
-		"gateway-refactor": {fresh("task:ij90", "迁移 [router] 包"), {Key: "task:ab12", Title: "iso 写 hello", Status: task.StatusWaiting}, fresh("task:kl12", "补测试")},
-		"cost-tracking":    {fresh("dashboard:pj:abc:general", "")},
-		"docs":             {{Key: "task:mn34", Title: "看过了的", Status: task.StatusIdle}},
+		"gateway-refactor": {fresh("task:ij90", "迁移 [router] 包", at(2, 21, 0)), {Key: "task:ab12", Title: "iso 写 hello", Status: task.StatusWaiting}, fresh("task:kl12", "补测试", at(2, 20, 0))},
+		"cost-tracking":    {fresh("dashboard:pj:abc:general", "", at(2, 21, 0))},
+		"docs": {{Key: "task:mn34", Title: "看过了的", Status: task.StatusIdle}, {Key: "task:ab12", Title: "iso 写 hello", Status: task.StatusWaiting},
+			{Key: "task:uv12", Title: "iso 补文档", Status: task.StatusWaiting}},
 	}
 	f.loose = []task.FrontSession{
-		fresh("task:op56", "清理旧分支"),
+		fresh("task:op56", "清理旧分支", at(2, 22, 0)),
 		{Key: "task:qr78", Title: "还在跑的", Status: task.StatusRunning},
 	}
 	f.inbox = []notify.Item{
@@ -272,6 +274,10 @@ func TestRender(t *testing.T) {
 			Title: "费用报表按月还是按周出？建议按月", Why: "按月和账单对得上", Created: at(2, 9, 30)},
 		{Kind: notify.KindQuestion, State: notify.StateOpen, Unit: "task:ab12", WS: ws, Source: "report:task:ab12",
 			Title: "iso 写 hello：要不要连旧接口一起删", Created: at(3, 7, 30)},
+		// The Planner asking for a dispatched session: the question is the
+		// Planner's, the line and the task it stands for are the session's.
+		{Kind: notify.KindQuestion, State: notify.StateOpen, Unit: "planner:bg", Task: "task:uv12", Source: "ask:q7",
+			Title: "iso 补文档：示例放哪个目录", Created: at(3, 7, 45)},
 		{Kind: notify.KindDecision, State: notify.StateOpen, Unit: "planner:bg", Source: "habit:x",
 			Title: "每周一查一次费用，做成例行任务？", Created: at(3, 8, 0)},
 		{Kind: notify.KindError, State: notify.StateOpen, Unit: "cron:nightly", WS: ws, Source: "failed:cron:nightly",
@@ -289,6 +295,7 @@ func TestRender(t *testing.T) {
 	f.tasks = []task.Task{
 		// Its question is under 要你定的: not said a second time.
 		{ID: "task:ab12", Kind: task.KindSession, Title: "iso 写 hello", State: task.Waiting, Created: at(2, 9, 0)},
+		{ID: "task:uv12", Kind: task.KindSession, Title: "iso 补文档", State: task.Waiting, Created: at(2, 9, 0)},
 		{ID: "task:st90", Kind: task.KindSession, Title: "iso 等你但没有提问卡", State: task.Waiting, Created: at(2, 9, 0)},
 		{ID: "pr_1", Kind: task.KindPromise, Title: "CI 绿了告诉你", State: task.Doing, Due: at(3, 8, 0), Created: at(1, 9, 0)},
 		{ID: "pr_2", Kind: task.KindPromise, Title: "明早提醒你", State: task.Remind, Created: at(3, 8, 0)},
@@ -308,23 +315,25 @@ func TestRender(t *testing.T) {
 	b := f.briefer(names, reg)
 	b.Check()
 
-	// 要你定的 lists the three questions and the decision, the oldest
+	// 要你定的 lists the four questions and the decision, the oldest
 	// first, each with its line (else its workspace) and its wait; the two
 	// errors are counted. 新结果 is a line of work a line, whatever number
 	// of its sessions have one, then the session on no line, then another
-	// node's that finished. The cron job recovered: no longer 失败的. The
+	// node's that finished. A line's name opens the line on the Planner
+	// page, a result's at its session. The cron job recovered: no longer 失败的. The
 	// Planner's notice is carried, the condition and the promise's reminder
 	// are not.
-	want := "自 11/2 08:30 以来：要你定 4 · 出错 2 · 新结果 4 · 通知 1 · 未完成的任务 2 · Planner 记下 2\n" +
-		"\n### 要你定的（4）\n" +
-		"- 费用报表按月还是按周出？建议按月 · 「费用 ＊跟踪＊」 · 已等 23 小时\n" +
+	want := "自 11/2 08:30 以来：要你定 5 · 出错 2 · 新结果 4 · 通知 1 · 未完成的任务 2 · Planner 记下 2\n" +
+		"\n### 要你定的（5）\n" +
+		"- 费用报表按月还是按周出？建议按月 · [「费用 ＊跟踪＊」](#planner&thing=cost-tracking) · 已等 23 小时\n" +
 		"- [周报 在等你回复](#session=feishu%3Adirect%3Abob%3Ageneral) · 工作区 naozhi · 已等 2 小时\n" +
-		"- [iso 写 hello：要不要连旧接口一起删](#session=task%3Aab12) · 「网关重构」 · 已等 1 小时\n" +
+		"- [iso 写 hello：要不要连旧接口一起删](#session=task%3Aab12) · [「网关重构」](#planner&thing=gateway-refactor) · 已等 1 小时\n" +
+		"- iso 补文档：示例放哪个目录 · [「文档」](#planner&thing=docs) · 已等 1 小时\n" +
 		"- 每周一查一次费用，做成例行任务？ · 已等 1 小时\n" +
 		"\n出错的 2 条在「要你处理」里\n" +
 		"\n### 新结果（4）\n" +
-		"- 「网关重构」 · [迁移 ［router］ 包](#session=task%3Aij90) 等 2 个会话\n" +
-		"- 「费用 ＊跟踪＊」 · [修复 ［登录］ ＊重试＊](#session=dashboard%3Apj%3Aabc%3Ageneral)\n" +
+		"- [「网关重构」](#planner&thing=gateway-refactor&at=task%3Aij90) · 迁移 ［router］ 包 等 2 个会话\n" +
+		"- [「费用 ＊跟踪＊」](#planner&thing=cost-tracking&at=dashboard%3Apj%3Aabc%3Ageneral) · 修复 ［登录］ ＊重试＊\n" +
 		"- [清理旧分支](#session=task%3Aop56)\n" +
 		"- [node2/dashboard:direct:x:general](#node=node2&session=dashboard%3Adirect%3Ax%3Ageneral) · 工作区 naozhi · 11/3 03:00 · 产出 [PR #13](https://github.com/o/r/pull/13)\n" +
 		"\n### 通知（1）\n" +
@@ -342,7 +351,7 @@ func TestRender(t *testing.T) {
 	if got[0].Markdown != want {
 		t.Errorf("markdown:\n%s\nwant:\n%s", got[0].Markdown, want)
 	}
-	if len(f.pushes) != 1 || f.pushes[0].Title != "早报" || f.pushes[0].Body != "要你定 4 · 出错 2 · 新结果 4 · 通知 1 · 未完成的任务 2 · Planner 记下 2" {
+	if len(f.pushes) != 1 || f.pushes[0].Title != "早报" || f.pushes[0].Body != "要你定 5 · 出错 2 · 新结果 4 · 通知 1 · 未完成的任务 2 · Planner 记下 2" {
 		t.Errorf("pushes = %+v", f.pushes)
 	}
 	if !slices.Equal(f.carried, []string{"in_n1"}) {
@@ -350,7 +359,7 @@ func TestRender(t *testing.T) {
 	}
 	// The fields an earlier version journaled are still filled: the
 	// sessions that finished in the window, the lines in progress.
-	if c := got[0].Counts; c.Done != 1 || c.Yours != 1 || c.Fronts != 3 || c.Waiting != 4 || c.Errors != 2 || c.Results != 4 {
+	if c := got[0].Counts; c.Done != 1 || c.Yours != 1 || c.Fronts != 3 || c.Waiting != 5 || c.Errors != 2 || c.Results != 4 || c.ResultsNews != 4 {
 		t.Errorf("counts = %+v", c)
 	}
 	for _, gone := range []string{"工作线", "迁了一半", "等报表", "### 完成的", "你开的会话有新输出", "见「等你」"} {

@@ -325,6 +325,17 @@ func TestPatrolDispatchRefused(t *testing.T) {
 		t.Errorf("receipt %q", pt.refusals)
 	}
 
+	// A medium or large one stays in the user's list: no item, no failure
+	// to file one, and the receipt says where it is.
+	pt = newPatrolTurn(t)
+	pt.p.deny, pt.p.fileErr = errors.New("这条发现不是 S（一个小 PR 改得完）"), front.ErrPatrolListed
+	pt.run(pt.dispatch(`,"finding":"` + refA + `"`))
+	if len(pt.g.spawned) != 0 || len(pt.refusals) != 1 ||
+		!strings.Contains(pt.refusals[0], "这条发现不是 S（一个小 PR 改得完）；这条发现照旧列在“其他 · 巡查”里等用户处置，不用重发") ||
+		strings.Contains(pt.refusals[0], "记进未了事项") || !slices.Equal(pt.g.notes, []string{"「修重连」没有派出：这条发现不是 S（一个小 PR 改得完）"}) {
+		t.Errorf("a listed finding: spawned %q, receipt %q, notes %q", pt.g.spawned, pt.refusals, pt.g.notes)
+	}
+
 	// Already in a task's hands: nothing to file, and the receipt does not
 	// say it was.
 	pt = newPatrolTurn(t)
@@ -639,6 +650,14 @@ func TestPatrolFrontItem(t *testing.T) {
 	if len(pt.refusals) != 1 || !strings.Contains(pt.refusals[0], "未了事项「重连要判空」没有记："+front.ErrItemsFull.Error()) {
 		t.Errorf("receipt %q", pt.refusals)
 	}
+	// A medium or large one is listed for the user, not filed: the receipt
+	// says so, or the Planner would tell the user it is on the line.
+	pt.refusals, pt.p.fileErr = nil, front.ErrPatrolListed
+	pt.run(block(`{"type":"front","id":"gateway-refactor","item":{"text":"会话表加上限","source":"patrol:` + refA + `"}}`))
+	if len(pt.refusals) != 1 || !strings.Contains(pt.refusals[0], "未了事项「会话表加上限」没有记："+front.ErrPatrolListed.Error()) || len(s.Items()) != 0 {
+		t.Errorf("a listed finding's item: receipt %q, items %+v", pt.refusals, s.Items())
+	}
+	pt.p.fileErr = nil
 	// Not a finding on record: the Planner's own item.
 	pt.run(block(`{"type":"front","item":{"text":"看看这个","source":"patrol:ws_ab12cd34/bug-nope"}}`))
 	if items := s.Items(); len(items) != 1 || items[0].From != front.FromPlanner || items[0].Source != "patrol:ws_ab12cd34/bug-nope" {

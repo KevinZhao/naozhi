@@ -412,8 +412,8 @@ test('planner.enabled off: the page explains it and the stop switch is off', asy
 test('briefs sit in the conversation by time, and a push link scrolls to one', async ({ browser }) => {
   const day = (ms) => { const d = new Date(ms); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
   // The brief as the gateway writes it (§15.24, D152): the day's agenda.
-  const md = (n) => '自 11/3 08:30 以来：要你定 1 · 今天日程 1 · 新结果 ' + n + '\n\n### 要你定的（1）\n- iso 要不要连旧接口一起删 · 「网关重构」 · 已等 2 小时\n' +
-    '\n### 今天的日程（1）\n- 10:00–10:30 · iso 周会\n\n### 新结果（' + n + '）\n- 「网关重构」 · [iso 周报会话](#session=task%3Aab12)\n';
+  const md = (n) => '自 11/3 08:30 以来：要你定 1 · 今天日程 1 · 新结果 ' + n + '\n\n### 要你定的（1）\n- iso 要不要连旧接口一起删 · [「网关重构」](#planner&thing=gateway-refactor) · 已等 2 小时\n' +
+    '\n### 今天的日程（1）\n- 10:00–10:30 · iso 周会\n\n### 新结果（' + n + '）\n- [「网关重构」](#planner&thing=gateway-refactor&at=task%3Aab12) · iso 周报会话\n';
   const yesterday = now - 86400000;
   // A long conversation after today's brief, so the link has to scroll.
   const events = plannerEvents();
@@ -450,6 +450,11 @@ test('briefs sit in the conversation by time, and a push link scrolls to one', a
       await expect(today.locator('summary')).toHaveText(/^早报 · \d{1,2}\/\d{1,2} \d\d:\d\d$/);
       // What waits on you first, then the calendar, then the new results.
       await expect(today.locator('.md .md-h3')).toHaveText(['要你定的（1）', '今天的日程（1）', '新结果（2）']);
+      // The line a question or a result is about is a link to the line
+      // (planner_things.test.js follows one).
+      await expect(today.locator('.md a.md-link')).toHaveText(['「网关重构」', '「网关重构」']);
+      expect(await today.locator('.md a.md-link').evaluateAll((els) => els.map((a) => a.getAttribute('href'))))
+        .toEqual(['#planner&thing=gateway-refactor', '#planner&thing=gateway-refactor&at=task%3Aab12']);
       // Opened at the end of the conversation, today's brief is far above.
       await expect(today).not.toBeInViewport();
       await page.screenshot({ path: test.info().outputPath('planner-brief-end-' + name + '.png') });

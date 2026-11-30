@@ -4,7 +4,9 @@
 // user's say — the open questions and decisions one by one, each with the
 // line of work it is about and how long it has waited — then today's
 // calendar, then the new results: the lines of work with a result not
-// looked at yet, and the sessions on no line that have one. After those
+// looked at yet, each a link to the line, and the sessions on no line that
+// have one (on a gateway with the Planner off, where nothing tells what was
+// looked at: the sessions that finished since the last brief). After those
 // come the smaller parts: from the scout (§15.6) the people waiting on a
 // reply, the Asana tasks due and the Slack unread digest; what failed, with
 // what custody did about it; the cron jobs whose result changed; the
@@ -19,9 +21,11 @@
 // history and the scout's state; nothing here calls a model. Where each
 // line of work stands is not said: that is read in the line itself.
 //
-// A day with nothing to report sends nothing. Its judgment is journaled all
-// the same, so a restart later that day does not judge it again, and the
-// next brief starts from it.
+// A day with nothing to report sends nothing, and what an earlier brief
+// listed and that still waits (a result not looked at, a pull request of
+// the patrol's) is nothing to report by itself. Its judgment is journaled
+// all the same, so a restart later that day does not judge it again, and
+// the next brief starts from it.
 package brief
 
 import (
@@ -96,8 +100,9 @@ type Counts struct {
 	Parked int `json:"parked,omitempty"`
 	// Fronts are the lines of work in progress, and Yours the sessions the
 	// user opened that got somewhere in the window (§15.18): Done counts
-	// what was handed out. None of the three is listed (§15.24): the morning
-	// tidy reads the sessions, and Results is what the brief says of them.
+	// what was handed out. None of the three is a section (§15.24): the
+	// morning tidy reads the sessions, and Results is what the brief says of
+	// them.
 	Fronts int `json:"fronts,omitempty"`
 	Yours  int `json:"yours,omitempty"`
 	// Patrol is what the project patrol's section lists (§15.23 ⑤): the
@@ -107,19 +112,21 @@ type Counts struct {
 	PatrolNews int `json:"patrol_news,omitempty"`
 	// Results are the lines of 新结果: a line of work with a result not
 	// looked at, a session on no line that has one, another node's session
-	// that finished.
-	Results int `json:"results,omitempty"`
+	// that finished. ResultsNews are those of them whose result came since
+	// the last brief.
+	Results     int `json:"results,omitempty"`
+	ResultsNews int `json:"results_news,omitempty"`
 	// PatrolListed is the patrol's findings that wait on the user's say
 	// (§15.24, D151), summed up in the week's first brief.
 	PatrolListed int `json:"patrol_listed,omitempty"`
 }
 
 // total is what makes a brief worth sending: what it lists. A session that
-// got somewhere with the user at it is no news (Done, Yours), nor is a pull
-// request of the patrol's that an earlier brief listed and that still
-// waits.
+// got somewhere with the user at it is no news (Done, Yours), nor is what an
+// earlier brief listed and that still waits: a result not looked at, a pull
+// request of the patrol's.
 func (c Counts) total() int {
-	return c.Meetings + c.Replies + c.Deadlines + c.Results + c.Failed + c.Waiting + c.Errors + c.Tasks + c.Planner +
+	return c.Meetings + c.Replies + c.Deadlines + c.ResultsNews + c.Failed + c.Waiting + c.Errors + c.Tasks + c.Planner +
 		c.Routines + c.Notices + c.Custody + c.Midway + c.Slack + c.Parked + c.PatrolNews + c.PatrolListed
 }
 
@@ -132,7 +139,7 @@ type ProjectPatrol struct {
 	// Stopped are the kinds it stopped reporting, said in one brief.
 	Stopped []ProjectStopped
 	// Listed are the findings that wait on the user's say in the page's
-	// 其他 · 巡查 (the medium and large ones, §15.24), the oldest first. Only
+	// 其他 · 巡查 (the medium and large ones, §15.24), the newest first. Only
 	// the week's first brief sums them up.
 	Listed []ProjectFinding
 }
@@ -140,9 +147,12 @@ type ProjectPatrol struct {
 // ProjectPR is a pull request ready: the finding's title, the link, its
 // checks ("通过", "失败", "进行中", "" when not looked at yet), the
 // workspace's name, and whether it became ready in the brief's window.
+// Finding is the finding's ref: the session that made the pull request
+// names it, and is not listed a second time under 新结果.
 type ProjectPR struct {
 	Title, URL, CI, Workspace string
 	Fresh                     bool
+	Finding                   string
 }
 
 // ProjectFinding is a new finding: its title, kind and workspace's name.
@@ -257,7 +267,9 @@ type Config struct {
 	// Members returns the sessions of each of lines by the line's ID, and
 	// the sessions the 任务 list shows on none of them (task.Board.Fronts):
 	// the ones with a result the user has not looked at are the brief's 新
-	// 结果. nil lists none.
+	// 结果. nil is a gateway where nothing tells what the user has looked at
+	// (the Planner is off): the sessions that finished in the window are
+	// listed instead.
 	Members func(lines []front.Front) (members map[string][]task.FrontSession, loose []task.FrontSession)
 	// Projects returns the project patrol's part of the brief whose window
 	// starts at since (patrol.Patrol.Brief, by wireup.BriefProjects); nil

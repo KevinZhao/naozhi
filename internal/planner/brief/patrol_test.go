@@ -32,7 +32,7 @@ func (f *fixture) patrolBriefer(p *patrolled) *Briefer {
 // them and a count of the rest, then, once, the kinds it stopped reporting.
 func TestPatrolSection(t *testing.T) {
 	f := newFixture(t)
-	f.loose = []task.FrontSession{fresh("task:ab12", "清理旧分支")}
+	f.loose = []task.FrontSession{fresh("task:ab12", "清理旧分支", at(2, 22, 0))}
 	f.inbox = []notify.Item{{ID: "in_n1", Kind: notify.KindNotice, State: notify.StateOpen, Source: "planner:k", Title: "证书下周到期", Created: at(2, 22, 0)}}
 	f.tasks = []task.Task{{ID: "pr_1", Kind: task.KindPromise, Title: "CI 绿了告诉你", State: task.Doing, Due: at(3, 8, 0), Created: at(2, 9, 0)}}
 	f.now = at(3, 8, 30)
@@ -95,7 +95,7 @@ func TestPatrolSection(t *testing.T) {
 func TestPatrolSectionAbsent(t *testing.T) {
 	briefOf := func(wire func(*fixture) *Briefer) (string, Counts) {
 		f := newFixture(t)
-		f.loose = []task.FrontSession{fresh("task:ab12", "清理旧分支")}
+		f.loose = []task.FrontSession{fresh("task:ab12", "清理旧分支", at(2, 22, 0))}
 		f.now = at(3, 8, 30)
 		b := wire(f)
 		b.Check()
@@ -150,6 +150,35 @@ func TestPatrolWorthABrief(t *testing.T) {
 				t.Errorf("markdown:\n%s", b.Recent(1)[0].Markdown)
 			}
 		})
+	}
+}
+
+// TestPatrolFixerSaidOnce: the session dispatched to fix a finding whose
+// pull request the patrol's part lists is said there, not a second time
+// under 新结果; one that left no pull request is a new result like any.
+func TestPatrolFixerSaidOnce(t *testing.T) {
+	f := newFixture(t)
+	const dup, router = "ws_ab12cd34/debt-dup-timeout", "ws_ab12cd34/bug-router-nil"
+	withPR, without := fresh("task:fx01", "修：去掉重复的超时常量", at(2, 22, 0)), fresh("task:fx02", "修：重连时判空", at(2, 23, 0))
+	withPR.Finding, without.Finding = dup, router
+	f.loose = []task.FrontSession{withPR, without}
+	f.now = at(3, 8, 30)
+	p := &patrolled{rep: ProjectPatrol{PRs: []ProjectPR{
+		{Title: "去掉重复的超时常量", URL: "https://github.com/owner/repo/pull/31", CI: "通过", Workspace: "网关仓库", Fresh: true, Finding: dup},
+	}}}
+	b := f.patrolBriefer(p)
+	b.Check()
+	got := b.Recent(1)
+	if len(got) != 1 {
+		t.Fatal("no brief")
+	}
+	want := "自 11/2 08:30 以来：新结果 1 · 巡查 1\n" +
+		"\n### 新结果（1）\n" +
+		"- [修：重连时判空](#session=task%3Afx02)\n" +
+		"\n### 巡查（1）\n" +
+		"- 已备好的 PR：[去掉重复的超时常量](https://github.com/owner/repo/pull/31) · CI 通过 · 工作区 网关仓库\n"
+	if got[0].Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", got[0].Markdown, want)
 	}
 }
 
@@ -216,7 +245,7 @@ func TestPatrolListedWeekly(t *testing.T) {
 		t.Fatalf("Tuesday summed them up again: %+v", b.last)
 	}
 	// Wednesday has something to say: still no sum.
-	f.loose = []task.FrontSession{fresh("task:ab12", "清理旧分支")}
+	f.loose = []task.FrontSession{fresh("task:ab12", "清理旧分支", at(3, 20, 0))}
 	f.now = at(4, 8, 31)
 	b.Check()
 	if r := b.Recent(1); len(r) != 1 || r[0].Day != "2026-11-04" || strings.Contains(r[0].Markdown, "巡查") {

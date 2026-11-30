@@ -405,7 +405,7 @@ func TestDeepRun(t *testing.T) {
 	if len(lines[0].Links) != 1 || lines[0].Title == "" || lines[0].Fix == "" {
 		t.Errorf("block line lacks its fields: %+v", lines[0])
 	}
-	for _, want := range []string{"size 为 M / L 的：网关已经把它列在 Planner 页的“其他 · 巡查”里", "不用 ask，也不用记 item", "size 为 S 的每条走三路之一"} {
+	for _, want := range []string{"size 为 M / L 的：网关已经把它列在 Planner 页的“其他 · 巡查”里", "不用逐条 ask，也不用记 item（写了网关也不记），确实等不到下周、今天就该让用户知道的才 ask", "size 为 S 的每条走三路之一"} {
 		if !strings.Contains(blocks[0], want) {
 			t.Errorf("block lacks %q:\n%s", want, blocks[0])
 		}

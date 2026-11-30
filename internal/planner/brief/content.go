@@ -75,14 +75,36 @@ type doneItem struct {
 }
 
 // resultItem is a line of 新结果: a line of work with a result the user has
-// not looked at (Line, its latest such session to open, More the others), a
-// session on no line that has one, or another node's session that finished
-// in the window (Done).
+// not looked at (Line, Key its latest such session, More the others), a
+// session on no line that has one, or a session said by its finishing in
+// the window (Done): another node's, and every one where nothing tells what
+// the user has looked at.
 type resultItem struct {
 	ref
-	Line string
+	Line thing
+	Key  string
 	More int
 	Done *doneItem
+	// News says the result came in the brief's window: one an earlier brief
+	// listed and that still waits is listed again, and is no reason to send
+	// a brief.
+	News bool
+}
+
+// thing is a line of work as the brief names it; the zero one is none.
+type thing struct {
+	ID, Name string
+}
+
+// link is the line's name as a link to its conversation on the Planner
+// page, brought to session key of it when one is given: what is said of a
+// line is read there, not in the session's own view (§15.24, D144).
+func (t thing) link(key string) string {
+	q := "#planner&thing=" + url.QueryEscape(t.ID)
+	if key != "" {
+		q += "&at=" + url.QueryEscape(key)
+	}
+	return link("「"+t.Name+"」", q)
 }
 
 type failedItem struct {
@@ -115,8 +137,8 @@ type inboxItem struct {
 	Title   string
 	Why     string
 	Created time.Time
-	// Thing is the line of work the item is about, by name; "" for none.
-	Thing string
+	// Thing is the line of work the item is about, if any.
+	Thing thing
 }
 
 type taskItem struct {
@@ -156,7 +178,7 @@ type input struct {
 	// Done are the sessions handed out (the Planner's dispatches, another
 	// node's) that finished in the window; Yours the ones the user opened
 	// that got somewhere. They are what the morning tidy reads; the brief
-	// lists Results, what of them the user has yet to look at.
+	// lists Results, what the user has yet to look at.
 	Done    []doneItem
 	Yours   []doneItem
 	Results []resultItem
@@ -186,6 +208,11 @@ func (in input) counts() Counts {
 		Tasks: len(in.Tasks), Planner: len(in.Held), Routines: len(in.Routines), Notices: len(in.Notices),
 		Slack: max(in.SlackTotal, len(in.Slack)), Parked: len(in.Parked), Results: len(in.Results),
 		Custody: in.Custody.Retries + in.Custody.Stopped + in.Custody.Answered}
+	for _, r := range in.Results {
+		if r.News {
+			c.ResultsNews++
+		}
+	}
 	if !in.Midway.IsZero() {
 		c.Midway = 1
 	}
@@ -389,43 +416,57 @@ func (b *Briefer) gather(since, now time.Time) input {
 	if b.cfg.Fronts != nil {
 		in.Fronts = b.cfg.Fronts()
 	}
+	if b.cfg.Projects != nil {
+		in.Projects = b.cfg.Projects(since)
+	}
 	var members map[string][]task.FrontSession
 	var loose []task.FrontSession
 	if b.cfg.Members != nil {
 		members, loose = b.cfg.Members(in.Fronts)
 	}
-	// lineName is a line of work by its ID, lineOf the line each session is
-	// of: of the latest updated when it is on two, as the page has it.
-	lineName, lineOf := map[string]string{}, map[string]string{}
+	// unseen is a result the user has not looked at, for as long as the 任务
+	// list keeps one in sight: a session of a line stays its line's for
+	// good, and would be said every morning.
+	unseen := func(m task.FrontSession) bool {
+		return m.Status == task.StatusNew && now.Sub(m.ResultAt) < task.UnreadKeep
+	}
+	// lineOf is the line each session is of: of the latest updated when it
+	// is on two, as the page has it.
+	lineByID, lineOf := map[string]thing{}, map[string]thing{}
 	for _, f := range in.Fronts {
-		name := cmp.Or(f.Name, f.ID)
-		lineName[f.ID] = name
+		line := thing{ID: f.ID, Name: cmp.Or(f.Name, f.ID)}
+		lineByID[f.ID] = line
 		keys := slices.Clone(f.Sessions)
 		// The line's sessions, the most recently active first: the first
-		// with a result not looked at is the one its line opens.
+		// with a result not looked at is the one its line opens at.
 		var fresh []task.FrontSession
+		news := false
 		for _, m := range members[f.ID] {
 			keys = append(keys, m.Key)
-			if m.Status == task.StatusNew {
+			if unseen(m) {
 				fresh = append(fresh, m)
+				news = news || !m.ResultAt.Before(since)
 			}
 		}
 		for _, k := range keys {
 			if _, ok := lineOf[k]; !ok {
-				lineOf[k] = name
+				lineOf[k] = line
 			}
 		}
 		if len(fresh) > 0 {
-			in.Results = append(in.Results, resultItem{ref: b.sessionRef(fresh[0]), Line: name, More: len(fresh) - 1})
+			in.Results = append(in.Results, resultItem{ref: b.sessionRef(fresh[0]), Line: line, Key: fresh[0].Key, More: len(fresh) - 1, News: news})
 		}
+	}
+	// A session dispatched to fix a patrol finding whose pull request the
+	// patrol's part lists is said there, once.
+	inPR := map[string]bool{}
+	for _, pr := range in.Projects.PRs {
+		inPR[pr.Finding] = true
 	}
 	for _, m := range loose {
-		if m.Status == task.StatusNew {
-			in.Results = append(in.Results, resultItem{ref: b.sessionRef(m)})
+		if unseen(m) && (m.Finding == "" || !inPR[m.Finding]) {
+			in.Results = append(in.Results, resultItem{ref: b.sessionRef(m), News: !m.ResultAt.Before(since)})
 		}
-	}
-	if b.cfg.Projects != nil {
-		in.Projects = b.cfg.Projects(since)
 	}
 
 	// asked are the sessions an item of 要你定的 is about.
@@ -454,7 +495,7 @@ func (b *Briefer) gather(since, now time.Time) input {
 				// The line it is about: the one a question names, else the
 				// one its session is of.
 				if id, ok := strings.CutPrefix(it.Source, askFrontSource); ok {
-					item.Thing = lineName[id]
+					item.Thing = lineByID[id]
 				}
 				item.Thing = cmp.Or(item.Thing, lineOf[it.Task], lineOf[it.Unit])
 				asked[it.Task], asked[it.Unit] = true, true
@@ -522,10 +563,19 @@ func (b *Briefer) gather(since, now time.Time) input {
 	slices.SortFunc(in.Done, func(x, y doneItem) int { return newest(x.At, y.At, x.Name, y.Name) })
 	slices.SortFunc(in.Yours, func(x, y doneItem) int { return newest(x.At, y.At, x.Name, y.Name) })
 	// After this node's: another node's sessions that finished, the latest
-	// first.
+	// first; the 任务 list knows nothing of them. With no such list (the
+	// Planner is off, and nothing observes what the user looks at) this
+	// node's are said the same way, the ones handed out before the user's
+	// own.
+	byWindow := b.cfg.Members == nil
 	for i := range in.Done {
-		if in.Done[i].Remote {
-			in.Results = append(in.Results, resultItem{ref: in.Done[i].ref, Done: &in.Done[i]})
+		if in.Done[i].Remote || byWindow {
+			in.Results = append(in.Results, resultItem{ref: in.Done[i].ref, Done: &in.Done[i], News: true})
+		}
+	}
+	if byWindow {
+		for i := range in.Yours {
+			in.Results = append(in.Results, resultItem{ref: in.Yours[i].ref, Done: &in.Yours[i], News: true})
 		}
 	}
 	slices.SortFunc(in.Failed, func(x, y failedItem) int { return newest(x.At, y.At, x.Name, y.Name) })
@@ -640,8 +690,8 @@ func render(in input) string {
 	// it is about (else the session's workspace) and how long it has waited.
 	section(&b, "要你定的", in.Waiting, func(it inboxItem) string {
 		line := link(textutil.TruncateRunes(it.Title, titleRunes), it.Link)
-		if it.Thing != "" {
-			line += " · 「" + plain(it.Thing) + "」"
+		if it.Thing.ID != "" {
+			line += " · " + it.Thing.link("")
 		} else {
 			line += wsPart(it.WS)
 		}
@@ -689,19 +739,21 @@ func render(in input) string {
 		return line
 	}
 	// One line a line of work, whatever number of its sessions have a
-	// result: the line's conversation has them all.
+	// result: the line's conversation has them all, and is what the line
+	// opens. A session on no line opens by itself.
 	section(&b, "新结果", in.Results, func(r resultItem) string {
 		if r.Done != nil {
 			return doneLine(*r.Done)
 		}
-		line := link(textutil.TruncateRunes(r.Name, titleRunes), r.Link)
-		if r.Line == "" {
-			return line
+		name := textutil.TruncateRunes(r.Name, titleRunes)
+		if r.Line.ID == "" {
+			return link(name, r.Link)
 		}
+		line := r.Line.link(r.Key) + " · " + plain(name)
 		if r.More > 0 {
 			line += fmt.Sprintf(" 等 %d 个会话", r.More+1)
 		}
-		return "「" + plain(r.Line) + "」 · " + line
+		return line
 	})
 
 	section(&b, "在等你回复的", in.Replies, func(r replyItem) string {
@@ -865,13 +917,15 @@ func patrolSection(b *strings.Builder, p ProjectPatrol) {
 }
 
 // listedSection is the week's sum of the patrol's findings that wait on the
-// user's say (§15.24, D151): how many, by workspace the first few titles,
-// and where they are settled one by one. Nothing with none.
+// user's say (§15.24, D151): how many, by workspace the newest few titles
+// (what the week brought leads, so one week's sum is not the last one's
+// again), and where they are settled one by one. Nothing with none.
 func listedSection(b *strings.Builder, listed []ProjectFinding) {
 	if len(listed) == 0 {
 		return
 	}
-	// By workspace, in the order each one's oldest finding came.
+	// By workspace, in the order given: the one with the newest finding
+	// first.
 	var order []string
 	by := map[string][]ProjectFinding{}
 	for _, f := range listed {

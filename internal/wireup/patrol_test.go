@@ -532,6 +532,13 @@ func TestPatrolCards(t *testing.T) {
 		!slices.Equal(rep.Listed, []brief.ProjectFinding{{Title: "会话表没有上限", Kind: "risk", Workspace: "gateway"}}) {
 		t.Errorf("the brief's part: %+v", rep)
 	}
+	// A pull request ready names its finding, by which the brief leaves the
+	// session that made it out of its new results.
+	p.Dispatched(two, "task:t1")
+	p.Reported(two, "task:t1", "done", []string{"https://github.com/owner/gateway/pull/7"})
+	if rep := BriefProjects(p)(time.Time{}); len(rep.PRs) != 1 || rep.PRs[0].Finding != two || rep.PRs[0].URL != "https://github.com/owner/gateway/pull/7" {
+		t.Errorf("the brief's pull requests: %+v", rep.PRs)
+	}
 }
 
 // TestPatrolAnswer: the user's choice goes to the Planner as an answer of
