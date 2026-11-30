@@ -367,7 +367,7 @@ func (s *Store) Idle(before time.Time) []Front {
 	busy := s.itemLinesLocked()
 	var out []Front
 	for _, f := range s.fronts {
-		if f.idle(before) && !busy[f.ID] {
+		if s.idleLocked(f, before) && !busy[f.ID] {
 			out = append(out, f)
 		}
 	}
@@ -377,10 +377,19 @@ func (s *Store) Idle(before time.Time) []Front {
 	return out
 }
 
-// idle reports whether f is an open line of the gateway's own last written
-// no later than before.
-func (f Front) idle(before time.Time) bool {
-	return f.Open() && f.Auto && !f.Updated.After(before)
+// idleLocked reports whether f is an open line of the gateway's own that
+// nothing was written to after before: not the line, and no item of it
+// filed or closed. Striking a line's last item is the user at the line, not
+// the end of it; a closed item is kept longer than IdleEnd, so its closing
+// is still on record when the line is looked at.
+func (s *Store) idleLocked(f Front, before time.Time) bool {
+	if !f.Open() || !f.Auto || f.Updated.After(before) {
+		return false
+	}
+	return !slices.ContainsFunc(s.items, func(it Item) bool {
+		return (it.Front == f.ID || it.Source != "" && slices.Contains(f.Sessions, it.Source)) &&
+			(it.Created.After(before) || it.Closed.After(before))
+	})
 }
 
 // End closes line id for the gateway, when it still is as Idle listed it: a
@@ -394,7 +403,7 @@ func (s *Store) End(id string, before time.Time) (Front, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i := slices.IndexFunc(s.fronts, func(f Front) bool { return f.ID == id })
-	if i < 0 || !s.fronts[i].idle(before) || s.itemLinesLocked()[id] {
+	if i < 0 || !s.idleLocked(s.fronts[i], before) || s.itemLinesLocked()[id] {
 		return Front{}, false
 	}
 	f := &s.fronts[i]

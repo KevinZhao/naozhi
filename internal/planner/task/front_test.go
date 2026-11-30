@@ -365,8 +365,9 @@ func TestEndIdle(t *testing.T) {
 	}
 
 	// What held each line gone, it is ended: the result looked at (and the
-	// day a done task stays listed passed), the item struck, three days
-	// passed. The Planner's line stays.
+	// day a done task stays listed passed), three days passed, the item
+	// struck (three days after the strike: striking it was the user at the
+	// line). The Planner's line stays.
 	if _, err := r.sc.Update("task:000000000002", func(m *sidecar.Meta) bool { m.SeenAt = t0; return true }); err != nil {
 		t.Fatal(err)
 	}
@@ -375,15 +376,31 @@ func TestEndIdle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r.now = t0.Add(Archive - time.Second)
-	if got := r.b.EndIdle(ledger); !slices.Equal(ids(got), []string{item}) {
-		t.Fatalf("a second short of a day after the look: ended %v, want only the line whose item was struck", ids(got))
+	// sweep moves both clocks on and ends what is due.
+	sweep := func(at time.Time) []string {
+		r.now, ledgerNow = at, at
+		return ids(r.b.EndIdle(ledger))
 	}
-	r.now = t0.Add(25 * time.Hour)
+	if got := sweep(t0.Add(Archive - time.Second)); len(got) != 0 {
+		t.Fatalf("a second short of a day after the look: ended %v", got)
+	}
 	want = []string{unread, recent}
 	slices.Sort(want)
-	if got := ids(r.b.EndIdle(ledger)); !slices.Equal(got, want) {
+	if got := sweep(t0.Add(25 * time.Hour)); !slices.Equal(got, want) {
 		t.Fatalf("a day on: ended %v, want %v", got, want)
+	}
+	// The session that ran on until 26 hours before: three days after that.
+	if got := sweep(t0.Add(front.IdleEnd - 26*time.Hour - time.Second)); len(got) != 0 {
+		t.Fatalf("a second short of three days after its session last moved: ended %v", got)
+	}
+	if got := sweep(t0.Add(front.IdleEnd - 26*time.Hour)); !slices.Equal(got, []string{active}) {
+		t.Fatalf("three days after its session last moved: ended %v, want its line", got)
+	}
+	if got := sweep(t0.Add(front.IdleEnd - time.Second)); len(got) != 0 {
+		t.Fatalf("a second short of three days after the item was struck: ended %v", got)
+	}
+	if got := sweep(t0.Add(front.IdleEnd)); !slices.Equal(got, []string{item}) {
+		t.Fatalf("three days after the item was struck: ended %v, want its line", got)
 	}
 	if f, _ := ledger.Get("planner-made"); !f.Open() {
 		t.Error("the Planner's line was ended")

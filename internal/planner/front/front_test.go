@@ -343,9 +343,10 @@ func TestEnsure(t *testing.T) {
 // gateway ends its own once nothing was written to it for the time given
 // and no open item shows under it, and no other line: not one made by
 // Apply, not one written since, not one with an item under it — filed there
-// or left by one of its sessions. End asks again as it closes, so a session
-// put on the line meanwhile keeps it. An ended line is a closed one: a
-// session attached later does not bring it back.
+// or left by one of its sessions — and not one whose last item was struck
+// since: that is the user at the line. End asks again as it closes, so a
+// session put on the line meanwhile keeps it. An ended line is a closed
+// one: a session attached later does not bring it back.
 func TestIdleEnd(t *testing.T) {
 	now := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
 	path := filepath.Join(t.TempDir(), "fronts.json")
@@ -410,14 +411,23 @@ func TestIdleEnd(t *testing.T) {
 			t.Errorf("End(%s) closed %+v", id, f)
 		}
 	}
-	// The item struck, its line is idle too; a session put on the quiet
-	// one before it is ended keeps it.
+	// The item struck: the line has nothing open under it, but it was
+	// touched just now, and is idle only the time given after that.
 	if _, err := s.CloseItem(it.ID, ByUser); err != nil {
 		t.Fatal(err)
 	}
-	if got := ids(s.Idle(wrote)); !slices.Contains(got, left.ID) || len(got) != 2 {
-		t.Fatalf("idle after the item was struck = %v", got)
+	if got := ids(s.Idle(wrote)); !slices.Equal(got, []string{quiet.ID}) {
+		t.Fatalf("idle right after the item was struck = %v, want the struck item to count as the line written", got)
 	}
+	if f, ok := s.End(left.ID, wrote); ok {
+		t.Fatalf("a line whose item was struck since was ended: %+v", f)
+	}
+	wrote = now // when the item was struck
+	now = now.Add(IdleEnd)
+	if got := ids(s.Idle(wrote)); !slices.Contains(got, left.ID) || len(got) != 2 {
+		t.Fatalf("idle the time given after the strike = %v", got)
+	}
+	// A session put on the quiet one before it is ended keeps it.
 	if _, err := s.Attach(quiet.ID, "task:eeeeeeeeeeee"); err != nil {
 		t.Fatal(err)
 	}
