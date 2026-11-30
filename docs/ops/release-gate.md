@@ -57,7 +57,8 @@ hour. The `audio-plan` job (`scripts/release-audio.sh plan`) therefore carries
 each architecture's helper over from the previous release when that release
 published the same fingerprint — a hash over `tools/naozhi-audio`, the script
 and `release.yml` as committed — and its `checksums.txt` vouches for the files
-downloaded; anything else is built by `build-audio` as before. The run's
+downloaded; anything else is built by `build-audio` as before, and so are
+both if the script itself fails (a warning says so). The run's
 summary page carries one notice per architecture, `naozhi-audio <arch>: reused
 from vX.Y.Z (…)` or `building on macOS: <why>`, and `build-audio` shows as
 skipped when both were reused. Either way the `release` job's "Check the

@@ -96,7 +96,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: scripts/release-audio.sh plan dist
+        # Reuse is a saving, not a gate: a script that fails outright (or
+        # hangs on a download) must not hold the release back, so that falls
+        # back to building both. "Check the release set" in the release job is
+        # the gate, and has no fallback.
+        run: |
+          if ! timeout 300 scripts/release-audio.sh plan dist; then
+            echo "::warning title=naozhi-audio::scripts/release-audio.sh plan failed; fell back to building both architectures on macOS"
+            rm -rf dist
+            {
+              echo 'build=["arm64","amd64"]'
+              echo 'reused=[]'
+            } >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/upload-artifact@v7
         if: steps.plan.outputs.reused != '[]'
