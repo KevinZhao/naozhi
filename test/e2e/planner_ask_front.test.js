@@ -240,13 +240,13 @@ test('a line\'s questions the gateway closed quietly are no cards in 要你处�
   // Closed quietly (the gateway's `quiet`): yesterday's question about
   // 费用跟踪, never answered, that gave way to today's; one you settled by
   // speaking in the line's conversation; one about a line that ended since.
-  // A question about a session that expired as you wrote to the session is
-  // not: 要你处理 goes on saying why for a while.
+  // A question about a session that expired as its task was done is not:
+  // 要你处理 goes on saying why for a while.
   box.closed = [
     gone('in_cost_old', 'ask:front:cost', '十月的账单要不要复核？', 'Planner 就这件事重新问了', { quiet: true }),
     gone('in_cost_said', 'ask:front:cost', '报表发给谁？', '你已在对话里说了', { quiet: true, created: iso(t(3000)) }),
     gone('in_over', 'ask:front:old', '旧事还要不要跟？', '这件事已经结束', { quiet: true }),
-    gone('in_sess_old', 'ask:r0', '要合并吗？', '你已在会话里处理'),
+    gone('in_sess_old', 'ask:r0', '要合并吗？', '任务已完成'),
   ];
   const mock = await open(page, { inbox: box });
   try {
@@ -254,7 +254,7 @@ test('a line\'s questions the gateway closed quietly are no cards in 要你处�
     // one card about the line: today's.
     await expect(page.locator('#pl-wait .pl-card-expired')).toHaveCount(1);
     await expect(page.locator('#pl-wait .pl-card-expired .pl-card-title')).toHaveText('要合并吗？');
-    await expect(page.locator('#pl-wait .pl-card-expired .pl-card-why')).toHaveText('你已在会话里处理，不用再回答');
+    await expect(page.locator('#pl-wait .pl-card-expired .pl-card-why')).toHaveText('任务已完成，不用再回答');
     for (const id of ['in_cost_old', 'in_cost_said', 'in_over']) await expect(page.locator('#pl-wait .pl-card[data-id="' + id + '"]')).toHaveCount(0);
     await expect(card(page, ASK)).toHaveCount(1);
     await shot(page, 'ask-front-superseded-left');

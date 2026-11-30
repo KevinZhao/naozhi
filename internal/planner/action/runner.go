@@ -2999,7 +2999,7 @@ func (r *Runner) decideAsk(it notify.Item, a notify.Action) error {
 	}
 	if why := r.expiry(c.Task, it.Created); why != "" {
 		slog.Info("planner actions: an answer to an expired ask not sent", "task", c.Task, "front", c.Front, "why", why)
-		return notify.Expired{Why: why}
+		return notify.Expired{Why: why, Quiet: settledByUser(why)}
 	}
 	// The patrol hears of an answer about one of its findings first: one
 	// of the two the gateway added turns the finding down, any other counts
@@ -3086,12 +3086,19 @@ const (
 	expiredDone     = "任务已完成"
 )
 
+// settledByUser reports whether an ask naming a task that expired for why
+// is cleared from "要你处理" rather than shown there as expired
+// (notify.Settle), as a line's question the user spoke to is: what they
+// wrote in the session is their word on it. One whose task was done or put
+// away still shows there, saying why.
+func settledByUser(why string) bool { return why == expiredUserSent }
+
 // Why a line's question (an ask naming a front, D151) closed without an
 // answer, as the line's conversation and its 活动 record it. Either is the
 // user's own doing — they said what they wanted, or ended the line — so
 // the card is cleared from "要你处理" rather than shown there as expired
-// (notify.Settle, D153); an ask naming a task that expired (expiry) still
-// shows there, saying why.
+// (notify.Settle, D153), as is an ask naming a task the user wrote to
+// (settledByUser).
 const (
 	expiredLineSaid = "你已在对话里说了"
 	expiredLineOver = "这件事已经结束"
@@ -3264,7 +3271,11 @@ func (r *Runner) expireAsks(key string) {
 		if why == "" {
 			continue
 		}
-		if err := r.cfg.Inbox.Expire(it.ID, why); err == nil {
+		closeAsk := r.cfg.Inbox.Expire
+		if settledByUser(why) {
+			closeAsk = r.cfg.Inbox.Settle
+		}
+		if err := closeAsk(it.ID, why); err == nil {
 			slog.Info("planner actions: an ask expired", "task", k, "why", why)
 		}
 	}

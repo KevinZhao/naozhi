@@ -70,14 +70,17 @@ func (a *askRig) item(id string) notify.Item {
 	return it
 }
 
-// wantExpired: the ask naming a task closed by the gateway for why, and is
-// still one "等你" shows as expired (not Quiet): the user answered in the
-// session, the card says where their answer went.
+// wantExpired: the ask naming a task closed by the gateway for why. One the
+// user wrote to the session about is cleared from "等你" (Quiet), as a
+// line's question they spoke to is: what they typed there was their word on
+// it. One whose task was done or put away still shows there as expired,
+// saying why.
 func (a *askRig) wantExpired(id, why string) {
 	a.t.Helper()
 	it := a.item(id)
-	if it.State != notify.StateClosed || it.ClosedBy != notify.ClosedByAuto || it.ClosedWhy != why || it.Quiet {
-		a.t.Fatalf("item = state %s by %s why %q quiet %v, want closed by auto, %q, shown as expired", it.State, it.ClosedBy, it.ClosedWhy, it.Quiet, why)
+	quiet := why == expiredUserSent
+	if it.State != notify.StateClosed || it.ClosedBy != notify.ClosedByAuto || it.ClosedWhy != why || it.Quiet != quiet {
+		a.t.Fatalf("item = state %s by %s why %q quiet %v, want closed by auto, %q, quiet %v", it.State, it.ClosedBy, it.ClosedWhy, it.Quiet, why, quiet)
 	}
 }
 
@@ -107,8 +110,8 @@ func TestAskExpires1114(t *testing.T) {
 	a.g.told = nil
 	err := a.inbox.Decide(it.ID, "清理掉并提交")
 	var exp notify.Expired
-	if !errors.As(err, &exp) || exp.Why != expiredUserSent || !errors.Is(err, notify.ErrClosed) {
-		t.Fatalf("Decide = %v, want expired: %s", err, expiredUserSent)
+	if !errors.As(err, &exp) || exp.Why != expiredUserSent || !exp.Quiet || !errors.Is(err, notify.ErrClosed) {
+		t.Fatalf("Decide = %v (quiet %v), want expired quietly: %s", err, exp.Quiet, expiredUserSent)
 	}
 	if len(*a.relayed) != 0 || len(a.g.told) != 0 {
 		t.Errorf("relayed %q told %q, want nothing sent", *a.relayed, a.g.told)
