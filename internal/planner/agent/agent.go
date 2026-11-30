@@ -387,6 +387,9 @@ type Agent struct {
 	// routines lists the standing tasks for the snapshot (SetRoutines); nil
 	// leaves the section out.
 	routines func() []Routine
+	// topics lists the topics lately dispatched for the snapshot
+	// (SetTopics); nil leaves the line out.
+	topics func() []Topic
 	// parked is the 搁置区 the handoff check and the park block move the
 	// "等你定" items into (§15.14 ⑤).
 	parked *parked.Store
@@ -1645,13 +1648,16 @@ func (a *Agent) snapshotInput() snapshotInput {
 		return in
 	}
 	a.mu.Lock()
-	routines := a.routines
+	routines, topics := a.routines, a.topics
 	a.mu.Unlock()
 	if a.cfg.Promises != nil {
 		in.Promises = a.cfg.Promises()
 	}
 	if routines != nil {
 		in.Routines = routines()
+	}
+	if topics != nil {
+		in.Topics = topics()
 	}
 	in.Dispatched = a.pendingDispatched()
 	return in

@@ -310,6 +310,10 @@ type Config struct {
 	// Patrol is the project patrol's findings (planner/patrol.Patrol): the
 	// blocks naming one are judged and recorded by it. nil refuses them.
 	Patrol Patrol
+	// Habit counts the dispatches that name a topic (planner/habit.Habits),
+	// and puts a topic that keeps coming up to the user as a standing task
+	// (§15.24, D152). nil counts none.
+	Habit Habit
 	// Ctx bounds dispatches' spawns; nil is Background.
 	Ctx context.Context
 	// Now is the wall clock; nil is time.Now.
@@ -356,6 +360,13 @@ type Patrol interface {
 	// for one of the Planner's own. left is what the answer leaves the
 	// Planner to do, for its receipt. An error leaves the question open.
 	Decided(ref, choice string) (left string, err error)
+}
+
+// Habit is what the runner uses of planner/habit.Habits.
+type Habit interface {
+	// Dispatched counts session key, titled title, as one more dispatch of
+	// topic in workspace (its ID).
+	Dispatched(workspace, topic, title, key string)
 }
 
 // The two answers the gateway adds to a question about a patrol finding,
@@ -1986,14 +1997,18 @@ func (r *Runner) dispatch(d Dispatch, words []Words, from string) (string, error
 	if d.WithUserWords {
 		d.Message = relayEnvelope(r.cfg.Now(), words, d.Message)
 	}
-	key, wsName, err := r.spawn(d, from)
+	key, ws, err := r.spawn(d, from)
 	if err != nil {
 		r.note("派出「" + d.Title + "」失败：" + err.Error())
 		r.tellAbout(d.Finding != "", from, "派出「"+d.Title+"」失败，没有拉起会话："+err.Error())
 		return "", nil
 	}
+	wsName := ws.Name
 	if d.Finding != "" {
 		r.cfg.Patrol.Dispatched(d.Finding, key)
+	} else if d.Topic != "" && r.cfg.Habit != nil {
+		// The patrol's own tasks are no habit of the user's.
+		r.cfg.Habit.Dispatched(ws.ID, d.Topic, d.Title, key)
 	}
 	line, front, frontName, miss := r.join(key, d, len(words) > 0)
 	if from == r.cfg.Planner {
@@ -2646,13 +2661,13 @@ func relayEnvelope(now time.Time, words []Words, text string) string {
 // spawn records a new task: session's sidecar, in custody from the start
 // (D93), and starts it in the workspace's directory; a start that fails
 // leaves no sidecar behind.
-func (r *Runner) spawn(d Dispatch, from string) (key, wsName string, err error) {
+func (r *Runner) spawn(d Dispatch, from string) (key string, w workspace.Workspace, err error) {
 	if r.cfg.Spawn == nil || r.cfg.Sessions == nil {
-		return "", "", errors.New("派活没有接通")
+		return "", w, errors.New("派活没有接通")
 	}
 	w, dir, err := r.resolve(d.Workspace)
 	if err != nil {
-		return "", "", err
+		return "", w, err
 	}
 	key = sidecar.TaskKey()
 	if err := r.cfg.Sessions.Put(sidecar.Meta{
@@ -2660,15 +2675,15 @@ func (r *Runner) spawn(d Dispatch, from string) (key, wsName string, err error) 
 		Dir: dir, Model: d.Model, MCPTools: d.MCPTools, Ultracode: d.Ultracode, Finding: d.Finding, ReportBlock: true,
 		Custody: &sidecar.Custody{On: true, By: custody.ByAuto, At: r.cfg.Now()},
 	}); err != nil {
-		return "", "", fmt.Errorf("记不下会话信息（%v）", err)
+		return "", w, fmt.Errorf("记不下会话信息（%v）", err)
 	}
 	ctx, cancel := context.WithTimeout(r.cfg.Ctx, spawnTimeout)
 	defer cancel()
 	if err := r.cfg.Spawn(ctx, key, Spawn{Dir: dir, Title: d.Title, Model: d.Model, Message: d.Message, MCPTools: d.MCPTools, Ultracode: d.Ultracode, Goal: d.Goal, Finding: d.Finding}); err != nil {
 		r.cfg.Sessions.Remove(key)
-		return "", "", err
+		return "", w, err
 	}
-	return key, w.Name, nil
+	return key, w, nil
 }
 
 // promise registers a promise the Planner made. Made in the reply that

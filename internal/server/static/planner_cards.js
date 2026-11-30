@@ -399,7 +399,7 @@ function actionCardHtml(raw) {
         (line ? '<span class="pl-act-goal" title="' + escAttr(line) + '"> · ' + esc(line) + '</span>' : '') + '</summary>' +
       rowsHtml([['工作区', name], ['目标', goal], ['模型', str(a.model)], ['附上', a.with_user_words === true ? '你这一轮的原话' : ''],
         ['放行写工具', mcpToolsText(a.mcp_tools)], ['模式', a.ultracode === true ? 'ultracode（每一轮可多代理编排）' : ''],
-        ['第一条消息', str(a.message)]]) + '</details>';
+        ['同类的事', str(a.topic)], ['第一条消息', str(a.message)]]) + '</details>';
   }
   if (a.type === 'relay') {
     // One line like a dispatch (转达你的决定 · 会话 · 说明的第一句); the

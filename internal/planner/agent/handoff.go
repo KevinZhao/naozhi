@@ -45,6 +45,14 @@ func (a *Agent) SetRoutines(list func() []Routine) {
 	a.mu.Unlock()
 }
 
+// SetTopics wires the topics the front's dispatches lately named, which its
+// snapshot lists (§15.24, D152); the counter is built after the Planner.
+func (a *Agent) SetTopics(list func() []Topic) {
+	a.mu.Lock()
+	a.topics = list
+	a.mu.Unlock()
+}
+
 // taskIndex renders the 任务 for the incoming conversation, "" when none are
 // wired or listed.
 func (a *Agent) taskIndex() string {

@@ -33,6 +33,7 @@ import (
 	"github.com/naozhi/naozhi/internal/planner/digest"
 	"github.com/naozhi/naozhi/internal/planner/front"
 	"github.com/naozhi/naozhi/internal/planner/github"
+	"github.com/naozhi/naozhi/internal/planner/habit"
 	"github.com/naozhi/naozhi/internal/planner/patrol"
 	"github.com/naozhi/naozhi/internal/planner/promise"
 	"github.com/naozhi/naozhi/internal/planner/reader"
@@ -615,6 +616,20 @@ func main() {
 	})
 	plannerAgent.SetTaskIndex(wireup.PlannerTaskIndex(tasks, digests))
 	plannerAgent.SetRoutines(wireup.PlannerRoutineList(scheduler))
+	// The kinds of thing the Planner is asked to dispatch again and again
+	// (§15.24, D152): it names each dispatch's topic, the gateway counts
+	// them by workspace and topic and, at the third in thirty days, asks
+	// the user whether it should be a standing task. A time picked goes to
+	// the front as the user's words, which writes the routine block.
+	habits := habit.New(habit.Config{
+		Path:      sessionLayout.PlannerHabitPath(),
+		Inbox:     notifier,
+		Routines:  wireup.HabitRoutines(scheduler),
+		Workspace: wireup.HabitWorkspace(plannerState.Workspaces),
+		Answer:    wireup.HabitAnswer(plannerAgent, nil),
+	})
+	notifier.HandleDecisions(habit.Handler, habits.Decide)
+	plannerAgent.SetTopics(wireup.PlannerTopics(habits))
 	// The project patrol (§15.23, D142). Its deterministic checks: hourly,
 	// with no model, over the workspaces that had a session in the last 7
 	// days; its hits are open items of the ledger. Its deep check: once a
@@ -979,6 +994,7 @@ func main() {
 		TellPatrolLater: plannerAgent.TellPatrolLater,
 		TellPatrolAlong: plannerAgent.TellPatrolAlong,
 		Patrol:          patroller,
+		Habit:           habits,
 		Ctx:             ctx,
 	})
 	// A watch line the Planner held goes out as its session stands then.
