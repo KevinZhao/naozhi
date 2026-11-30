@@ -6,7 +6,8 @@
 // report, a dispatch's outcome, custody's), a session's SendMessage, a due
 // reminder, the receipt of blocks not run or refused, a scout run, a
 // pre-meeting brief, a session you opened ending a turn (§15.22 ①, D138),
-// which is an entry only when the Planner had something to say. The entries between two of yours fold into one row
+// which is an entry only when the Planner had something to say. The entries
+// between two of yours fold into one row
 // "▸ HH:MM–HH:MM · N 条动态（…）", which unfolds to one line each (time, task
 // or source, the Planner's first sentence, "→ 等你" when the turn asked you
 // or notified you), a line to the turn's whole reply. A shift change is one
