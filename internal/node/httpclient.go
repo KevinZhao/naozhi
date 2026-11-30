@@ -29,6 +29,10 @@ type HTTPClient struct {
 	Token       string // dashboard bearer token
 	displayName string
 	httpClient  *http.Client
+	// apiClient is httpClient without its timeout, for the calls whose
+	// caller sets the bound (CallAPI): a message to a line of work waits
+	// longer on the node than a poll may.
+	apiClient *http.Client
 
 	// urlErr is non-nil when the URL failed validatePeerURL; doRequest
 	// short-circuits so a bearer-token request never leaves toward an
@@ -76,6 +80,27 @@ func NewHTTPClient(id, rawURL, token, displayName string) *HTTPClient {
 			"node", id, "url", rawURL, "err", urlErr)
 	}
 	localPeer := urlErr == nil && isLocalPeerURL(cleanURL)
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{
+			MaxIdleConns:        30,
+			MaxIdleConnsPerHost: 6,
+			IdleConnTimeout:     90 * time.Second,
+			// Screens the RESOLVED IP: a hostname rebinding to IMDS would
+			// otherwise carry the bearer token there (#1677).
+			DialContext: safeDialContext,
+			// Pin the TLS floor.
+			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+		},
+		// A 3xx from a compromised peer must not redirect the bearer token
+		// to IMDS or an internal address.
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	// Same transport and redirect policy: only the bound differs.
+	unbounded := *client
+	unbounded.Timeout = 0
 	return &HTTPClient{
 		ID:          id,
 		URL:         cleanURL,
@@ -83,24 +108,8 @@ func NewHTTPClient(id, rawURL, token, displayName string) *HTTPClient {
 		displayName: displayName,
 		urlErr:      urlErr,
 		localPeer:   localPeer,
-		httpClient: &http.Client{
-			Timeout: 10 * time.Second,
-			Transport: &http.Transport{
-				MaxIdleConns:        30,
-				MaxIdleConnsPerHost: 6,
-				IdleConnTimeout:     90 * time.Second,
-				// Screens the RESOLVED IP: a hostname rebinding to IMDS would
-				// otherwise carry the bearer token there (#1677).
-				DialContext: safeDialContext,
-				// Pin the TLS floor.
-				TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
-			},
-			// A 3xx from a compromised peer must not redirect the bearer token
-			// to IMDS or an internal address.
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		httpClient:  client,
+		apiClient:   &unbounded,
 	}
 }
 
@@ -110,6 +119,16 @@ func (n *HTTPClient) doRequest(ctx context.Context, method, path string, body io
 
 // doRequestHdr is doRequest with extra request headers; hdr may be nil.
 func (n *HTTPClient) doRequestHdr(ctx context.Context, method, path string, body io.Reader, hdr http.Header) (*http.Response, error) {
+	req, err := n.newRequest(ctx, method, path, body, hdr)
+	if err != nil {
+		return nil, err
+	}
+	return n.httpClient.Do(req)
+}
+
+// newRequest builds a request to the node: the validated URL, the token,
+// the body cap of a local peer.
+func (n *HTTPClient) newRequest(ctx context.Context, method, path string, body io.Reader, hdr http.Header) (*http.Request, error) {
 	if n.urlErr != nil {
 		return nil, fmt.Errorf("node %s: refusing request to unvalidated peer URL: %w", n.ID, n.urlErr)
 	}
@@ -133,7 +152,7 @@ func (n *HTTPClient) doRequestHdr(ctx context.Context, method, path string, body
 			req.Header.Add(k, v)
 		}
 	}
-	return n.httpClient.Do(req)
+	return req, nil
 }
 
 // FetchSessions fetches sessions from the remote node via GET /api/sessions.

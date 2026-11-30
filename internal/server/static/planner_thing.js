@@ -572,6 +572,7 @@ async function load(keep) {
   notePane(pane);
   const fromEnd = keep && !paneFollows(pane) ? pane.scrollHeight - pane.scrollTop : 0;
   const pending = box.querySelector(':scope > .pl-pending');
+  const shown = th.seen;
   box.innerHTML = '';
   th.seen = new Set();
   th.byKey = new Map();
@@ -581,10 +582,12 @@ async function load(keep) {
   // message (a session's, or the line's own for one handed to the Planner):
   // read with this page, it would show twice. The send's time is this
   // browser's and the record's the gateway's: the same words logged a
-  // little before the send (SKEW_MS) are the message too.
+  // little before the send (SKEW_MS) are the message too. Not an entry the
+  // stream already showed beside the stand-in, though: that is an earlier
+  // message, of the same words when they were said twice.
   const sentAt = pending ? Number(pending.dataset.at) || 0 : 0;
   const sent = pending ? (pending.querySelector('.event-content')?.textContent || '').trim() : '';
-  const isSent = (e) => e && (e.kind === 'user' || e.kind === HANDED) &&
+  const isSent = (e) => e && (e.kind === 'user' || e.kind === HANDED) && !shown.has(entryId(e)) &&
     (e.time >= sentAt || (e.time >= sentAt - SKEW_MS && (e.kind === HANDED ? e.text || '' : said(e.event)).trim() === sent));
   if (pending && !entries.some(isSent)) box.append(pending);
   paintEmpty(Array.isArray(res.sessions) ? res.sessions.length > 0 : members().length > 0);
@@ -755,6 +758,15 @@ function paintHead() {
   const where = $('pl-thing-where');
   const title = f ? f.name : th.name;
   if (name && name.textContent !== title) { name.textContent = title; name.title = title; }
+  // Another node's line says whose it is: what is said and edited here
+  // goes to that machine, and the Planner's own header, which names it, is
+  // not showing.
+  const host = $('pl-thing-host');
+  if (host) {
+    const on = hostName();
+    if (host.textContent !== on) host.textContent = on;
+    host.hidden = !on;
+  }
   const line = f ? [f.state, f.next ? '→ ' + f.next : ''].filter(Boolean).join(' ') : '';
   if (where && where.textContent !== line) { where.textContent = line; where.title = line; }
   const stop = $('pl-thing-stop');

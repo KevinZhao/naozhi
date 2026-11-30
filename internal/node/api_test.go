@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCheckAPIRequest(t *testing.T) {
@@ -96,6 +97,54 @@ func TestHTTPClientCallAPI(t *testing.T) {
 	}
 	if n.Meta().HasCap(CapPlanner) {
 		t.Fatal("CapPlanner kept after the node stopped declaring it")
+	}
+}
+
+// TestHTTPClientCallAPIBoundIsTheCallers: a forwarded call to a direct node
+// lasts as long as its caller says, as one to a reverse node does. The polls'
+// own timeout does not cut it short: a message to a line of work may wait on
+// the node past it, and the node delivers what this side gave up on.
+func TestHTTPClientCallAPIBoundIsTheCallers(t *testing.T) {
+	const slow = 300 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/sessions":
+			w.Header().Set(CapsHeader, CapPlanner)
+			_, _ = w.Write([]byte(`{"sessions":[]}`))
+		case "/api/planner/fronts/send":
+			select {
+			case <-time.After(slow):
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = w.Write([]byte(`{"route":"sent"}`))
+		}
+	}))
+	defer srv.Close()
+	n := NewHTTPClient("pc", srv.URL, "tok", "PC")
+	if _, err := n.FetchSessions(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// The polls' timeout, shrunk below the node's answer.
+	n.httpClient.Timeout = slow / 6
+	req := APIRequest{Method: "POST", Path: "/api/planner/fronts/send", Body: []byte(`{"id":"cost","text":"接着做"}`)}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*slow)
+	defer cancel()
+	res, err := n.CallAPI(ctx, req)
+	if err != nil || res.Status != http.StatusOK || string(res.Body) != `{"route":"sent"}` {
+		t.Fatalf("a call within its caller's bound: %+v %v", res, err)
+	}
+
+	// The caller's bound still ends it, and says so as a deadline.
+	short, cancelShort := context.WithTimeout(context.Background(), slow/6)
+	defer cancelShort()
+	if _, err := n.CallAPI(short, req); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a call past its caller's bound: %v, want a deadline", err)
+	}
+	// A poll keeps its own.
+	if n.httpClient.Timeout == 0 || n.apiClient.Timeout != 0 {
+		t.Fatalf("timeouts: poll %v, api %v", n.httpClient.Timeout, n.apiClient.Timeout)
 	}
 }
 

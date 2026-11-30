@@ -127,9 +127,10 @@
   .pl-panel-b{display:none}
   .pl-panel-tool{display:flex}
   .pl-panel-head .btn-close{min-width:44px;min-height:44px;font-size:var(--nz-fs-lg)}
-  .pl-thing-title{flex-direction:column;gap:0;justify-content:center}
+  /* Two rows: the name, with its node beside it when it is another machine's, over where it stands. */
+  .pl-thing-title{display:grid;grid-template-columns:minmax(0,auto) auto;column-gap:6px;row-gap:0;justify-content:start;align-content:center;align-items:baseline}
   .pl-thing-title b{max-width:100%}
-  .pl-thing-where{max-width:100%}
+  .pl-thing-where{grid-column:1/-1;max-width:100%}
   .tt-sep,.tt-brief,.tt-sys,.tt-q{max-width:100%;padding:0 12px}
   .pl-panel{position:fixed;inset:0;z-index:var(--nz-z-drawer);flex:none;border-left:0;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
   body.nz-split-open .pl-panel{display:none}

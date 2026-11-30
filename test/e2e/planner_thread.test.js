@@ -411,6 +411,52 @@ test('a message whose first read comes with the whole page shows once: the stand
   }
 });
 
+test('the same words said twice: the first, already shown, is not taken for the second when the line is read again', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const data = talk();
+  const fronts = ledger();
+  const tk = tasks();
+  const mock = await open(page, { frontTalk: data, fronts, tasks: tk });
+  try {
+    await pick(page, 'cost');
+    const input = page.locator('#pl-input');
+    await input.fill('继续');
+    await input.press('Enter');
+    await expect(stream(page).locator('.pl-pending')).toHaveCount(0, { timeout: 10000 });
+    await expect(stream(page).locator('.event.user .event-content').last()).toHaveText('继续');
+    await expect(stream(page).locator('.tt-e')).toHaveCount(10);
+
+    // Said again, the gateway slow to take it; meanwhile a session joins
+    // the line, and the whole conversation is read again.
+    let release;
+    await page.route('**/api/planner/fronts/send', async (route) => {
+      await new Promise((r) => { release = r; });
+      await route.continue();
+    });
+    await input.fill('继续');
+    await input.press('Enter');
+    await expect(stream(page).locator('.pl-pending .event-content')).toHaveText('继续');
+    fronts.fronts[0].members.push(member(C, '写接口', 'idle', 50));
+    fronts.fronts[0].sessions.push(C);
+    data.cost.entries.push(entry(C, '写接口', 'reply', t(50), ev('c-r1', 'text', t(50), '接口写完了，等联调。')));
+    tk.tasks[2].health = 'active';
+    for (const c of mock.wsConnections) c.send({ type: 'session_state', key: C, state: 'running' });
+    await expect(stream(page).locator('.event.text', { hasText: '接口写完了' })).toBeVisible({ timeout: 15000 });
+    // The second is still on its way, and shows as such.
+    await expect(stream(page).locator('.pl-pending .event-content')).toHaveText('继续');
+    await expect(stream(page).locator('.event.user:not(.pl-pending)', { hasText: '继续' })).toHaveCount(1);
+
+    release();
+    await expect(stream(page).locator('.pl-pending')).toHaveCount(0, { timeout: 10000 });
+    await expect(stream(page).locator('.event.user', { hasText: '继续' })).toHaveCount(2);
+    expect(mock.frontSendCalls).toEqual([{ id: 'cost', text: '继续' }, { id: 'cost', text: '继续' }]);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
 const question = (tuid, q) => ({ tool_use_id: tuid, items: [{ header: '口径', question: q, multi_select: false, options: [{ label: '按账单', description: '以账单为准' }, { label: '按台账', description: '以台账为准' }] }] });
 const askEntry = (key, title, tuid, time, q) => entry(key, title, 'ask', time, { uuid: 'q-' + tuid, type: 'ask_question', time, summary: 'AskUserQuestion', ask_question: question(tuid, q) });
 

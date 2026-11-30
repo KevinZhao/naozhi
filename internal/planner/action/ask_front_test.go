@@ -318,6 +318,37 @@ func TestAskFrontExpiresOnceTheUserSpoke(t *testing.T) {
 	}
 }
 
+// A question naming a line and one of its sessions closes one way once the
+// user spoke in that session: cleared, whether their picking an answer
+// found it or the sweep at the turn's end did.
+func TestAskFrontAndTaskClosesOneWay(t *testing.T) {
+	const both = `{"type":"ask","front":"cost","task":"` + dashKey + `","question":"退不退？","options":["退掉","先不动"]}`
+	for _, by := range []string{"an answer picked", "the turn's end"} {
+		t.Run(by, func(t *testing.T) {
+			a := newLineAsks(t)
+			a.sessions("cost", dashKey)
+			typed := map[string]time.Time{}
+			a.r.cfg.UserTyped = func(key string, since time.Time) bool { return typed[key].After(since) }
+			a.r.cfg.Relay = func(key, text string) error { t.Errorf("relayed %q to %s", text, key); return nil }
+			if got := a.ask(both); got != "" {
+				t.Fatalf("receipt = %s, want the question asked", got)
+			}
+			card := a.open("cost")[0]
+			a.now = a.now.Add(time.Minute)
+			typed[dashKey] = a.now
+			a.now = a.now.Add(time.Minute)
+			if by == "an answer picked" {
+				if err := a.inbox.Decide(card.ID, "退掉"); !errors.Is(err, notify.ErrExpired) {
+					t.Fatalf("an answer after the user's own message = %v, want expired", err)
+				}
+			} else {
+				a.r.Result(dashKey, "好，退两台。")
+			}
+			a.closed(card.ID, expiredLineSaid)
+		})
+	}
+}
+
 // Words the user said to the line that no session of it took went to the
 // Planner with the line named (the ledger's word, LineSaid): the same.
 func TestAskFrontExpiresOnWordsHanded(t *testing.T) {

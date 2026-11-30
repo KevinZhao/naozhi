@@ -2990,13 +2990,16 @@ func (r *Runner) decideAsk(it notify.Item, a notify.Action) error {
 	if it.Decision == nil || json.Unmarshal(it.Decision.Payload, &c) != nil {
 		return errors.New("ask card: unreadable payload")
 	}
-	if why := r.expiry(c.Task, it.Created); why != "" {
-		slog.Info("planner actions: an answer to an expired ask not sent", "task", c.Task, "front", c.Front, "why", why)
-		return notify.Expired{Why: why}
-	}
+	// The line's reasons first, as the sweep has them (expireAsks): a
+	// question naming a line and a session of it closes the same way
+	// whichever of the two finds that the user spoke there.
 	if why := r.lineExpiry(c.Front, "", it.Created); why != "" {
 		slog.Info("planner actions: an answer to an expired ask not sent", "task", c.Task, "front", c.Front, "why", why)
 		return notify.Expired{Why: why, Quiet: true}
+	}
+	if why := r.expiry(c.Task, it.Created); why != "" {
+		slog.Info("planner actions: an answer to an expired ask not sent", "task", c.Task, "front", c.Front, "why", why)
+		return notify.Expired{Why: why}
 	}
 	// The patrol hears of an answer about one of its findings first: one
 	// of the two the gateway added turns the finding down, any other counts

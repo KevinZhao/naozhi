@@ -351,6 +351,11 @@ for (const vp of VIEWPORTS) {
       await line.locator('.th-main').click();
       await expect(page.locator('#pl-thing')).toBeVisible();
       await expect(page.locator('#pl-thing-name')).toHaveText('iso 文档整理');
+      // The header says whose line this is: the Planner's own header, which
+      // names the node, gave way to the line's.
+      await expect(page.locator('#pl-host')).toBeHidden();
+      await expect(page.locator('#pl-thing-host')).toBeVisible();
+      await expect(page.locator('#pl-thing-host')).toHaveText('MBP');
       const stream = page.locator('#pl-thing-stream');
       await expect(stream.locator('.tt-brief .tt-brief-goal')).toHaveText('iso 把 README 整理一遍。');
       await expect(stream.locator('.event.text .event-content')).toContainText('iso 目录理好了，安装步骤还没写。');
@@ -682,6 +687,25 @@ for (const vp of VIEWPORTS) {
       expect(mock.remoteCalls.filter((c) => c.path === '/api/planner/send')).toHaveLength(1);
       // Each node's inbox was written only through its own route.
       expect(mock.remoteCalls.filter((c) => c.method !== 'GET' && c.path !== '/api/planner/send')).toEqual([]);
+
+      // A line's header names its machine only when it is another's:
+      // MBP's line says MBP, this node's says none.
+      const openLine = async (id) => {
+        if (vp.isMobile && (await page.locator('#pl-left-toggle').getAttribute('aria-expanded')) !== 'true') await page.click('#pl-left-toggle');
+        await page.locator('#pl-front .th-row[data-id="' + id + '"] .th-main').click();
+      };
+      await openLine('logs');
+      await expect(page.locator('#pl-thing-name')).toHaveText('iso 清日志');
+      await expect(page.locator('#pl-thing-host')).toBeHidden();
+      await page.screenshot({ path: test.info().outputPath('switch-local-line-' + vp.name + '.png') });
+      await openLine('');
+      await page.locator('#pl-host select').selectOption(NODE);
+      await expect(things).toHaveText(['Planner 总览', 'iso 文档整理']);
+      await openLine(LINE);
+      await expect(page.locator('#pl-thing-name')).toHaveText('iso 文档整理');
+      await expect(page.locator('#pl-thing-host')).toHaveText('MBP');
+      await expect(page.locator('#pl-thing-host')).toBeVisible();
+      await shot(page, 'switch-remote-line-' + vp.name);
     } finally {
       await ctx.close();
       mock.server.close();

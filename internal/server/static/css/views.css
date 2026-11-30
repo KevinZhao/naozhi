@@ -700,6 +700,10 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
 .pl-thing[hidden],.planner-main.pl-thing-open .pl-center>.pl-head,.planner-main.pl-thing-open #pl-note,.planner-main.pl-thing-open #pl-events,.planner-main.pl-sess-open .pl-thing{display:none}
 .pl-thing-title{flex:0 1 auto;display:flex;align-items:baseline;gap:10px;min-width:0}
 .pl-thing-title b{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--nz-fs-md);color:var(--nz-text-strong)}
+/* The node of another machine's line, as the Planner's header names it (.pl-host-name). */
+.pl-thing-host{flex:0 0 auto;max-width:10em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--nz-fs-xs);color:var(--nz-text-mute)}
+.pl-thing-host::before{content:'· '}
+.pl-thing-host[hidden]{display:none}
 /* A long name leaves where the line stands a part of the row: it is said nowhere else on the page. */
 .pl-thing-where{flex:0 3 auto;min-width:6em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--nz-fs-xs);color:var(--nz-text-mute)}
 .pl-thing-where:empty{display:none}

@@ -50,7 +50,7 @@ type APIResponse struct {
 // findings are among them. The 懂你 edits and deletes (PUT / DELETE
 // /api/memories/file) are deliberately not here: a node's memories are
 // written only from that machine itself (D126, decision B). Nor is the
-// scout's run, which no page starts.
+// scout's run (POST /api/scout/run), which D153 did not name.
 var apiRoutes = map[string]bool{
 	"GET /api/planner":                 true,
 	"POST /api/planner/send":           true,
@@ -140,7 +140,10 @@ func (c *ReverseConn) CallAPI(ctx context.Context, req APIRequest) (APIResponse,
 const maxAPIAnswer = maxReverseRPCResponseBytes
 
 // CallAPI forwards req to the direct node's own route over HTTP with its
-// token.
+// token. ctx is the call's only bound, as it is a reverse node's: the
+// caller gives a message to a line of work longer than the other routes,
+// and a node that answered after this side gave up has delivered it all
+// the same.
 func (n *HTTPClient) CallAPI(ctx context.Context, req APIRequest) (APIResponse, error) {
 	if !n.planner.Load() {
 		return APIResponse{}, ErrAPIUnsupported
@@ -153,7 +156,11 @@ func (n *HTTPClient) CallAPI(ctx context.Context, req APIRequest) (APIResponse, 
 	if req.Body != nil {
 		body = bytes.NewReader(req.Body)
 	}
-	resp, err := n.doRequest(ctx, req.Method, path, body)
+	hreq, err := n.newRequest(ctx, req.Method, path, body, nil)
+	if err != nil {
+		return APIResponse{}, err
+	}
+	resp, err := n.apiClient.Do(hreq)
 	if err != nil {
 		return APIResponse{}, err
 	}
