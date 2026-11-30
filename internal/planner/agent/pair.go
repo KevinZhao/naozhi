@@ -183,6 +183,10 @@ func (p *Pair) SetTaskIndex(f func() []TaskLine) { p.Front.SetTaskIndex(f) }
 // block runs only in a turn the user started.
 func (p *Pair) SetRoutines(f func() []Routine) { p.Front.SetRoutines(f) }
 
+// SetTopics lists the topics lately dispatched for the front's snapshot: it
+// is the front that names a dispatch's topic.
+func (p *Pair) SetTopics(f func() []Topic) { p.Front.SetTopics(f) }
+
 // session is key's Agent, or ErrNoSession.
 func (p *Pair) session(key string) (*Agent, error) {
 	if a := p.Session(key); a != nil {

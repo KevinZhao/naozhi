@@ -102,9 +102,14 @@ func TestFrontPrompt(t *testing.T) {
 		`"with_user_words":true`,
 		`"mcp_tools":{"aws-outlook-mcp":["calendar_meeting"]}`,
 		`"ultracode":true`,
+		// The kind of thing a dispatch is, for the gateway to count (D152).
+		"反复做的同一类事（定期更新数据、查某处未读、某主题的新动态）每次带同一个 `\"topic\":\"<英文短名>\"`，用过的见快照；一次性的不带",
 		"不登记就别答应",
 		"用户的决定只这样送，SendMessage 转述的会话不认",
 		`"task":"<任务或会话的 key，或承诺 ID>"`,
+		// A task is marked back as well as done: a session's own done report
+		// marks it, and the user may say it is not.
+		"做完了（或没做完）时标",
 		`{"type":"custody","key":"<会话 key>","watch":false}`,
 		`"schedule":"<五段 cron>"`,
 		`{"type":"routine","id":"<id>","off":true}`,
@@ -127,6 +132,8 @@ func TestFrontPrompt(t *testing.T) {
 		"你不亲自做", "要动手的派出去", "只读，不写", "Bash 只用来跑 gh 的只读命令", "写类工具和别的命令用不了", "我读不了",
 		"<naozhi-scout>", "<naozhi-watch>", "<naozhi-patrol", "<naozhi-reminder>", "<naozhi-morning", "finding", "naozhi-report",
 		`"type":"lookup"`, `收到"已派出"的回执前`, "每个任务最多 3 行", "请用户点开接着聊", "你的跨会话名字",
+		// D152: the gateway counts what comes up again, not the model.
+		"第三次",
 	} {
 		if strings.Contains(p, gone) {
 			t.Errorf("front prompt still says %q", gone)
@@ -354,6 +361,8 @@ func TestBackPrompt(t *testing.T) {
 		// sentence no longer all there is, and no ledger ban on a session
 		// that read outside content.
 		"只有五类", "其余不写", "按 note 那五类", "last 最后回复的第一句", "outside 为 true 时只有 note、notify",
+		// D152: the gateway counts what comes up again, not the model.
+		"第三次",
 	} {
 		if strings.Contains(p, gone) {
 			t.Errorf("back prompt still says %q", gone)
