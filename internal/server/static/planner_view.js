@@ -1882,6 +1882,31 @@ document.addEventListener('toggle', (e) => {
   const el = e.target;
   if (el.matches?.('#pl-stream > .pl-brief')) pl.briefOpen.set(el.dataset.day || '', el.open);
 }, true);
+// A brief's links into the dashboard (#session=, #planner&thing=,
+// #planner&item=) are followed on this page (notify.js, on hashchange): the
+// renderer opens every link in a new tab, which would load the dashboard a
+// second time, and outside the window of an installed app. A modified
+// click is the browser's. With another node's Planner shown the brief is
+// that node's: its session opens as that node's, and its line of work,
+// which only that node's ledger has, is not looked for in this one's.
+document.addEventListener('click', (e) => {
+  const a = e.target.closest?.('.pl-brief a[href^="#"]');
+  if (!a || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  let hash = a.getAttribute('href');
+  if (hostRemote()) {
+    const params = new URLSearchParams(hash.slice(1));
+    if (params.has('thing')) {
+      showToast('这件事在 ' + hostName() + ' 上，到那台机器的页面上看', 'info');
+      return;
+    }
+    if (params.get('session') && !params.has('node')) {
+      params.set('node', plannerHost.node);
+      hash = '#' + params.toString();
+    }
+  }
+  location.hash = hash;
+});
 // A message to the Planner is going out: its ack waits for a user bubble
 // logged past what the stream has taken so far.
 nzBus.addEventListener('planner:sent', () => { pl.ack = { after: pl.lastTime, mine: 0 }; });

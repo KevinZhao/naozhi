@@ -185,9 +185,33 @@ type Evidence struct {
 // out.
 func (p *Patrol) Details(refs []string) map[string]Detail {
 	out := map[string]Detail{}
+	if p == nil || p.cfg.Dir == "" {
+		return out
+	}
+	// A workspace's record is read once, however many of its findings are
+	// asked for: the listed ones have no end, and the page asks for all of
+	// them with every read of the ledger. nil is a record that does not
+	// read.
+	read := map[string]*deepState{}
+	p.deepMu.Lock()
+	defer p.deepMu.Unlock()
 	for _, ref := range refs {
-		r, ok := p.Finding(ref)
+		ws, id, ok := SplitRef(ref)
 		if !ok {
+			continue
+		}
+		st, seen := read[ws]
+		if !seen {
+			if s, err := p.loadDeep(ws); err == nil {
+				st = &s
+			}
+			read[ws] = st
+		}
+		if st == nil {
+			continue
+		}
+		r := st.find(id)
+		if r == nil {
 			continue
 		}
 		d := Detail{Kind: r.Kind, Size: r.Size, Confidence: r.Confidence, Impact: r.Impact, Fix: r.Fix, State: r.State, PR: r.PR, CI: r.CI,

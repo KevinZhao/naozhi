@@ -187,7 +187,8 @@ type input struct {
 	Unchanged int
 	// Waiting (questions, decisions) and Errors are the open items the
 	// badge counts: the brief lists the first, what waits on the user's
-	// say, and counts the second.
+	// say, and counts the second, but for the cards of the units Failed
+	// lists.
 	Waiting []inboxItem
 	Errors  []inboxItem
 	// Notices are the open notices the brief carries (§15.1, D5), closed
@@ -378,6 +379,8 @@ func (b *Briefer) gather(since, now time.Time) input {
 	}
 
 	wsNames := b.workspaceNames()
+	// failed are the units 失败的 lists.
+	failed := map[string]bool{}
 	for id, s := range units {
 		u, live := cur[id]
 		ws, kind := s.ws, cmp.Or(health.Kind(s.kind), kindOf(id))
@@ -394,6 +397,7 @@ func (b *Briefer) gather(since, now time.Time) input {
 		}
 		if s.failed != nil && !recovered {
 			in.Failed = append(in.Failed, failedItem{ref: r, At: s.failedAt, Class: s.failed.ErrClass, Stopped: s.stopped})
+			failed[id] = true
 			continue
 		}
 		if s.doneAt.IsZero() || s.failedTurn.After(s.doneAt) || recovered && !s.doneAt.After(s.failedAt) || unfinished[id] ||
@@ -423,9 +427,11 @@ func (b *Briefer) gather(since, now time.Time) input {
 	}
 	// unseen is a result the user has not looked at, for as long as the 任务
 	// list keeps one in sight: a session of a line stays its line's for
-	// good, and would be said every morning.
+	// good, and would be said every morning. A session that failed has no
+	// result: the page marks it the same, but here it is under 失败的 or
+	// 未完成的任务 already, and a line under 新结果 reads as done.
 	unseen := func(m task.FrontSession) bool {
-		return m.Status == task.StatusNew && now.Sub(m.ResultAt) < task.UnreadKeep
+		return m.Status == task.StatusNew && m.Task != task.Failed && now.Sub(m.ResultAt) < task.UnreadKeep
 	}
 	// lineOf is the line each session is of: of the latest updated when it
 	// is on two, as the page has it.
@@ -440,7 +446,9 @@ func (b *Briefer) gather(since, now time.Time) input {
 		news := false
 		for _, m := range members[f.ID] {
 			keys = append(keys, m.Key)
-			if unseen(m) {
+			// A session an earlier line has is that line's: its result is
+			// said once.
+			if _, taken := lineOf[m.Key]; !taken && unseen(m) {
 				fresh = append(fresh, m)
 				news = news || !m.ResultAt.Before(since)
 			}
@@ -482,7 +490,6 @@ func (b *Briefer) gather(since, now time.Time) input {
 				kind = u.Kind
 			}
 			r := ref{WS: cmp.Or(wsNames[it.WS], it.WS)}
-			// The Planner's own items need no link: the brief is on its page.
 			if it.Unit != "" && !sessionkey.IsPlannerNSKey(it.Unit) {
 				r = b.ref(it.Unit, kind, r.WS)
 			}
@@ -496,10 +503,18 @@ func (b *Briefer) gather(since, now time.Time) input {
 				}
 				item.Thing = cmp.Or(item.Thing, lineOf[it.Task], lineOf[it.Unit])
 				asked[it.Task], asked[it.Unit] = true, true
+				// One with no session to open (the Planner's own) opens
+				// the Planner page on its card: on a phone the cards are
+				// folded away from the brief.
+				if item.Link == "" && it.ID != "" {
+					item.Link = "#planner&item=" + url.QueryEscape(it.ID)
+				}
 				in.Waiting = append(in.Waiting, item)
 			case it.Kind == notify.KindNotice:
 				in.Notices = append(in.Notices, item)
-			default:
+			case !failed[it.Unit]:
+				// The card of a unit 失败的 lists is that failure: said
+				// there, and counted once.
 				in.Errors = append(in.Errors, item)
 			}
 		}
@@ -694,11 +709,6 @@ func render(in input) string {
 		}
 		return line + " · 已等 " + ago(in.Now.Sub(it.Created))
 	})
-	// The errors are counted: the left column has them, and what failed in
-	// the window is listed below.
-	if c.Errors > 0 {
-		fmt.Fprintf(&b, "\n出错的 %d 条在「要你处理」里\n", c.Errors)
-	}
 	section(&b, "今天的日程", in.Meetings, func(m meetingItem) string {
 		line := "全天"
 		if !m.AllDay {
@@ -796,6 +806,13 @@ func render(in input) string {
 		}
 		return line
 	})
+	// The other failures still open are counted: the left column has their
+	// cards, under the same word.
+	if n := c.Errors; n > 0 && len(in.Failed) > 0 {
+		fmt.Fprintf(&b, "- 另有 %d 条在「要你处理」里\n", n)
+	} else if n > 0 {
+		fmt.Fprintf(&b, "\n「要你处理」里有 %d 条失败\n", n)
+	}
 	if c := in.Custody; c.any() {
 		var parts []string
 		if c.Retries > 0 {
@@ -964,14 +981,16 @@ func section[T any](b *strings.Builder, title string, items []T, line func(T) st
 }
 
 // summary is the counts as one line, in the brief's order, the zero ones
-// left out: the brief's first line, and all of the push's text.
+// left out: the brief's first line, and all of the push's text. What failed
+// is one count, under the word the left column has for it: the units of the
+// window and the other failures still open.
 func summary(c Counts) string {
 	var parts []string
 	for _, p := range []struct {
 		label string
 		n     int
-	}{{"要你定", c.Waiting}, {"出错", c.Errors}, {"今天日程", c.Meetings}, {"新结果", c.Results}, {"等你回复", c.Replies}, {"Asana 到期", c.Deadlines},
-		{"Slack 未读", c.Slack}, {"失败", c.Failed}, {"例行任务有变化", c.Routines}, {"通知", c.Notices}, {"巡查", c.Patrol},
+	}{{"要你定", c.Waiting}, {"今天日程", c.Meetings}, {"新结果", c.Results}, {"等你回复", c.Replies}, {"Asana 到期", c.Deadlines},
+		{"Slack 未读", c.Slack}, {"失败", c.Failed + c.Errors}, {"例行任务有变化", c.Routines}, {"通知", c.Notices}, {"巡查", c.Patrol},
 		{"未完成的任务", c.Tasks}, {"Planner 记下", c.Planner}, {"巡查待处置", c.PatrolListed}, {"搁置", c.Parked}} {
 		if p.n > 0 {
 			parts = append(parts, fmt.Sprintf("%s %d", p.label, p.n))

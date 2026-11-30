@@ -190,6 +190,54 @@ func TestListedJudgedAgain(t *testing.T) {
 	}
 }
 
+// TestListedJudgedSmallAsked: a listed finding the user was asked about, or
+// answered a question of, stays theirs when a later check calls it small:
+// handed back as new it could be fixed with no word of theirs beside the
+// question. One asked about in a turn the user started is on no record, so
+// it is handed back, and its card closes with that.
+func TestListedJudgedSmallAsked(t *testing.T) {
+	d := newDeep(t)
+	d.repo(wsA, "gateway", "a")
+	d.at(wsA, 0)
+	medium := map[string]string{"size": sizeM}
+	d.found(finding("bug-asked", medium), finding("bug-answered", medium), finding("bug-theirs", medium), finding("bug-plain", medium))
+	d.over(nil)
+	if err := d.p.Surface(ref("bug-asked"), "ask", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.p.Decided(ref("bug-answered"), "下周再说"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.p.Surface(ref("bug-theirs"), "ask", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := states(d.state(wsA)); got != "bug-asked=listed bug-answered=listed bug-theirs=listed bug-plain=listed" {
+		t.Fatalf("the first week: %s", got)
+	}
+	d.cardsClosed()
+
+	d.now = d.now.Add(7 * day)
+	d.found(finding("bug-asked", nil), finding("bug-answered", nil), finding("bug-theirs", nil), finding("bug-plain", nil))
+	if got := states(d.state(wsA)); got != "bug-asked=listed bug-answered=listed bug-theirs=told bug-plain=told" {
+		t.Errorf("after the check that calls them small: %s", got)
+	}
+	blocks := d.blocks()
+	if last := blocks[len(blocks)-1]; len(blocks) != 2 || strings.Contains(last, ref("bug-asked")) || strings.Contains(last, ref("bug-answered")) ||
+		!strings.Contains(last, ref("bug-theirs")) || !strings.Contains(last, ref("bug-plain")) {
+		t.Errorf("blocks: %q; want the two nobody was asked about on record handed over, alone", blocks)
+	}
+	for _, id := range []string{"bug-asked", "bug-answered"} {
+		if r, _ := d.p.Finding(ref(id)); r.Size != SizeS || r.Pending {
+			t.Errorf("%s: %+v, want it listed with its new size", id, r)
+		}
+	}
+	closed := d.cardsClosed()
+	slices.Sort(closed)
+	if len(closed) != 2 || !strings.HasPrefix(closed[0], ref("bug-plain")+"|这条发现这次判成了小的") || !strings.HasPrefix(closed[1], ref("bug-theirs")+"|") {
+		t.Errorf("cards closed %q, want those of the two handed back", closed)
+	}
+}
+
 // TestListedTurnFailed: a turn that failed takes nothing from a listed
 // finding, which is not handed over a second time; the small one of the
 // same batch goes again as before.

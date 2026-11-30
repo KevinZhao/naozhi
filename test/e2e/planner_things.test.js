@@ -805,7 +805,7 @@ test('a link to a line opens the Planner page on that line\'s conversation', asy
     await expect(page.locator('#toast')).toHaveText('这件事已经结束，或不在台账里');
     await expect(page.locator('#pl-thing-name')).toHaveText('费用跟踪');
 
-    // As the dashboard loads (a brief's link opens in a new tab).
+    // As the dashboard loads (a link opened in a tab of its own).
     await page.goto('about:blank');
     await page.goto(mock.url + '/dashboard#planner&thing=trip');
     await expect(page.locator('body')).toHaveClass(/nz-view-planner/);
@@ -815,6 +815,61 @@ test('a link to a line opens the Planner page on that line\'s conversation', asy
     mock.server.close();
   }
 });
+
+// A link in a brief is followed on the page the brief is on: the renderer
+// opens every link in a new tab, which for a link into the dashboard would
+// load it a second time. The line a result is of, the card of a question
+// the Planner asked, a session on no line; desktop and phone.
+for (const vp of [{ name: 'desktop', width: 1440, height: 900 }, { name: 'phone', width: 390, height: 844, isMobile: true, hasTouch: true }]) {
+  test(vp.name + ': a brief\'s links into the dashboard are followed on this page, in no new tab', async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, isMobile: !!vp.isMobile, hasTouch: !!vp.hasTouch });
+    const page = await ctx.newPage();
+    const day = new Date(now);
+    const box = withAsk({ id: 'in_p1', kind: 'question', level: 'timely', unit: 'planner:bg', title: '每周一查一次费用，做成例行任务？', created: iso(now - 30 * M), state: 'open', source: 'habit:x' });
+    const brief = {
+      day: day.getFullYear() + '-' + String(day.getMonth() + 1).padStart(2, '0') + '-' + String(day.getDate()).padStart(2, '0'), at: iso(now - 10 * M), sent: true, counts: { waiting: 1, results: 2 },
+      markdown: '自 11/3 08:30 以来：要你定 1 · 新结果 2\n\n### 要你定的（1）\n- [每周一查一次费用，做成例行任务？](#planner&item=in_p1) · 已等 30 分钟\n' +
+        '\n### 新结果（2）\n- [「费用跟踪」](#planner&thing=cost&at=' + encodeURIComponent(COST_B) + ') · 复核\n- [没挂到事上的会话](#session=' + encodeURIComponent(LOOSE) + ')\n',
+    };
+    const mock = await open(page, { inbox: box, plannerBriefs: [brief], sessions: sessionsOf(listed(LOOSE, '没挂到事上的会话')) });
+    try {
+      const links = page.locator('#pl-stream > .pl-brief .md a.md-link');
+      await expect(links).toHaveText(['每周一查一次费用，做成例行任务？', '「费用跟踪」', '没挂到事上的会话']);
+
+      // The Planner's own question: its card, lit, the phone's folded left
+      // block opened for it.
+      await links.nth(0).click();
+      await expect(page.locator('#pl-wait .pl-card[data-id="in_p1"]')).toHaveClass(/inbox-lit/);
+      await expect(page.locator('#pl-wait .pl-card[data-id="in_p1"]')).toBeInViewport();
+      expect(await page.evaluate(() => location.hash)).toBe('');
+      expect(ctx.pages()).toHaveLength(1);
+      if (vp.isMobile) await page.locator('#pl-left-toggle').click();
+
+      // A modified click is the browser's: the link opens beside the page.
+      const [tab] = await Promise.all([ctx.waitForEvent('page'), links.nth(1).click({ modifiers: ['Shift'] })]);
+      expect(tab.url()).toContain('#planner&thing=cost');
+      await tab.close();
+
+      // A session on no line opens as a session does.
+      await links.nth(2).click();
+      await expect(page.locator('body')).not.toHaveClass(/nz-view-planner/);
+      expect(ctx.pages()).toHaveLength(1);
+
+      // The line a result is of: its conversation, in place of the
+      // Planner's own.
+      await page.click('#abnav-planner');
+      await links.nth(1).click();
+      await expect(page.locator('#pl-thing-name')).toHaveText('费用跟踪');
+      await expect(page.locator('#pl-front .th-row.sel')).toHaveAttribute('data-id', 'cost');
+      expect(await page.evaluate(() => location.hash)).toBe('');
+      expect(ctx.pages()).toHaveLength(1);
+      await page.screenshot({ path: test.info().outputPath('brief-link-thing-' + vp.name + '.png') });
+    } finally {
+      await ctx.close();
+      mock.server.close();
+    }
+  });
+}
 
 test('with the page never opened before, a session that moved on since its header read it still opens as its line', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
