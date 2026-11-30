@@ -392,9 +392,15 @@ projects:
   # an authenticated dashboard user can read.
   # include_root: false
 
-# Planner preview (docs/rfc/planner.md §15.1): one global planning session,
-# key planner:main, that answers "what is everything doing" read-only. Off by
-# default; the dashboard can stop a running Planner without a restart.
+# Planner (docs/rfc/planner.md §15.24): two global sessions. planner:main is
+# the one you talk to on the Planner page. It starts as a session you open
+# yourself does (agents.general's args, system_prompt and access_profile; every
+# built-in tool, the MCP servers of cli.mcp_config with their write tools,
+# cli.permission_mode, so bypass by default) and does short things itself,
+# dispatching the rest; only its read tools are kept off the credential paths.
+# planner:bg takes the dispatched sessions' reports and the patrols, read-only
+# (file reads, gh's read commands, the MCP servers' read tools, dontAsk).
+# Off by default; the dashboard can stop a running Planner without a restart.
 #planner:
 #  enabled: false
 

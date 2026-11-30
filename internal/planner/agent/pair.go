@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 
-	"github.com/naozhi/naozhi/internal/monitor/health"
 	"github.com/naozhi/naozhi/internal/planner/parked"
 )
 
@@ -23,21 +22,23 @@ const (
 	// HomeFront is the front, planner:main: what the user says.
 	HomeFront
 	// HomeAsker is the session the turn answers: a reply of its own whose
-	// action blocks were not run, the answer to its question, the lookup it
-	// asked for. The caller names it.
+	// action blocks were not run, the answer to its question. The caller
+	// names it.
 	HomeAsker
 )
 
 // HomeOf is the session src's turns run in. The front takes the user's
 // messages and the sessions they hand over, and what answers the front's own
-// replies and questions; the back everything else. A source this table does
-// not know is the back's: the user's conversation does not queue behind a
-// turn nobody listed.
+// replies and questions; the back everything else. A web lookup's answer is
+// the back's whoever asked: the front has a session's own tools (D149), so no
+// turn outside content starts runs there. A source this table does not know
+// is the back's: the user's conversation does not queue behind a turn nobody
+// listed.
 func HomeOf(src Source) Home {
 	switch src {
 	case SourceUser, SourceHandover, SourceShift:
 		return HomeFront
-	case SourceAnswer, SourceUnrun, SourceRefusal, SourceWatchRefusal, SourcePatrolRefusal, SourceLookup:
+	case SourceAnswer, SourceUnrun, SourceRefusal, SourceWatchRefusal, SourcePatrolRefusal:
 		return HomeAsker
 	}
 	return HomeBack
@@ -115,9 +116,9 @@ func (p *Pair) For(src Source, asker string) *Agent {
 func (p *Pair) Enabled() bool { return p != nil && p.Front.Enabled() }
 
 // Start runs both sessions' lifecycles until ctx ends.
-func (p *Pair) Start(ctx context.Context, turns Turns, snapshot func() health.Snapshot) {
-	p.Front.Start(ctx, turns, snapshot)
-	p.Back.Start(ctx, turns, snapshot)
+func (p *Pair) Start(ctx context.Context, turns Turns) {
+	p.Front.Start(ctx, turns)
+	p.Back.Start(ctx, turns)
 }
 
 // Status is the front's: the session the page is on.
@@ -180,11 +181,9 @@ func (p *Pair) Tidying() bool { return p.Back.Tidying() }
 // SetTaskIndex lists the 任务 for the front's handoff.
 func (p *Pair) SetTaskIndex(f func() []TaskLine) { p.Front.SetTaskIndex(f) }
 
-// SetRoutines lists the standing tasks for both snapshots.
-func (p *Pair) SetRoutines(f func() []Routine) {
-	p.Front.SetRoutines(f)
-	p.Back.SetRoutines(f)
-}
+// SetRoutines lists the standing tasks for the front's snapshot: a routine
+// block runs only in a turn the user started.
+func (p *Pair) SetRoutines(f func() []Routine) { p.Front.SetRoutines(f) }
 
 // session is key's Agent, or ErrNoSession.
 func (p *Pair) session(key string) (*Agent, error) {
@@ -287,12 +286,13 @@ func (p *Pair) TurnWords(key string) []Words {
 	return nil
 }
 
-// Remember, Park, Parked, ReadRules and ReadDeny are the front's: what the
-// user's turns do, and the read scope both sessions share.
+// Remember, Park and Parked are the front's: what the user's turns do.
+// ReadRules and ReadDeny are the back's read scope, whose deny rules the
+// front keeps too; they depend on neither session's state.
 func (p *Pair) Remember(workspace, name, text string) (string, error) {
 	return p.Front.Remember(workspace, name, text)
 }
 func (p *Pair) Park(text, source string) error    { return p.Front.Park(text, source) }
 func (p *Pair) Parked() []parked.Entry            { return p.Front.Parked() }
-func (p *Pair) ReadRules() (allow, deny []string) { return p.Front.ReadRules() }
-func (p *Pair) ReadDeny() []string                { return p.Front.ReadDeny() }
+func (p *Pair) ReadRules() (allow, deny []string) { return p.Back.ReadRules() }
+func (p *Pair) ReadDeny() []string                { return p.Back.ReadDeny() }

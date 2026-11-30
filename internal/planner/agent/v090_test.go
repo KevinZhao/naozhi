@@ -259,16 +259,21 @@ func covered(rules []string, home, path string) bool {
 	return false
 }
 
-// TestReadScopeHome (D129): the user's home is in the Planner's read scope,
-// a project not registered as a workspace and the CLI's transcripts
+// TestReadScopeHome (D129): the user's home is in the back Planner's read
+// scope, a project not registered as a workspace and the CLI's transcripts
 // included, so "I cannot read that" is left for the credentials: the paths
 // a login keeps its secrets at are denied. The files the gateway writes for
 // the Planner under its state root (parked.md, the GitHub issue files,
-// §15.14 ⑤) are readable too, though the data root's secrets are not.
+// §15.14 ⑤) are readable too, though the data root's secrets are not. The
+// front, with a session's own tools, keeps the same deny rules (D149).
 func TestReadScopeHome(t *testing.T) {
 	now := time.Now()
-	a, lay := newTestAgent(t, &fakeSessions{}, &now)
+	a, lay := newTestBack(t, &fakeSessions{}, &now)
 	o, home := a.Opts(), a.cfg.Home
+	front := New(Config{Enabled: true, Layout: lay, Home: home, Sessions: &fakeSessions{}, Now: func() time.Time { return now }})
+	if fo := front.Opts(); len(fo.PermissionsAllow) != 0 || !slices.Equal(fo.PermissionsDeny, slices.Concat(frontDeny, o.PermissionsDeny)) {
+		t.Errorf("the front: %d allow rules, %d deny rules; want none and the back's %d", len(fo.PermissionsAllow), len(fo.PermissionsDeny), len(o.PermissionsDeny))
+	}
 	for _, p := range []string{
 		lay.PlannerParkedPath(),
 		filepath.Join(lay.PlannerGitHubRoot(), "KevinZhao-naozhi.md"),

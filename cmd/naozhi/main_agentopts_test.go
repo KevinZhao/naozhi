@@ -102,6 +102,28 @@ func TestBuildAgentOpts(t *testing.T) {
 	}
 }
 
+// The front Planner starts from the general agent's options and runs on
+// claude. It takes that agent's arguments only when they are claude's, so it
+// is told the backend the agent runs on: the one the agent names, else the
+// router's default.
+func TestPlannerBase(t *testing.T) {
+	t.Parallel()
+	agents, _ := buildAgentOpts(&config.Config{Agents: map[string]config.AgentConfig{
+		"general":  {Args: []string{"--foo"}, SystemPrompt: "约定"},
+		"reviewer": {Args: []string{"--bar"}, Backend: "codex"},
+	}})
+	if b := plannerBase(agents, "kiro"); b.DefaultBackend != "kiro" || !reflect.DeepEqual(b.ExtraArgs, []string{"--foo"}) || b.SystemPrompt != "约定" {
+		t.Errorf("general naming no backend on a kiro router = %+v, want its options on kiro", b)
+	}
+	agents["general"] = agents["reviewer"]
+	if b := plannerBase(agents, "claude"); b.DefaultBackend != "codex" {
+		t.Errorf("general on codex = %+v, want the backend it names", b)
+	}
+	if b := plannerBase(nil, "claude"); b.DefaultBackend != "claude" || len(b.ExtraArgs) != 0 {
+		t.Errorf("no general agent = %+v, want the router's default and nothing else", b)
+	}
+}
+
 // The routing main hands to both the server and the upstream connector carries
 // the resolver with the cron access-profile lookup: without it the server
 // falls back to a resolver that lets a profile-pinned cron key go remote.

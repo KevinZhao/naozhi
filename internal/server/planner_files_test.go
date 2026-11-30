@@ -35,6 +35,7 @@ func (plannerFileSessions) State(key string) agent.SessionState {
 func (plannerFileSessions) Ensure(context.Context, string, sessionview.AgentOpts) error   { return nil }
 func (plannerFileSessions) Recreate(context.Context, string, sessionview.AgentOpts) error { return nil }
 func (plannerFileSessions) Release(string) bool                                           { return true }
+func (plannerFileSessions) Background(string) bool                                        { return false }
 func (plannerFileSessions) Label(string) string                                           { return "" }
 func (plannerFileSessions) Name(string) string                                            { return "" }
 func (plannerFileSessions) CompactedSince(string, time.Time) bool                         { return false }
@@ -116,7 +117,7 @@ func TestPlannerSendFileIDs(t *testing.T) {
 			turns := &plannerFileTurns{}
 			ctx, cancel := context.WithCancel(context.Background())
 			t.Cleanup(cancel)
-			a.Start(ctx, turns, nil)
+			a.Start(ctx, turns)
 			// The loop's first reconcile marks the shift in the state root;
 			// a case refused at once would otherwise end while that write
 			// is under way, and TempDir's cleanup finds the directory busy.

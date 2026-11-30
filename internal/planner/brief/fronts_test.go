@@ -179,7 +179,9 @@ func TestDonePRsCounted(t *testing.T) {
 
 // The brief lists the first three open items of a line under it and counts
 // the rest (§15.23, D143); a line with none reads as before, and the items
-// under no line are left to the Planner page.
+// under no line are left to the Planner page. What the project patrol filed
+// under a line is neither listed nor counted there: the page lists those
+// apart, and the count is the one a line's row shows (§15.24).
 func TestFrontItems(t *testing.T) {
 	f := newFixture(t)
 	f.output(at(2, 22, 0), "task:ab12", "ws1", activity.Activity{Type: activity.TypeOutput, Path: "out.md"})
@@ -194,6 +196,11 @@ func TestFrontItems(t *testing.T) {
 		items = append(items, front.Item{ID: fmt.Sprintf("i000000%d", i), Text: fmt.Sprintf("第 %d 件 *没做完* 的事", i), Front: "gateway-refactor"})
 	}
 	items = append(items, front.Item{ID: "i0000009", Text: "没归线的", Workspace: "ws1"})
+	// The patrol's, oldest of the line: they would lead its list.
+	items = append([]front.Item{
+		{ID: "i0000007", Text: "分支放了 3 天没开 PR", Front: "gateway-refactor", From: front.FromPatrol, Source: "check:branch"},
+		{ID: "i0000008", Text: "巡查记在文档线上的", Front: "docs", From: front.FromPatrol, Source: "check:dirty"},
+	}, items...)
 	b.cfg.Items = func() []front.Item { return items }
 	b.Check()
 	got := b.Recent(1)
@@ -213,6 +220,9 @@ func TestFrontItems(t *testing.T) {
 	}
 	if strings.Contains(got[0].Markdown, "没归线的") {
 		t.Errorf("an item under no line listed:\n%s", got[0].Markdown)
+	}
+	if strings.Contains(got[0].Markdown, "没开 PR") || strings.Contains(got[0].Markdown, "巡查记在文档线上的") {
+		t.Errorf("an item the patrol filed is listed under a line:\n%s", got[0].Markdown)
 	}
 	if got[0].Counts.Fronts != 2 {
 		t.Errorf("counts = %+v", got[0].Counts)

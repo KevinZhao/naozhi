@@ -32,10 +32,10 @@ func (c *spawnConfig) launchSpecFor(key string, ov shim.SpawnOverlay, ownCreds b
 		Name:            ov.Name,
 		StrictMCPConfig: ov.StrictMCPConfig,
 		MCPConfigFile:   ov.MCPConfig,
-		// The Planner's sessions work in the state root and must stay
-		// read-only with no MCP (RFC planner §4.1), so they get no project
-		// sources; nor does a scout session, whose rules are its own settings
-		// alone (§15.6).
+		// The Planner's sessions work in the state root, where there is no
+		// project, and what each may do is its own launch spec's alone, so
+		// they get no project sources; nor does a scout session, whose rules
+		// are its own settings alone (§15.6).
 		ProjectSettings: !sessionkey.IsPlannerNSKey(key) && !sessionkey.IsOneShotKey(key),
 	}
 	if (ownCreds || hasSettingsOverrides(ov)) && c.sessionSettingsDir != "" {

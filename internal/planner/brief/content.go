@@ -374,7 +374,9 @@ func (b *Briefer) gather(since, now time.Time) input {
 	if b.cfg.Items != nil && len(in.Fronts) > 0 {
 		in.Items = map[string][]front.Item{}
 		for _, it := range b.cfg.Items() {
-			if it.Front != "" {
+			// What the patrol filed is the patrol's part of the brief, as the
+			// page lists it apart: a line's items are the ones its row counts.
+			if it.Front != "" && it.From != front.FromPatrol {
 				in.Items[it.Front] = append(in.Items[it.Front], it)
 			}
 		}
