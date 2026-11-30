@@ -35,7 +35,7 @@ import { sessionList } from './state.js';
 import { HEALTH_STATES, backgroundTasksText, esc, escAttr, evidenceText, fetchJSON, nzBus, registerActions, sessionHealthState, sessionTitleText, showToast } from './nz_util.js';
 import { sid } from './session_ident.js';
 import { formatAbsTime, formatMonthDayTime, timeAgo } from './utilities.js';
-import { isLocalNode, plannerAPI, plannerHost } from './planner_host.js';
+import { plannerAPI, plannerHost } from './planner_host.js';
 
 const PLANNER_KEY = 'planner:main';
 const HEALTH_MIN_MS = 20000;
@@ -125,25 +125,23 @@ const FRONT_CODE_RE = /^front:([a-z0-9][a-z0-9_-]{0,39})$/;
 // frontLine is what a line's card says of it: its name, or its ID while
 // the ledger has not been read; gone, the ledger as last read does not list
 // it (ended, or made since that read: the Planner names a line in the very
-// reply that makes it); away, the page shows another node's Planner, whose
-// ledger this page cannot read: the line is that machine's.
+// reply that makes it). The ledger is the one of the node whose Planner
+// the page shows, as the conversation naming the line is.
 function frontLine(id) {
-  if (!isLocalNode(plannerHost.node)) return { name: id, gone: false, away: true };
   const name = pc.fronts ? pc.fronts.get(id) : '';
-  return { name: name || id, gone: !!pc.fronts && !name, away: false };
+  return { name: name || id, gone: !!pc.fronts && !name };
 }
 
 // frontCardHtml is the card that jumps to line id's conversation
 // (fronts.js thing-open). One the ledger as last read does not list still
 // opens: the click reads the ledger again, which lists a line made since
-// and says of one that ended that it did. One of another machine opens on
-// that machine's page.
+// and says of one that ended that it did.
 function frontCardHtml(id) {
-  const { name, gone, away } = frontLine(id);
-  return '<button type="button" class="pl-scard pl-fcard" data-action="thing-open" data-id="' + escAttr(id) + '"' + (away ? ' disabled' : '') +
-    ' title="' + (away ? '这件事记在那台机器的台账里：在那台机器上打开页面看它的对话' : gone ? '台账里刚才没有读到这件事：点一下重读台账再打开；它已经结束的话会告诉你' : '跳到这件事的对话') + '">' +
+  const { name, gone } = frontLine(id);
+  return '<button type="button" class="pl-scard pl-fcard" data-action="thing-open" data-id="' + escAttr(id) + '"' +
+    ' title="' + (gone ? '台账里刚才没有读到这件事：点一下重读台账再打开；它已经结束的话会告诉你' : '跳到这件事的对话') + '">' +
     '<span class="pl-scard-line"><span class="pl-fcard-k">事</span><span class="pl-scard-name">' + esc(name) + '</span></span>' +
-    '<span class="pl-fcard-go">' + (away ? '在那台机器的页面上看' : gone ? '打开这件事' : '跳到这件事的对话') + '</span>' +
+    '<span class="pl-fcard-go">' + (gone ? '打开这件事' : '跳到这件事的对话') + '</span>' +
     '<span class="pl-scard-open" aria-hidden="true">›</span></button>';
 }
 

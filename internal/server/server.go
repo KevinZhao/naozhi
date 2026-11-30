@@ -372,7 +372,8 @@ const plaintextDashboardTokenWarning = "dashboard token served over plaintext HT
 const noTokenOpenWarning = "no dashboard_token configured on a non-loopback bind: " +
 	"the ENTIRE dashboard API is open to any caller. " +
 	"Anyone reaching this port can send messages to sessions, read workspace files under allowed_root, " +
-	"alter cron schedules, and trigger transcription. Also: uploadOwner falls back to client IP, " +
+	"alter cron schedules, trigger transcription, and read and edit the Planner's ledger of lines of work " +
+	"(and speak to a line, and decide on the patrol's findings). Also: uploadOwner falls back to client IP, " +
 	"so users sharing a NAT / LAN / egress gateway can see each other's inline uploads. " +
 	"Either set server.dashboard_token, bind to 127.0.0.1 for single-user use, " +
 	"or set server.trusted_proxy=true with an upstream that enforces access control."

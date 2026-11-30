@@ -105,6 +105,10 @@ type Item struct {
 	// ClosedWhy says why a question closed without an answer, as "等你"
 	// shows it (Expire): what it asked was settled elsewhere.
 	ClosedWhy string `json:"closed_why,omitempty"`
+	// Quiet marks a question that closed without an answer with nothing
+	// to tell the user of it (Settle): "等你" does not go on showing it as
+	// expired; whatever else lists the item still says why it closed.
+	Quiet bool `json:"quiet,omitempty"`
 	// Task is the session a question is about besides its Unit (an ask
 	// naming a task, whose answer goes there too): once that session's
 	// matter is settled the question expires.
@@ -155,9 +159,12 @@ var (
 
 // Expired is an item that no longer waits on an answer: a DecisionFunc
 // returns it to have Decide close the item as expired, the answer not
-// applied, and Decide returns it for an item so closed. It matches
-// ErrExpired and ErrClosed.
-type Expired struct{ Why string }
+// applied, and Decide returns it for an item so closed. Quiet closes it as
+// Settle does. It matches ErrExpired and ErrClosed.
+type Expired struct {
+	Why   string
+	Quiet bool
+}
 
 func (e Expired) Error() string { return "notify: item expired: " + e.Why }
 
@@ -523,7 +530,7 @@ func (n *Notifier) Decide(id string, a Action) error {
 	switch {
 	case it.State != StateOpen && it.ClosedWhy != "":
 		n.mu.Unlock()
-		return Expired{Why: it.ClosedWhy}
+		return Expired{Why: it.ClosedWhy, Quiet: it.Quiet}
 	case it.State != StateOpen:
 		n.mu.Unlock()
 		return ErrClosed
@@ -546,7 +553,7 @@ func (n *Notifier) Decide(id string, a Action) error {
 		if errors.As(err, &exp) {
 			// Closed here: while the decider runs the item is marked as
 			// being decided, which Expire leaves alone.
-			if xerr := n.Expire(id, exp.Why); xerr != nil && !errors.Is(xerr, ErrClosed) {
+			if xerr := n.expire(id, exp.Why, exp.Quiet); xerr != nil && !errors.Is(xerr, ErrClosed) {
 				return xerr
 			}
 			return exp
@@ -586,7 +593,15 @@ func (n *Notifier) applyDecision(fn DecisionFunc, it Item, a Action) (err error)
 // why ("你已在会话里处理"): it is closed by the gateway, and an answer that
 // comes after gets Expired. An item whose answer is being applied is left
 // to that answer (ErrPending).
-func (n *Notifier) Expire(id, why string) error {
+func (n *Notifier) Expire(id, why string) error { return n.expire(id, why, false) }
+
+// Settle is Expire for a question there is nothing to tell the user of once
+// it closed — they said what they wanted where it was asked, or ended the
+// matter it was about, or another question took its place: the item is
+// closed Quiet.
+func (n *Notifier) Settle(id, why string) error { return n.expire(id, why, true) }
+
+func (n *Notifier) expire(id, why string, quiet bool) error {
 	n.mu.Lock()
 	i := n.indexLocked(id)
 	switch {
@@ -600,7 +615,7 @@ func (n *Notifier) Expire(id, why string) error {
 		n.mu.Unlock()
 		return ErrPending
 	}
-	n.items[i].ClosedWhy = why
+	n.items[i].ClosedWhy, n.items[i].Quiet = why, quiet
 	line := n.closeLocked(i, ClosedByAuto, "")
 	line.data.Reason = why
 	fx := n.changedLocked(line)
@@ -699,7 +714,7 @@ func (n *Notifier) addLocked(it Item) (Item, bool, effects) {
 	}
 	now := n.cfg.Clock.Now()
 	it.ID = newID()
-	it.Created, it.State, it.ClosedBy, it.ClosedAt, it.ClosedWhy = now, StateOpen, "", time.Time{}, ""
+	it.Created, it.State, it.ClosedBy, it.ClosedAt, it.ClosedWhy, it.Quiet = now, StateOpen, "", time.Time{}, "", false
 	it.Level = cmp.Or(it.Level, LevelTimely)
 	ok, reason := n.admitLocked(it.Level, it.Uncapped, now)
 	it.PushPending = !ok && it.Uncapped

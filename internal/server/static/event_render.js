@@ -442,16 +442,17 @@ function eventActionsHtml(e, cleanRaw, noAsk, askKey) {
 // eventHtml renders one EventEntry bubble via EVENT_WHOLE or EVENT_CONTENT.
 // opts.includeInternal=true keeps tool_use/task_*/agent/result events the
 // parent view hides — agent_view.js's sub-agent panel needs them, since a
-// team member's work is almost entirely tool_use. opts.key renders a local
-// session other than the selection (the Planner page's planner:main): its
-// URLs name that key, and there is no 追问 button unless opts.ask asks about
-// that key.
+// team member's work is almost entirely tool_use. opts.key renders a
+// session other than the selection (the Planner page's planner:main, a
+// session of a line of work), of node opts.node (this one when left out):
+// its URLs name that key, and there is no 追问 button unless opts.ask asks
+// about that key.
 export function eventHtml(e, opts) {
   const includeInternal = !!(opts && opts.includeInternal);
   if (shouldHideEvent(e, includeInternal)) return '';
   // custody's answer to a question card is the card's own line (ask_card.js).
   if (isFoldedAnswer(e)) return '';
-  const sk = opts && opts.key ? { key: opts.key, node: 'local' } : { key: selection.key, node: selection.node };
+  const sk = opts && opts.key ? { key: opts.key, node: opts.node || 'local' } : { key: selection.key, node: selection.node };
   if (EVENT_WHOLE.has(e.type)) return EVENT_WHOLE.get(e.type)(e, sk);
   const icon = eventIconHtml(e, sk);
 

@@ -192,7 +192,6 @@ const BY_LABEL = { planner: 'Planner 判断', user: '你标记', auto: '自动�
 // (task.StoppedWhy): done as yours, said as 已停止 · 你停的.
 const STOPPED_WHY = '已停止';
 // FOLDS are the folds, in the page's order.
-const OPEN_STATES = ['waiting', 'failed', 'doing'];
 const FOLDS = [
   { id: 'sess', label: '会话', tip: '没挂到哪件事上的会话：Planner 派出的，和你开的' },
   { id: 'promise', label: '你的待办与提醒', tip: '没挂到哪件事上的：你要做的事，和答应你到点提醒或去做的' },
@@ -223,11 +222,6 @@ const STATES = ['doing', 'waiting', 'failed', 'done', 'remind'];
 // REPORT_WORD names a report's state before its conclusion (the words of
 // the conversation's 📨 line).
 export const REPORT_WORD = { done: '完成', blocked: '卡住', need_user: '要你决定', progress: '进度' };
-
-// inProgress reports whether task t is a dispatched session not done: what
-// the phone's folded left block counts as 任务 for a node whose lines of
-// work this page cannot read.
-export const inProgress = (t) => !!t && !isPromise(t) && !isYours(t) && OPEN_STATES.includes(t.state);
 
 // reapHtml says what became of a done dispatched session (planner/reap):
 // put away, with each worktree removed or why it stays, or why it is not put
@@ -995,8 +989,7 @@ nzBus.addEventListener('session:select', () => {
 nzBus.addEventListener('planner:node', () => {
   gen++; readAt = 0; failedAt = 0; noRoute = false;
   digestOpen = ''; digests.clear();
-  // The lines were the node before's; its own ledger, if this page can
-  // read it, says them anew.
+  // The lines were the node before's; its own ledger says them anew.
   lines = new Set();
   unwatched.clear();
   // The node before's marks would lay its tasks over this one's list; a

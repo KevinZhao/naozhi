@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/naozhi/naozhi/internal/notify"
 	"github.com/naozhi/naozhi/internal/planner/front"
 	"github.com/naozhi/naozhi/internal/planner/journal"
 )
@@ -295,6 +296,61 @@ func TestLedgerAct(t *testing.T) {
 		got, ok := ledgerAct(tc.c)
 		if ok == tc.none || got.Text != tc.text || got.Why != tc.why {
 			t.Errorf("%s: act = %+v (ok %v), want %q / %q", tc.name, got, ok, tc.text, tc.why)
+		}
+	}
+}
+
+// inboxClock is the inbox's clock read off the rig's.
+type inboxClock struct{ r *plannerRig }
+
+func (c inboxClock) Now() time.Time    { return c.r.now }
+func (inboxClock) Mono() time.Duration { return 0 }
+
+// A line's question the user settled by speaking, or by ending the line, is
+// cleared from "要你处理" (notify.Settle, planner RFC D153): the line's
+// activity, read off what the inbox itself journaled, is where it stays —
+// what was asked, and why it closed.
+func TestActivityKeepsSettledQuestion(t *testing.T) {
+	r := newPlannerRig(t)
+	inbox := notify.New(notify.Config{Clock: inboxClock{r}, Journal: r.j, System: func(string, string) error { return nil }})
+	r.n = New(Config{
+		Journal: r.j,
+		Now:     func() time.Time { return r.now },
+		Item: func(id string) (string, bool) {
+			it, ok := inbox.Item(id)
+			return it.Title, ok
+		},
+	})
+	ask := func(line, title string) notify.Item {
+		t.Helper()
+		it, opened := inbox.Add(notify.Item{Kind: notify.KindQuestion, Unit: "planner:main", Title: title, Source: front.AskSource(line)})
+		if !opened {
+			t.Fatalf("%s not opened", title)
+		}
+		return it
+	}
+	said, over := ask("cost", "多出的 3 台实例退不退"), ask("trip", "航班改不改签")
+	r.now = r.now.Add(10 * time.Minute)
+	if err := inbox.Settle(said.ID, "你已在对话里说了"); err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.Settle(over.ID, "这件事已经结束"); err != nil {
+		t.Fatal(err)
+	}
+	if _, closed := inbox.List(10); len(closed) != 2 || !closed[0].Quiet || !closed[1].Quiet {
+		t.Fatalf("the inbox's closed list = %+v, want both marked quiet", closed)
+	}
+	r.now = r.now.Add(time.Minute)
+	for line, want := range map[string][]string{
+		"cost": {"已关闭（你已在对话里说了） | 多出的 3 台实例退不退", "提问：多出的 3 台实例退不退 | "},
+		"trip": {"已关闭（这件事已经结束） | 航班改不改签", "提问：航班改不改签 | "},
+	} {
+		var got []string
+		for _, x := range r.n.Activity(nil, line, r.now) {
+			got = append(got, x.Text+" | "+x.Why)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: activity = %q, want %q", line, got, want)
 		}
 	}
 }

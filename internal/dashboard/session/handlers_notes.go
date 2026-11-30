@@ -44,9 +44,9 @@ func (h *Handlers) HandleNotes(w http.ResponseWriter, r *http.Request) {
 // note id, which the Planner wrote on session key, useless (planner RFC
 // §15.22 ②). The mark is journaled and the Planner told. Only this node's
 // sessions: the note is looked up in this node's journal, so one written on
-// another node is not found. The route is deliberately not among a node's
-// api routes (node.IsAPIRoute): the primary's page shows a remote session's
-// notes without 没用, which is clicked on that node's own page.
+// another node is not found. The route is among a node's api routes
+// (node.IsAPIRoute, D153): the primary's page marks a node's note on that
+// node.
 func (h *Handlers) HandleNoteUseless(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Key string `json:"key"`

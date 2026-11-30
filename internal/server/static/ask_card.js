@@ -11,6 +11,7 @@ import { featureForCurrent } from './features.js';
 import { formatTimeFull } from './utilities.js';
 import { custodyMessage, isSuggestedMessage, optionText, suggestedChoice, undoHtml } from './custody.js';
 import { sid } from './session_ident.js';
+import { nodeAPI } from './planner_host.js';
 
 // answers holds what answered each card (tool_use_id → {text, custody, id,
 // header: a single question's header, which its line leaves out}),
@@ -79,14 +80,14 @@ function answeredHtml(tuid, sk) {
 }
 
 // cardSession is the session a card belongs to, from its DOM ancestry: the
-// scratch drawer's; the one a card names itself (data-ask-key: a line of
-// work's conversation on the Planner page lists the cards of several
-// sessions, planner_thing.js); the Planner page's opened session; else the
-// selection.
+// scratch drawer's; the one a card names itself (data-ask-key, with
+// data-ask-node its node: a line of work's conversation on the Planner page
+// lists the cards of several sessions, planner_thing.js); the Planner
+// page's opened session; else the selection.
 function cardSession(card) {
   if (card && card.closest && card.closest('#aside-drawer')) return { key: selection.scratchKey || '', node: 'local' };
   const own = card && card.closest && card.closest('[data-ask-key]');
-  if (own) return { key: own.dataset.askKey, node: 'local' };
+  if (own) return { key: own.dataset.askKey, node: own.dataset.askNode || 'local' };
   if (card && card.closest && card.closest('#pl-sess')) return { key: card.closest('#pl-sess').dataset.key || '', node: card.closest('#pl-sess').dataset.node || 'local' };
   return { key: selection.key, node: selection.node };
 }
@@ -357,13 +358,13 @@ async function sendAskAnswerViaAPI(text, card) {
   if (!key) throw new Error(inScratch ? 'no active scratch session' : 'no active session');
   const headers = { 'Content-Type': 'application/json' };
   const payload = { key: key, text: text };
-  if (node && node !== 'local') payload.node = node;
   // A card of a line's conversation may be of a session put away: a session
   // send would start a new one under its key, so the answer goes the way
   // the line's messages do, which reopens it first (POST
-  // /api/planner/fronts/send by key).
-  const viaLine = !!(card && card.closest && card.closest('[data-ask-key]')) && !sessionList.sessionsData[sid(key, 'local')];
-  const r = await fetch(viaLine ? NZ_CONTRACT.API.planner_fronts_send : NZ_CONTRACT.API.sessions_send, { method: 'POST', headers, body: JSON.stringify(payload) });
+  // /api/planner/fronts/send by key, on the node the line is of).
+  const viaLine = !!(card && card.closest && card.closest('[data-ask-key]')) && !sessionList.sessionsData[sid(key, node || 'local')];
+  if (!viaLine && node && node !== 'local') payload.node = node;
+  const r = await fetch(viaLine ? nodeAPI(node, NZ_CONTRACT.API.planner_fronts_send) : NZ_CONTRACT.API.sessions_send, { method: 'POST', headers, body: JSON.stringify(payload) });
   if (!r.ok) {
     const raw = await r.text().catch(() => '');
     throw new Error('send failed: ' + r.status + ' ' + raw.slice(0, 200));

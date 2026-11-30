@@ -857,3 +857,54 @@ func TestExpire(t *testing.T) {
 		t.Errorf("item = %+v, want answered", got)
 	}
 }
+
+// A question settled closes as an expired one does — the gateway's, with
+// why, an answer after it refused — and is marked Quiet, which survives a
+// restart and is listed with the item: "等你" has nothing to show of it,
+// and what lists the item by its source still has the question and why it
+// closed. A decider returning Expired with Quiet closes the item so. One
+// expired is not Quiet.
+func TestSettle(t *testing.T) {
+	lay := datadir.FromRoot(t.TempDir())
+	if err := datadir.EnsureDir(lay.PlannerRoot()); err != nil {
+		t.Fatal(err)
+	}
+	n, _, _ := newTest(t, local(15, 25), lay)
+	it, _ := n.Add(Item{Kind: KindQuestion, Source: "ask:front:cost", Title: "三台测试机退不退？",
+		Decision: &Decision{Handler: "h", Actions: []Action{"退掉"}}})
+	if err := n.Settle(it.ID, "你已在对话里说了"); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Settle(it.ID, "这件事已经结束"); !errors.Is(err, ErrClosed) {
+		t.Errorf("second settle = %v, want ErrClosed", err)
+	}
+	re := New(Config{Layout: lay, System: func(string, string) error { return nil }})
+	_, closed := re.List(10)
+	if len(closed) != 1 || !closed[0].Quiet || closed[0].ClosedBy != ClosedByAuto || closed[0].ClosedWhy != "你已在对话里说了" {
+		t.Fatalf("reloaded closed list = %+v", closed)
+	}
+	if got := re.Sourced("ask:front:cost"); len(got) != 1 || got[0].Title != "三台测试机退不退？" || got[0].ClosedWhy != "你已在对话里说了" {
+		t.Errorf("by its source = %+v", got)
+	}
+	var exp Expired
+	if err := re.Decide(it.ID, "退掉"); !errors.As(err, &exp) || exp.Why != "你已在对话里说了" || !exp.Quiet {
+		t.Errorf("answer after it = %v", err)
+	}
+
+	n.HandleDecisions("h", func(Item, Action) error { return Expired{Why: "这件事已经结束", Quiet: true} })
+	it2, _ := n.Add(Item{Kind: KindQuestion, Source: "ask:front:trip", Title: "酒店订哪家？", Decision: &Decision{Handler: "h", Actions: []Action{"会场旁边"}}})
+	if err := n.Decide(it2.ID, "会场旁边"); !errors.Is(err, ErrExpired) {
+		t.Fatalf("Decide = %v, want ErrExpired", err)
+	}
+	if got, _ := n.Item(it2.ID); got.State != StateClosed || got.ClosedWhy != "这件事已经结束" || !got.Quiet || got.Decision.Answer != "" {
+		t.Errorf("item = %+v, want closed quietly, no answer", got)
+	}
+
+	it3, _ := n.Add(Item{Kind: KindQuestion, Source: "ask:3", Title: "录音怎么处理？"})
+	if err := n.Expire(it3.ID, "你已在会话里处理"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := n.Item(it3.ID); got.Quiet {
+		t.Errorf("an expired item is quiet: %+v", got)
+	}
+}

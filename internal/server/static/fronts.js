@@ -58,11 +58,12 @@
 // the one place it shows — a row like the patrol's items, marked 待处置,
 // with the same choices. 做 makes it the item it then is.
 //
-// The ledger is shown and edited on the machine that keeps it: the route is
-// not among a reverse node's, so while the page shows another node's
-// Planner the part holds only "Planner 总览"; the gateway takes an edit
-// only straight from loopback and says so in `writable`, without which
-// 编辑, 结束, "×" and the input are not offered.
+// The ledger is the one of the node whose Planner the page shows
+// (planner_host.js plannerAPI, D153): another node's reads and edits go to
+// that node's own handlers, and the page works its lines as it works this
+// machine's. `writable` says whether the gateway takes an edit (a node of
+// an older version takes none from another machine); without it 编辑, 结束,
+// "×" and the input are not offered.
 //
 // The ledger is read when the page opens, after each Planner turn
 // (refreshFronts) and when the 任务 list read says a session moved on. An
@@ -72,7 +73,7 @@
 import { NZ_CONTRACT } from './contract.js';
 import { esc, escAttr, fetchJSON, nzBus, registerActions, showToast } from './nz_util.js';
 import { formatAbsTime, formatMonthDayTime, timeAgo } from './utilities.js';
-import { isLocalNode, plannerHost } from './planner_host.js';
+import { plannerAPI, plannerHost } from './planner_host.js';
 import { noteFronts, sessionTitle, workspaceName } from './planner_cards.js';
 import { NEW_DOT, noteLineTasks, sessionActsHtml, taskOf, taskStatus } from './tasks.js';
 import { isLit, light } from './notify.js';
@@ -624,7 +625,7 @@ function split(data) {
 
 // thingsHtml renders 进行中的事 from a GET /api/planner/fronts answer: the
 // heading with how many lines, "Planner 总览", then a row per line. With no
-// ledger read (another node's Planner) it is the first row alone.
+// ledger read yet it is the first row alone.
 export function thingsHtml(data, now = Date.now()) {
   const { fronts, by } = split(data);
   const writable = !!(data && data.writable);
@@ -643,14 +644,14 @@ export function otherItemsHtml(data) {
 // and the phone's folded left block: the lines in progress, the patrol's
 // items and the items under no line, and whether a session fixing one of
 // the patrol's findings has a result not looked at (news); known false
-// before a read, and while the page shows another node's Planner.
+// before a read.
 export function frontCounts() {
   const { fronts, loose, patrol } = split(last);
   return { known: !!last, things: fronts.length, patrol: patrol.length, loose: loose.length, news: patrol.some((it) => fixerOf(it)?.status === 'new') };
 }
 
 // frontsWritable reports whether this page may write to the ledger and to
-// its lines' sessions (the gateway's `writable`: straight from loopback).
+// its lines' sessions (the gateway's `writable`).
 export const frontsWritable = () => !!(last && last.writable);
 
 // tell says what the ledger now holds to the rest of the left column: which
@@ -787,9 +788,8 @@ function follow(el) {
   });
 }
 
-// refreshFronts reads the ledger and repaints. Another node's Planner has
-// no ledger this page can read: 进行中的事 is then "Planner 总览" alone, and
-// every session of that node lists under 其他.
+// refreshFronts reads the ledger of the node whose Planner the page shows,
+// and repaints.
 export function refreshFronts() {
   const p = readFronts();
   reading = p;
@@ -810,14 +810,11 @@ export async function frontsRead() {
 async function readFronts() {
   if (!mount) return;
   const g = ++gen;
-  if (!isLocalNode(plannerHost.node)) {
-    last = null;
-    paint();
-    return;
-  }
+  const host = plannerHost.node;
   try {
-    const data = await fetchJSON(NZ_CONTRACT.API.planner_fronts, { timeoutMs: 8000 });
-    if (g !== gen) return;
+    const data = await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner_fronts), { timeoutMs: 8000 });
+    // An answer for the node shown before is not this one's ledger.
+    if (g !== gen || host !== plannerHost.node) return;
     let list = Array.isArray(data.fronts) ? data.fronts : [];
     for (const [id, h] of held) {
       if (g > h.upTo) held.delete(id);
@@ -835,13 +832,30 @@ async function readFronts() {
     if (openId && !(data.fronts || []).some((f) => f.id === openId)) openId = '';
     if (editId && !(data.fronts || []).some((f) => f.id === editId)) editId = '';
   } catch (e) {
-    if (g !== gen) return;
-    // No such route is a gateway with no ledger: none, known. Anything else
-    // leaves the last read: a blip must not empty the column.
+    if (g !== gen || host !== plannerHost.node) return;
+    // No such route is a gateway with no ledger, or a node of a version
+    // that does not serve its ledger to another's page: none, known.
+    // Anything else leaves the last read: a blip must not empty the column.
     if (e && e.status === 404) last = { fronts: [], items: [], writable: false };
   }
   paint();
 }
+
+// Another node's Planner: its ledger, read afresh (planner_view.js asks).
+// What this page held ahead of the last node's ledger, and what it had
+// opened of it, goes with it.
+nzBus.addEventListener('planner:node', () => {
+  last = null;
+  held.clear();
+  heldItems.clear();
+  heldDoing.clear();
+  drafts.clear();
+  openId = '';
+  editId = '';
+  openMember = '';
+  openItem = '';
+  if (mount) paint();
+});
 
 // onSubmit takes an item typed in, or an edit saved, in either mount.
 function onSubmit(ev) {
@@ -992,7 +1006,7 @@ async function save(body, failed) {
   paint();
   let ok = true;
   try {
-    const res = await fetchJSON(NZ_CONTRACT.API.planner_fronts, {
+    const res = await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner_fronts), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeoutMs: 8000,
     });
     // The ledger's line is what it holds now.
@@ -1024,9 +1038,14 @@ async function save(body, failed) {
   await refreshFronts();
 }
 
-const postItem = (body) => fetchJSON(NZ_CONTRACT.API.planner_fronts, {
+const postItem = (body) => fetchJSON(plannerAPI(NZ_CONTRACT.API.planner_fronts), {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeoutMs: 8000,
 });
+
+// sameHost reports whether the page still shows the Planner of node host:
+// what a request to another node's ledger answers, or fails with, after the
+// page moved on is not put into the list of the node it shows now.
+const sameHost = (host) => host === plannerHost.node;
 
 // errorText is why the ledger refused, as it said it ("开着的未了事项已有
 // 300 条"), else the failure as fetchJSON words it.
@@ -1052,11 +1071,13 @@ async function strikeItem(id) {
   if (i < 0 || heldItems.has(id)) return;
   const was = items[i];
   const mark = { op: 'done', upTo: Infinity };
+  const host = plannerHost.node;
   heldItems.set(id, mark);
   setItems((list) => list.filter((it) => it.id !== id));
   try {
     await postItem({ item_done: id });
   } catch (e) {
+    if (!sameHost(host)) return;
     if (e.status !== 404) {
       heldItems.delete(id);
       setItems((list) => (list.some((it) => it.id === id) ? list : list.slice(0, i).concat([was], list.slice(i))));
@@ -1078,6 +1099,7 @@ async function addItem(form) {
   const { key, front, ws } = form.dataset;
   const tmp = { id: 'tmp-' + (++tmpSeq), text, front, workspace: ws, from: 'user', created: new Date().toISOString() };
   const mark = { op: 'add', upTo: Infinity, item: tmp };
+  const host = plannerHost.node;
   heldItems.set(tmp.id, mark);
   input.value = '';
   setItems((list) => list.concat([tmp]));
@@ -1086,10 +1108,12 @@ async function addItem(form) {
   if (ws) body.item.workspace = ws;
   try {
     const res = await postItem(body);
+    if (!sameHost(host)) return;
     // The ledger's item takes the place of the one typed.
     mark.item = Object.assign({}, tmp, res);
     setItems((list) => list.filter((it) => it.id !== mark.item.id).map((it) => (it.id === tmp.id ? mark.item : it)));
   } catch (e) {
+    if (!sameHost(host)) return;
     heldItems.delete(tmp.id);
     setItems((list) => list.filter((it) => it.id !== tmp.id));
     // Into the input, or kept for it where a fold has closed over it since.
@@ -1137,13 +1161,16 @@ async function decide(id, choice) {
   const was = gone.map((x) => ({ item: x, at: items.indexOf(x) }));
   for (const x of gone) heldItems.set(x.id, mark);
   const doing = choice === 'do' ? { upTo: Infinity } : null;
+  const host = plannerHost.node;
   if (doing) heldDoing.set(f.ref, doing);
   setItems((list) => list.filter((x) => !gone.includes(x)));
   try {
-    await fetchJSON(NZ_CONTRACT.API.planner_patrol_decide, {
+    await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner_patrol_decide), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeoutMs: 15000,
     });
+    if (!sameHost(host)) return;
   } catch (e) {
+    if (!sameHost(host)) return;
     for (const x of gone) if (heldItems.get(x.id) === mark) heldItems.delete(x.id);
     if (doing && heldDoing.get(f.ref) === doing) heldDoing.delete(f.ref);
     // Each back where it stood, among what the page lists now.

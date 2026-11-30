@@ -70,11 +70,14 @@ func (a *askRig) item(id string) notify.Item {
 	return it
 }
 
+// wantExpired: the ask naming a task closed by the gateway for why, and is
+// still one "等你" shows as expired (not Quiet): the user answered in the
+// session, the card says where their answer went.
 func (a *askRig) wantExpired(id, why string) {
 	a.t.Helper()
 	it := a.item(id)
-	if it.State != notify.StateClosed || it.ClosedBy != notify.ClosedByAuto || it.ClosedWhy != why {
-		a.t.Fatalf("item = state %s by %s why %q, want closed by auto, %q", it.State, it.ClosedBy, it.ClosedWhy, why)
+	if it.State != notify.StateClosed || it.ClosedBy != notify.ClosedByAuto || it.ClosedWhy != why || it.Quiet {
+		a.t.Fatalf("item = state %s by %s why %q quiet %v, want closed by auto, %q, shown as expired", it.State, it.ClosedBy, it.ClosedWhy, it.Quiet, why)
 	}
 }
 

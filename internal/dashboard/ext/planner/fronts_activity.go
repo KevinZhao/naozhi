@@ -24,8 +24,8 @@ import (
 // (note.Notes.Activity): the last 30 days, at most 200. A line that is over
 // answers too, while the ledger keeps it.
 //
-// It reads like the ledger does: to any caller past the page's auth, and
-// not through a reverse node's `api` routes.
+// It reads like the ledger does: to any caller past the page's auth, a
+// primary's page through the node's `api` routes among them.
 
 // activityEntry is one thing done, with how the user reads its session.
 type activityEntry struct {

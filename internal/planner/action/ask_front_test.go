@@ -151,7 +151,7 @@ func TestAskFrontOnceADay(t *testing.T) {
 
 // A line's question of an earlier day that was never answered gives way to
 // the new one: the line keeps one card, the latest, and the old one closes
-// saying why, as a question settled elsewhere does.
+// saying why, with nothing for "要你处理" to show of it.
 func TestAskFrontReplacesYesterdays(t *testing.T) {
 	a := newLineAsks(t)
 	a.ask(tripAsk)
@@ -164,8 +164,8 @@ func TestAskFrontReplacesYesterdays(t *testing.T) {
 	if len(cards) != 1 || cards[0].Title != "酒店订哪家？" || cards[0].Why != "Planner 问你" {
 		t.Fatalf("open questions about the line = %+v, want the new one alone", cards)
 	}
-	if it, _ := a.inbox.Item(old.ID); it.State != notify.StateClosed || it.ClosedWhy != askSuperseded || it.Decision.Answer != "" {
-		t.Errorf("yesterday's question = %+v, want closed as superseded, unanswered", it)
+	if it, _ := a.inbox.Item(old.ID); it.State != notify.StateClosed || it.ClosedWhy != askSuperseded || !it.Quiet || it.Decision.Answer != "" {
+		t.Errorf("yesterday's question = %+v, want closed quietly as superseded, unanswered", it)
 	}
 }
 
@@ -258,11 +258,18 @@ func (a *lineAsks) sessions(id string, keys ...string) {
 }
 
 // closed is the question card id as the inbox keeps it, which must be
-// closed unanswered for why.
+// closed unanswered for why, and cleared (Quiet): the user spoke or ended
+// the line themselves, so "要你处理" has no expired card to show for it,
+// while the item — what the line's conversation shows — keeps the question
+// and why it closed.
 func (a *lineAsks) closed(id, why string) {
 	a.t.Helper()
-	if it, _ := a.inbox.Item(id); it.State != notify.StateClosed || it.ClosedWhy != why || it.Decision.Answer != "" {
+	it, _ := a.inbox.Item(id)
+	if it.State != notify.StateClosed || it.ClosedWhy != why || it.Decision.Answer != "" || it.Title == "" {
 		a.t.Errorf("the question = %+v, want closed unanswered: %s", it, why)
+	}
+	if !it.Quiet {
+		a.t.Errorf("the question closed for %q is still one to show as expired", why)
 	}
 }
 
@@ -308,6 +315,37 @@ func TestAskFrontExpiresOnceTheUserSpoke(t *testing.T) {
 	// The same day the Planner is told what came of it.
 	if got := a.ask(costAsk2); !strings.Contains(got, "今天这件事已经问过用户") || !strings.Contains(got, "没等到回答就过期了："+expiredLineSaid) {
 		t.Errorf("receipt = %q", got)
+	}
+}
+
+// A question naming a line and one of its sessions closes one way once the
+// user spoke in that session: cleared, whether their picking an answer
+// found it or the sweep at the turn's end did.
+func TestAskFrontAndTaskClosesOneWay(t *testing.T) {
+	const both = `{"type":"ask","front":"cost","task":"` + dashKey + `","question":"退不退？","options":["退掉","先不动"]}`
+	for _, by := range []string{"an answer picked", "the turn's end"} {
+		t.Run(by, func(t *testing.T) {
+			a := newLineAsks(t)
+			a.sessions("cost", dashKey)
+			typed := map[string]time.Time{}
+			a.r.cfg.UserTyped = func(key string, since time.Time) bool { return typed[key].After(since) }
+			a.r.cfg.Relay = func(key, text string) error { t.Errorf("relayed %q to %s", text, key); return nil }
+			if got := a.ask(both); got != "" {
+				t.Fatalf("receipt = %s, want the question asked", got)
+			}
+			card := a.open("cost")[0]
+			a.now = a.now.Add(time.Minute)
+			typed[dashKey] = a.now
+			a.now = a.now.Add(time.Minute)
+			if by == "an answer picked" {
+				if err := a.inbox.Decide(card.ID, "退掉"); !errors.Is(err, notify.ErrExpired) {
+					t.Fatalf("an answer after the user's own message = %v, want expired", err)
+				}
+			} else {
+				a.r.Result(dashKey, "好，退两台。")
+			}
+			a.closed(card.ID, expiredLineSaid)
+		})
 	}
 }
 

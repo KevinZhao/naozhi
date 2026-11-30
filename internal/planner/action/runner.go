@@ -2911,8 +2911,8 @@ func (r *Runner) askableFront(id string) error {
 
 // askSuperseded is why a line's question of an earlier day, never answered,
 // closed: the Planner asked about the line again, and the line has one
-// question open. "要你处理" shows it for a while, as it shows any question
-// that closed without an answer.
+// question open. The new card stands in its place, so "要你处理" does not
+// show it as expired (notify.Settle); the line's conversation keeps it.
 const askSuperseded = "Planner 就这件事重新问了"
 
 // askLine opens it, a line's question (its Source the line's), unless the
@@ -2932,7 +2932,7 @@ func (r *Runner) askLine(it notify.Item) error {
 		}
 		// One answered or closed meanwhile is no card to give way: the next
 		// round opens the new one. One being answered right now stays.
-		if err := r.cfg.Inbox.Expire(prev.ID, askSuperseded); errors.Is(err, notify.ErrPending) {
+		if err := r.cfg.Inbox.Settle(prev.ID, askSuperseded); errors.Is(err, notify.ErrPending) {
 			return refused{fmt.Errorf("这件事上一次的提问（「%s」）用户正在回答，这个提问没有发出；等他的回答", textutil.TruncateRunes(prev.Title, labelRunes))}
 		}
 	}
@@ -2990,7 +2990,14 @@ func (r *Runner) decideAsk(it notify.Item, a notify.Action) error {
 	if it.Decision == nil || json.Unmarshal(it.Decision.Payload, &c) != nil {
 		return errors.New("ask card: unreadable payload")
 	}
-	if why := cmp.Or(r.expiry(c.Task, it.Created), r.lineExpiry(c.Front, "", it.Created)); why != "" {
+	// The line's reasons first, as the sweep has them (expireAsks): a
+	// question naming a line and a session of it closes the same way
+	// whichever of the two finds that the user spoke there.
+	if why := r.lineExpiry(c.Front, "", it.Created); why != "" {
+		slog.Info("planner actions: an answer to an expired ask not sent", "task", c.Task, "front", c.Front, "why", why)
+		return notify.Expired{Why: why, Quiet: true}
+	}
+	if why := r.expiry(c.Task, it.Created); why != "" {
 		slog.Info("planner actions: an answer to an expired ask not sent", "task", c.Task, "front", c.Front, "why", why)
 		return notify.Expired{Why: why}
 	}
@@ -3080,7 +3087,11 @@ const (
 )
 
 // Why a line's question (an ask naming a front, D151) closed without an
-// answer, as the line's conversation records it.
+// answer, as the line's conversation and its 活动 record it. Either is the
+// user's own doing — they said what they wanted, or ended the line — so
+// the card is cleared from "要你处理" rather than shown there as expired
+// (notify.Settle, D153); an ask naming a task that expired (expiry) still
+// shows there, saying why.
 const (
 	expiredLineSaid = "你已在对话里说了"
 	expiredLineOver = "这件事已经结束"
@@ -3137,7 +3148,7 @@ func (r *Runner) expireLine(id, why string) {
 		if it.State != notify.StateOpen {
 			continue
 		}
-		if err := r.cfg.Inbox.Expire(it.ID, why); err == nil {
+		if err := r.cfg.Inbox.Settle(it.ID, why); err == nil {
 			slog.Info("planner actions: a line's ask expired", "front", id, "why", why)
 		}
 	}

@@ -5,7 +5,8 @@
 // decision cards answer through /api/inbox/decide; a dispatched session
 // waiting on your word with no answers to pick from takes it in a reply box
 // on its card, sent to that session through POST /api/planner/fronts/send;
-// below them, for a while, the questions that expired and why, §15.14 ④),
+// below them, for a while, the questions that expired and why, §15.14 ④,
+// but not one you settled yourself, which is cleared, D153),
 // 进行中的事 (fronts.js: "Planner 总览" and a row per line of work, which
 // scroll among themselves) and 其他, folded to one line that counts what it
 // holds: the ledger's items under no line and the patrol's (fronts.js), the
@@ -72,7 +73,7 @@ import { decisionActsHtml, decorateEvents, noteWorkspaces, paintSessionCards, re
 import { clearAck, clearPending, mountComposer, noteAck, notePlannerStatus, openPlannerSession, showPlannerHome, showPlannerLeft } from './planner_chat.js';
 import './planner_thing.js';
 import { onSessionsApplied } from './session_list.js';
-import { countHeadHtml, ensureTasks, inProgress, mountTasks, newResultIds, newResults, refreshTasks, revealTask, taskCounts, taskOf } from './tasks.js';
+import { countHeadHtml, ensureTasks, mountTasks, newResultIds, newResults, refreshTasks, revealTask, taskCounts, taskOf } from './tasks.js';
 import { frontCounts, frontsRead, frontsWritable, mountFronts, openThing, openThingRead, paintFronts, refreshFronts, revealFixer, shownThing, thingName, thingOf } from './fronts.js';
 import { initPlannerResize } from './planner_resize.js';
 import { custody, holdCustodyPaused, refreshCustody, setCustodyPaused } from './custody.js';
@@ -117,7 +118,6 @@ const pl = {
   // 'unread' (not yet), 'read', or 'failed' (offline, or the read failed).
   openState: 'unread',
   expired: [], // the questions closed without an answer lately (expiredHtml)
-  tasksActive: null, // the dispatched sessions not done, as last listed; null before a list
   notice: '', // the notice a push or link opened, shown in 要你处理 (waitListHtml)
   // otherOpen is whether 其他 is unfolded: kept here, so a repaint leaves
   // it; a reload starts folded again.
@@ -257,11 +257,11 @@ const replies = new Map();
 const replyDrafts = new Map();
 
 // repliable reports whether card it takes a typed reply: a dispatched
-// session's question to you, on the machine this page may send from (the
-// gateway takes a message to a line's session only straight from loopback,
-// which the ledger's `writable` says).
+// session's question to you, where the gateway of the Planner shown takes a
+// message to a line's session from this page (the ledger's `writable`; a
+// node of an older version says no).
 function repliable(it) {
-  return it.kind === 'question' && !it.decision && !!it.unit && isLocalNode(it.node) &&
+  return it.kind === 'question' && !it.decision && !!it.unit &&
     String(it.source || '').startsWith(REPORT_SOURCE) && frontsWritable();
 }
 
@@ -294,11 +294,11 @@ function replyHtml(it, ref) {
 // (planner_thing.js), not at the end of the Planner's own.
 const ASK_FRONT = 'ask:front:';
 
-// askLine is the line of work question it is about, '' for any other item
-// and for another node's (its ledger is not this page's to read).
+// askLine is the line of work question it is about, '' for any other item.
+// The items listed and the ledger read are the same node's, the Planner's.
 function askLine(it) {
   const src = String(it.source || '');
-  return src.startsWith(ASK_FRONT) && isLocalNode(it.node) ? src.slice(ASK_FRONT.length) : '';
+  return src.startsWith(ASK_FRONT) ? src.slice(ASK_FRONT.length) : '';
 }
 
 // lineOf is the line of work item it is about: the one the Planner asked
@@ -395,18 +395,15 @@ function waitListHtml() {
 // counts nowhere and has nothing to press but its session.
 const EXPIRED_MS = 12 * 3600 * 1000;
 
-// ASK_SUPERSEDED is why a line's question closed when the Planner asked
-// about the line again (planner/action askSuperseded): the new card took
-// its place.
-const ASK_SUPERSEDED = 'Planner 就这件事重新问了';
-
 // expiredOf picks those questions from GET /api/inbox's closed items, each
-// with its node. Not a line's question a new one took the place of: the new
-// card is listed, and this one would be a second about the line with
-// nothing to press (the line's conversation keeps it).
+// with its node. Not one the gateway closed quietly (notify Settle, D153):
+// a line's question you settled yourself — you said what you wanted in its
+// conversation, or ended the line — or that a new one took the place of.
+// There is nothing to tell you of it; the line's conversation and its 活动
+// keep what was asked and why it closed.
 function expiredOf(closed) {
   const now = Date.now();
-  return closed.filter((it) => it.kind === 'question' && it.closed_why && !(askLine(it) && it.closed_why === ASK_SUPERSEDED) &&
+  return closed.filter((it) => it.kind === 'question' && it.closed_why && !it.quiet &&
     now - (Date.parse(it.closed_at) || 0) < EXPIRED_MS);
 }
 
@@ -450,9 +447,8 @@ export function actionListHtml(max = Infinity) {
 }
 
 // paintLeftToggle writes the phone's folded left block: 要你处理 N · 事 M,
-// the badge's count and the lines of work in progress. For a node whose
-// ledger this page cannot read it counts that node's dispatched sessions in
-// progress instead (任务 M). Known to hold nothing at all (no item by the
+// the badge's count and the lines of work in progress, of the node whose
+// Planner the page shows. Known to hold nothing at all (no item by the
 // badge, no line, no task, done ones neither, nothing the ledger lists
 // under no line, no expired question saying why) the block takes no row:
 // pl-left-none hides it on a phone while it is folded. Until all of it is
@@ -464,12 +460,10 @@ function paintLeftToggle() {
   const n = actionItems().length;
   const f = frontCounts();
   const t = taskCounts();
-  const local = isLocalNode(plannerHost.node);
   // A count not read yet (or not readable) is left out rather than said as 0.
-  const text = (pl.openState === 'read' ? '要你处理 ' + n : '要你处理') + ' · ' +
-    (local ? (f.known ? '事 ' + f.things : '事') : (pl.tasksActive === null ? '任务' : '任务 ' + pl.tasksActive));
+  const text = (pl.openState === 'read' ? '要你处理 ' + n : '要你处理') + ' · ' + (f.known ? '事 ' + f.things : '事');
   if (el.textContent !== text) el.textContent = text;
-  const none = !n && inbox.badge === 0 && !pl.expired.length && t.known && !t.all && (!local || (f.known && !f.things && !f.patrol && !f.loose));
+  const none = !n && inbox.badge === 0 && !pl.expired.length && t.known && !t.all && f.known && !f.things && !f.patrol && !f.loose;
   $('planner-main')?.classList.toggle('pl-left-none', none);
 }
 
@@ -553,7 +547,7 @@ async function sendReply(form) {
   try {
     // Reopening a session put away waits its turn at the gateway: well past
     // fetchJSON's default.
-    await fetchJSON(NZ_CONTRACT.API.planner_fronts_send, {
+    await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner_fronts_send), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: it.unit, text }), timeoutMs: 60000,
     });
   } catch (e) {
@@ -889,8 +883,7 @@ function onHostChanged() {
   // What was held was the last node's.
   gone.clear();
   pauseHold = null;
-  // The last node's tasks are not this one's, nor what was replied there.
-  pl.tasksActive = null;
+  // What was replied was replied on the last node.
   replies.clear();
   replyDrafts.clear();
   remoteSeen = null;
@@ -1818,9 +1811,7 @@ nzBus.addEventListener('inbox:count', (e) => {
 });
 // The folded 其他 line and the phone's folded left block count what the
 // tasks' list holds.
-nzBus.addEventListener('tasks:list', (e) => {
-  const tasks = (e.detail && Array.isArray(e.detail.tasks)) ? e.detail.tasks : [];
-  pl.tasksActive = tasks.filter(inProgress).length;
+nzBus.addEventListener('tasks:list', () => {
   paintOther();
   paintLeftToggle();
   if (!pl.host) return;
@@ -1885,8 +1876,8 @@ document.addEventListener('toggle', (e) => {
 // renderer opens every link in a new tab, which would load the dashboard a
 // second time, and outside the window of an installed app. A modified
 // click is the browser's. With another node's Planner shown the brief is
-// that node's: its session opens as that node's, and its line of work,
-// which only that node's ledger has, is not looked for in this one's.
+// that node's: its session opens as that node's, and its line of work is
+// looked for in the ledger the page shows, which is that node's too.
 document.addEventListener('click', (e) => {
   const a = e.target.closest?.('.pl-brief a[href^="#"]');
   if (!a || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -1894,10 +1885,6 @@ document.addEventListener('click', (e) => {
   let hash = a.getAttribute('href');
   if (hostRemote()) {
     const params = new URLSearchParams(hash.slice(1));
-    if (params.has('thing')) {
-      showToast('这件事在 ' + hostName() + ' 上，到那台机器的页面上看', 'info');
-      return;
-    }
     if (params.get('session') && !params.has('node')) {
       params.set('node', plannerHost.node);
       hash = '#' + params.toString();
