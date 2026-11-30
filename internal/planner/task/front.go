@@ -66,6 +66,10 @@ type FrontSession struct {
 	// Finding is the patrol finding it was dispatched to fix, "" for none:
 	// such a session is on no line and lists under the patrol's.
 	Finding string `json:"finding,omitempty"`
+	// ResultAt is when it last had a result for the user (Task.ResultAt):
+	// what a Status of new is as of. Zero with no row, and where Status was
+	// not asked for. Not for the page, which shows the status alone.
+	ResultAt time.Time `json:"-"`
 }
 
 // sessionsView is one read of what the sessions of the lines are made of:
@@ -112,7 +116,7 @@ func (b *Board) session(v sessionsView, key string) FrontSession {
 	if v.rows != nil {
 		s.Status = StatusIdle
 		if t, listed := v.rows[key]; listed {
-			s.Status, s.Task = status(t), t.State
+			s.Status, s.Task, s.ResultAt = status(t), t.State, t.ResultAt
 		}
 	}
 	if s.Title == "" && !s.Live && m.Reap != nil {

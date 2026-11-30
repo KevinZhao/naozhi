@@ -1786,15 +1786,16 @@ export function openPlannerPanel() {
   if (kept.key) openPlannerSession(kept.key, { thing: kept.id, thingName: thingName(kept.id) });
 }
 
-// showThingOnPage opens line id's conversation on the Planner page: from
-// the drawer, which shows the Planner's own conversation only, a card that
-// jumps to a line goes to the page for it.
-export async function showThingOnPage(id) {
+// showThingOnPage opens line id's conversation on the Planner page, at
+// session key of it when one is given: from the drawer, which shows the
+// Planner's own conversation only, a card that jumps to a line goes to the
+// page for it, and so does a link to a line from any view.
+export async function showThingOnPage(id, key = '') {
   if (pl.host !== 'page') shell.setActivityView('planner');
   // The page just opened is still reading the ledger; a line it does not
   // list is asked for once more (openThingRead).
   await frontsRead();
-  if (ui.activeView === 'planner') await openThingRead(id);
+  if (ui.activeView === 'planner') await openThingRead(id, key);
 }
 
 // closePlannerPanel runs on leaving the page (ui.activeView already moved):
@@ -1850,6 +1851,12 @@ nzBus.addEventListener('tasks:reveal', async (e) => {
   const ids = d.news ? newResultIds() : [];
   const key = d.id || ids.find((id) => thingOf(id)) || ids[0] || '';
   if (key) showSession(key, false);
+});
+// A link to a line of work (notify.js: the morning brief names the line a
+// question or a new result is about) opens the page on it.
+nzBus.addEventListener('planner:thing-link', (e) => {
+  const d = e.detail || {};
+  if (d.id) showThingOnPage(d.id, d.key || '');
 });
 // No list of the tasks could be read: 其他 says so.
 nzBus.addEventListener('tasks:failed', paintOther);

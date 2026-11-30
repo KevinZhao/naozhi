@@ -115,6 +115,10 @@ var (
 	ErrNoFront = errors.New("没有这条工作线")
 	// ErrPatrolSource is a new source for an item the patrol filed.
 	ErrPatrolSource = errors.New("巡查记的未了事项按出处认，出处不能改；要换出处就用 done 了结它，再记一条新的")
+	// ErrPatrolListed is an item for a patrol finding that is no open item:
+	// a medium or large one waits on the user's say in the page's list
+	// (§15.24, D151), and whoever wrote the item is told so.
+	ErrPatrolListed = errors.New("这条巡查发现是 M / L 的，列在“其他 · 巡查”里等用户逐条处置，不记成未了事项；用户点“做”之后才是")
 )
 
 // PatrolSource opens the source of the item a deep check's finding is

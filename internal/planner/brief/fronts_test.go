@@ -8,6 +8,7 @@ import (
 
 	"github.com/naozhi/naozhi/internal/planner/activity"
 	"github.com/naozhi/naozhi/internal/planner/front"
+	"github.com/naozhi/naozhi/internal/planner/task"
 )
 
 // tidied is a briefer with the ledger and the morning tidy wired: fronts is
@@ -30,15 +31,18 @@ func (f *fixture) tidyBriefer(td *tidied) *Briefer {
 
 // TestMorningTidy (§15.18, D133): a due brief first sends the Planner the
 // sessions that moved, by key, and waits for that turn; the brief written
-// once it is over leads with the lines of work as the ledger then has them.
-// The tidy is asked for once a day.
+// once it is over names a result's line by the ledger as it then is, and
+// does not restate where the lines stand (§15.24, D152). The tidy is asked
+// for once a day.
 func TestMorningTidy(t *testing.T) {
 	f := newFixture(t)
 	f.output(at(2, 21, 0), "dashboard:direct:a:general", "ws1", activity.Activity{Type: activity.TypeOutput, Path: "plan.md"})
 	f.output(at(2, 22, 0), "task:ab12", "ws1", activity.Activity{Type: activity.TypeOutput, Path: "out.md"})
+	// Neither has been looked at; the dispatched one is on no line yet.
+	f.loose = []task.FrontSession{fresh("task:ab12", "改路线图", at(2, 22, 0)), fresh("dashboard:direct:a:general", "排期草稿", at(2, 21, 0))}
 	f.now = at(3, 8, 30)
 	td := &tidied{started: true, running: true, fronts: []front.Front{
-		{ID: "jd-tgw", Name: "JD TGW 迁移", State: "方案被否", Next: "改路线图", Waiting: "等客户", Updated: at(2, 18, 0)},
+		{ID: "migration", Name: "某项迁移", State: "方案被否", Next: "改路线图", Waiting: "等对方", Updated: at(2, 18, 0)},
 	}}
 	b := f.tidyBriefer(td)
 
@@ -69,27 +73,29 @@ func TestMorningTidy(t *testing.T) {
 		t.Fatalf("while the tidy runs: pushes %d, asked %d", len(f.pushes), len(td.asked))
 	}
 
-	// The Planner moved the line on and found a new one; its turn is over.
+	// The Planner moved the line on, put the dispatched session on it and
+	// found a new line; its turn is over.
 	td.running = false
 	td.fronts = []front.Front{
-		{ID: "jd-tgw", Name: "JD TGW 迁移", State: "路线图已改", Next: "发给客户", Updated: at(3, 8, 32)},
-		{ID: "blog", Name: "trn2 blog", State: "草稿完成", Updated: at(1, 8, 0).AddDate(0, 0, -3)},
+		{ID: "migration", Name: "某项迁移", State: "路线图已改", Next: "发给对方", Sessions: []string{"task:ab12"}, Updated: at(3, 8, 32)},
+		{ID: "write-up", Name: "某篇文章", State: "草稿完成", Updated: at(1, 8, 0).AddDate(0, 0, -3)},
 	}
+	f.members = map[string][]task.FrontSession{"migration": {fresh("task:ab12", "改路线图", at(2, 22, 0))}}
+	f.loose = f.loose[1:]
 	f.now = at(3, 8, 33)
 	b.Check()
 	got := b.Recent(1)
 	if len(f.pushes) != 1 || len(got) != 1 {
 		t.Fatalf("after the tidy: pushes %d, briefs %d", len(f.pushes), len(got))
 	}
-	want := "自 11/2 08:33 以来：工作线 2 · 完成 1 · 你开的会话有新输出 1\n" +
-		"\n### 工作线（2）\n" +
-		"- **JD TGW 迁移**：路线图已改 → 发给客户\n" +
-		"- **trn2 blog**：草稿完成 · 5 天没动\n" +
-		"\n### 完成的（1）\n"
-	if !strings.HasPrefix(got[0].Markdown, want) {
-		t.Errorf("markdown:\n%s\nwant it to start:\n%s", got[0].Markdown, want)
+	want := "自 11/2 08:33 以来：新结果 2\n" +
+		"\n### 新结果（2）\n" +
+		"- [「某项迁移」](#planner&thing=migration&at=task%3Aab12) · 改路线图\n" +
+		"- [排期草稿](#session=dashboard%3Adirect%3Aa%3Ageneral)\n"
+	if got[0].Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", got[0].Markdown, want)
 	}
-	if got[0].Counts.Fronts != 2 || got[0].Counts.Yours != 1 || got[0].Counts.Done != 1 {
+	if got[0].Counts.Fronts != 2 || got[0].Counts.Yours != 1 || got[0].Counts.Done != 1 || got[0].Counts.Results != 2 || got[0].Counts.ResultsNews != 2 {
 		t.Errorf("counts = %+v", got[0].Counts)
 	}
 	b.Check()
@@ -105,6 +111,7 @@ func TestMorningTidyNoWait(t *testing.T) {
 	t.Run("the Planner is off", func(t *testing.T) {
 		f := newFixture(t)
 		f.output(at(2, 21, 0), "dashboard:direct:a:general", "ws1", activity.Activity{Type: activity.TypeOutput, Path: "plan.md"})
+		f.loose = []task.FrontSession{fresh("dashboard:direct:a:general", "排期草稿", at(2, 21, 0))}
 		f.now = at(3, 8, 30)
 		td := &tidied{started: false}
 		f.tidyBriefer(td).Check()
@@ -115,6 +122,7 @@ func TestMorningTidyNoWait(t *testing.T) {
 	t.Run("the tidy outlasts its wait", func(t *testing.T) {
 		f := newFixture(t)
 		f.output(at(2, 21, 0), "dashboard:direct:a:general", "ws1", activity.Activity{Type: activity.TypeOutput, Path: "plan.md"})
+		f.loose = []task.FrontSession{fresh("dashboard:direct:a:general", "排期草稿", at(2, 21, 0))}
 		f.now = at(3, 8, 30)
 		td := &tidied{started: true, running: true}
 		b := f.tidyBriefer(td)
@@ -152,15 +160,16 @@ func TestMorningTidyNoWait(t *testing.T) {
 	})
 }
 
-// A session that opened many PRs is one line that counts them; a few are
-// linked as before.
+// Another node's session that opened many PRs is one line that counts
+// them; a few are linked. (This node's sessions are said by their results
+// not looked at, not by what they put out.)
 func TestDonePRsCounted(t *testing.T) {
 	f := newFixture(t)
 	for i := range maxPRLinks + 2 {
-		f.output(at(2, 21, i), "dashboard:direct:many:general", "ws1",
+		f.output(at(2, 21, i), "node2/dashboard:direct:many:general", "ws1",
 			activity.Activity{Type: activity.TypePR, URL: fmt.Sprintf("https://github.com/o/r/pull/%d", 100+i)})
 	}
-	f.output(at(2, 22, 0), "dashboard:direct:few:general", "ws1", activity.Activity{Type: activity.TypePR, URL: "https://github.com/o/r/pull/7"})
+	f.output(at(2, 22, 0), "node2/dashboard:direct:few:general", "ws1", activity.Activity{Type: activity.TypePR, URL: "https://github.com/o/r/pull/7"})
 	f.now = at(3, 8, 30)
 	b := f.briefer(nil, nil)
 	b.Check()
@@ -177,54 +186,107 @@ func TestDonePRsCounted(t *testing.T) {
 	}
 }
 
-// The brief lists the first three open items of a line under it and counts
-// the rest (§15.23, D143); a line with none reads as before, and the items
-// under no line are left to the Planner page. What the project patrol filed
-// under a line is neither listed nor counted there: the page lists those
-// apart, and the count is the one a line's row shows (§15.24).
-func TestFrontItems(t *testing.T) {
+// TestNewResults (§15.24, D152): 新结果 is what the user has yet to look at,
+// a line of work a line whatever number of its sessions have a result, the
+// most recently active of them the one the line opens at; then the sessions
+// on no line. A session that finished in the window and was looked at since
+// is not there, and a result older than the window that still waits is —
+// listed for as long as the 任务 list keeps one in sight, and by itself no
+// reason for a brief: an earlier one said it.
+func TestNewResults(t *testing.T) {
 	f := newFixture(t)
-	f.output(at(2, 22, 0), "task:ab12", "ws1", activity.Activity{Type: activity.TypeOutput, Path: "out.md"})
+	// Finished in the window, and looked at since.
+	f.output(at(2, 22, 0), "task:seen", "ws1", activity.Activity{Type: activity.TypeOutput, Path: "out.md"})
 	f.now = at(3, 8, 30)
-	td := &tidied{fronts: []front.Front{
+	f.fronts = []front.Front{
 		{ID: "gateway-refactor", Name: "网关重构", State: "迁了一半", Updated: at(2, 18, 0)},
-		{ID: "docs", Name: "文档", Updated: at(2, 17, 0)},
-	}}
-	b := f.tidyBriefer(td)
-	var items []front.Item
-	for i := 1; i <= 5; i++ {
-		items = append(items, front.Item{ID: fmt.Sprintf("i000000%d", i), Text: fmt.Sprintf("第 %d 件 *没做完* 的事", i), Front: "gateway-refactor"})
+		{ID: "docs", Name: "文档", Sessions: []string{"task:seen"}, Updated: at(2, 17, 0)},
+		{ID: "cost-tracking", Name: "费用跟踪", Updated: at(2, 16, 0)},
 	}
-	items = append(items, front.Item{ID: "i0000009", Text: "没归线的", Workspace: "ws1"})
-	// The patrol's, oldest of the line: they would lead its list.
-	items = append([]front.Item{
-		{ID: "i0000007", Text: "分支放了 3 天没开 PR", Front: "gateway-refactor", From: front.FromPatrol, Source: "check:branch"},
-		{ID: "i0000008", Text: "巡查记在文档线上的", Front: "docs", From: front.FromPatrol, Source: "check:dirty"},
-	}, items...)
-	b.cfg.Items = func() []front.Item { return items }
+	// It finished last week, before the window.
+	old := fresh("task:old", "上周的报表", at(2, 12, 0).AddDate(0, 0, -3))
+	f.members = map[string][]task.FrontSession{
+		"gateway-refactor": {fresh("task:new1", "迁移脚本", at(2, 22, 0)), fresh("task:new2", "补测试", at(2, 21, 0)), fresh("task:new3", "改文档", at(2, 20, 0))},
+		"docs":             {{Key: "task:seen", Title: "看过了的", Status: task.StatusIdle}, {Key: "task:busy", Title: "在跑的", Status: task.StatusRunning}},
+		"cost-tracking":    {{Key: "task:wait", Title: "等你的", Status: task.StatusWaiting}, old},
+	}
+	f.loose = []task.FrontSession{{Key: "task:idle", Title: "空闲的", Status: task.StatusIdle}, fresh("task:fix1", "巡查派去修的", at(2, 23, 0))}
+	b := f.briefer(nil, nil)
 	b.Check()
 	got := b.Recent(1)
-	if len(got) != 1 {
-		t.Fatalf("briefs = %d", len(got))
+	if len(got) != 1 || len(f.pushes) != 1 {
+		t.Fatalf("briefs %d, pushes %d", len(got), len(f.pushes))
 	}
-	want := "\n### 工作线（2）\n" +
-		"- **网关重构**：迁了一半\n" +
-		"  - 未了：第 1 件 ＊没做完＊ 的事\n" +
-		"  - 未了：第 2 件 ＊没做完＊ 的事\n" +
-		"  - 未了：第 3 件 ＊没做完＊ 的事\n" +
-		"  - …另有 2 条\n" +
-		"- **文档**\n" +
-		"\n### "
-	if !strings.Contains(got[0].Markdown, want) {
-		t.Errorf("markdown:\n%s\nwant it to hold:\n%s", got[0].Markdown, want)
+	const oldLine = "- [「费用跟踪」](#planner&thing=cost-tracking&at=task%3Aold) · 上周的报表\n"
+	want := "自 11/2 08:30 以来：新结果 3\n" +
+		"\n### 新结果（3）\n" +
+		"- [「网关重构」](#planner&thing=gateway-refactor&at=task%3Anew1) · 迁移脚本 等 3 个会话\n" +
+		oldLine +
+		"- [巡查派去修的](#session=task%3Afix1)\n"
+	if got[0].Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", got[0].Markdown, want)
 	}
-	if strings.Contains(got[0].Markdown, "没归线的") {
-		t.Errorf("an item under no line listed:\n%s", got[0].Markdown)
+	if f.pushes[0].Body != "新结果 3" || got[0].Counts.ResultsNews != 2 {
+		t.Errorf("push body %q, counts %+v; want the old result listed and not counted as news", f.pushes[0].Body, got[0].Counts)
 	}
-	if strings.Contains(got[0].Markdown, "没开 PR") || strings.Contains(got[0].Markdown, "巡查记在文档线上的") {
-		t.Errorf("an item the patrol filed is listed under a line:\n%s", got[0].Markdown)
+
+	// The next day the user has looked at what the window brought; the old
+	// one still waits, and alone sends nothing.
+	f.members, f.loose = map[string][]task.FrontSession{"cost-tracking": {old}}, nil
+	f.now = at(4, 8, 30)
+	b.Check()
+	if len(f.pushes) != 1 || b.last.Sent || b.last.Counts.Results != 1 || b.last.Counts.ResultsNews != 0 {
+		t.Fatalf("a result an earlier brief listed made a brief of its own: %+v", b.last)
 	}
-	if got[0].Counts.Fronts != 2 {
-		t.Errorf("counts = %+v", got[0].Counts)
+	// A day with a new result lists the old one with it.
+	later := fresh("task:fix2", "又一个结果", at(4, 20, 0))
+	f.loose = []task.FrontSession{later}
+	f.now = at(5, 8, 30)
+	b.Check()
+	if got = b.Recent(1); len(f.pushes) != 2 || got[0].Markdown != "自 11/4 08:30 以来：新结果 2\n\n### 新结果（2）\n"+oldLine+"- [又一个结果](#session=task%3Afix2)\n" {
+		t.Fatalf("pushes %d, markdown:\n%s", len(f.pushes), got[0].Markdown)
+	}
+	// Past the time a result not looked at is kept in sight, the session of
+	// a line is no longer said: the line stays, and so would it, for good.
+	f.now = at(9, 8, 30)
+	b.Check()
+	if len(f.pushes) != 2 || b.last.Day != "2026-11-09" || b.last.Sent || b.last.Counts.Results != 1 {
+		t.Fatalf("a week on: %+v, want only the later result still listed and nothing sent", b.last)
+	}
+
+	// Every result looked at: nothing to say.
+	f.members, f.loose = nil, nil
+	f.now = at(10, 8, 30)
+	b.Check()
+	if len(f.pushes) != 2 || b.last.Sent || b.last.Counts.Results != 0 {
+		t.Errorf("briefed with every result looked at: %+v", b.last)
+	}
+}
+
+// TestResultsByWindow: where nothing tells what the user has looked at (the
+// Planner is off: no Members), the sessions that finished in the window are
+// the new results, the ones handed out before the user's own.
+func TestResultsByWindow(t *testing.T) {
+	f := newFixture(t)
+	f.turn(at(2, 21, 0), "dashboard:direct:a:general", "ws1", activity.TurnDone)
+	f.output(at(2, 21, 0), "dashboard:direct:a:general", "ws1", activity.Activity{Type: activity.TypeOutput, Path: "plan.md"})
+	f.turn(at(2, 20, 0), "task:ab12", "ws1", activity.TurnDone)
+	f.now = at(3, 8, 30)
+	b := f.briefer(nil, nil)
+	b.cfg.Members = nil
+	b.Check()
+	got := b.Recent(1)
+	if len(got) != 1 || len(f.pushes) != 1 {
+		t.Fatalf("briefs %d, pushes %d: a gateway with the Planner off no longer says what its sessions got done", len(got), len(f.pushes))
+	}
+	want := "自 11/2 08:30 以来：新结果 2\n" +
+		"\n### 新结果（2）\n" +
+		"- [task:ab12](#session=task%3Aab12) · 工作区 ws1 · 11/2 20:00\n" +
+		"- [dashboard:direct:a:general](#session=dashboard%3Adirect%3Aa%3Ageneral) · 工作区 ws1 · 11/2 21:00 · 产出 1 个文件\n"
+	if got[0].Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", got[0].Markdown, want)
+	}
+	if c := got[0].Counts; c.Done != 1 || c.Yours != 1 || c.Results != 2 || c.ResultsNews != 2 {
+		t.Errorf("counts = %+v", c)
 	}
 }

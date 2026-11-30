@@ -15,8 +15,10 @@
 // `counts`) and passes them to onInboxCount.
 //
 // Deep links go the same way: #session=<key>[&node=<id>][&item=<id>] (the
-// morning brief's in-page links, GET /api/planner/briefs) and
-// #planner[&item=<id>] (the macOS notification's link, notify.linkFor).
+// morning brief's in-page links, GET /api/planner/briefs),
+// #planner[&item=<id>] (the macOS notification's link, notify.linkFor) and
+// #planner&thing=<line id>[&at=<key>] (the brief naming a line of work: the
+// Planner page on that line's conversation, at its session key).
 // Such a hash is followed at load once the first sessions list is in, or on
 // hashchange, and is then cleared. A #session link to an unlisted session
 // opens the Planner on its item, or does nothing without one.
@@ -117,9 +119,19 @@ function openPlanner(id) {
   nzBus.dispatchEvent(new CustomEvent('inbox:focus'));
 }
 
-// follow goes to a link or a clicked notification: {key, node, item}.
+// openThing opens the Planner page on line id's conversation, brought to
+// session key of it ('' for its latest). planner_view.js does the showing
+// ('planner:thing-link'): it knows the ledger, which may still be read.
+function openThing(id, key) {
+  if (shell.setActivityView) shell.setActivityView('planner');
+  nzBus.dispatchEvent(new CustomEvent('planner:thing-link', { detail: { id, key } }));
+}
+
+// follow goes to a link or a clicked notification: {key, node, item}, or
+// {thing, at} for a line of work.
 function follow(link) {
-  if (openSession(link.key, link.node)) scrollToNote(link.item);
+  if (link.thing) openThing(link.thing, link.at || '');
+  else if (openSession(link.key, link.node)) scrollToNote(link.item);
   else if (!link.key || link.item) openPlanner(link.item);
 }
 
@@ -138,7 +150,7 @@ function linkFromHash() {
   const key = params.get('session') || '';
   if (!key && !params.has('planner')) return null;
   history.replaceState(history.state, '', location.pathname + location.search);
-  return { key, node: params.get('node') || 'local', item: params.get('item') || '' };
+  return { key, node: params.get('node') || 'local', item: params.get('item') || '', thing: params.get('thing') || '', at: params.get('at') || '' };
 }
 
 let hashLink = linkFromHash();

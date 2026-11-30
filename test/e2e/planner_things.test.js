@@ -777,6 +777,45 @@ for (const from of ['header', 'drawer']) {
   });
 }
 
+// The morning brief names the line a question or a new result is about as
+// a link (#planner&thing=<line id>[&at=<session key>], notify.js): it opens
+// the Planner page on that line's conversation, from another view and as
+// the dashboard loads; a line the ledger no longer lists is said to be
+// over.
+test('a link to a line opens the Planner page on that line\'s conversation', async ({ page }) => {
+  const mock = await open(page);
+  try {
+    await page.click('#abnav-chat');
+    await expect(page.locator('body')).not.toHaveClass(/nz-view-planner/);
+    await page.evaluate(async () => {
+      const { nzBus } = await import('/static/nz_util.js');
+      window.__things = [];
+      nzBus.addEventListener('planner:thing', (e) => window.__things.push(e.detail));
+    });
+    await page.evaluate((k) => { location.hash = 'planner&thing=cost&at=' + encodeURIComponent(k); }, COST_B);
+    await expect(page.locator('body')).toHaveClass(/nz-view-planner/);
+    await expect(page.locator('#pl-thing-name')).toHaveText('费用跟踪');
+    await expect(page.locator('#pl-front .th-row.sel')).toHaveAttribute('data-id', 'cost');
+    // The session the link names is the one the line is brought to.
+    expect((await page.evaluate(() => window.__things)).at(-1)).toEqual({ id: 'cost', name: '费用跟踪', key: COST_B, gone: false });
+    expect(await page.evaluate(() => location.hash)).toBe('');
+
+    // A line that is over since the brief was written.
+    await page.evaluate(() => { location.hash = 'planner&thing=gone-line'; });
+    await expect(page.locator('#toast')).toHaveText('这件事已经结束，或不在台账里');
+    await expect(page.locator('#pl-thing-name')).toHaveText('费用跟踪');
+
+    // As the dashboard loads (a brief's link opens in a new tab).
+    await page.goto('about:blank');
+    await page.goto(mock.url + '/dashboard#planner&thing=trip');
+    await expect(page.locator('body')).toHaveClass(/nz-view-planner/);
+    await expect(page.locator('#pl-thing-name')).toHaveText('出差安排');
+    await expect(page.locator('#pl-front .th-row.sel')).toHaveAttribute('data-id', 'trip');
+  } finally {
+    mock.server.close();
+  }
+});
+
 test('with the page never opened before, a session that moved on since its header read it still opens as its line', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();

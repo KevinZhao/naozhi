@@ -338,7 +338,8 @@ type Patrol interface {
 	// File files the finding as an open item, once: text "" is its title,
 	// line the front it goes under. known is false for a ref no finding
 	// has; filed says the finding has its item (one in a task's hands, or
-	// over, gets none).
+	// over, gets none). A medium or large one gets none either, the patrol
+	// listing it for the user instead: front.ErrPatrolListed.
 	File(ref, text, line string) (known, filed bool, err error)
 	// Pass records that the Planner let the finding be: covered already by
 	// an issue or an open item (a front block's done naming it). known is
@@ -2125,13 +2126,17 @@ func (r *Runner) findingDispatch(d *Dispatch, unasked bool) error {
 // on its own): the gateway files the finding as an open item, so nothing
 // is lost and the Planner need not send the block again, says so in the
 // conversation (what: what was not done) and in the error. One already in
-// a task's hands, or over, needs no item: why says where it is. A ref no
-// finding has is the block's fault.
+// a task's hands, or over, needs no item: why says where it is. Nor does a
+// medium or large one, which stays in the user's list (§15.24), and the
+// receipt says so. A ref no finding has is the block's fault.
 func (r *Runner) refuseFinding(ref, what string, why error) error {
 	known, filed, err := r.cfg.Patrol.File(ref, "", "")
 	switch {
 	case !known && err == nil:
 		return blockError{why}
+	case errors.Is(err, front.ErrPatrolListed):
+		r.note(what + "：" + why.Error())
+		return refused{fmt.Errorf("%w；这条发现照旧列在“其他 · 巡查”里等用户处置，不用重发", why)}
 	case err != nil:
 		r.note(what + "：" + why.Error() + "；也没能记进未了事项：" + err.Error())
 		return refused{fmt.Errorf("%w；网关也没能把这条发现记进未了事项（%v）", why, err)}
@@ -3408,7 +3413,9 @@ func (r *Runner) front(f Front, byUser bool) error {
 	case newItem:
 		// A patrol finding (source "patrol:<ref>") is filed by the patrol:
 		// one item a finding, from the patrol whoever's turn it is, and on
-		// the finding's record. A ref no finding has is an item like any.
+		// the finding's record. One the patrol lists for the user instead
+		// is not filed, which the receipt says: the Planner must not tell
+		// the user it is. A ref no finding has is an item like any.
 		err, known := error(nil), false
 		if ref, ok := strings.CutPrefix(it.Source, front.PatrolSource); ok && r.cfg.Patrol != nil {
 			known, _, err = r.cfg.Patrol.File(ref, it.Text, it.Front)

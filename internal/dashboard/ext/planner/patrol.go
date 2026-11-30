@@ -28,8 +28,9 @@ import (
 // the machine that has it, started from that machine's own page, as the
 // scout's run is.
 //
-// The user's say on what the patrol found (§15.23 ④), from the open items
-// of the left column:
+// The user's say on what the patrol found (§15.23 ④), from the left
+// column's 其他 · 巡查: the patrol's open items and its findings that wait
+// there without one (§15.24):
 //
 //	POST /api/planner/patrol/decide  {"ref": "<workspace ID>/<finding
 //	                                 ID>", "choice": "do" | "skip" |
@@ -146,9 +147,9 @@ func (h *Handler) HandlePatrolDecide(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// findingDetails are the patrol findings the open items point at, by ref:
-// what the page shows under such an item.
-func (h *Handler) findingDetails(items []front.Item) map[string]patrol.Detail {
+// findingDetails are the patrol findings the open items point at and the
+// listed ones, by ref: what the page shows under each.
+func (h *Handler) findingDetails(items []front.Item, listed []patrol.Listed) map[string]patrol.Detail {
 	if h.patrol == nil {
 		return nil
 	}
@@ -157,6 +158,9 @@ func (h *Handler) findingDetails(items []front.Item) map[string]patrol.Detail {
 		if ref, ok := strings.CutPrefix(it.Source, front.PatrolSource); ok && it.From == front.FromPatrol {
 			refs = append(refs, ref)
 		}
+	}
+	for _, l := range listed {
+		refs = append(refs, l.Ref)
 	}
 	if len(refs) == 0 {
 		return nil
