@@ -204,7 +204,7 @@ func TestFrontItem(t *testing.T) {
 				}
 				return ""
 			}
-			r.Result(r.cfg.Planner,
+			r.Result(turnKey(r),
 				block(`{"type":"front","id":"gateway-refactor","state":"迁了一半","item":{"text":" 给 README 补上\n安装步骤 ","workspace":"`+filepath.Base(dir)+`","source":"11-23 用户说"}}`)+"\n"+
 					block(`{"type":"front","item":{"text":"迁完剩下的调用点","source":"task:ab12"}}`)+"\n"+
 					block(`{"type":"front","item":{"text":"登录页的空状态","source":"dashboard:direct:a:general"}}`)+"\n"+
@@ -258,7 +258,7 @@ func TestFrontDone(t *testing.T) {
 		applied = append(applied, u)
 		return s.Apply(u)
 	}
-	r.Result(r.cfg.Planner,
+	r.Result(turnKey(r),
 		block(`{"type":"front","id":"gateway-refactor","done":["`+ids[0]+`"]}`)+"\n"+
 			block(`{"type":"front","done":["`+ids[1]+`"]}`)+"\n"+
 			block(`{"type":"front","item":{"id":"`+ids[2]+`","source":"https://github.com/owner/repo/issues/7"}}`))
@@ -280,7 +280,7 @@ func TestFrontDone(t *testing.T) {
 	// In a turn the user started it is the user saying no: recorded as
 	// theirs, so a check that still hits does not file it again.
 	userTurn(r, said)
-	r.Result(r.cfg.Planner, block(`{"type":"front","done":["`+ids[2]+`"]}`))
+	r.Result(turnKey(r), block(`{"type":"front","done":["`+ids[2]+`"]}`))
 	r.handle(<-r.ch)
 	if by := closedBy(t, s, ids[2]); by != front.ByUser || len(g.notes)+len(g.unrun) != 0 {
 		t.Errorf("in the user's turn: closed by %q, notes %q unrun %q", by, g.notes, g.unrun)
@@ -311,7 +311,7 @@ func TestFrontItemFailures(t *testing.T) {
 			r, g, _, _, _ := newRunner(t)
 			userTurn(r)
 			s := ledger(t, r)
-			r.Result(r.cfg.Planner, block(c.body))
+			r.Result(turnKey(r), block(c.body))
 			r.handle(<-r.ch)
 			if len(g.unrun) != 1 || !strings.Contains(g.unrun[0], c.receipt) {
 				t.Errorf("receipt = %q, want one with %q", g.unrun, c.receipt)
@@ -329,7 +329,7 @@ func TestFrontItemFailures(t *testing.T) {
 	r, g, _, _, _ := newRunner(t)
 	userTurn(r)
 	out := fronter(r, nil)
-	r.Result(r.cfg.Planner, block(`{"type":"front","id":"gateway-refactor","state":"s","item":{"text":"x"}}`))
+	r.Result(turnKey(r), block(`{"type":"front","id":"gateway-refactor","state":"s","item":{"text":"x"}}`))
 	r.handle(<-r.ch)
 	if len(*out) != 0 || len(g.unrun) != 1 || !strings.Contains(g.unrun[0], "不记未了事项") {
 		t.Errorf("with no items: wrote %+v, receipt %q", *out, g.unrun)

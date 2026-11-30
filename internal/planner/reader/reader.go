@@ -279,13 +279,18 @@ func runID(t time.Time) string {
 func (r *Reader) run(run Run, key, day string) {
 	// finish releases the question before the block goes out: the Planner
 	// may ask it again as soon as it reads a failure, and that ask must
-	// start a run, not get back this one as still pending.
-	release := sync.OnceFunc(func() {
+	// start a run, not get back this one as still pending. The sessions that
+	// asked are taken as the question is released, under one lock: one asking
+	// between the two would be told the run is pending and never get its
+	// answer.
+	release := sync.OnceValue(func() []string {
 		r.mu.Lock()
+		defer r.mu.Unlock()
+		by := r.askers[key]
 		delete(r.inflight, key)
 		delete(r.askers, key)
 		r.queued--
-		r.mu.Unlock()
+		return by
 	})
 	defer release()
 	defer func() {
@@ -343,8 +348,9 @@ func (r *Reader) session(run Run) (Result, []string, error) {
 }
 
 // finish records run's end (err nil: its Result), caches an answer,
-// journals it, calls release and hands it to the Planner.
-func (r *Reader) finish(run Run, err error, day, key string, release func()) {
+// journals it, calls release, which gives the sessions that asked, and hands
+// it to them.
+func (r *Reader) finish(run Run, err error, day, key string, release func() []string) {
 	run.Ended, run.State = r.cfg.Now(), StateOK
 	if err != nil {
 		run.State, run.Error, run.Result = StateFailed, textutil.TruncateRunes(err.Error(), errRunes), nil
@@ -364,10 +370,7 @@ func (r *Reader) finish(run Run, err error, day, key string, release func()) {
 	r.pruneRuns(run.Ended)
 	slog.Info("reader: lookup ended", "run", run.ID, "state", run.State, "tools", len(run.Tools), "err", run.Error)
 	r.journal(run)
-	r.mu.Lock()
-	by := slices.Clone(r.askers[key])
-	r.mu.Unlock()
-	release()
+	by := release()
 	if r.ctx.Err() != nil {
 		return // shutting down: no Planner turn to take it
 	}

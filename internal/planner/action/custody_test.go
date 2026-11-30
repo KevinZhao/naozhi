@@ -132,7 +132,7 @@ func TestCustodyBlock(t *testing.T) {
 				r.cfg.Custody = fc
 			}
 			r.cfg.Outside = func(string) string { return c.outside }
-			r.Result(r.cfg.Planner, "好的。\n"+c.reply)
+			r.Result(r.cfg.Back, "好的。\n"+c.reply)
 			r.handle(<-r.ch)
 			if strings.Join(fc.sets, ",") != strings.Join(c.sets, ",") || strings.Join(fc.delivered, ",") != strings.Join(c.delivered, ",") {
 				t.Errorf("sets %q delivered %q, want %q %q", fc.sets, fc.delivered, c.sets, c.delivered)
@@ -179,7 +179,7 @@ func TestCustodyWatchOff(t *testing.T) {
 			r.cfg.Custody = fc
 			r.cfg.Outside = func(string) string { return c.outside }
 			r.cfg.Words = func(string) []Words { return c.words }
-			r.Result(r.cfg.Planner, "好的，不再看它。\n"+off)
+			r.Result(turnKey(r), "好的，不再看它。\n"+off)
 			r.handle(<-r.ch)
 			if strings.Join(fc.watches, ",") != strings.Join(c.watches, ",") || len(fc.sets) != 0 || !fc.on[dashKey] {
 				t.Errorf("watches %q sets %q on %v, want %q and custody untouched", fc.watches, fc.sets, fc.on[dashKey], c.watches)

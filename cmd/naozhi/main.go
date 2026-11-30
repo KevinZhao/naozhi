@@ -903,10 +903,10 @@ func main() {
 	go notifier.Run(ctx)
 	promises.SetReminder(wireup.PromiseReminder{Notify: notifier, Note: plannerAgent.Note, Planner: plannerAgent.Wake})
 	go promises.Run(ctx)
-	// The Planner's action blocks (§6.2): parsed from planner:main's turn
-	// results; a dispatch starts a task: session at once (D88), and a task left
-	// 进行中 after it reported, or that ended a turn without reporting, gets
-	// the Planner a receipt.
+	// The Planner's action blocks (§6.2): parsed from the turn results of its
+	// two sessions; a dispatch starts a task: session at once (D88), and a task
+	// left 进行中 after it reported, or that ended a turn without reporting,
+	// gets the back Planner a receipt.
 	actions = action.New(action.Config{
 		Planner:    sessionkey.PlannerMainKey,
 		Back:       sessionkey.PlannerBgKey,

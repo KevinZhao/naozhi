@@ -2,9 +2,12 @@ package agent
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/naozhi/naozhi/internal/planner/front"
 )
 
 // A dispatch that went through starts no turn of the front's, so its next
@@ -68,5 +71,62 @@ func TestBackSnapshotHasNoDispatched(t *testing.T) {
 	p.RecordDispatched(Dispatched{Key: "task:abc", Title: "写 hello"})
 	if strings.Contains(p.Back.Snapshot(), "task:abc") || !strings.Contains(p.Front.Snapshot(), "task:abc") {
 		t.Error("the dispatched session went to the wrong snapshot")
+	}
+}
+
+// The sessions just dispatched are listed whatever else fills the snapshot:
+// it is the one place the front is told their keys, and they are forgotten
+// once a turn ran with it. With the lines of work, the promises and the
+// standing tasks at the budget, the section is still there, whole.
+func TestDispatchedKeptWhenSnapshotIsFull(t *testing.T) {
+	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	sess := &fakeSessions{st: SessionState{Exists: true, Alive: true, SessionID: "s1"}}
+	a, _ := newTestAgent(t, sess, &now)
+	long := strings.Repeat("某项开发的现状说明", 12)
+	a.cfg.Fronts = func() []front.Front {
+		var out []front.Front
+		for i := range 10 {
+			out = append(out, front.Front{ID: fmt.Sprintf("f%d", i), Name: fmt.Sprintf("事项%d", i), State: long, Next: long, Created: now, Updated: now})
+		}
+		return out
+	}
+	a.cfg.Promises = func() []Promise {
+		var out []Promise
+		for i := range 12 {
+			out = append(out, Promise{ID: fmt.Sprintf("p%d", i), Text: strings.Repeat("费用跟踪的一条承诺", 8), Due: now.Add(time.Duration(i) * time.Hour)})
+		}
+		return out
+	}
+	a.SetRoutines(func() []Routine {
+		var out []Routine
+		for i := range 4 {
+			out = append(out, Routine{ID: fmt.Sprintf("r%d", i), Title: strings.Repeat("每周例行检查", 6), Schedule: "0 9 * * 1"})
+		}
+		return out
+	})
+	turns := &fakeTurns{}
+	a.turns = turns
+	for i := range dispatchedMax {
+		a.RecordDispatched(Dispatched{Key: fmt.Sprintf("task:%04d", i), Title: strings.Repeat("写 hello ", 30), Front: "f0", FrontName: "事项0"})
+	}
+	if err := a.Send("好", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	sent := turns.sent[len(turns.sent)-1]
+	if !strings.Contains(sent, "…（截断") {
+		t.Fatalf("the fixture does not fill the snapshot:\n%s", sent)
+	}
+	for i := range dispatchedMax {
+		if key := fmt.Sprintf("（task:%04d） · 工作线 [f0] 事项0", i); !strings.Contains(sent, key) {
+			t.Errorf("the message lacks %q:\n%s", key, sent)
+		}
+	}
+	for i := range 12 {
+		if id := fmt.Sprintf("[p%d]", i); !strings.Contains(sent, id) {
+			t.Errorf("the message lost promise %s", id)
+		}
+	}
+	if n := len(a.pendingDispatched()); n != 0 {
+		t.Errorf("%d sessions still waiting after the turn ran with them", n)
 	}
 }

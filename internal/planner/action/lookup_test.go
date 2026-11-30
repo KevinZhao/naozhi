@@ -34,7 +34,7 @@ func TestLookupTurns(t *testing.T) {
 			if c.outside != "" {
 				r.cfg.Outside = func(string) string { return c.outside }
 			}
-			r.Result(r.cfg.Planner, block(`{"type":"lookup","q":"规格","why":"w"}`)+"\n"+
+			r.Result(turnKey(r), block(`{"type":"lookup","q":"规格","why":"w"}`)+"\n"+
 				block(`{"type":"dispatch","workspace":"`+dir+`","title":"t","message":"m"}`)+"\n"+
 				block(`{"type":"notify","title":"规格查到了","why":"w","level":"timely","link":"","id":""}`))
 			r.handle(<-r.ch)

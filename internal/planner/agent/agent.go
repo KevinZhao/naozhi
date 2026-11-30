@@ -103,9 +103,12 @@ const (
 	sizeShiftIdle   = 5 * time.Minute
 	sizeShiftGap    = 2 * time.Hour
 	// The back's holds nothing that is not in a file (ledger, digests, logs,
-	// sidecars), so it starts over, with no summary, past backSizeTokens or a
-	// day old, once nothing runs or waits (§15.24, D148).
-	backSizeTokens = 60_000
+	// sidecars), so it starts over, with no summary, once it grew backGrowTokens
+	// or is a day old and nothing runs or waits (§15.24, D148). The growth is
+	// counted from the conversation's first call: with the tools of a few MCP
+	// servers defined, that one is past 100k tokens already, and a limit on the
+	// whole context would replace the conversation after every turn.
+	backGrowTokens = 60_000
 	backSizeIdle   = time.Minute
 	backSizeGap    = 15 * time.Minute
 	backMaxAge     = 24 * time.Hour
@@ -126,7 +129,9 @@ type policy struct {
 	// A conversation whose last call was sent more than sizeTokens changes
 	// shift once its transcript has been quiet sizeIdle, at most once per
 	// sizeGap since it started; maxAge (0 for none) is how old one may get.
+	// With fromStart the tokens are those past the conversation's first call.
 	sizeTokens int64
+	fromStart  bool
 	sizeIdle   time.Duration
 	sizeGap    time.Duration
 	maxAge     time.Duration
@@ -137,7 +142,7 @@ type policy struct {
 
 var (
 	frontPolicy = policy{handoff: true, sizeTokens: sizeShiftTokens, sizeIdle: sizeShiftIdle, sizeGap: sizeShiftGap, inbound: "hold"}
-	backPolicy  = policy{sizeTokens: backSizeTokens, sizeIdle: backSizeIdle, sizeGap: backSizeGap, maxAge: backMaxAge, inbound: "accept"}
+	backPolicy  = policy{sizeTokens: backGrowTokens, fromStart: true, sizeIdle: backSizeIdle, sizeGap: backSizeGap, maxAge: backMaxAge, inbound: "accept"}
 )
 
 // Errors Send and SetStopped report; the HTTP layer maps them to statuses.
@@ -377,13 +382,15 @@ type Agent struct {
 	watchNow  func(key, line string) (fresh string, outside, ok bool)
 }
 
-// ctxReading is one read of the Planner transcript's context size.
+// ctxReading is one read of the Planner transcript's context size: tokens is
+// its last call's, base what the policy counts from (the first call's with
+// fromStart, else 0). present is false when either could not be read.
 type ctxReading struct {
-	path    string
-	size    int64
-	mod     time.Time
-	tokens  int64
-	present bool
+	path         string
+	size         int64
+	mod          time.Time
+	tokens, base int64
+	present      bool
 }
 
 // sentSnapshot is a full snapshot as a turn ran with it: its body (the
@@ -442,9 +449,6 @@ func (a *Agent) workDir() string {
 	}
 	return a.cfg.Layout.PlannerWorkDir()
 }
-
-// Key is the session this Agent keeps.
-func (a *Agent) Key() string { return a.key }
 
 // stopped reports the runtime switch: the front's own, which the back reads.
 func (a *Agent) stopped() bool {
@@ -937,9 +941,9 @@ func (a *Agent) idle(st SessionState) bool {
 }
 
 // backStale reports whether the back's conversation is due to start over: its
-// prompt version is not the current one, it is a day old, or its last call's
-// context is past backSizeTokens. One that has said nothing yet (no session
-// ID) has nothing to start over from.
+// prompt version is not the current one, it is a day old, or its context grew
+// backGrowTokens. One that has said nothing yet (no session ID) has nothing
+// to start over from.
 func (a *Agent) backStale(now time.Time, sessionID string, prompt int) bool {
 	if sessionID == "" {
 		return false
@@ -959,8 +963,9 @@ func (a *Agent) backStale(now time.Time, sessionID string, prompt int) bool {
 }
 
 // oversized reports whether the conversation sessionID is due a change of
-// shift by size: its last call's context past the policy's sizeTokens, its
-// transcript untouched for sizeIdle and its shift sizeGap old.
+// shift by size: its last call's context past the policy's sizeTokens (counted
+// from its first call's with fromStart), its transcript untouched for sizeIdle
+// and its shift sizeGap old.
 func (a *Agent) oversized(now time.Time, sessionID string) bool {
 	if sessionID == "" || a.cfg.ClaudeDir == "" {
 		return false
@@ -986,12 +991,20 @@ func (a *Agent) oversized(now time.Time, sessionID string) bool {
 			return false
 		}
 		seen = ctxReading{path: path, size: fi.Size(), mod: fi.ModTime(), tokens: tokens, present: found}
+		if found && a.pol.fromStart {
+			// A first call out of reach leaves nothing to count from: the
+			// conversation is kept, and replaced when it is a day old.
+			if seen.base, seen.present, err = claudefs.FirstContextTokens(path); err != nil {
+				slog.Warn("planner: read the conversation's first context size", "path", path, "err", err)
+				return false
+			}
+		}
 		a.mu.Lock()
 		a.ctxSeen = seen
 		a.mu.Unlock()
 	}
-	if seen.present && seen.tokens > a.pol.sizeTokens {
-		slog.Info("planner: context past the size limit; changing shift", "key", a.key, "tokens", seen.tokens)
+	if seen.present && seen.tokens-seen.base > a.pol.sizeTokens {
+		slog.Info("planner: context past the size limit; changing shift", "key", a.key, "tokens", seen.tokens, "from", seen.base)
 		return true
 	}
 	return false
@@ -1032,12 +1045,17 @@ func (a *Agent) refreshScope(st SessionState) {
 	}
 }
 
-// markScopeLocked records that the process just started runs on a.cur and
-// on the current prompt.
+// markScopeLocked records that the process just started runs on a.cur, and
+// the front's on the current prompt. The back's prompt is recorded only with
+// a conversation it began (markShift): one resumed still runs on the prompt it
+// began with, and is the one backStale replaces.
 func (a *Agent) markScopeLocked() {
-	sum := a.cur.sum()
-	if a.state.Scope != sum || a.state.Prompt != a.promptVersion {
-		a.state.Scope, a.state.Prompt = sum, a.promptVersion
+	sum, prompt := a.cur.sum(), a.promptVersion
+	if a.cfg.Back {
+		prompt = a.state.Prompt
+	}
+	if a.state.Scope != sum || a.state.Prompt != prompt {
+		a.state.Scope, a.state.Prompt = sum, prompt
 		a.saveLocked()
 	}
 }
@@ -1328,7 +1346,7 @@ func (a *Agent) Send(text, ref string, images []clievent.Attachment) error {
 		if ref == "" {
 			return "", SourceUser, nil
 		}
-		if ref == a.key || !a.cfg.Sessions.State(ref).Exists {
+		if sessionkey.IsPlannerNSKey(ref) || !a.cfg.Sessions.State(ref).Exists {
 			return "", "", ErrNoRef
 		}
 		return sessionRef(ref, a.cfg.Sessions.Name(ref), a.cfg.Sessions.Label(ref)), SourceHandover, nil
@@ -1677,8 +1695,13 @@ type noteData struct {
 
 // Note shows text in the conversation, never sent to the CLI, and journals
 // it: the conversation's history is in memory, so the Planner page merges
-// the journaled notes back in (Notes) after a restart.
+// the journaled notes back in (Notes) after a restart. The back's go to the
+// front's conversation: a note is for the user, who reads that one.
 func (a *Agent) Note(text string) {
+	if l := a.cfg.Leader; l != nil {
+		l.Note(text)
+		return
+	}
 	text = osutil.SanitizeForLog(text, noteBytes)
 	if text == "" {
 		return

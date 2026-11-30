@@ -452,7 +452,7 @@ func newWatchTurn(t *testing.T, outside string) *watchTurn {
 }
 
 func (w *watchTurn) run(text string) {
-	w.r.Result(w.r.cfg.Planner, text)
+	w.r.Result(w.r.cfg.Back, text)
 	w.r.handle(<-w.r.ch)
 }
 

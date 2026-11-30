@@ -14,6 +14,7 @@ import (
 
 	"github.com/naozhi/naozhi/internal/cli/clievent"
 	"github.com/naozhi/naozhi/internal/datadir"
+	"github.com/naozhi/naozhi/internal/planner/journal"
 	"github.com/naozhi/naozhi/internal/session/sessionview"
 	"github.com/naozhi/naozhi/internal/sessionkey"
 )
@@ -277,7 +278,7 @@ func TestPairOneStopSwitch(t *testing.T) {
 	p.Back.holdLocked(heldReceipt{Text: "{}", At: now, Watch: true, Key: "dashboard:direct:u:general"})
 	p.Back.mu.Unlock()
 
-	if err := p.SetStopped(true); err != nil {
+	if err := p.Front.SetStopped(true); err != nil {
 		t.Fatal(err)
 	}
 	if ps.by[sessionkey.PlannerMainKey].st.Alive || ps.by[sessionkey.PlannerBgKey].st.Alive {
@@ -312,7 +313,7 @@ func TestPairOneStopSwitch(t *testing.T) {
 		t.Error("a restart lost the stop")
 	}
 
-	if err := p.SetStopped(false); err != nil {
+	if err := p.Front.SetStopped(false); err != nil {
 		t.Fatal(err)
 	}
 	p.Front.reconcile(ctx)
@@ -398,8 +399,8 @@ func TestPairLaunchSpecs(t *testing.T) {
 	now := time.Now()
 	p, _, _, lay := newTestPair(t, &now)
 	f, b := p.Front.Opts(), p.Back.Opts()
-	if p.Front.Key() != sessionkey.PlannerMainKey || p.Back.Key() != sessionkey.PlannerBgKey {
-		t.Errorf("keys %s, %s", p.Front.Key(), p.Back.Key())
+	if p.Front.key != sessionkey.PlannerMainKey || p.Back.key != sessionkey.PlannerBgKey {
+		t.Errorf("keys %s, %s", p.Front.key, p.Back.key)
 	}
 	if f.Name != NameFor(lay.PlannerRoot()) || b.Name != BackNameFor(lay.PlannerRoot()) || f.Name == b.Name {
 		t.Errorf("names %q, %q", f.Name, b.Name)
@@ -477,5 +478,75 @@ func TestPairRunsTogether(t *testing.T) {
 	defer p.Front.mu.Unlock()
 	if len(p.Front.state.Held) != 0 {
 		t.Errorf("the front holds %d lines meant for the back", len(p.Front.state.Held))
+	}
+}
+
+// stoppingTurns stops the Planner as its first request is submitted, before
+// that request's turn ends, and remembers which session each note was for.
+type stoppingTurns struct {
+	fakeTurns
+	stop     func()
+	noteKeys []string
+}
+
+func (s *stoppingTurns) SubmitPlanner(key string, src Source, said *Words, text string, images []clievent.Attachment, opts sessionview.AgentOpts, done func(string, error)) (bool, error) {
+	s.stop()
+	return s.fakeTurns.SubmitPlanner(key, src, said, text, images, opts, done)
+}
+
+func (s *stoppingTurns) PlannerNote(key, text string) {
+	s.noteKeys = append(s.noteKeys, key)
+	s.fakeTurns.PlannerNote(key, text)
+}
+
+// A note is for the user, who reads the front's conversation: one the back
+// writes (a wake whose later blocks could not be handed over) lands there,
+// in the conversation and in the journal the page reads back.
+func TestBackNotesGoToTheFront(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	p, _, _, lay := newTestPair(t, &now)
+	j, err := journal.Open(lay.PlannerLogRoot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Front.cfg.Journal, p.Back.cfg.Journal = j, j
+	// The Planner is stopped while the first block's turn runs: the second
+	// cannot go, which the wake says in a note.
+	turns := &stoppingTurns{stop: func() {
+		p.Front.mu.Lock()
+		p.Front.state.Stopped = true
+		p.Front.mu.Unlock()
+	}}
+	p.Front.turns, p.Back.turns = turns, turns
+	var failed []int
+	if err := p.Wake(SourceScout, func(i int, err error) {
+		if err != nil {
+			failed = append(failed, i)
+		}
+	}, "第一批", "第二批"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(failed, []int{1}) {
+		t.Fatalf("blocks not sent = %v, want the second", failed)
+	}
+	if !slices.Equal(turns.noteKeys, []string{sessionkey.PlannerMainKey}) || len(turns.notes) != 1 || !strings.Contains(turns.notes[0], "巡检还有 1 批内容没有交给 Planner") {
+		t.Errorf("notes %q went to %q, want one in the front's conversation", turns.notes, turns.noteKeys)
+	}
+	notes, err := p.Front.Notes()
+	if err != nil || len(notes) != 1 || !strings.Contains(notes[0].Text, "没有交给 Planner") {
+		t.Errorf("the front's notes = %+v, %v", notes, err)
+	}
+}
+
+// The front takes no Planner session as one handed over: the back is in the
+// router too, and is no session of the user's.
+func TestSendRefusesPlannerSessions(t *testing.T) {
+	now := time.Now()
+	p, ps, _, _ := newTestPair(t, &now)
+	for _, k := range []string{sessionkey.PlannerMainKey, sessionkey.PlannerBgKey} {
+		ps.by[k].st = SessionState{Exists: true, Alive: true, SessionID: "s"}
+		if err := p.Front.Send("看看这个", k, nil); !errors.Is(err, ErrNoRef) {
+			t.Errorf("Send with ref %s = %v, want ErrNoRef", k, err)
+		}
 	}
 }

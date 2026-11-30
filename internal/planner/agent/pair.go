@@ -123,9 +123,6 @@ func (p *Pair) Start(ctx context.Context, turns Turns, snapshot func() health.Sn
 // Status is the front's: the session the page is on.
 func (p *Pair) Status() Status { return p.Front.Status() }
 
-// SetStopped is the one switch, for both sessions.
-func (p *Pair) SetStopped(stopped bool) error { return p.Front.SetStopped(stopped) }
-
 // Name is the cross-session name of the session the dispatched sessions
 // report to: the back's.
 func (p *Pair) Name() string { return p.Back.Name() }

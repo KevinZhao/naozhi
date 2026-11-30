@@ -24,7 +24,6 @@ type split struct {
 	r *Runner
 	// to are the receipts by channel and session.
 	told, unrun, refused, watchRefused, patrolRefused, answered map[string][]string
-	dispatched                                                  []Dispatched
 	lookups                                                     []string // by|q
 	inbox                                                       *notify.Notifier
 	dir                                                         string
@@ -42,8 +41,6 @@ func newSplit(t *testing.T) *split {
 	rec := func(m map[string][]string) func(key, text string) error {
 		return func(key, text string) error { m[key] = append(m[key], text); return nil }
 	}
-	r.cfg.Back = backKey
-	r.last[backKey] = r.cfg.Now()
 	r.cfg.Tell = rec(s.told)
 	r.cfg.TellUnrun = rec(s.unrun)
 	r.cfg.TellRefused = rec(s.refused)
@@ -52,7 +49,6 @@ func newSplit(t *testing.T) *split {
 	r.cfg.TellAnswer = func(key, text string, _ Words) error { s.answered[key] = append(s.answered[key], text); return nil }
 	r.cfg.Outside = func(key string) string { return s.outside[key] }
 	r.cfg.Words = func(key string) []Words { return s.words[key] }
-	r.cfg.Dispatched = func(d Dispatched) { s.dispatched = append(s.dispatched, d) }
 	r.cfg.Lookup = func(q, _, by string) error { s.lookups = append(s.lookups, by+"|"+q); return nil }
 	r.cfg.Fronts = front.New("", nil)
 	_ = side
@@ -201,6 +197,23 @@ func TestSplitAnswerGoesToAsker(t *testing.T) {
 		t.Errorf("the front's answer: %q", s.answered[frontKey])
 	}
 
+	// The back's conversation is short: by the time the user answers, the one
+	// that asked may be gone. What the back wrote beside its question goes
+	// with the answer, quoted as its own words of then, the blocks left out.
+	s.r.handle(reply{key: backKey, text: "task:abc 汇报完成，PR 已开，CI 通过。\n" + block(`{"type":"ask","question":"现在发版吗？","options":["发","先不发"]}`) + "\n收尾。"})
+	open, _ = s.inbox.List(0)
+	for _, it := range open {
+		if strings.HasPrefix(it.Title, "现在发版") {
+			if err := s.inbox.Decide(it.ID, "发"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if got := s.answered[backKey]; len(got) != 2 || !strings.Contains(got[1], "你问用户的「现在发版吗？」，用户的回答：发。") ||
+		!strings.HasSuffix(got[1], "「task:abc 汇报完成，PR 已开，CI 通过。 收尾。」") || strings.Contains(got[1], "naozhi-action") {
+		t.Errorf("the back's answer with what it said: %q", got)
+	}
+
 	// A card with no asker: the front's.
 	s.r.handle(reply{key: frontKey, words: []Words{{Text: "问问"}}, text: block(`{"type":"ask","question":"旧的？","options":["是"]}`)})
 	open, _ = s.inbox.List(0)
@@ -214,8 +227,58 @@ func TestSplitAnswerGoesToAsker(t *testing.T) {
 	if err := s.r.decideAsk(old, "是"); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.answered[frontKey]) != 2 || len(s.answered[backKey]) != 1 {
+	if len(s.answered[frontKey]) != 2 || len(s.answered[backKey]) != 2 {
 		t.Errorf("answered = %v", s.answered)
+	}
+}
+
+// A question with no options is answered by the user writing in the Planner
+// conversation, the front's: the front may ask so, the back may not. The
+// back's is not asked and comes back in its receipt, with no line in the
+// conversation, the block being one it wrote right.
+func TestSplitBackAskNeedsOptions(t *testing.T) {
+	open := block(`{"type":"ask","question":"下一步做什么？","options":[]}`)
+	s := newSplit(t)
+	s.r.handle(reply{key: frontKey, words: []Words{{Text: "问问"}}, text: open})
+	if cards, _ := s.inbox.List(0); len(cards) != 1 || cards[0].Decision != nil || !strings.Contains(cards[0].Why, "在 Planner 对话里回复") {
+		t.Fatalf("the front's question: %+v", cards)
+	}
+	if len(s.unrun[frontKey]) != 0 {
+		t.Errorf("the front's question refused: %q", s.unrun[frontKey])
+	}
+
+	s = newSplit(t)
+	s.r.handle(reply{key: backKey, text: open})
+	if cards, _ := s.inbox.List(0); len(cards) != 0 {
+		t.Errorf("the back's question with no options was asked: %+v", cards)
+	}
+	if len(s.unrun[backKey]) != 1 || !strings.Contains(s.unrun[backKey][0], "第 1 块（ask「下一步做什么？」）：这个提问没有 options") || len(s.unrun[frontKey]) != 0 {
+		t.Errorf("receipts = %v, want one to the back", s.unrun)
+	}
+	if len(s.notes) != 0 {
+		t.Errorf("notes = %q, want none", s.notes)
+	}
+}
+
+// A status block answers the receipt of a turn that ended without a report
+// whichever session wrote it: the user may have the front mark the task. The
+// task's next unreported turn end is told the back again.
+func TestSplitStatusRearmsFromEither(t *testing.T) {
+	for _, from := range []string{backKey, frontKey} {
+		e := endedRunner(t)
+		e.end("改好了一半")
+		if n := len(e.receipts()); n != 1 {
+			t.Fatalf("%s: receipts %d, want the turn end told", from, n)
+		}
+		e.wait(5 * time.Minute)
+		e.r.Result(from, block(`{"type":"status","task":"`+e.key+`","state":"doing","why":"还没做完"}`))
+		e.r.handle(<-e.r.ch)
+		e.wait(2 * doingQuiet)
+		e.end("又一轮没汇报")
+		e.fire()
+		if n := len(e.receipts()); n != 2 {
+			t.Errorf("a doing block by %s: receipts %d, want the later turn end told", from, n)
+		}
 	}
 }
 

@@ -44,7 +44,7 @@ func newNoteRig(t *testing.T) *noteRig {
 // run handles one Planner reply and checks nothing was sent to a session.
 func (rig *noteRig) run(t *testing.T, text string) {
 	t.Helper()
-	rig.r.Result(rig.r.cfg.Planner, text)
+	rig.r.Result(turnKey(rig.r), text)
 	rig.r.handle(<-rig.r.ch)
 	if len(*rig.relayed) != 0 || len(rig.fc.delivered) != 0 || len(rig.g.spawned) != 0 {
 		t.Fatalf("a note block sent to a session: relayed %+v, custody %v, spawned %v", *rig.relayed, rig.fc.delivered, rig.g.spawned)

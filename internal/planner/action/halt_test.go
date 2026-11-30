@@ -74,7 +74,7 @@ func newHaltRig(t *testing.T) *haltRig {
 func (h *haltRig) run(text string, outside string, words ...Words) {
 	h.r.cfg.Words = func(string) []Words { return words }
 	h.r.cfg.Outside = func(string) string { return outside }
-	h.r.Result(h.r.cfg.Planner, text)
+	h.r.Result(turnKey(h.r), text)
 	h.r.handle(<-h.r.ch)
 }
 

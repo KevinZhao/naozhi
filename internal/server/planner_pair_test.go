@@ -122,6 +122,35 @@ func TestPlannerPendingCountsQueue(t *testing.T) {
 	waitFor(t, func() bool { return srv.PlannerPending(key) == 0 })
 }
 
+// A request is still pending while its turn's end is being told: a wake
+// chain submits its next block from there, and between the two the back's
+// conversation must not look idle, or it would be replaced under the chain.
+func TestPlannerPendingThroughDone(t *testing.T) {
+	h := newParityHarness(t, parityOpts{mode: "collect"})
+	turns := h.session(sessionkey.PlannerBgKey, false)
+	e := h.engine()
+	srv := &Server{hub: &Hub{engine: e}}
+	key := sessionkey.PlannerBgKey
+	during := make(chan int, 1)
+	if _, err := e.submitPlanner(key, agent.SourceScout, nil, "第一批", nil, session.AgentOpts{}, func(string, error) {
+		during <- srv.PlannerPending(key)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	turns.next(t, "the first block")
+	turns.answer(okTurn("R1"))
+	select {
+	case n := <-during:
+		if n != 1 {
+			t.Errorf("pending inside the turn's done = %d, want 1", n)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the turn's end was not told")
+	}
+	h.waitEngineIdle()
+	waitFor(t, func() bool { return srv.PlannerPending(key) == 0 })
+}
+
 func waitFor(t *testing.T, ok func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)

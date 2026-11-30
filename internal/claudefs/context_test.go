@@ -26,6 +26,10 @@ func TestLastContextTokens(t *testing.T) {
 	if err != nil || !found || n != 260003 {
 		t.Fatalf("LastContextTokens = %d, %v, %v; want 260003, true, nil", n, found, err)
 	}
+	// The first call's is what the conversation began with.
+	if n, found, err := FirstContextTokens(path); err != nil || !found || n != 115 {
+		t.Fatalf("FirstContextTokens = %d, %v, %v; want 115, true, nil", n, found, err)
+	}
 
 	if err := os.WriteFile(path, []byte(lines[0]+"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -33,7 +37,13 @@ func TestLastContextTokens(t *testing.T) {
 	if n, found, err := LastContextTokens(path); err != nil || found || n != 0 {
 		t.Fatalf("no assistant line: %d, %v, %v", n, found, err)
 	}
+	if n, found, err := FirstContextTokens(path); err != nil || found || n != 0 {
+		t.Fatalf("no assistant line, first: %d, %v, %v", n, found, err)
+	}
 	if _, _, err := LastContextTokens(filepath.Join(dir, "missing.jsonl")); err == nil {
 		t.Fatal("missing file: want an error")
+	}
+	if _, _, err := FirstContextTokens(filepath.Join(dir, "missing.jsonl")); err == nil {
+		t.Fatal("missing file, first: want an error")
 	}
 }

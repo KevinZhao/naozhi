@@ -230,17 +230,6 @@ func (a *Agent) tellAlong(text string, patrol bool) {
 	a.mu.Unlock()
 }
 
-// ChatQuietAt is when the user's chat on the Planner page goes quiet,
-// chatQuiet after their last message; zero before any since the start.
-func (a *Agent) ChatQuietAt() time.Time {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.userAt.IsZero() {
-		return time.Time{}
-	}
-	return a.userAt.Add(chatQuiet)
-}
-
 // holdLocked appends h to the receipts waiting and saves them. a.mu held.
 func (a *Agent) holdLocked(h heldReceipt) {
 	a.state.Held = append(a.state.Held, h)

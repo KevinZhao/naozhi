@@ -2,13 +2,21 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/naozhi/naozhi/internal/claudefs"
 	"github.com/naozhi/naozhi/internal/datadir"
 	"github.com/naozhi/naozhi/internal/sessionkey"
 )
+
+// backStart is the context a back conversation begins with in these tests:
+// what a machine with a few MCP servers measures on a first call (the system
+// prompt and the tools' definitions), twice the growth that replaces it.
+const backStart = 120_000
 
 // backRig is the back Planner alone, its conversation under way.
 type backRig struct {
@@ -34,14 +42,36 @@ func newBackRig(t *testing.T) *backRig {
 	return r
 }
 
-// grow gives the back's conversation tokens of context, its transcript
-// last written quiet ago, and a shift that started age ago.
-func (r *backRig) grow(t *testing.T, tokens int64, quiet, age time.Duration) {
+// grow gives the back's conversation, begun at backStart, grown tokens more
+// of context, its transcript last written quiet ago, and a shift that started
+// age ago.
+func (r *backRig) grow(t *testing.T, grown int64, quiet, age time.Duration) {
 	t.Helper()
-	writeTranscript(t, r.b, r.b.cfg.ClaudeDir, "b1", tokens, r.now.Add(-quiet))
+	writeGrown(t, r.b, "b1", backStart, backStart+grown, r.now.Add(-quiet))
 	r.b.mu.Lock()
 	r.b.state.ShiftAt = r.now.Add(-age)
 	r.b.mu.Unlock()
+}
+
+// writeGrown writes a's transcript of conversation sid: a first call sent
+// with first tokens of context, a sub-agent's line, and a last call with last.
+func writeGrown(t *testing.T, a *Agent, sid string, first, last int64, mod time.Time) {
+	t.Helper()
+	path := claudefs.SessionJSONL(a.cfg.ClaudeDir, a.workDir(), sid)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	call := func(tokens int64) string {
+		return fmt.Sprintf(`{"type":"assistant","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":%d,"cache_creation_input_tokens":0}}}`+"\n", tokens-10)
+	}
+	body := `{"type":"user","message":{"role":"user","content":"hi"}}` + "\n" + call(first) +
+		`{"type":"assistant","isSidechain":true,"message":{"usage":{"input_tokens":1,"cache_read_input_tokens":900000,"cache_creation_input_tokens":0}}}` + "\n" + call(last)
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, mod, mod); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (r *backRig) recreated() int {
@@ -50,8 +80,8 @@ func (r *backRig) recreated() int {
 	return r.sess.recreated
 }
 
-// The back starts over, with no summary, once it is idle and its context is
-// past 60k tokens or it is a day old: no handoff is asked for or stored, and
+// The back starts over, with no summary, once it is idle and its context grew
+// 60k tokens or it is a day old: no handoff is asked for or stored, and
 // nothing is handed to the new conversation.
 func TestBackStartsOverWithoutHandoff(t *testing.T) {
 	ctx := context.Background()
@@ -61,7 +91,7 @@ func TestBackStartsOverWithoutHandoff(t *testing.T) {
 		quiet  time.Duration
 		age    time.Duration
 	}{
-		{"past 60k tokens", 70_000, 5 * time.Minute, time.Hour},
+		{"grown 60k tokens", 70_000, 5 * time.Minute, time.Hour},
 		{"a day old", 5_000, time.Minute, 25 * time.Hour},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -87,7 +117,7 @@ func TestBackStartsOverWithoutHandoff(t *testing.T) {
 			r.sess.mu.Lock()
 			r.sess.st.SessionID = "b2"
 			r.sess.mu.Unlock()
-			writeTranscript(t, r.b, r.b.cfg.ClaudeDir, "b2", 90_000, r.now.Add(-5*time.Minute))
+			writeGrown(t, r.b, "b2", backStart, backStart+90_000, r.now.Add(-5*time.Minute))
 			r.b.reconcile(ctx)
 			if r.recreated() != 1 {
 				t.Errorf("started over again inside the gap: recreated %d", r.recreated())
@@ -146,7 +176,72 @@ func TestBackWaitsForIdle(t *testing.T) {
 	r.grow(t, 90_000, 13*time.Minute, 20*time.Minute)
 	r.b.reconcile(ctx)
 	if r.recreated() != 1 {
-		t.Fatalf("idle and past 60k: recreated %d, want 1", r.recreated())
+		t.Fatalf("idle and grown 60k: recreated %d, want 1", r.recreated())
+	}
+}
+
+// The growth is counted from the conversation's first call. With a few MCP
+// servers' tools defined that call is past 100k tokens already: a limit on
+// the whole context would replace the conversation after its every turn, and
+// the answer to a question the back asked would come to one that never asked.
+func TestBackSizeCountsFromItsFirstCall(t *testing.T) {
+	ctx := context.Background()
+	r := newBackRig(t)
+	for i, tc := range []struct {
+		why         string
+		first, last int64
+		over        bool
+	}{
+		{"one turn in, the context it began with", backStart, backStart, false},
+		{"grown a little under the limit", backStart, backStart + backGrowTokens - 1_000, false},
+		// A transcript with no first call in reach has nothing to count from.
+		{"no first call", 0, 0, false},
+		{"grown past the limit", backStart, backStart + backGrowTokens + 1_000, true},
+	} {
+		// Each write has its own time: the transcript is read again when it moves.
+		mod := r.now.Add(-time.Duration(10+i) * time.Minute)
+		if tc.first == 0 {
+			path := claudefs.SessionJSONL(r.b.cfg.ClaudeDir, r.b.workDir(), "b1")
+			if err := os.WriteFile(path, []byte(`{"type":"user","message":{"role":"user","content":"hi"}}`+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(path, mod, mod); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			writeGrown(t, r.b, "b1", tc.first, tc.last, mod)
+		}
+		r.b.mu.Lock()
+		r.b.state.ShiftAt = r.now.Add(-time.Hour)
+		r.b.mu.Unlock()
+		r.b.reconcile(ctx)
+		if got := r.recreated() == 1; got != tc.over {
+			t.Fatalf("%s (first call %d, last %d): started over = %v, want %v", tc.why, tc.first, tc.last, got, tc.over)
+		}
+	}
+}
+
+// A back whose process is gone when its prompt changes (stopped and resumed,
+// a shim that did not survive, a reboot) resumes a conversation still on the
+// prompt it began with: the revival records no new version, and the
+// conversation is replaced as a live one's is.
+func TestBackPromptChangeWhileDead(t *testing.T) {
+	ctx := context.Background()
+	r := newBackRig(t)
+	r.b.mu.Lock()
+	r.b.state.Prompt = PromptVersionBack - 1
+	r.b.mu.Unlock()
+	r.sess.mu.Lock()
+	r.sess.st.Alive = false
+	r.sess.mu.Unlock()
+	r.b.reconcile(ctx)
+	r.b.reconcile(ctx)
+	r.b.mu.Lock()
+	got := r.b.state.Prompt
+	r.b.mu.Unlock()
+	if r.recreated() != 1 || got != PromptVersionBack || len(r.rt.fakeTurns.sent) != 0 {
+		t.Errorf("recreated %d, prompt recorded %d (current %d), turns %q; want the old conversation replaced with no summary",
+			r.recreated(), got, PromptVersionBack, r.rt.fakeTurns.sent)
 	}
 }
 

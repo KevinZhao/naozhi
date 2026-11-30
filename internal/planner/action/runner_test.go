@@ -36,7 +36,10 @@ type fakeGateway struct {
 	refused  []string
 	// watchRefused are the receipts of a watch turn's blocks.
 	watchRefused []string
-	sideDir      string
+	// dispatched are the sessions the front dispatched, as its next snapshot
+	// is given them.
+	dispatched []Dispatched
+	sideDir    string
 }
 
 func newRunner(t *testing.T) (*Runner, *fakeGateway, *notify.Notifier, *sidecar.Store, string) {
@@ -52,7 +55,8 @@ func newRunner(t *testing.T) (*Runner, *fakeGateway, *notify.Notifier, *sidecar.
 	g.sideDir = t.TempDir()
 	side := sidecar.Open(g.sideDir, nil)
 	r := New(Config{
-		Planner:    sessionkey.PlannerMainKey,
+		Planner:    frontKey,
+		Back:       backKey,
 		Inbox:      inbox,
 		Workspaces: reg,
 		Sessions:   side,
@@ -71,8 +75,22 @@ func newRunner(t *testing.T) (*Runner, *fakeGateway, *notify.Notifier, *sidecar.
 			g.watchRefused = append(g.watchRefused, text)
 			return nil
 		},
+		Dispatched: func(d Dispatched) { g.dispatched = append(g.dispatched, d) },
 	})
 	return r, g, inbox, side, dir
+}
+
+// Handle runs text as a reply of the back's, in a turn nobody started.
+func (r *Runner) Handle(text string) { r.handle(reply{key: r.cfg.Back, text: text}) }
+
+// turnKey is the session a rig's turn in flight runs in, as the gateway
+// routes them: the front's when the turn carries the user's words, else the
+// back's (a receipt, a reminder, the patrol).
+func turnKey(r *Runner) string {
+	if r.cfg.Words != nil && len(r.cfg.Words(r.cfg.Planner)) > 0 {
+		return r.cfg.Planner
+	}
+	return r.cfg.Back
 }
 
 func openDecision(t *testing.T, inbox *notify.Notifier, handler string) notify.Item {
@@ -144,7 +162,7 @@ func TestDispatch(t *testing.T) {
 				t.Errorf("spawn = %+v", s)
 			}
 			m, ok := side.Get(key)
-			if !ok || m.Purpose != sidecar.PurposeTask || m.Parent != sessionkey.PlannerMainKey || m.Title != "iso 写 hello" || m.Dir != dir || !m.DispatchedByPlanner() || m.Created.IsZero() {
+			if !ok || m.Purpose != sidecar.PurposeTask || m.Parent != backKey || m.Title != "iso 写 hello" || m.Dir != dir || !m.DispatchedByPlanner() || m.Created.IsZero() {
 				t.Errorf("sidecar = %+v, %v", m, ok)
 			}
 			if !strings.Contains(g.told[0], key) || strings.Contains(g.told[0], "notify_when_idle") || !strings.Contains(g.told[0], "在回复末尾写汇报块，网关一行转给你") {
@@ -220,7 +238,9 @@ func TestAskAndRefused(t *testing.T) {
 	if err := inbox.Decide(it.ID, "不发"); err != nil {
 		t.Fatal(err)
 	}
-	if len(g.told) != 1 || !strings.Contains(g.told[0], "今天发版吗？") || !strings.HasSuffix(g.told[0], "不发") {
+	// The back's conversation may have started over since it asked: the
+	// answer carries what it wrote beside the question.
+	if len(g.told) != 1 || !strings.Contains(g.told[0], "你问用户的「今天发版吗？」，用户的回答：不发。") || !strings.HasSuffix(g.told[0], "「看这里：」") {
 		t.Errorf("told = %q", g.told)
 	}
 }
@@ -338,7 +358,7 @@ func (browserFunc) InboxCount(c notify.Counts) {}
 // do not go round; a turn queued ahead of the receipt still is.
 func TestUnrunReceipt(t *testing.T) {
 	r, g, inbox, _, _ := newRunner(t)
-	ask := block(`{"type":"ask","question":"q","options":[]}`)
+	ask := block(`{"type":"ask","question":"q","options":["是"]}`)
 	bad := block(`{"type":"notify","title":"t","level":"soon"}`)
 	steps := []struct {
 		reply     string
@@ -359,7 +379,7 @@ func TestUnrunReceipt(t *testing.T) {
 	for i, st := range steps {
 		g.unrun, g.notes = nil, nil
 		r.cfg.UnrunTurn = func(string) bool { return st.unrunTurn }
-		r.Result(r.cfg.Planner, st.reply)
+		r.Result(turnKey(r), st.reply)
 		r.handle(<-r.ch)
 		if st.want == nil {
 			if len(g.unrun) != 0 || (st.unrunTurn && len(g.notes) == 0) {
@@ -522,7 +542,7 @@ func TestReportWithoutStatusGetsReceipt(t *testing.T) {
 				t.Fatal(err)
 			}
 			r.cfg.Promises, r.cfg.Tasks = proms, task.New(task.Config{Sessions: side, Promises: proms})
-			now := r.last[r.cfg.Planner]
+			now := r.last[r.cfg.Back]
 			r.cfg.Now = func() time.Time { return now }
 			reportAt := now.Add(time.Second)
 			r.cfg.Reports = func(from, to time.Time) []string {
@@ -533,7 +553,7 @@ func TestReportWithoutStatusGetsReceipt(t *testing.T) {
 			}
 			for range 2 {
 				now = now.Add(2 * time.Second)
-				r.Result(sessionkey.PlannerMainKey, strings.ReplaceAll(c.reply, "{P}", cited.ID))
+				r.Result(backKey, strings.ReplaceAll(c.reply, "{P}", cited.ID))
 				r.handle(<-r.ch)
 			}
 			var want []string
@@ -578,7 +598,7 @@ func TestYoursReportGetsNoReceipt(t *testing.T) {
 		return nil
 	}
 	now = now.Add(2 * time.Second)
-	r.Result(sessionkey.PlannerMainKey, "收到。")
+	r.Result(backKey, "收到。")
 	r.handle(<-r.ch)
 	if len(g.told) != 0 {
 		t.Errorf("told = %q, want no receipt for a session the user opened", g.told)
@@ -748,9 +768,10 @@ func (e *endRig) fire() {
 	e.check()
 }
 
-// planner handles a Planner reply whose turn ran since the previous one.
+// planner handles a reply of the back's, which the sessions' reports and
+// turn ends go to, whose turn ran since the previous one.
 func (e *endRig) planner(text string) {
-	e.r.Result(e.r.cfg.Planner, text)
+	e.r.Result(e.r.cfg.Back, text)
 	e.r.handle(<-e.r.ch)
 }
 
@@ -1076,7 +1097,7 @@ func TestOutsideTurnRefuses(t *testing.T) {
 	r, g, inbox, _, dir := newRunner(t)
 	dispatch := block(`{"type":"dispatch","workspace":"` + filepath.Base(dir) + `","title":"iso 写 hello","model":"","message":"写一个 hello.md"}`)
 	status := block(`{"type":"status","task":"task:ab12","state":"done","why":"邮件说做完了"}`)
-	ask := block(`{"type":"ask","question":"今天发版吗？","options":[]}`)
+	ask := block(`{"type":"ask","question":"今天发版吗？","options":["发","不发"]}`)
 	tell := block(`{"type":"notify","title":"有人等你回复","why":"","level":"timely","link":""}`)
 	const (
 		noDispatch = "触发的回合不能派活：「iso 写 hello」没有派出"
@@ -1100,7 +1121,7 @@ func TestOutsideTurnRefuses(t *testing.T) {
 		g.spawned, g.notes, g.refused = nil, nil, nil
 		r.cfg.Outside = func(string) string { return st.outside }
 		r.cfg.UnrunTurn = func(string) bool { return st.outside == "被拒动作的回执" }
-		r.Result(r.cfg.Planner, st.reply)
+		r.Result(turnKey(r), st.reply)
 		r.handle(<-r.ch)
 		if got := len(g.spawned) == 1; got != st.spawned {
 			t.Errorf("step %d: spawned = %q, want spawned %v", i, g.spawned, st.spawned)
@@ -1755,7 +1776,7 @@ func TestReminderTurnRuns(t *testing.T) {
 	ws := filepath.Base(dir)
 	r.cfg.Outside = func(string) string { return "" }
 	r.cfg.Words = func(string) []Words { return nil }
-	r.Result(r.cfg.Planner, "到点了，派出补拍。\n"+
+	r.Result(r.cfg.Back, "到点了，派出补拍。\n"+
 		block(`{"type":"dispatch","workspace":"`+ws+`","title":"CPU 快照补拍","model":"","message":"补拍 CPU 容量快照"}`)+"\n"+
 		block(`{"type":"status","task":"`+p.ID+`","state":"done","why":"补拍会话已派出"}`)+"\n"+
 		block(`{"type":"dispatch","workspace":"`+ws+`","title":"带原话","model":"","message":"x","with_user_words":true}`)+"\n"+

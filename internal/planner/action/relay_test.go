@@ -37,7 +37,7 @@ var said = Words{Text: "都合并，#3898 按默认取舍，发版", At: time.Da
 func TestRelayUserTurn(t *testing.T) {
 	r, g, _, _, _ := newRunner(t)
 	out := userTurn(r, said)
-	r.Result(r.cfg.Planner, "好的。\n"+block(`{"type":"relay","key":"task:ab12","text":"按顺序合并三个 PR，每合一个等 CI 绿"}`))
+	r.Result(turnKey(r), "好的。\n"+block(`{"type":"relay","key":"task:ab12","text":"按顺序合并三个 PR，每合一个等 CI 绿"}`))
 	r.handle(<-r.ch)
 	if len(*out) != 1 || (*out)[0].key != "task:ab12" {
 		t.Fatalf("relayed = %q", *out)
@@ -74,7 +74,7 @@ func TestRelayRefusedByTurnSource(t *testing.T) {
 				r.cfg.Words = func(string) []Words { return []Words{said} }
 				r.cfg.Outside = func(string) string { return c.outside }
 			}
-			r.Result(r.cfg.Planner, block(c.block))
+			r.Result(turnKey(r), block(c.block))
 			r.handle(<-r.ch)
 			if len(*out) != 0 || len(g.spawned) != 0 {
 				t.Fatalf("relayed %q spawned %q, want none", *out, g.spawned)
@@ -96,7 +96,7 @@ func TestRelayTargetAndFailure(t *testing.T) {
 	r, g, _, _, _ := newRunner(t)
 	userTurn(r, said)
 	r.cfg.RelayTarget = func(key string) error { return errors.New("找不到会话 " + key) }
-	r.Result(r.cfg.Planner, block(`{"type":"relay","key":"task:gone","text":"t"}`))
+	r.Result(turnKey(r), block(`{"type":"relay","key":"task:gone","text":"t"}`))
 	r.handle(<-r.ch)
 	if len(g.notes) != 1 || !strings.Contains(g.notes[0], "格式不对") || !strings.Contains(g.notes[0], "找不到会话 task:gone") {
 		t.Errorf("notes = %q", g.notes)
@@ -105,7 +105,7 @@ func TestRelayTargetAndFailure(t *testing.T) {
 	r, g, _, _, _ = newRunner(t)
 	userTurn(r, said)
 	r.cfg.Relay = func(string, string) error { return errors.New("会话忙") }
-	r.Result(r.cfg.Planner, block(`{"type":"relay","key":"task:ab12","text":"t"}`))
+	r.Result(turnKey(r), block(`{"type":"relay","key":"task:ab12","text":"t"}`))
 	r.handle(<-r.ch)
 	if len(g.unrun) != 1 || !strings.Contains(g.unrun[0], "没有送到（会话忙）") {
 		t.Errorf("unrun = %q", g.unrun)
@@ -117,7 +117,7 @@ func TestRelayTargetAndFailure(t *testing.T) {
 func TestDispatchWithUserWordsAndMCPTools(t *testing.T) {
 	r, g, _, side, dir := newRunner(t)
 	userTurn(r, Words{Text: "打开写权限后让它建", At: said.At})
-	r.Result(r.cfg.Planner, block(`{"type":"dispatch","workspace":"`+filepath.Base(dir)+`","title":"建值守日程","model":"","message":"建两个日程","with_user_words":true,"mcp_tools":{"aws-outlook-mcp":["calendar_meeting"]}}`))
+	r.Result(turnKey(r), block(`{"type":"dispatch","workspace":"`+filepath.Base(dir)+`","title":"建值守日程","model":"","message":"建两个日程","with_user_words":true,"mcp_tools":{"aws-outlook-mcp":["calendar_meeting"]}}`))
 	r.handle(<-r.ch)
 	if len(g.spawns) != 1 {
 		t.Fatalf("spawns = %+v, notes %q", g.spawns, g.notes)
@@ -140,7 +140,7 @@ func TestDispatchWithUserWordsAndMCPTools(t *testing.T) {
 func TestDispatchUltracode(t *testing.T) {
 	r, g, _, side, dir := newRunner(t)
 	userTurn(r, Words{Text: "派一个能多轮用 ultracode 的任务", At: said.At})
-	r.Result(r.cfg.Planner, block(`{"type":"dispatch","workspace":"`+filepath.Base(dir)+`","title":"编排","model":"","message":"m","ultracode":true}`))
+	r.Result(turnKey(r), block(`{"type":"dispatch","workspace":"`+filepath.Base(dir)+`","title":"编排","model":"","message":"m","ultracode":true}`))
 	r.handle(<-r.ch)
 	if len(g.spawns) != 1 || !g.spawns[0].Ultracode {
 		t.Fatalf("spawns = %+v, notes %q", g.spawns, g.notes)
@@ -148,7 +148,7 @@ func TestDispatchUltracode(t *testing.T) {
 	if m, _ := side.Get(g.spawned[0]); !m.Ultracode {
 		t.Errorf("sidecar = %+v, want ultracode", m)
 	}
-	r.Result(r.cfg.Planner, block(`{"type":"dispatch","workspace":"`+filepath.Base(dir)+`","title":"普通","model":"","message":"m"}`))
+	r.Result(turnKey(r), block(`{"type":"dispatch","workspace":"`+filepath.Base(dir)+`","title":"普通","model":"","message":"m"}`))
 	r.handle(<-r.ch)
 	if len(g.spawns) != 2 || g.spawns[1].Ultracode {
 		t.Errorf("plain dispatch spawns = %+v", g.spawns)
@@ -167,7 +167,7 @@ func TestAskWithTask(t *testing.T) {
 		answers = append(answers, w)
 		return nil
 	}
-	r.Result(r.cfg.Planner, block(`{"type":"ask","question":"三个 PR 合并并发版？","options":["都合并并发版","先不合"],"task":"task:ab12"}`))
+	r.Result(turnKey(r), block(`{"type":"ask","question":"三个 PR 合并并发版？","options":["都合并并发版","先不合"],"task":"task:ab12"}`))
 	r.handle(<-r.ch)
 	it := openDecision(t, inbox, HandlerAsk)
 	if err := inbox.Decide(it.ID, "都合并并发版"); err != nil {
@@ -189,7 +189,7 @@ func TestAskWithTask(t *testing.T) {
 	r, g, inbox, _, _ = newRunner(t)
 	userTurn(r)
 	r.cfg.Relay = func(string, string) error { return errors.New("会话已经没了") }
-	r.Result(r.cfg.Planner, block(`{"type":"ask","question":"q","options":["是"],"task":"task:ab12"}`))
+	r.Result(turnKey(r), block(`{"type":"ask","question":"q","options":["是"],"task":"task:ab12"}`))
 	r.handle(<-r.ch)
 	if err := inbox.Decide(openDecision(t, inbox, HandlerAsk).ID, "是"); err != nil {
 		t.Fatal(err)
@@ -204,7 +204,7 @@ func TestAskWithTaskTarget(t *testing.T) {
 	r, g, inbox, _, _ := newRunner(t)
 	userTurn(r)
 	r.cfg.RelayTarget = func(key string) error { return errors.New("找不到会话 " + key) }
-	r.Result(r.cfg.Planner, block(`{"type":"ask","question":"q","options":["是"],"task":"task:gone"}`))
+	r.Result(turnKey(r), block(`{"type":"ask","question":"q","options":["是"],"task":"task:gone"}`))
 	r.handle(<-r.ch)
 	if open, _ := inbox.List(0); len(open) != 0 {
 		t.Errorf("open = %+v, want none", open)
@@ -309,7 +309,7 @@ func taskState(t *testing.T, r *Runner, key string) task.State {
 func TestRelayReopensPutAway(t *testing.T) {
 	r, g, _, key, live := putAwayRunner(t)
 	out := userTurn(r, said)
-	r.Result(r.cfg.Planner, block(`{"type":"relay","key":"`+key+`","text":"用户确认拆除"}`))
+	r.Result(turnKey(r), block(`{"type":"relay","key":"`+key+`","text":"用户确认拆除"}`))
 	r.handle(<-r.ch)
 	if len(*out) != 1 || (*out)[0].key != key || !live[key] {
 		t.Fatalf("relayed = %q live = %v, want it reopened and sent", *out, live)
@@ -322,7 +322,7 @@ func TestRelayReopensPutAway(t *testing.T) {
 	}
 
 	g.unrun, g.notes = nil, nil
-	r.Result(r.cfg.Planner, block(`{"type":"relay","key":"task:000000000000","text":"t"}`))
+	r.Result(turnKey(r), block(`{"type":"relay","key":"task:000000000000","text":"t"}`))
 	r.handle(<-r.ch)
 	if len(*out) != 1 || len(g.notes) != 1 || !strings.Contains(g.notes[0], "找不到会话 task:000000000000") {
 		t.Errorf("relayed %q notes %q, want the unknown key refused as before", *out, g.notes)
@@ -335,7 +335,7 @@ func TestRelayReopenFails(t *testing.T) {
 	r, g, _, key, live := putAwayRunner(t)
 	out := userTurn(r, said)
 	r.cfg.Reopen = func(string) error { return errors.New("放回失败：这个会话已在别的 key 下打开") }
-	r.Result(r.cfg.Planner, block(`{"type":"relay","key":"`+key+`","text":"用户确认拆除"}`))
+	r.Result(turnKey(r), block(`{"type":"relay","key":"`+key+`","text":"用户确认拆除"}`))
 	r.handle(<-r.ch)
 	if len(*out) != 0 || live[key] {
 		t.Fatalf("relayed = %q live = %v, want nothing sent", *out, live)
@@ -358,7 +358,7 @@ func TestRelayReopenedMeanwhile(t *testing.T) {
 		}
 		return reopen(k)
 	}
-	r.Result(r.cfg.Planner, block(`{"type":"relay","key":"`+key+`","text":"用户确认拆除"}`))
+	r.Result(turnKey(r), block(`{"type":"relay","key":"`+key+`","text":"用户确认拆除"}`))
 	r.handle(<-r.ch)
 	if len(*out) != 1 || (*out)[0].key != key || !live[key] {
 		t.Fatalf("relayed = %q live = %v, want it sent", *out, live)
@@ -374,7 +374,7 @@ func TestRelayReopenedMeanwhile(t *testing.T) {
 func TestAskWithTaskReopensPutAway(t *testing.T) {
 	r, g, inbox, key, live := putAwayRunner(t)
 	out := userTurn(r)
-	r.Result(r.cfg.Planner, block(`{"type":"ask","question":"拆不拆？","options":["拆","先不拆"],"task":"`+key+`"}`))
+	r.Result(turnKey(r), block(`{"type":"ask","question":"拆不拆？","options":["拆","先不拆"],"task":"`+key+`"}`))
 	r.handle(<-r.ch)
 	it := openDecision(t, inbox, HandlerAsk)
 	if live[key] || len(g.notes) != 0 {
@@ -400,7 +400,7 @@ func TestCustodyReopensPutAway(t *testing.T) {
 	r, g, _, key, live := putAwayRunner(t)
 	fc := &fakeCustody{on: map[string]bool{}}
 	r.cfg.Custody = &liveCustody{fakeCustody: fc, live: live}
-	r.Result(r.cfg.Planner, block(`{"type":"custody","key":"`+key+`","text":"把测试栈也删掉"}`))
+	r.Result(turnKey(r), block(`{"type":"custody","key":"`+key+`","text":"把测试栈也删掉"}`))
 	r.handle(<-r.ch)
 	if len(fc.delivered) != 1 || !strings.HasPrefix(fc.delivered[0], key+"|") || !live[key] {
 		t.Fatalf("delivered = %q live = %v", fc.delivered, live)
@@ -439,7 +439,7 @@ func TestCustodyPutAwayRefused(t *testing.T) {
 			if tc.userWhy != "" {
 				markByUser(t, r, key, tc.userWhy)
 			}
-			r.Result(r.cfg.Planner, block(`{"type":"custody","key":"`+key+`",`+tc.block+`}`))
+			r.Result(turnKey(r), block(`{"type":"custody","key":"`+key+`",`+tc.block+`}`))
 			r.handle(<-r.ch)
 			if live[key] || len(fc.delivered)+len(fc.sets) != 0 {
 				t.Fatalf("live = %v delivered = %q sets = %q, want nothing reopened or sent", live, fc.delivered, fc.sets)
@@ -461,7 +461,7 @@ func TestCustodyPutAwayRefused(t *testing.T) {
 		}
 		for _, k := range []string{"task:000000000000", key} {
 			g.unrun, g.notes = nil, nil
-			r.Result(r.cfg.Planner, block(`{"type":"custody","key":"`+k+`","text":"继续"}`))
+			r.Result(turnKey(r), block(`{"type":"custody","key":"`+k+`","text":"继续"}`))
 			r.handle(<-r.ch)
 			if live[k] || len(fc.delivered) != 0 || len(g.notes) != 1 || !strings.Contains(g.notes[0], "找不到会话") {
 				t.Errorf("%s: live = %v delivered = %q notes = %q, want refused as before", k, live[k], fc.delivered, g.notes)
@@ -491,7 +491,7 @@ func TestRelayReopensUserStopped(t *testing.T) {
 	r, _, _, key, live := putAwayRunner(t)
 	markByUser(t, r, key, task.StoppedWhy)
 	out := userTurn(r, said)
-	r.Result(r.cfg.Planner, block(`{"type":"relay","key":"`+key+`","text":"用户要它接着做"}`))
+	r.Result(turnKey(r), block(`{"type":"relay","key":"`+key+`","text":"用户要它接着做"}`))
 	r.handle(<-r.ch)
 	if len(*out) != 1 || !live[key] || taskState(t, r, key) != task.Done {
 		t.Errorf("relayed = %q live = %v, want it reopened and sent", *out, live)
@@ -513,7 +513,7 @@ func TestPutAwayOnly(t *testing.T) {
 			`{"type":"relay","key":"` + k + `","text":"用户确认拆除"}`,
 		} {
 			g.notes = nil
-			r.Result(r.cfg.Planner, block(b))
+			r.Result(turnKey(r), block(b))
 			r.handle(<-r.ch)
 			if live[k] || len(*out) != 0 || len(g.notes) != 1 || !strings.Contains(g.notes[0], "找不到会话 "+k) {
 				t.Errorf("%s: live = %v relayed = %q notes = %q, want refused as before", b, live[k], *out, g.notes)
@@ -531,7 +531,7 @@ func TestRelayReopenedNotSent(t *testing.T) {
 	r, g, _, key, _ := putAwayRunner(t)
 	userTurn(r, said)
 	r.cfg.Relay = func(string, string) error { return errors.New("会话忙") }
-	r.Result(r.cfg.Planner, block(`{"type":"relay","key":"`+key+`","text":"用户确认拆除"}`))
+	r.Result(turnKey(r), block(`{"type":"relay","key":"`+key+`","text":"用户确认拆除"}`))
 	r.handle(<-r.ch)
 	if len(g.unrun) != 1 || !strings.Contains(g.unrun[0], "网关已重新打开，但没有送到（会话忙）") {
 		t.Errorf("unrun = %q", g.unrun)
@@ -546,7 +546,7 @@ func TestRelayReopenedNotSent(t *testing.T) {
 func TestAskReopenedNotSent(t *testing.T) {
 	r, g, inbox, key, _ := putAwayRunner(t)
 	r.cfg.Relay = func(string, string) error { return errors.New("会话忙") }
-	r.Result(r.cfg.Planner, block(`{"type":"ask","question":"拆不拆？","options":["拆","先不拆"],"task":"`+key+`"}`))
+	r.Result(turnKey(r), block(`{"type":"ask","question":"拆不拆？","options":["拆","先不拆"],"task":"`+key+`"}`))
 	r.handle(<-r.ch)
 	if err := inbox.Decide(openDecision(t, inbox, HandlerAsk).ID, "拆"); err != nil {
 		t.Fatal(err)
@@ -573,10 +573,10 @@ func TestReopenRearmsReceipt(t *testing.T) {
 			r.endTold[key] = time.Now().Add(-time.Hour)
 			r.doingAt[key] = time.Now().Add(-time.Minute)
 			if via == "relay" {
-				r.Result(r.cfg.Planner, block(`{"type":"relay","key":"`+key+`","text":"用户要它接着做"}`))
+				r.Result(turnKey(r), block(`{"type":"relay","key":"`+key+`","text":"用户要它接着做"}`))
 				r.handle(<-r.ch)
 			} else {
-				r.Result(r.cfg.Planner, block(`{"type":"ask","question":"接着做吗？","options":["做"],"task":"`+key+`"}`))
+				r.Result(turnKey(r), block(`{"type":"ask","question":"接着做吗？","options":["做"],"task":"`+key+`"}`))
 				r.handle(<-r.ch)
 				if err := inbox.Decide(openDecision(t, inbox, HandlerAsk).ID, "做"); err != nil {
 					t.Fatal(err)

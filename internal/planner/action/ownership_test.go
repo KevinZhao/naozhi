@@ -24,7 +24,7 @@ func dispatchBlock(ws, title, extra string) string {
 
 // plannerReply runs text as the Planner's reply of the turn in flight.
 func plannerReply(r *Runner, text string) {
-	r.Result(r.cfg.Planner, text)
+	r.Result(turnKey(r), text)
 	r.handle(<-r.ch)
 }
 
@@ -119,8 +119,8 @@ func TestDispatchMakesFront(t *testing.T) {
 	ws := filepath.Base(dir)
 
 	plannerReply(r, "好的，我派出去。\n"+dispatchBlock(ws, "费用跟踪", ""))
-	if len(g.spawned) != 1 || len(g.notes)+len(g.unrun) != 0 {
-		t.Fatalf("spawned %q, notes %q, unrun %q", g.spawned, g.notes, g.unrun)
+	if len(g.spawned) != 1 || len(g.told)+len(g.unrun) != 0 {
+		t.Fatalf("spawned %q, told %q, unrun %q", g.spawned, g.told, g.unrun)
 	}
 	first := g.spawned[0]
 	m, _ := side.Get(first)
@@ -128,8 +128,13 @@ func TestDispatchMakesFront(t *testing.T) {
 	if !ok || f.Name != "费用跟踪" || !f.Open() || !front.ValidID(f.ID) || !slices.Equal(f.Sessions, []string{first}) {
 		t.Fatalf("the line made: %+v, %v (sidecar front %q)", f, ok, m.Front)
 	}
-	if len(g.told) != 1 || !strings.Contains(g.told[0], "网关为它新建了工作线「费用跟踪」（id "+f.ID+"）并挂上") {
-		t.Errorf("told = %q", g.told)
+	// The user's turn is the front's: no receipt, a line in the conversation
+	// and the session, with its line, for the next snapshot.
+	if len(g.notes) != 1 || g.notes[0] != "已派出：费用跟踪（工作线「费用跟踪」）" {
+		t.Errorf("notes = %q", g.notes)
+	}
+	if len(g.dispatched) != 1 || g.dispatched[0] != (Dispatched{Key: first, Title: "费用跟踪", Front: f.ID, FrontName: "费用跟踪"}) {
+		t.Errorf("dispatched = %+v", g.dispatched)
 	}
 	u := front.Update{ID: f.ID}
 	if err := u.Validate(); err != nil {
@@ -148,8 +153,8 @@ func TestDispatchMakesFront(t *testing.T) {
 	if got, _ := s.Get(f.ID); !slices.Equal(got.Sessions, []string{second, first}) || len(s.Open()) != 2 {
 		t.Errorf("after the same name again: sessions %q, %d open lines", got.Sessions, len(s.Open()))
 	}
-	if !strings.Contains(g.told[1], "已挂到工作线「费用跟踪」（id "+f.ID+"）") {
-		t.Errorf("told = %q", g.told[1])
+	if len(g.dispatched) != 2 || g.dispatched[1].Key != second || g.dispatched[1].Front != f.ID {
+		t.Errorf("dispatched = %+v, want the second session on the same line", g.dispatched)
 	}
 
 	// The user ended that line: the name again is a new thing.
@@ -246,7 +251,8 @@ func assertNoFront(t *testing.T, s *front.Store, side *sidecar.Store, key string
 }
 
 // With the ledger's open lines at their cap the dispatch still goes: the
-// session is on no line, and the receipt says so.
+// session is on no line, and the line in the conversation says so and why:
+// the turn is the user's, the front's, which gets no receipt.
 func TestDispatchLedgerFull(t *testing.T) {
 	r, g, _, side, dir := newRunner(t)
 	s := ledger(t, r)
@@ -263,8 +269,11 @@ func TestDispatchLedgerFull(t *testing.T) {
 	if m, _ := side.Get(g.spawned[0]); m.Front != "" {
 		t.Errorf("sidecar front = %q", m.Front)
 	}
-	if len(g.told) != 1 || !strings.Contains(g.told[0], "没有挂到工作线上") {
-		t.Errorf("told = %q", g.told)
+	if len(g.told) != 0 || len(g.notes) != 1 || !strings.HasPrefix(g.notes[0], "已派出：费用跟踪，没有挂到工作线上（") {
+		t.Errorf("told = %q, notes = %q", g.told, g.notes)
+	}
+	if len(g.dispatched) != 1 || g.dispatched[0].Front != "" {
+		t.Errorf("dispatched = %+v, want the session on no line", g.dispatched)
 	}
 }
 

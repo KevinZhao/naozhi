@@ -24,7 +24,7 @@ func TestParkUserTurn(t *testing.T) {
 	r, g, _, _, _ := newRunner(t)
 	userTurn(r, said)
 	out := parker(r, nil)
-	r.Result(r.cfg.Planner, "好，先放下。\n"+block(`{"type":"park","text":"家里网络  换不换路由器","source":"11-14 15:25 用户说"}`))
+	r.Result(turnKey(r), "好，先放下。\n"+block(`{"type":"park","text":"家里网络  换不换路由器","source":"11-14 15:25 用户说"}`))
 	r.handle(<-r.ch)
 	if len(*out) != 1 || (*out)[0] != (parkedItem{"家里网络 换不换路由器", "11-14 15:25 用户说"}) {
 		t.Fatalf("parked = %+v", *out)
@@ -58,7 +58,7 @@ func TestParkRefused(t *testing.T) {
 				r.cfg.Outside = func(string) string { return c.outside }
 			}
 			out := parker(r, c.err)
-			r.Result(r.cfg.Planner, block(`{"type":"park","text":"t","source":"#1"}`))
+			r.Result(turnKey(r), block(`{"type":"park","text":"t","source":"#1"}`))
 			r.handle(<-r.ch)
 			if c.err == nil && len(*out) != 0 {
 				t.Fatalf("parked %+v, want none", *out)
