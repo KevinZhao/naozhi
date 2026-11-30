@@ -278,7 +278,7 @@ func TestRender(t *testing.T) {
 		// Planner's, the line and the task it stands for are the session's.
 		{Kind: notify.KindQuestion, State: notify.StateOpen, Unit: "planner:bg", Task: "task:uv12", Source: "ask:q7",
 			Title: "iso 补文档：示例放哪个目录", Created: at(3, 7, 45)},
-		{Kind: notify.KindDecision, State: notify.StateOpen, Unit: "planner:bg", Source: "habit:x",
+		{ID: "in_h1", Kind: notify.KindDecision, State: notify.StateOpen, Unit: "planner:bg", Source: "habit:x",
 			Title: "每周一查一次费用，做成例行任务？", Created: at(3, 8, 0)},
 		{Kind: notify.KindError, State: notify.StateOpen, Unit: "cron:nightly", WS: ws, Source: "failed:cron:nightly",
 			Title: "夜间构建 失败", Why: "失败 · 凭证过期", Created: at(3, 2, 1)},
@@ -323,19 +323,19 @@ func TestRender(t *testing.T) {
 	// page, a result's at its session. The cron job recovered: no longer 失败的. The
 	// Planner's notice is carried, the condition and the promise's reminder
 	// are not.
-	want := "自 11/2 08:30 以来：要你定 5 · 出错 2 · 新结果 4 · 通知 1 · 未完成的任务 2 · Planner 记下 2\n" +
+	want := "自 11/2 08:30 以来：要你定 5 · 新结果 4 · 失败 2 · 通知 1 · 未完成的任务 2 · Planner 记下 2\n" +
 		"\n### 要你定的（5）\n" +
 		"- 费用报表按月还是按周出？建议按月 · [「费用 ＊跟踪＊」](#planner&thing=cost-tracking) · 已等 23 小时\n" +
 		"- [周报 在等你回复](#session=feishu%3Adirect%3Abob%3Ageneral) · 工作区 naozhi · 已等 2 小时\n" +
 		"- [iso 写 hello：要不要连旧接口一起删](#session=task%3Aab12) · [「网关重构」](#planner&thing=gateway-refactor) · 已等 1 小时\n" +
 		"- iso 补文档：示例放哪个目录 · [「文档」](#planner&thing=docs) · 已等 1 小时\n" +
-		"- 每周一查一次费用，做成例行任务？ · 已等 1 小时\n" +
-		"\n出错的 2 条在「要你处理」里\n" +
+		"- [每周一查一次费用，做成例行任务？](#planner&item=in_h1) · 已等 1 小时\n" +
 		"\n### 新结果（4）\n" +
 		"- [「网关重构」](#planner&thing=gateway-refactor&at=task%3Aij90) · 迁移 ［router］ 包 等 2 个会话\n" +
 		"- [「费用 ＊跟踪＊」](#planner&thing=cost-tracking&at=dashboard%3Apj%3Aabc%3Ageneral) · 修复 ［登录］ ＊重试＊\n" +
 		"- [清理旧分支](#session=task%3Aop56)\n" +
 		"- [node2/dashboard:direct:x:general](#node=node2&session=dashboard%3Adirect%3Ax%3Ageneral) · 工作区 naozhi · 11/3 03:00 · 产出 [PR #13](https://github.com/o/r/pull/13)\n" +
+		"\n「要你处理」里有 2 条失败\n" +
 		"\n### 通知（1）\n" +
 		"- Asana 有 2 条过期 · Planner 提醒你 · 11/2 22:00\n" +
 		"\n### 未完成的任务（2）\n" +
@@ -351,7 +351,7 @@ func TestRender(t *testing.T) {
 	if got[0].Markdown != want {
 		t.Errorf("markdown:\n%s\nwant:\n%s", got[0].Markdown, want)
 	}
-	if len(f.pushes) != 1 || f.pushes[0].Title != "早报" || f.pushes[0].Body != "要你定 5 · 出错 2 · 新结果 4 · 通知 1 · 未完成的任务 2 · Planner 记下 2" {
+	if len(f.pushes) != 1 || f.pushes[0].Title != "早报" || f.pushes[0].Body != "要你定 5 · 新结果 4 · 失败 2 · 通知 1 · 未完成的任务 2 · Planner 记下 2" {
 		t.Errorf("pushes = %+v", f.pushes)
 	}
 	if !slices.Equal(f.carried, []string{"in_n1"}) {

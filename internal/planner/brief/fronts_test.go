@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/naozhi/naozhi/internal/monitor/health"
+	"github.com/naozhi/naozhi/internal/notify"
 	"github.com/naozhi/naozhi/internal/planner/activity"
 	"github.com/naozhi/naozhi/internal/planner/front"
 	"github.com/naozhi/naozhi/internal/planner/task"
@@ -260,6 +262,87 @@ func TestNewResults(t *testing.T) {
 	b.Check()
 	if len(f.pushes) != 2 || b.last.Sent || b.last.Counts.Results != 0 {
 		t.Errorf("briefed with every result looked at: %+v", b.last)
+	}
+}
+
+// TestFailedIsNoResult: a dispatched session that failed and was not opened
+// since is marked as a new result on the page, and is none in the brief:
+// what failed is under 失败的, once, with its card in the left column not
+// counted beside it, and a line under 新结果 would read as done. On a line
+// or on none; the line's other session with a result still names the line.
+func TestFailedIsNoResult(t *testing.T) {
+	f := newFixture(t)
+	f.health(at(2, 23, 0), "task:ab12", "ws1", health.Active, health.Failed, health.KindSession, health.ErrOther)
+	f.snap = health.Snapshot{At: at(3, 8, 30), Units: []health.Unit{{ID: "task:ab12", Kind: health.KindSession, Workspace: "ws1", State: health.Failed}}}
+	failed := func(key, title string) task.FrontSession {
+		s := fresh(key, title, at(2, 23, 0))
+		s.Task = task.Failed
+		return s
+	}
+	f.fronts = []front.Front{
+		{ID: "gateway-refactor", Name: "网关重构", Updated: at(2, 18, 0)},
+		{ID: "docs", Name: "文档", Updated: at(2, 17, 0)},
+	}
+	f.members = map[string][]task.FrontSession{
+		"gateway-refactor": {failed("task:cd34", "迁移脚本"), fresh("task:ef56", "补测试", at(2, 21, 0))},
+		"docs":             {failed("task:gh78", "改文档")},
+	}
+	f.loose = []task.FrontSession{failed("task:ab12", "某项开发")}
+	f.tasks = []task.Task{{ID: "task:ab12", Kind: task.KindSession, Title: "某项开发", State: task.Failed, Created: at(2, 18, 0)}}
+	f.inbox = []notify.Item{
+		{ID: "in_e1", Kind: notify.KindError, State: notify.StateOpen, Unit: "task:ab12", WS: "ws1", Source: "failed:task:ab12", Title: "某项开发 失败", Created: at(2, 23, 0)},
+		{ID: "in_e2", Kind: notify.KindError, State: notify.StateOpen, Unit: "task:old", Source: "failed:task:old", Title: "更早的一个 失败", Created: at(1, 9, 0)},
+	}
+	f.now = at(3, 8, 30)
+	b := f.briefer(nil, nil)
+	b.Check()
+	got := b.Recent(1)
+	if len(got) != 1 {
+		t.Fatal("no brief")
+	}
+	want := "自 11/2 08:30 以来：新结果 1 · 失败 2 · 未完成的任务 1\n" +
+		"\n### 新结果（1）\n" +
+		"- [「网关重构」](#planner&thing=gateway-refactor&at=task%3Aef56) · 补测试\n" +
+		"\n### 失败的（1）\n" +
+		"- [task:ab12](#session=task%3Aab12) · 工作区 ws1 · 11/2 23:00\n" +
+		"- 另有 1 条在「要你处理」里\n" +
+		"\n### 未完成的任务（1）\n" +
+		"- [某项开发](#session=task%3Aab12) · 派出的会话 · 失败 · 已 14 小时\n"
+	if got[0].Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", got[0].Markdown, want)
+	}
+	if c := got[0].Counts; c.Failed != 1 || c.Errors != 1 || c.Results != 1 {
+		t.Errorf("counts = %+v", c)
+	}
+}
+
+// TestResultOnTwoLines: a session on two lines in progress is the latest
+// updated one's, as 要你定的 and the page have it: its result is one line of
+// 新结果, not one under each.
+func TestResultOnTwoLines(t *testing.T) {
+	f := newFixture(t)
+	f.fronts = []front.Front{
+		{ID: "cost-tracking", Name: "费用跟踪", Sessions: []string{"task:ab12"}, Updated: at(2, 18, 0)},
+		{ID: "dev", Name: "某项开发", Sessions: []string{"task:ab12"}, Updated: at(2, 17, 0)},
+	}
+	both := fresh("task:ab12", "对一遍金额", at(2, 22, 0))
+	f.members = map[string][]task.FrontSession{"cost-tracking": {both}, "dev": {both, fresh("task:cd34", "补测试", at(2, 21, 0))}}
+	f.now = at(3, 8, 30)
+	b := f.briefer(nil, nil)
+	b.Check()
+	got := b.Recent(1)
+	if len(got) != 1 {
+		t.Fatal("no brief")
+	}
+	want := "自 11/2 08:30 以来：新结果 2\n" +
+		"\n### 新结果（2）\n" +
+		"- [「费用跟踪」](#planner&thing=cost-tracking&at=task%3Aab12) · 对一遍金额\n" +
+		"- [「某项开发」](#planner&thing=dev&at=task%3Acd34) · 补测试\n"
+	if got[0].Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", got[0].Markdown, want)
+	}
+	if c := got[0].Counts; c.Results != 2 || c.ResultsNews != 2 {
+		t.Errorf("counts = %+v", c)
 	}
 }
 
