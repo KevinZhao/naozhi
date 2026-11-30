@@ -393,7 +393,7 @@ func (p *Process) Kill()
 | `cron:` | `session.CronKeyPrefix` | `internal/cron` | `cron:{jobID}` | ✓ | ✓ | ✓（cron 面板） |
 | `meeting:` | `sessionkey.MeetingKeyPrefix` | `internal/meeting` | `meeting:{会议 ID}`（一场会议的纪要会话，写完即 Reset） | ✓ | ✗ | ✗ |
 | `patrol:` | `sessionkey.PatrolKeyPrefix` | `internal/planner/patrol` | `patrol:{run ID}`（项目巡查的每周深查一次一个，跑完即 Reset；事件不写 `events/`，与 `scout:` 同） | ✓ | ✗ | ✗ |
-| `planner:` | `sessionkey.PlannerNSPrefix` | `internal/planner/agent` | `planner:main` | ✓ | ✓ | ✗（Planner 页面） |
+| `planner:` | `sessionkey.PlannerNSPrefix` | `internal/planner/agent` | `planner:main`（前台）、`planner:bg`（后台） | ✓ | ✓ | ✗（Planner 页面） |
 | `project:` | `session.ProjectKeyPrefix` | `internal/project` | `project:{name}:planner` | ✓ | ✓ | ✓（planner 行） |
 | `scratch:` | `sessionkey.ScratchKeyPrefix` | `internal/session/scratch.go` | `scratch:{id}:general:{sourceAgentID}` | ✗ | ✗（ephemeral） | ✗（抽屉独立 UI） |
 | `scout:` | `sessionkey.ScoutKeyPrefix` | `internal/planner/scout` | `scout:{run ID}`（一次巡检一个，跑完即 Reset；v0.8.0 起事件不写 `events/`） | ✓ | ✗ | ✗（健康表里是 `sys:scout` 一行） |
