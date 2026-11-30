@@ -786,11 +786,9 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
    wide one: the preview takes the panel's place until it is closed. */
 @media (max-width:1799px){body.nz-split-open .pl-panel{display:none}}
 /* The card that jumps to a line of work's conversation. */
-.pl-fcard:disabled{opacity:.6;cursor:default}
-.pl-fcard:disabled:hover{border-color:var(--nz-border)}
 .pl-fcard-k{flex-shrink:0;padding:0 5px;border:1px solid var(--nz-border);border-radius:var(--nz-radius-sm);font-size:var(--nz-fs-xs);color:var(--nz-text-mute)}
 .pl-fcard-go{flex-shrink:0;font-size:var(--nz-fs-xs);color:var(--nz-text-dim)}
-.pl-fcard:hover:not(:disabled) .pl-fcard-go{color:var(--nz-accent)}
+.pl-fcard:hover .pl-fcard-go{color:var(--nz-accent)}
 .pl-fname{font-weight:600}
 .pl-crumb{display:flex;align-items:center;gap:6px;min-width:0;font-size:var(--nz-fs-sm2);color:var(--nz-text-mute)}
 .pl-crumb b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--nz-text-strong)}

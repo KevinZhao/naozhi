@@ -50,8 +50,8 @@ import (
 // caller has open comes again once it closed, as it then stands: the caller
 // puts it in the open one's place (by the item's ID).
 //
-// It reads like the ledger does: to any caller past the page's auth, and
-// not through a reverse node's `api` routes.
+// It reads like the ledger does: to any caller past the page's auth, a
+// primary's page through the node's `api` routes among them.
 
 // Page sizes: the entries of one answer. A session event page is 500 at
 // most; a conversation's page is milestones only and stays well under it.

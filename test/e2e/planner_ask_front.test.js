@@ -8,7 +8,10 @@
 // opens the line. The line's row says 等你. The same card stands in the
 // line's conversation at the time it was asked and answers there: an answer
 // given in either place takes the card off 要你处理 and leaves it closed in
-// the conversation, saying what you picked.
+// the conversation, saying what you picked. One you settled yourself (you
+// said what you wanted in the line's conversation, or ended the line) is
+// cleared from 要你处理 with no expired card left there (D153): the line's
+// conversation and its 活动 keep what was asked and why it closed.
 const fs = require('fs');
 const path = require('path');
 const { test, expect } = require('@playwright/test');
@@ -186,27 +189,37 @@ test('answered in 要你处理, the card in the line\'s conversation follows', a
   }
 });
 
-test('a question that expired says why in the conversation; one closed unanswered says so', async ({ page }) => {
+test('a question you settled by speaking is cleared from 要你处理; the conversation and 活动 keep it', async ({ page }) => {
   await page.setViewportSize({ width: 1512, height: 900 });
   const box = inbox();
   // The gateway answers the first as expired (you wrote to a session of the
   // line since it was asked).
   box.open[0].expire = '你已在对话里说了';
-  const mock = await open(page, { inbox: box });
+  const mock = await open(page, { inbox: box, frontActivity: { cost: [
+    { id: 'n1', time: iso(t(20)), kind: 'ask', text: '提问：11 月多出的 3 台实例退不退？', why: '' },
+  ] } });
   try {
     await card(page, ASK).locator('button.pl-card-title').click();
     await expect(asked(page, ASK)).toHaveAttribute('data-state', 'open');
     await asked(page, ASK).locator('.pl-card-acts button', { hasText: '退掉' }).click();
+    // The answer was not sent, and the page says why.
+    await expect(page.locator('#toast')).toHaveText('这条提问已过期（你已在对话里说了），回答没有送出');
     await expect(asked(page, ASK)).toHaveAttribute('data-state', 'closed');
+    await expect(asked(page, ASK).locator('.pl-card-title')).toHaveText('11 月多出的 3 台实例退不退？');
     await expect(asked(page, ASK).locator('.tt-q-done')).toHaveText('没有回答：你已在对话里说了');
     await expect(asked(page, ASK).locator('.pl-card-acts')).toHaveCount(0);
-    // 要你处理 keeps it a while, with its line, so the card has not just
-    // vanished; the line no longer waits on you.
-    const gone = page.locator('#pl-wait .pl-card-expired[data-id="' + ASK + '"]');
-    await expect(gone.locator('.pl-kind-of')).toHaveText('费用跟踪');
-    await expect(gone.locator('.pl-card-why')).toHaveText('你已在对话里说了，不用再回答');
+    // 要你处理 has no card left of it, open or expired: you said what you
+    // wanted yourself. The line no longer waits on you; the other two
+    // questions still do.
+    await expect(page.locator('#pl-wait .pl-card[data-id="' + ASK + '"]')).toHaveCount(0);
+    await expect(page.locator('#pl-wait .pl-card-expired')).toHaveCount(0);
+    await expect(page.locator('#pl-wait-h')).toHaveText('要你处理 2');
     await expect(row(page, 'cost').locator('.th-word')).toHaveCount(0);
-    await shot(page, 'ask-front-expired');
+    await shot(page, 'ask-front-settled');
+    // 活动 keeps what was asked and why it closed, the latest first.
+    await page.click('#pl-tab-act');
+    await expect(page.locator('#pl-panel-act .act-row .act-text')).toHaveText(['已关闭（你已在对话里说了）', '提问：11 月多出的 3 台实例退不退？']);
+    await shot(page, 'ask-front-settled-activity');
 
     // Closed with "×" in 要你处理: the conversation's card closes too.
     await row(page, 'trip').locator('.th-main').click();
@@ -219,15 +232,20 @@ test('a question that expired says why in the conversation; one closed unanswere
   }
 });
 
-test('a question a new one took the place of is no second card in 要你处理; the line keeps both', async ({ page }) => {
+test('a line\'s questions the gateway closed quietly are no cards in 要你处理; the line keeps them', async ({ page }) => {
   await page.setViewportSize({ width: 1512, height: 900 });
   const box = inbox();
-  const gone = (id, source, title, why) => Object.assign(ask(id, source, title, ['是', '否'], { created: iso(t(1500)) }),
-    { state: 'closed', closed_by: 'auto', closed_at: iso(t(21)), closed_why: why });
-  // Yesterday's question about 费用跟踪, never answered, gave way to today's;
-  // a question about a session expired as you wrote to the session.
+  const gone = (id, source, title, why, extra) => Object.assign(ask(id, source, title, ['是', '否'], { created: iso(t(1500)) }),
+    { state: 'closed', closed_by: 'auto', closed_at: iso(t(21)), closed_why: why }, extra);
+  // Closed quietly (the gateway's `quiet`): yesterday's question about
+  // 费用跟踪, never answered, that gave way to today's; one you settled by
+  // speaking in the line's conversation; one about a line that ended since.
+  // A question about a session that expired as you wrote to the session is
+  // not: 要你处理 goes on saying why for a while.
   box.closed = [
-    gone('in_cost_old', 'ask:front:cost', '十月的账单要不要复核？', 'Planner 就这件事重新问了'),
+    gone('in_cost_old', 'ask:front:cost', '十月的账单要不要复核？', 'Planner 就这件事重新问了', { quiet: true }),
+    gone('in_cost_said', 'ask:front:cost', '报表发给谁？', '你已在对话里说了', { quiet: true, created: iso(t(3000)) }),
+    gone('in_over', 'ask:front:old', '旧事还要不要跟？', '这件事已经结束', { quiet: true }),
     gone('in_sess_old', 'ask:r0', '要合并吗？', '你已在会话里处理'),
   ];
   const mock = await open(page, { inbox: box });
@@ -236,15 +254,18 @@ test('a question a new one took the place of is no second card in 要你处理; 
     // one card about the line: today's.
     await expect(page.locator('#pl-wait .pl-card-expired')).toHaveCount(1);
     await expect(page.locator('#pl-wait .pl-card-expired .pl-card-title')).toHaveText('要合并吗？');
-    await expect(page.locator('#pl-wait .pl-card[data-id="in_cost_old"]')).toHaveCount(0);
+    await expect(page.locator('#pl-wait .pl-card-expired .pl-card-why')).toHaveText('你已在会话里处理，不用再回答');
+    for (const id of ['in_cost_old', 'in_cost_said', 'in_over']) await expect(page.locator('#pl-wait .pl-card[data-id="' + id + '"]')).toHaveCount(0);
     await expect(card(page, ASK)).toHaveCount(1);
     await shot(page, 'ask-front-superseded-left');
-    // The line's conversation has both, the old one saying why it closed.
+    // The line's conversation has its own, each closed one saying why.
     await card(page, ASK).locator('button.pl-card-title').click();
     await expect(asked(page, 'in_cost_old')).toHaveAttribute('data-state', 'closed');
     await expect(asked(page, 'in_cost_old').locator('.tt-q-done')).toHaveText('没有回答：Planner 就这件事重新问了');
+    await expect(asked(page, 'in_cost_said').locator('.pl-card-title')).toHaveText('报表发给谁？');
+    await expect(asked(page, 'in_cost_said').locator('.tt-q-done')).toHaveText('没有回答：你已在对话里说了');
     await expect(asked(page, ASK)).toHaveAttribute('data-state', 'open');
-    await expect(stream(page).locator('.tt-q')).toHaveCount(2);
+    await expect(stream(page).locator('.tt-q')).toHaveCount(3);
     await shot(page, 'ask-front-superseded-thing');
   } finally {
     await mock.server.close();

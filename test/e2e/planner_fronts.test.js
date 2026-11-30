@@ -2,8 +2,9 @@
 // the rows §15.24 ③). Each line the Planner keeps is one row of 进行中的事;
 // its "⋯" opens what the ledger holds of it — where it stands, the next
 // step, who it waits on, what was decided — and 编辑 and 结束, which change
-// the ledger. A read from another machine offers no edit; with no line the
-// part is "Planner 总览" alone.
+// the ledger. A ledger that says it is not writable (a node of an older
+// version, read from another machine) offers no edit; with no line the part
+// is "Planner 总览" alone.
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');

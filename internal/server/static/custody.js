@@ -451,9 +451,9 @@ export function shownSession() {
     const key = pane && !pane.hidden ? pane.dataset.key || '' : '';
     const node = (pane && pane.dataset.node) || 'local';
     if (key) return node === plannerHost.node ? { key, node } : null;
-    // A line of work is this machine's.
-    const ask = isLocalNode(plannerHost.node) ? lineAskKey() : '';
-    return ask ? { key: ask, node: 'local' } : null;
+    // A line of work is of the node whose Planner the page shows.
+    const ask = lineAskKey();
+    return ask ? { key: ask, node: plannerHost.node } : null;
   }
   return null;
 }

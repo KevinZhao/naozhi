@@ -50,8 +50,12 @@
 // sessions share the stream, so which are answered is read per session,
 // and a message to one session locks only its own.
 //
-// The ledger is this machine's and is not among a reverse node's routes:
-// another node's Planner shows no line, and switching to one closes this.
+// The line is of the node whose Planner the page shows (planner_host.js,
+// D153): its conversation, what is said to it and what was done for it go
+// to that node's own handlers (plannerAPI), its sessions' outputs are read
+// and previewed on that node, and switching to another node's Planner
+// closes it (planner_chat.js). A message forwarded to a node carries no
+// attachment, as one to its Planner carries none.
 // Layering: planner_view.js imports this; nothing here imports it back.
 import { NZ_CONTRACT } from './contract.js';
 import { transcript, ui } from './state.js';
@@ -64,7 +68,7 @@ import { decisionActsHtml, firstSentence, sessionTitle } from './planner_cards.j
 import { REPORT_WORD, isRunningTask, refreshTasks, seenTask, taskOf } from './tasks.js';
 import { frontCounts, frontsWritable, mountThingPanel, showThingPanel, thingInfo } from './fronts.js';
 import { clearPending, closePlannerSession, repaintComposer, setThingTarget, showPlannerHome, showPlannerLeft } from './planner_chat.js';
-import { isLocalNode, plannerHost } from './planner_host.js';
+import { hostName, hostRemote, isLocalNode, plannerAPI, plannerHost } from './planner_host.js';
 import { followPane, notePane, paneFollows, placedPane, settlePane } from './scroll_follow.js';
 import { EVENT_DIVIDER_GAP_MS, formatAbsTime, formatTimeFull, formatTimeShort, isMobile, timeDividerHtml } from './utilities.js';
 import { isPreviewableOutput, mimeForPath, outputRowsHtml } from './file_rows.js';
@@ -118,6 +122,10 @@ const ACT_MS = 5000;
 const ACT_WORD = { note: '旁注', ledger: '台账', ask: '要你处理', dispatch: '派出', report: '汇报', custody: '托管', task: '任务', reap: '收起', handed: '续派' };
 // GONE is said of a line asked for that the ledger does not list.
 const GONE = '这件事已经结束，或不在台账里';
+// SKEW_MS is how far apart this browser's clock and the gateway's may be
+// (the gateway may be another machine): a message of the words just sent,
+// logged within it before the send by the page's clock, is that message.
+const SKEW_MS = 120000;
 
 const $ = (id) => document.getElementById(id);
 
@@ -217,6 +225,11 @@ function entryId(e) {
 // said is what a record's entry says.
 const said = (ev) => (ev && (ev.detail || ev.summary)) || '';
 
+// itemRef is an inbox item's ID as "要你处理" names it (planner_view.js):
+// its own on this node, "<node>|<id>" for the item of another node's
+// Planner. The question cards here answer and are held by it.
+const itemRef = (id) => (isLocalNode(plannerHost.node) ? id : plannerHost.node + '|' + id);
+
 // reportBody is a reply's text before the report block that ends it.
 function reportBody(text) {
   let at = -1;
@@ -281,13 +294,14 @@ function questionHtml(e) {
     const answer = it.decision && it.decision.answer;
     end = answer ? '<b>你选了</b>' + esc(answer) : it.closed_why ? esc('没有回答：' + it.closed_why) : '已关闭，没有回答';
   }
-  return '<div class="tt-q" data-item="' + escAttr(it.id || '') + '" data-state="' + (it.state === 'open' ? 'open' : 'closed') + '">' +
+  const ref = itemRef(it.id || '');
+  return '<div class="tt-q" data-item="' + escAttr(ref) + '" data-state="' + (it.state === 'open' ? 'open' : 'closed') + '">' +
     '<div class="pl-card pl-k-question" role="group" aria-label="' + escAttr('Planner 问你：' + (it.title || '')) + '">' +
       '<div class="pl-card-top"><span class="pl-kind">Planner 问你</span>' +
         '<span class="pl-wait" title="' + escAttr(formatAbsTime(e.time)) + '">' + esc(formatTimeShort(e.time)) + '</span></div>' +
       '<div class="pl-card-title">' + esc(it.title || '') + '</div>' +
       (why ? '<div class="pl-card-why" title="' + escAttr(why) + '">' + esc(why) + '</div>' : '') +
-      (end ? '<div class="tt-q-done">' + end + '</div>' : decisionActsHtml(it)) +
+      (end ? '<div class="tt-q-done">' + end + '</div>' : decisionActsHtml(Object.assign({}, it, { id: ref }))) +
     '</div></div>';
 }
 
@@ -309,7 +323,7 @@ function entryEl(e) {
       extra = reportHtml(e.report, !!body);
     }
     if (e.cut) extra += cutHtml(e);
-    html = eventHtml(ev, { key: e.key });
+    html = eventHtml(ev, { key: e.key, node: plannerHost.node });
   }
   if (!html) return null;
   const t = document.createElement('template');
@@ -320,7 +334,7 @@ function entryEl(e) {
   el.dataset.key = e.key || '';
   el.dataset.time = String(e.time || 0);
   el.dataset.eid = entryId(e);
-  if (e.kind === 'ask') el.dataset.askKey = e.key;
+  if (e.kind === 'ask') { el.dataset.askKey = e.key; el.dataset.askNode = plannerHost.node; }
   if (extra) {
     const content = el.querySelector('.event-content');
     const own = content && content.querySelector(':scope > .event-copy-btn, :scope > .event-ask-btn');
@@ -521,7 +535,7 @@ function paintEmpty(sessions) {
 
 // ---- reading ----
 
-const talkURL = (q) => NZ_CONTRACT.API.planner_fronts_talk + '?id=' + encodeURIComponent(th.id) + q;
+const talkURL = (q) => plannerAPI(NZ_CONTRACT.API.planner_fronts_talk) + '?id=' + encodeURIComponent(th.id) + q;
 
 // load reads the latest page and paints the conversation anew. keep: a line
 // already shown is read again (STALE_MS, a session joined it), its reader
@@ -565,10 +579,14 @@ async function load(keep) {
   render(take(entries));
   // The stand-in of a message just sent stays until the record holds the
   // message (a session's, or the line's own for one handed to the Planner):
-  // read with this page, it would show twice. The message goes out from
-  // this machine only, so the two times are one clock's.
+  // read with this page, it would show twice. The send's time is this
+  // browser's and the record's the gateway's: the same words logged a
+  // little before the send (SKEW_MS) are the message too.
   const sentAt = pending ? Number(pending.dataset.at) || 0 : 0;
-  if (pending && !entries.some((e) => e && (e.kind === 'user' || e.kind === HANDED) && e.time >= sentAt)) box.append(pending);
+  const sent = pending ? (pending.querySelector('.event-content')?.textContent || '').trim() : '';
+  const isSent = (e) => e && (e.kind === 'user' || e.kind === HANDED) &&
+    (e.time >= sentAt || (e.time >= sentAt - SKEW_MS && (e.kind === HANDED ? e.text || '' : said(e.event)).trim() === sent));
+  if (pending && !entries.some(isSent)) box.append(pending);
   paintEmpty(Array.isArray(res.sessions) ? res.sessions.length > 0 : members().length > 0);
   if (fromEnd) {
     pane.scrollTop = Math.max(0, pane.scrollHeight - fromEnd);
@@ -756,10 +774,11 @@ function paintHead() {
 }
 
 // blocked is why this page may not speak to the line, '' when it may: the
-// gateway takes a message to a line only from a page opened straight on the
-// machine that keeps the ledger.
+// ledger read says whether its gateway takes a message to a line from here
+// (a node of an older version takes none from another machine's page).
 function blocked() {
-  return frontsWritable() ? '' : '这个页面只能看这件事的对话：要对它说话，在运行 naozhi 的那台机器上直接打开页面';
+  if (frontsWritable()) return '';
+  return '这个页面只能看这件事的对话' + (hostRemote() ? '：' + hostName() + ' 上的 naozhi 版本较旧，升级后才能从这里对它说话' : '');
 }
 
 // ---- sending ----
@@ -771,7 +790,7 @@ function blocked() {
 async function send(id, text, fileIDs) {
   const body = { id, text };
   if (fileIDs.length) body.file_ids = fileIDs;
-  await fetchJSON(NZ_CONTRACT.API.planner_fronts_send, {
+  await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner_fronts_send), {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeoutMs: SEND_MS,
   });
   // The session takes a turn on it: the row's word and the tasks follow.
@@ -892,10 +911,12 @@ async function readOutputs(which) {
   if (!queue.length) return;
   th.outReading = true;
   const gen = th.gen;
+  // The sessions are the Planner's node's: so are their outputs.
+  const node = hostRemote() ? '&node=' + encodeURIComponent(plannerHost.node) : '';
   const worker = async () => {
     for (let key = queue.shift(); key && gen === th.gen; key = queue.shift()) {
       try {
-        const res = await fetchJSON(NZ_CONTRACT.API.sessions_outputs + '?key=' + encodeURIComponent(key), { timeoutMs: 8000 });
+        const res = await fetchJSON(NZ_CONTRACT.API.sessions_outputs + '?key=' + encodeURIComponent(key) + node, { timeoutMs: 8000 });
         if (gen !== th.gen) return;
         th.outByKey.set(key, res && Array.isArray(res.outputs) ? res.outputs : []);
         th.outFailed.delete(key);
@@ -959,7 +980,7 @@ async function readActivity(force) {
   th.actAt = Date.now();
   if (th.acts === null) paintActivity();
   try {
-    const res = await fetchJSON(NZ_CONTRACT.API.planner_fronts_activity + '?id=' + encodeURIComponent(th.id), { timeoutMs: 15000 });
+    const res = await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner_fronts_activity) + '?id=' + encodeURIComponent(th.id), { timeoutMs: 15000 });
     if (gen !== th.gen) return;
     th.acts = res && Array.isArray(res.activity) ? res.activity : [];
     th.actFailed = false;
@@ -1118,7 +1139,7 @@ nzBus.addEventListener('planner:thing', (e) => {
     showPlannerLeft(false);
     return;
   }
-  if (isLocalNode(plannerHost.node)) open(d.id, d.name || '', d.key || '');
+  open(d.id, d.name || '', d.key || '');
 });
 // A session of the line moved on: 停止 follows what runs, and its news is
 // asked at once — a new result is looked at only once the reply it ended
@@ -1177,7 +1198,7 @@ registerActions({
     el.replaceWith(done);
     note.classList.add('gw-note-off');
     try {
-      await fetchJSON(NZ_CONTRACT.API.sessions_notes_useless, {
+      await fetchJSON(plannerAPI(NZ_CONTRACT.API.sessions_notes_useless), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: el.dataset.key || '', id: el.dataset.id || '' }), timeoutMs: 8000,
       });
     } catch {
@@ -1220,12 +1241,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const row = e.target.closest('.files-row[data-kind="output"]');
     const o = row ? th.outputs[+row.dataset.i] : null;
     if (!o || !isPreviewableOutput(o)) return;
-    const ref = previewRef(o, 'local');
+    // The output was made on the Planner's node, and is read there.
+    const node = plannerHost.node;
+    const ref = previewRef(o, node);
     if (!ref) { showToast('这个产出所在的目录已不在可浏览范围，无法预览', 'warning'); return; }
     // The workbench's other tabs (产出 · 文件 · 详情) describe a session:
     // the one whose output is previewed, until the column shows something
     // else (planner_chat.js points them back).
     followPlannerSubject(o.key);
-    openFilePreview({ dataset: { project: ref.project, node: 'local', path: ref.path, mime: mimeForPath(ref.path), displayPath: o.path } });
+    openFilePreview({ dataset: { project: ref.project, node, path: ref.path, mime: mimeForPath(ref.path), displayPath: o.path } });
   });
 });

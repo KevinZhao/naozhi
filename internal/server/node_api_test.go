@@ -6,22 +6,28 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/naozhi/naozhi/internal/node"
 )
 
-// apiNode is a node answering `api` calls; it records the last one.
+// apiNode is a node answering `api` calls; it records the last one and how
+// long it was given.
 type apiNode struct {
 	fakeCapNode
 	status string
 	got    node.APIRequest
+	given  time.Duration
 	res    node.APIResponse
 	err    error
 }
 
 func (n *apiNode) Status() string { return n.status }
-func (n *apiNode) CallAPI(_ context.Context, req node.APIRequest) (node.APIResponse, error) {
+func (n *apiNode) CallAPI(ctx context.Context, req node.APIRequest) (node.APIResponse, error) {
 	n.got = req
+	if d, ok := ctx.Deadline(); ok {
+		n.given = time.Until(d)
+	}
 	return n.res, n.err
 }
 
@@ -54,6 +60,22 @@ func TestHandleRemoteAPI(t *testing.T) {
 			node: &apiNode{fakeCapNode: fakeCapNode{id: "pc", caps: planner}, status: "ok"}, want: 404},
 		{name: "refuses uploads to the node's Planner", method: "POST", url: "/api/remote/pc/planner/send", body: `{"text":"hi","file_ids":["f1"]}`,
 			node: &apiNode{fakeCapNode: fakeCapNode{id: "pc", caps: planner}, status: "ok"}, want: 400},
+		{name: "forwards the ledger's read", method: "GET", url: "/api/remote/pc/planner/fronts",
+			node: &apiNode{fakeCapNode: fakeCapNode{id: "pc", caps: planner}, status: "ok", res: node.APIResponse{Status: 200, Body: []byte(`{"fronts":[],"writable":true}`)}},
+			want: 200, forwarded: true},
+		{name: "forwards a line's conversation with its query", method: "GET", url: "/api/remote/pc/planner/fronts/talk?id=cost&after=1700000000000",
+			node: &apiNode{fakeCapNode: fakeCapNode{id: "pc", caps: planner}, status: "ok", res: node.APIResponse{Status: 200, Body: []byte(`{"entries":[]}`)}},
+			want: 200, forwarded: true},
+		{name: "forwards what is said to a line", method: "POST", url: "/api/remote/pc/planner/fronts/send", body: `{"id":"cost","text":"接着做"}`,
+			node: &apiNode{fakeCapNode: fakeCapNode{id: "pc", caps: planner}, status: "ok", res: node.APIResponse{Status: 202, Body: []byte(`{"status":"accepted","route":"sent"}`)}},
+			want: 202, forwarded: true},
+		{name: "refuses uploads to a node's line", method: "POST", url: "/api/remote/pc/planner/fronts/send", body: `{"id":"cost","text":"hi","file_ids":["f1"]}`,
+			node: &apiNode{fakeCapNode: fakeCapNode{id: "pc", caps: planner}, status: "ok"}, want: 400},
+		{name: "forwards the say on a finding", method: "POST", url: "/api/remote/pc/planner/patrol/decide", body: `{"ref":"ws_ab12cd34/bug-one","choice":"skip"}`,
+			node: &apiNode{fakeCapNode: fakeCapNode{id: "pc", caps: planner}, status: "ok", res: node.APIResponse{Status: 200, Body: []byte(`{"status":"ok"}`)}},
+			want: 200, forwarded: true},
+		{name: "refuses the scout's run", method: "POST", url: "/api/remote/pc/scout/run", body: `{}`,
+			node: &apiNode{fakeCapNode: fakeCapNode{id: "pc", caps: planner}, status: "ok"}, want: 404},
 		{name: "a node without a Planner", method: "GET", url: "/api/remote/pc/tasks",
 			node: &apiNode{fakeCapNode: fakeCapNode{id: "pc"}, status: "ok"}, want: 501},
 		{name: "a node offline", method: "GET", url: "/api/remote/pc/tasks",
@@ -86,6 +108,15 @@ func TestHandleRemoteAPI(t *testing.T) {
 			}
 			if rec.Code < 300 && rec.Body.String() != string(tc.node.res.Body) {
 				t.Fatalf("body = %q", rec.Body.String())
+			}
+			// A message to a line may wait on a session being reopened: it
+			// is given a send's time, any other call the short one.
+			bound := remoteAPITimeout
+			if wantPath == routeFrontSend {
+				bound = remoteSendTimeout
+			}
+			if tc.node.given <= bound-5*time.Second || tc.node.given > bound {
+				t.Fatalf("given %v, want about %v", tc.node.given, bound)
 			}
 		})
 	}

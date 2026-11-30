@@ -39,8 +39,11 @@ import (
 // 202 {"status": "accepted" | "queued", "route": "sent" | "reopened" |
 // "handed", "key": the session it went to (planner:main when handed)}.
 //
-// Like the ledger's edit it is taken only straight from loopback, 403
-// otherwise, and is not among a reverse node's `api` routes.
+// Like the ledger's edit it is taken from any page past the /api/* auth and
+// is among a node's `api` routes (D153): the primary's page speaks to a
+// node's line as that node's own does. The uploads a message names are in
+// the store of the machine that took them, so one forwarded carries none
+// (the primary refuses it, server.handleRemoteAPI).
 
 // Routes of a message to a line: where it went.
 const (
@@ -59,10 +62,6 @@ func (h *Handler) SetReopen(reopen func(ctx context.Context, key string) error) 
 // HandleFrontSend takes what the user says to a line of work, or to one
 // session of the Planner's page.
 func (h *Handler) HandleFrontSend(w http.ResponseWriter, r *http.Request) {
-	if !httputil.DirectLoopback(r) {
-		httputil.WriteJSONStatus(w, http.StatusForbidden, map[string]string{"error": "fronts_readonly_remote"})
-		return
-	}
 	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 	var req struct {
 		ID      string   `json:"id"`

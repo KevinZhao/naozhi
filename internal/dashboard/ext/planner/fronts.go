@@ -13,7 +13,7 @@ import (
 )
 
 // The ledger of the user's lines of work on the Planner page (planner RFC
-// §15.19, D134):
+// §15.19, D134; D153):
 //
 //	GET  /api/planner/fronts  the lines in progress, the latest updated
 //	                          first, each with its sessions and what they
@@ -29,20 +29,21 @@ import (
 //	                          ones, oldest first), the findings those and
 //	                          the items point at (by ref: kind, size,
 //	                          evidence with its links, impact, fix, pull
-//	                          request), and whether this request may edit
-//	                          them
+//	                          request), and whether there is a ledger
+//	                          to edit ("writable")
 //	POST /api/planner/fronts  {"id", "name", "state", "next", "waiting",
 //	                          "close"} — the user's own edit of one line
 //	                          (a field left out stays, "" clears it);
 //	                          {"item": {"text", "workspace", "front"}} —
 //	                          an open item the user adds; {"item_done":
 //	                          "<item id>"} — one the user strikes. One of
-//	                          the three; only straight from loopback, 403
-//	                          otherwise
+//	                          the three
 //
-// The read sits behind the /api/* auth like the rest of the page. Neither
-// route is among a reverse node's `api` routes (node.IsAPIRoute): the ledger
-// is shown and edited on the machine that keeps it.
+// Both sit behind the /api/* auth like the rest of the page and are among a
+// node's `api` routes (node.IsAPIRoute): whoever is signed in to a dashboard
+// that shows this node's Planner — this machine's own page, one reached
+// through a proxy, the primary's — reads and edits its ledger alike (D153).
+// The edit is the user's by that sign-in, as a message to a session is.
 
 // maxFrontBody caps an edit's body: a few short fields.
 const maxFrontBody = 16 << 10
@@ -77,14 +78,15 @@ type frontsResponse struct {
 	// Findings are the patrol findings the items point at (source
 	// "patrol:<ref>") and the listed ones, by ref; left out with none.
 	Findings map[string]patrol.Detail `json:"findings,omitempty"`
-	// Writable is whether an edit from this request would be taken
-	// (httputil.DirectLoopback); the page offers none otherwise.
+	// Writable is whether there is a ledger an edit would be taken into;
+	// the page offers none otherwise (a node of an older version says
+	// false to a request not straight from loopback, and takes none).
 	Writable bool `json:"writable"`
 }
 
 // HandleFronts lists the lines of work in progress.
 func (h *Handler) HandleFronts(w http.ResponseWriter, r *http.Request) {
-	resp := frontsResponse{Fronts: []frontView{}, Items: []front.Item{}, Loose: []task.FrontSession{}, Writable: h.fronts != nil && httputil.DirectLoopback(r)}
+	resp := frontsResponse{Fronts: []frontView{}, Items: []front.Item{}, Loose: []task.FrontSession{}, Writable: h.fronts != nil}
 	var open []front.Front
 	if h.fronts != nil {
 		open = h.fronts.Open()
@@ -146,10 +148,6 @@ var workspaceIDRE = regexp.MustCompile(`^ws_[a-z0-9]{8}$`)
 
 // HandleFrontEdit applies the user's edit of one line.
 func (h *Handler) HandleFrontEdit(w http.ResponseWriter, r *http.Request) {
-	if !httputil.DirectLoopback(r) {
-		httputil.WriteJSONStatus(w, http.StatusForbidden, map[string]string{"error": "fronts_readonly_remote"})
-		return
-	}
 	if h.fronts == nil {
 		httputil.WriteJSONStatus(w, http.StatusNotFound, map[string]string{"error": "no ledger"})
 		return
@@ -193,7 +191,7 @@ func (h *Handler) HandleFrontEdit(w http.ResponseWriter, r *http.Request) {
 }
 
 // itemEdit adds the open item the user wrote, theirs by where it came from
-// (the loopback page), or strikes the one they clicked.
+// (the page, past its sign-in), or strikes the one they clicked.
 func (h *Handler) itemEdit(w http.ResponseWriter, e frontEdit) {
 	var (
 		it  front.Item

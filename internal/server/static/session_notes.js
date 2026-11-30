@@ -139,8 +139,7 @@ function pairs() {
 // goes by behind 依据 (a native <details>, so no handler), and 没用 when
 // act gives it one: {action, key} is the control's data-action and, for a
 // pane that holds several sessions' notes (planner_thing.js), the session.
-// A remote node's session shows no 没用: the mark goes to the journal of
-// the node the note was written on.
+// The mark goes to the journal of the node the note was written on.
 export function plannerNoteHtml(n, act) {
   const mark = n.useless ? '<span class="gw-note-done">已标没用</span>'
     : act ? '<button type="button" class="gw-note-btn" data-action="' + escAttr(act.action) + '"' + (act.key ? ' data-key="' + escAttr(act.key) + '"' : '') +
@@ -159,7 +158,7 @@ export function plannerNoteHtml(n, act) {
 // session its item is about, which the item's card on the Planner page only
 // opens again. data-inbox-item keeps a notification's deep link landing here.
 function noteHtml(n, paired) {
-  if (n.kind === 'planner') return plannerNoteHtml(n, isLocalNode(notes.node) ? { action: 'session-note-useless' } : null);
+  if (n.kind === 'planner') return plannerNoteHtml(n, { action: 'session-note-useless' });
   const b = noteBody(n, paired);
   if (!b) return '';
   const h = paired || n;
@@ -243,14 +242,15 @@ function setUseless(n, on) {
 }
 
 // 没用: the note shows marked at once, the mark is journaled and the Planner
-// told; a mark not kept is taken back.
+// told, on the node the session and its note are of; a mark not kept is
+// taken back.
 registerActions({
   'session-note-useless': (el) => {
     const key = notes.key, list = notes.list;
     const n = list.find((x) => x.kind === 'planner' && x.id === el.dataset.id);
-    if (!n || n.useless || !isLocalNode(notes.node)) return;
+    if (!n || n.useless) return;
     setUseless(n, true);
-    fetchJSON(NZ_CONTRACT.API.sessions_notes_useless, {
+    fetchJSON(nodeAPI(notes.node, NZ_CONTRACT.API.sessions_notes_useless), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, id: n.id }),
     }).catch(() => {
       // Another session's list by now is not this note's to repaint.

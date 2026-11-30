@@ -324,25 +324,30 @@ func TestFrontSendToKey(t *testing.T) {
 	}
 }
 
-// What is said to a line is taken only straight from loopback, like the
-// ledger's edit; a malformed message is refused before anything is touched.
+// What is said to a line, or by key to one of the page's sessions, is taken
+// from any page past its auth, like the ledger's edit (D153): this
+// machine's own, one on another machine or behind a proxy, a primary's
+// through the node's `api` RPC.
+func TestFrontSendFromAnyPage(t *testing.T) {
+	for _, tc := range callers {
+		r := newLineRig(t)
+		if a, code := r.say(t, tc.remote, tc.hdr, map[string]any{"id": "cost", "text": "看主账号"}); code != http.StatusAccepted || a.Route != routeSent || a.Key != kLive {
+			t.Errorf("%s, to the line: %d %+v", tc.name, code, a)
+		}
+		if a, code := r.say(t, tc.remote, tc.hdr, map[string]any{"key": kYours, "text": "先别合并"}); code != http.StatusAccepted || a.Route != routeSent || a.Key != kYours {
+			t.Errorf("%s, to a session: %d %+v", tc.name, code, a)
+		}
+		if !slices.Equal(r.router.delivered, []string{kLive + " 看主账号", kYours + " 先别合并"}) {
+			t.Errorf("%s: delivered = %q", tc.name, r.router.delivered)
+		}
+	}
+}
+
+// A malformed message is refused before anything is touched.
 func TestFrontSendRefusals(t *testing.T) {
 	r := newLineRig(t)
 	delete(r.router.live, kLive)
 	delete(r.router.live, kYours)
-	for name, tc := range map[string]struct {
-		addr string
-		hdr  map[string]string
-	}{
-		"another machine":                 {remote, nil},
-		"through a proxy on this machine": {local, map[string]string{"X-Forwarded-For": "1.2.3.4"}},
-		"a reverse node's call":           {"", nil},
-	} {
-		a, code := r.say(t, tc.addr, tc.hdr, map[string]any{"id": "cost", "text": "x"})
-		if code != http.StatusForbidden || a.Error != "fronts_readonly_remote" {
-			t.Errorf("%s: %d %+v, want 403", name, code, a)
-		}
-	}
 	for name, body := range map[string]any{
 		"neither id nor key": map[string]any{"text": "x"},
 		"both id and key":    map[string]any{"id": "cost", "key": kLive, "text": "x"},

@@ -23,8 +23,24 @@ func TestCheckAPIRequest(t *testing.T) {
 		{APIRequest{Method: "GET", Path: "/api/tasks/seen"}, false},
 		{APIRequest{Method: "POST", Path: "/api/tasks"}, false},
 		{APIRequest{Method: "POST", Path: "/api/sessions/send"}, false},
-		// "没用" on a Planner note is for the node's own page only.
-		{APIRequest{Method: "POST", Path: "/api/sessions/notes/useless", Body: []byte(`{"key":"task:abc","id":"p0123456789ab"}`)}, false},
+		// The Planner page of a node works as the node's own (D153): the
+		// ledger, a line's conversation and what is said to it, the say on
+		// the patrol's findings, "没用" on a Planner note.
+		{APIRequest{Method: "GET", Path: "/api/planner/fronts"}, true},
+		{APIRequest{Method: "POST", Path: "/api/planner/fronts", Body: []byte(`{"item_done":"i0000001"}`)}, true},
+		{APIRequest{Method: "GET", Path: "/api/planner/fronts/talk", Query: "id=cost&after=1700000000000"}, true},
+		{APIRequest{Method: "POST", Path: "/api/planner/fronts/send", Body: []byte(`{"id":"cost","text":"hi"}`)}, true},
+		{APIRequest{Method: "GET", Path: "/api/planner/fronts/activity", Query: "id=cost"}, true},
+		{APIRequest{Method: "POST", Path: "/api/planner/patrol/decide", Body: []byte(`{"ref":"ws_ab12cd34/f1","choice":"skip"}`)}, true},
+		{APIRequest{Method: "POST", Path: "/api/planner/patrol/run", Body: []byte(`{"workspace":"ws_ab12cd34"}`)}, true},
+		{APIRequest{Method: "POST", Path: "/api/sessions/notes/useless", Body: []byte(`{"key":"task:abc","id":"p0123456789ab"}`)}, true},
+		{APIRequest{Method: "PUT", Path: "/api/planner/fronts"}, false},
+		{APIRequest{Method: "GET", Path: "/api/planner/fronts/send"}, false},
+		{APIRequest{Method: "POST", Path: "/api/planner/fronts/send", Body: make([]byte, MaxAPIBody+1)}, false},
+		// What no page starts, and a node's memories, stay the node's own.
+		{APIRequest{Method: "POST", Path: "/api/scout/run"}, false},
+		{APIRequest{Method: "PUT", Path: "/api/memories/file"}, false},
+		{APIRequest{Method: "DELETE", Path: "/api/memories/file"}, false},
 		{APIRequest{Method: "GET", Path: "/api/tasks/../config"}, false},
 		{APIRequest{Method: "GET", Path: "/api//tasks"}, false},
 		{APIRequest{Method: "GET", Path: "/api/tasks?x=1"}, false},

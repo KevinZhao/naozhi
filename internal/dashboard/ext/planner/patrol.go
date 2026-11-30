@@ -23,10 +23,9 @@ import (
 //	                              does not have, 409 while one runs or
 //	                              where none can.
 //
-// It sits behind the /api/* auth like the rest, and is not among a reverse
-// node's `api` routes (node.IsAPIRoute): a deep check reads a repository on
-// the machine that has it, started from that machine's own page, as the
-// scout's run is.
+// It sits behind the /api/* auth like the rest and is among a node's `api`
+// routes (node.IsAPIRoute, D153): the deep check reads a repository on the
+// machine that has it, whichever page asked for it.
 //
 // The user's say on what the patrol found (§15.23 ④), from the left
 // column's 其他 · 巡查: the patrol's open items and its findings that wait
@@ -47,10 +46,10 @@ import (
 //	                                 do not read.
 //
 // A choice changes what the patrol does from then on (what it reports,
-// where it looks, a task started), so it is taken as the ledger's edits
-// are: only straight from loopback (403 otherwise), and the route is not
-// among a reverse node's either. The cards in "通知" carry the same choices
-// through POST /api/inbox/decide, as every card's answer goes.
+// where it looks, a task started). It is taken as the ledger's edits are:
+// from any page past the /api/* auth, the route among a node's `api`
+// routes (D153). The cards in "通知" carry the same choices through POST
+// /api/inbox/decide, as every card's answer goes.
 
 // maxPatrolBody caps the request's body: one short field.
 const maxPatrolBody = 4 << 10
@@ -100,10 +99,6 @@ const choiceMuteWS = "mute_ws"
 // HandlePatrolDecide applies the user's choice about a finding, or about a
 // workspace's patrol.
 func (h *Handler) HandlePatrolDecide(w http.ResponseWriter, r *http.Request) {
-	if !httputil.DirectLoopback(r) {
-		httputil.WriteJSONStatus(w, http.StatusForbidden, map[string]string{"error": "patrol_readonly_remote"})
-		return
-	}
 	var req struct {
 		Ref       string `json:"ref"`
 		Workspace string `json:"workspace"`

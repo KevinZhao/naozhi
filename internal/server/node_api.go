@@ -26,8 +26,19 @@ func (s *Server) NodePlanner() upstream.Planner {
 
 // remoteAPITimeout bounds a forwarded call: a node that froze leaves a
 // reverse RPC hanging well past a minute before the link is declared dead,
-// and the page must say so long before that (remote-planner.md §8 E6).
+// and the page must say so long before that (remote-planner.md §8 E6). A
+// message to a line of work gets a send's bound instead (remoteSendTimeout):
+// the node may first reopen a session put away, which waits its turn at the
+// reaper, and goes on to deliver whatever this side gave up on — a 504
+// before the page's own patience ran out (planner_thing.js SEND_MS) would
+// have the user say it twice.
 const remoteAPITimeout = 15 * time.Second
+
+// Routes a forwarded call is told apart by.
+const (
+	routePlannerSend = "/api/planner/send"
+	routeFrontSend   = "/api/planner/fronts/send"
+)
 
 // handleRemoteAPI serves /api/remote/{node}/{path...}: the Planner route
 // /api/{path} of the node, run by the node's own handler (node.APICaller).
@@ -52,10 +63,10 @@ func (s *Server) handleRemoteAPI(w http.ResponseWriter, r *http.Request) {
 		errResp(w, http.StatusNotFound, "remote_route", "not a remote Planner route")
 		return
 	}
-	if req.Path == "/api/planner/send" && carriesFiles(req.Body) {
+	if (req.Path == routePlannerSend || req.Path == routeFrontSend) && carriesFiles(req.Body) {
 		// The uploads are in this node's store, which the Planner's node
 		// cannot read (remote-planner.md §7).
-		errResp(w, http.StatusBadRequest, "remote_files", "发给远端节点 Planner 的消息暂不支持附件")
+		errResp(w, http.StatusBadRequest, "remote_files", "发给远端节点的消息暂不支持附件")
 		return
 	}
 	caller, ok := nc.(node.APICaller)
@@ -67,7 +78,11 @@ func (s *Server) handleRemoteAPI(w http.ResponseWriter, r *http.Request) {
 		errResp(w, http.StatusServiceUnavailable, "node_offline", "节点离线")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), remoteAPITimeout)
+	timeout := remoteAPITimeout
+	if req.Path == routeFrontSend {
+		timeout = remoteSendTimeout
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	res, err := caller.CallAPI(ctx, req)
 	switch {
@@ -92,7 +107,7 @@ func (s *Server) handleRemoteAPI(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(res.Body)
 }
 
-// carriesFiles reports whether a Planner send names uploads.
+// carriesFiles reports whether a message names uploads.
 func carriesFiles(body []byte) bool {
 	var v struct {
 		FileIDs []string `json:"file_ids"`

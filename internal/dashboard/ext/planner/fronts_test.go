@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,26 +38,32 @@ func frontReq(method, body, remote string, hdr map[string]string) *http.Request 
 	return r
 }
 
-// The ledger lists to any caller past the page's auth and says whether that
-// caller may edit it: only one straight from loopback (D134).
+// callers are the ways a request past the page's auth reaches the Planner
+// page's routes: this machine's own page, a page on another machine, one
+// behind a proxy, and a primary's page through the node's `api` RPC (which
+// carries no RemoteAddr). All are the user's alike (D153).
+var callers = []struct {
+	name, remote string
+	hdr          map[string]string
+}{
+	{"loopback", "127.0.0.1:50000", nil},
+	{"another machine", "192.168.1.20:50000", nil},
+	{"through a proxy on this machine", "127.0.0.1:50000", map[string]string{"X-Forwarded-For": "1.2.3.4"}},
+	{"a node's api call", "", nil},
+}
+
+// The ledger lists to any caller past the page's auth, and says it may be
+// edited wherever there is one (D153).
 func TestHandleFronts(t *testing.T) {
 	h, _ := frontsHandler(t)
-	for _, tc := range []struct {
-		name, remote string
-		hdr          map[string]string
-		writable     bool
-	}{
-		{"loopback", "127.0.0.1:50000", nil, true},
-		{"another machine", "192.168.1.20:50000", nil, false},
-		{"through a proxy on this machine", "127.0.0.1:50000", map[string]string{"X-Forwarded-For": "1.2.3.4"}, false},
-	} {
+	for _, tc := range callers {
 		w := httptest.NewRecorder()
 		h.HandleFronts(w, frontReq("GET", "", tc.remote, tc.hdr))
 		var got frontsResponse
 		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
 			t.Fatalf("%s: %d %s", tc.name, w.Code, w.Body)
 		}
-		if len(got.Fronts) != 1 || got.Fronts[0].ID != "net-move" || got.Writable != tc.writable {
+		if len(got.Fronts) != 1 || got.Fronts[0].ID != "net-move" || !got.Writable {
 			t.Errorf("%s: %+v", tc.name, got)
 		}
 	}
@@ -67,18 +74,28 @@ func TestHandleFronts(t *testing.T) {
 	}
 }
 
-// An edit is taken only straight from loopback, changes the fields it
-// names, and never makes a line: the page edits what it lists.
+// An edit is taken from any caller past the page's auth, changes the fields
+// it names, and never makes a line: the page edits what it lists.
 func TestHandleFrontEdit(t *testing.T) {
 	const local = "127.0.0.1:50000"
+	for _, tc := range callers {
+		h, s := frontsHandler(t)
+		w := httptest.NewRecorder()
+		h.HandleFrontEdit(w, frontReq("POST", `{"id":"net-move","state":"路线图已改"}`, tc.remote, tc.hdr))
+		if open := s.Open(); w.Code != http.StatusOK || len(open) != 1 || open[0].State != "路线图已改" {
+			t.Errorf("%s: edit %d %s, ledger %+v", tc.name, w.Code, w.Body, open)
+		}
+		w = httptest.NewRecorder()
+		h.HandleFrontEdit(w, frontReq("POST", `{"id":"net-move","close":true}`, tc.remote, tc.hdr))
+		if w.Code != http.StatusOK || len(s.Open()) != 0 {
+			t.Errorf("%s: close %d %s, open %+v", tc.name, w.Code, w.Body, s.Open())
+		}
+	}
 	for _, tc := range []struct {
 		name, body, remote string
 		hdr                map[string]string
 		code               int
 	}{
-		{"another machine", `{"id":"net-move","close":true}`, "10.0.0.5:50000", nil, http.StatusForbidden},
-		{"forwarded", `{"id":"net-move","close":true}`, local, map[string]string{"X-Forwarded-For": "127.0.0.1"}, http.StatusForbidden},
-		{"a reverse node's api call", `{"id":"net-move","close":true}`, "", nil, http.StatusForbidden},
 		{"unknown line", `{"id":"nope","name":"新的"}`, local, nil, http.StatusNotFound},
 		{"bad id", `{"id":"Net Move"}`, local, nil, http.StatusBadRequest},
 		{"unknown field", `{"id":"net-move","sessions":["k"]}`, local, nil, http.StatusBadRequest},
@@ -112,13 +129,29 @@ func TestHandleFrontEdit(t *testing.T) {
 	}
 }
 
-// The ledger stays on the machine that keeps it: a reverse node's `api`
-// calls reach neither route.
-func TestFrontsNotANodeRoute(t *testing.T) {
-	for _, r := range []string{"GET /api/planner/fronts", "POST /api/planner/fronts"} {
-		if node.IsAPIRoute(r) {
-			t.Errorf("%s is forwarded to nodes", r)
+// The Planner page of a node works as the node's own (D153): each of the
+// page's ledger routes is this package's, behind the page's auth with the
+// rest, and among the routes a primary's `api` call reaches. The scout's
+// run, which no page starts, is not.
+func TestLedgerRoutesAreNodeRoutes(t *testing.T) {
+	var got []string
+	for _, r := range New(nil, nil, nil, nil).Routes() {
+		got = append(got, r.Pattern)
+	}
+	for _, r := range []string{
+		"GET /api/planner/fronts", "POST /api/planner/fronts",
+		"GET /api/planner/fronts/talk", "POST /api/planner/fronts/send", "GET /api/planner/fronts/activity",
+		"POST /api/planner/patrol/run", "POST /api/planner/patrol/decide",
+	} {
+		if !node.IsAPIRoute(r) {
+			t.Errorf("%s is not forwarded to nodes", r)
 		}
+		if !slices.Contains(got, r) {
+			t.Errorf("%s is not among the package's routes", r)
+		}
+	}
+	if node.IsAPIRoute("POST /api/scout/run") {
+		t.Error("POST /api/scout/run is forwarded to nodes")
 	}
 }
 
@@ -144,12 +177,12 @@ func TestHandleFrontItems(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	if len(got.Items) != 2 || got.Items[0].Front != "net-move" || got.Items[0].From != front.FromReport || got.Items[0].Source != "task:9f3c2a71d0" ||
-		got.Items[1].Front != "" || got.Items[1].Workspace != "ws_ab12cd34" || got.Writable {
+		got.Items[1].Front != "" || got.Items[1].Workspace != "ws_ab12cd34" || !got.Writable {
 		t.Errorf("items = %+v, writable %v", got.Items, got.Writable)
 	}
 }
 
-// The user adds an open item and strikes one only straight from loopback,
+// The user adds an open item and strikes one from any page past its auth,
 // one thing a request; an added one is the user's, a struck one is closed
 // by the user and off the list.
 func TestHandleFrontItemEdit(t *testing.T) {
@@ -168,11 +201,6 @@ func TestHandleFrontItemEdit(t *testing.T) {
 		hdr                map[string]string
 		code               int
 	}{
-		{"add from another machine", add, "10.0.0.5:50000", nil, http.StatusForbidden},
-		{"add forwarded", add, local, map[string]string{"X-Forwarded-For": "127.0.0.1"}, http.StatusForbidden},
-		{"add by a reverse node's api call", add, "", nil, http.StatusForbidden},
-		{"strike from another machine", `{"item_done":"ID"}`, "10.0.0.5:50000", nil, http.StatusForbidden},
-		{"strike by a reverse node's api call", `{"item_done":"ID"}`, "", nil, http.StatusForbidden},
 		{"add and strike", `{"item":{"text":"x"},"item_done":"ID"}`, local, nil, http.StatusBadRequest},
 		{"add and edit a line", `{"id":"net-move","state":"s","item":{"text":"x"}}`, local, nil, http.StatusBadRequest},
 		{"strike and close a line", `{"id":"net-move","close":true,"item_done":"ID"}`, local, nil, http.StatusBadRequest},
@@ -195,6 +223,21 @@ func TestHandleFrontItemEdit(t *testing.T) {
 		}
 		if open := s.Open(); len(open) != 1 || open[0].State != "方案被否" {
 			t.Errorf("%s: the ledger changed: %+v", tc.name, open)
+		}
+	}
+
+	for _, tc := range callers {
+		h, s := frontsHandler(t)
+		id := seed(s)
+		w := httptest.NewRecorder()
+		h.HandleFrontEdit(w, frontReq("POST", add, tc.remote, tc.hdr))
+		if items := s.Items(); w.Code != http.StatusOK || len(items) != 2 || items[1].From != front.FromUser {
+			t.Errorf("%s: add %d %s, items %+v", tc.name, w.Code, w.Body, items)
+		}
+		w = httptest.NewRecorder()
+		h.HandleFrontEdit(w, frontReq("POST", `{"item_done":"`+id+`"}`, tc.remote, tc.hdr))
+		if items := s.Items(); w.Code != http.StatusOK || len(items) != 1 || items[0].ID == id {
+			t.Errorf("%s: strike %d %s, items %+v", tc.name, w.Code, w.Body, items)
 		}
 	}
 

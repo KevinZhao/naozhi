@@ -151,7 +151,7 @@ func TestAskFrontOnceADay(t *testing.T) {
 
 // A line's question of an earlier day that was never answered gives way to
 // the new one: the line keeps one card, the latest, and the old one closes
-// saying why, as a question settled elsewhere does.
+// saying why, with nothing for "要你处理" to show of it.
 func TestAskFrontReplacesYesterdays(t *testing.T) {
 	a := newLineAsks(t)
 	a.ask(tripAsk)
@@ -164,8 +164,8 @@ func TestAskFrontReplacesYesterdays(t *testing.T) {
 	if len(cards) != 1 || cards[0].Title != "酒店订哪家？" || cards[0].Why != "Planner 问你" {
 		t.Fatalf("open questions about the line = %+v, want the new one alone", cards)
 	}
-	if it, _ := a.inbox.Item(old.ID); it.State != notify.StateClosed || it.ClosedWhy != askSuperseded || it.Decision.Answer != "" {
-		t.Errorf("yesterday's question = %+v, want closed as superseded, unanswered", it)
+	if it, _ := a.inbox.Item(old.ID); it.State != notify.StateClosed || it.ClosedWhy != askSuperseded || !it.Quiet || it.Decision.Answer != "" {
+		t.Errorf("yesterday's question = %+v, want closed quietly as superseded, unanswered", it)
 	}
 }
 
@@ -258,11 +258,18 @@ func (a *lineAsks) sessions(id string, keys ...string) {
 }
 
 // closed is the question card id as the inbox keeps it, which must be
-// closed unanswered for why.
+// closed unanswered for why, and cleared (Quiet): the user spoke or ended
+// the line themselves, so "要你处理" has no expired card to show for it,
+// while the item — what the line's conversation shows — keeps the question
+// and why it closed.
 func (a *lineAsks) closed(id, why string) {
 	a.t.Helper()
-	if it, _ := a.inbox.Item(id); it.State != notify.StateClosed || it.ClosedWhy != why || it.Decision.Answer != "" {
+	it, _ := a.inbox.Item(id)
+	if it.State != notify.StateClosed || it.ClosedWhy != why || it.Decision.Answer != "" || it.Title == "" {
 		a.t.Errorf("the question = %+v, want closed unanswered: %s", it, why)
+	}
+	if !it.Quiet {
+		a.t.Errorf("the question closed for %q is still one to show as expired", why)
 	}
 }
 

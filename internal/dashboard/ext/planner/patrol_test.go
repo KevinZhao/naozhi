@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/naozhi/naozhi/internal/node"
 	"github.com/naozhi/naozhi/internal/planner/front"
 	"github.com/naozhi/naozhi/internal/planner/patrol"
 	"github.com/naozhi/naozhi/internal/planner/workspace"
@@ -108,24 +107,6 @@ func TestHandlePatrolRun(t *testing.T) {
 	}
 }
 
-// The run is this machine's: a reverse node's `api` call does not reach it,
-// as it does not reach the scout's.
-func TestPatrolRunNotANodeRoute(t *testing.T) {
-	for _, route := range []string{"POST /api/planner/patrol/run", "POST /api/scout/run"} {
-		if node.IsAPIRoute(route) {
-			t.Errorf("%s is among a reverse node's api routes", route)
-		}
-	}
-	h := New(nil, nil, nil, nil)
-	found := false
-	for _, rt := range h.Routes() {
-		found = found || rt.Pattern == "POST /api/planner/patrol/run"
-	}
-	if !found {
-		t.Error("POST /api/planner/patrol/run is not among the handler's routes")
-	}
-}
-
 // decideHandler is a handler over a patrol with two findings on record in
 // the workspace gateway, one of them filed as an open item of the ledger
 // the handler lists, and a second registered workspace with none. declined
@@ -210,10 +191,24 @@ func patrolDecide(h *Handler, body, remote string, hdr map[string]string) *httpt
 	return w
 }
 
-// The user's say on a finding is taken only straight from loopback, only
-// in the shape the page sends, and only about a finding that is on record
-// in the workspace its ref names (or a workspace this node has): whatever
-// is refused writes nothing.
+// The user's say on a finding is taken from any page past its auth (D153):
+// this machine's own, one on another machine or behind a proxy, a primary's
+// through the node's `api` RPC.
+func TestPatrolDecideFromAnyPage(t *testing.T) {
+	for _, tc := range callers {
+		h, p, ledger, _, _ := decideHandler(t)
+		if w := patrolDecide(h, `{"ref":"`+refOne+`","choice":"skip"}`, tc.remote, tc.hdr); w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", tc.name, w.Code, w.Body)
+		}
+		if r, _ := p.Finding(refOne); r.State != patrol.StateDeclined || len(ledger.Items()) != 0 {
+			t.Errorf("%s, after skip: %+v, %d items", tc.name, r, len(ledger.Items()))
+		}
+	}
+}
+
+// The user's say on a finding is taken only in the shape the page sends,
+// and only about a finding that is on record in the workspace its ref names
+// (or a workspace this node has): whatever is refused writes nothing.
 func TestHandlePatrolDecide(t *testing.T) {
 	h, p, ledger, declined, reach := decideHandler(t)
 	skip := `{"ref":"` + refOne + `","choice":"skip"}`
@@ -222,9 +217,6 @@ func TestHandlePatrolDecide(t *testing.T) {
 		hdr                map[string]string
 		code               int
 	}{
-		{"another machine", skip, "10.0.0.5:50000", nil, http.StatusForbidden},
-		{"forwarded", skip, loopback, map[string]string{"X-Forwarded-For": "127.0.0.1"}, http.StatusForbidden},
-		{"a reverse node's api call", skip, "", nil, http.StatusForbidden},
 		{"not JSON", `ref=` + refOne, loopback, nil, http.StatusBadRequest},
 		{"unknown field", `{"ref":"` + refOne + `","choice":"skip","force":true}`, loopback, nil, http.StatusBadRequest},
 		{"huge body", `{"ref":"` + strings.Repeat("r", 8<<10) + `","choice":"skip"}`, loopback, nil, http.StatusBadRequest},
@@ -321,22 +313,6 @@ func TestHandlePatrolDecide(t *testing.T) {
 		if w := patrolDecide(New(nil, nil, nil, nil), body, loopback, nil); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), patrol.ErrOff.Error()) {
 			t.Errorf("no patrol, %s: %d %s, want 409", body, w.Code, w.Body)
 		}
-	}
-}
-
-// The choice is this machine's: the route is the handler's, and a reverse
-// node's `api` call does not reach it.
-func TestPatrolDecideNotANodeRoute(t *testing.T) {
-	const route = "POST /api/planner/patrol/decide"
-	if node.IsAPIRoute(route) {
-		t.Errorf("%s is among a reverse node's api routes", route)
-	}
-	found := false
-	for _, rt := range New(nil, nil, nil, nil).Routes() {
-		found = found || rt.Pattern == route
-	}
-	if !found {
-		t.Errorf("%s is not among the handler's routes", route)
 	}
 }
 

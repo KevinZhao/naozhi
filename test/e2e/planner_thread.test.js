@@ -1217,7 +1217,7 @@ test('a line\'s header has no 要你决定 N: the Planner\'s own questions are n
   }
 });
 
-test('another node\'s Planner naming a line: the card says where to see it, and opens nothing here', async ({ browser }) => {
+test('another node\'s Planner naming a line: the card names that node\'s line and opens its conversation', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
   const errors = [];
@@ -1225,20 +1225,29 @@ test('another node\'s Planner naming a line: the card says where to see it, and 
   const NODE = 'pc';
   const sessions = sessionsOf(listed(A, '更新并分析'), listed(B, '复核金额'));
   sessions.nodes = { local: { display_name: '这台', status: 'ok' }, [NODE]: { display_name: '那台', status: 'ok', caps: ['files', 'planner', 'subscribe-history'] } };
+  // That node's ledger has a line of the id this node's has too, under
+  // another name, with a conversation of its own.
+  const theirs = { id: 'cost', name: '那台的费用', sessions: [], members: [], created: iso(t(600)), updated: iso(t(30)) };
   const remote = { planner, tasks: { tasks: [] }, inbox: noInbox(), custody: { paused: false, sessions: [] },
-    events: { [PLANNER]: [{ type: 'text', detail: '费用那件事在 `front:cost` 这条线上。', time: t(5), uuid: 'rn-t1' }] } };
+    events: { [PLANNER]: [{ type: 'text', detail: '费用那件事在 `front:cost` 这条线上。', time: t(5), uuid: 'rn-t1' }] },
+    fronts: { writable: true, fronts: [theirs], items: [], loose: [] },
+    frontTalk: { cost: { front: theirs, sessions: [], entries: [{ key: '', kind: 'handed', time: t(20), text: '那台上说过的话' }] } } };
   const mock = await open(page, { sessions, remote: { [NODE]: remote } });
   try {
     await page.locator('#pl-host select').selectOption(NODE);
     const reply = page.locator('#pl-stream .event.text', { hasText: '费用那件事' });
     const card = reply.locator('.pl-fcard');
     await expect(card).toHaveCount(1);
-    // The line is that machine's: this page cannot read its ledger, so the
-    // card neither jumps nor says the line is over.
-    await expect(card).toBeDisabled();
-    await expect(card).toContainText('在那台机器的页面上看');
-    await expect(card).not.toContainText('已结束');
-    await expect(page.locator('#pl-thing')).toBeHidden();
+    // The line is that machine's, read from its ledger: the card names it
+    // as that ledger does and jumps to its conversation there.
+    await expect(card).toBeEnabled();
+    await expect(card.locator('.pl-scard-name')).toHaveText('那台的费用');
+    await expect(card).toContainText('跳到这件事的对话');
+    await card.click();
+    await expect(page.locator('#pl-thing')).toBeVisible();
+    await expect(page.locator('#pl-thing-name')).toHaveText('那台的费用');
+    await expect(page.locator('#pl-thing-stream')).toContainText('那台上说过的话');
+    expect(mock.remoteCalls.some((c) => c.method === 'GET' && c.path === '/api/planner/fronts/talk' && c.query === 'id=cost')).toBe(true);
     expect(errors).toEqual([]);
   } finally {
     await ctx.close();

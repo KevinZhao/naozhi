@@ -7,9 +7,18 @@
 // sent there is dispatched and reported on the node and shown here; the
 // node's 等你 items act on the node; a node that went offline says so and
 // takes no message. Desktop and phone.
+//
+// The page works a node's lines of work as it works this machine's (planner
+// RFC D153): the left column lists the node's lines in progress and its
+// 其他, a line opens on its conversation with its panel, what is said to it
+// goes to the node's fronts/send, and its open items, the line itself, the
+// patrol's findings and the reply box of a card are written on the node. A
+// node of a version that serves no ledger shows "Planner 总览" alone.
+const fs = require('fs');
+const path = require('path');
 const { test, expect } = require('@playwright/test');
 const { startMockServer, defaultSessions } = require('./mock-server');
-const { openOther } = require('./planner_left');
+const { openOther, openPanel } = require('./planner_left');
 const { waitForWs } = require('./shim_wait');
 
 const PLANNER = 'planner:main';
@@ -17,8 +26,22 @@ const NODE = 'pc';
 const OLD_TASK = 'task:aaaaaaaaaaaa';
 const NEW_TASK = 'task:bbbbbbbbbbbb';
 const MAC_WS = '/Users/me/workspace/naozhi';
+const LINE = 'readme';
+const WS_ID = 'ws_naozhi01';
+const FINDING = WS_ID + '/doc-stale-install';
 const now = Date.now();
 const iso = (ms) => new Date(ms).toISOString();
+
+// SHOTS, when set, is a directory the screenshots are also copied to.
+const SHOTS = process.env.NAOZHI_SHOTS || '';
+async function shot(page, name) {
+  const file = test.info().outputPath(name + '.png');
+  await page.screenshot({ path: file });
+  if (SHOTS) {
+    fs.mkdirSync(SHOTS, { recursive: true });
+    fs.copyFileSync(file, path.join(SHOTS, name + '.png'));
+  }
+}
 
 function sessions(status) {
   const s = defaultSessions();
@@ -65,6 +88,33 @@ function remote() {
     ev.push({ type: 'result', time: t + 4, uuid: 'r-r1' });
     r.tasks.tasks.push({ id: NEW_TASK, kind: 'session', title: 'iso 跑 go vet', state: 'done', by: 'planner', why: '会话汇报 go vet 通过', at: iso(t + 3), created: iso(t + 1) });
   };
+  return r;
+}
+
+// withLedger gives node r its ledger of the lines of work, as a node of this
+// version serves it to another's page: one line in progress with the
+// dispatched session its own and an open item under it, a finding the
+// patrol filed, the line's conversation and what was done for it.
+function withLedger(r) {
+  const member = { key: OLD_TASK, title: 'iso 整理 README', live: true, status: 'running', task: 'doing', last_active: iso(now - 60000) };
+  const line = { id: LINE, name: 'iso 文档整理', state: 'README 整理中', next: '补安装步骤', sessions: [OLD_TASK], created: iso(now - 3600000), updated: iso(now - 60000), members: [member] };
+  r.fronts = {
+    writable: true,
+    fronts: [line],
+    items: [
+      { id: 'i0000101', text: 'iso 补上安装步骤', from: 'report', front: LINE, source: OLD_TASK, created: iso(now - 300000) },
+      { id: 'i0000102', text: 'iso 安装文档过期了', from: 'patrol', workspace: WS_ID, source: 'patrol:' + FINDING, created: iso(now - 400000) },
+    ],
+    findings: { [FINDING]: { kind: 'doc', size: 'S', confidence: 'high', state: 'item', impact: '照着装不上', fix: '改成现在的命令', evidence: [{ text: 'README.md:12' }] } },
+    loose: [],
+  };
+  r.frontTalk = { [LINE]: { front: line, sessions: [member], entries: [
+    { key: OLD_TASK, title: member.title, kind: 'brief', time: now - 3000000, event: { uuid: 'm-b', type: 'user', time: now - 3000000, source: 'planner', summary: 'iso 把 README 整理一遍。', detail: 'iso 把 README 整理一遍。' } },
+    { key: OLD_TASK, title: member.title, kind: 'reply', time: now - 2400000, event: { uuid: 'm-r1', type: 'text', time: now - 2400000, summary: 'iso 目录理好了，安装步骤还没写。', detail: 'iso 目录理好了，安装步骤还没写。' } },
+    { key: OLD_TASK, title: member.title, kind: 'note', time: now - 1800000, note: { id: 'p0123456789ab', text: 'iso 安装步骤和 CI 脚本对不上', why: 'README.md 第 12 行' } },
+  ] } };
+  r.frontSend = {};
+  r.frontActivity = { [LINE]: [{ id: 'a1', time: iso(now - 1800000), kind: 'note', key: OLD_TASK, title: member.title, text: 'iso 安装步骤和 CI 脚本对不上', why: 'README.md 第 12 行' }] };
   return r;
 }
 
@@ -139,7 +189,7 @@ for (const vp of VIEWPORTS) {
     test.setTimeout(60000);
     const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, isMobile: !!vp.isMobile, hasTouch: !!vp.hasTouch });
     const page = await ctx.newPage();
-    const node = remote();
+    const node = withLedger(remote());
     const mock = await startMockServer({ ws: true, sessions: sessions(), remote: { [NODE]: node }, planner: { enabled: false } });
     try {
       await page.goto(mock.url + '/dashboard');
@@ -163,28 +213,29 @@ for (const vp of VIEWPORTS) {
       // The badge counts the node's question; 要你处理 lists it.
       await expect(page.locator('#abnav-planner-count')).toHaveText('1');
       if (vp.isMobile) {
-        // That node's lines of work are not this page's to read: the
-        // folded block counts its dispatched sessions in progress instead.
-        await expect(page.locator('#pl-left-toggle')).toHaveText('要你处理 1 · 任务 1');
+        // The folded block counts that node's lines of work in progress.
+        await expect(page.locator('#pl-left-toggle')).toHaveText('要你处理 1 · 事 1');
         await page.click('#pl-left-toggle');
       }
       const card = page.locator('#pl-wait .pl-card[data-id="' + NODE + '|in_q1"]');
       await expect(card).toContainText('iso 要不要顺手改 CHANGELOG？');
-      // The column is not blank for it: 进行中的事 is "Planner 总览" alone,
-      // lit, and the node's sessions list under 其他.
-      await expect(page.locator('#pl-front .pl-group-h')).toHaveText('进行中的事');
-      await expect(page.locator('#pl-front .th-row .th-name')).toHaveText(['Planner 总览']);
-      await expect(page.locator('#pl-front .th-row')).toHaveClass(/sel/);
-      await expect(page.locator('#pl-other-toggle')).toHaveText('其他 会话 1');
-      // With that one row the part is no taller than it, 其他 right under.
-      const part = await page.locator('.pl-g-things').boundingBox();
-      const home = await page.locator('#pl-front .th-row').boundingBox();
-      expect(part.y + part.height - (home.y + home.height)).toBeLessThanOrEqual(2);
-      await openOther(page, 'sess');
-      await expect(page.locator('#pl-task .tk-card[data-id="' + OLD_TASK + '"]')).toContainText('iso 整理 README');
-      // No reply box on another node's card: this page cannot send for it.
-      await expect(page.locator('#pl-wait .pl-reply')).toHaveCount(0);
-      await page.screenshot({ path: test.info().outputPath('remote-planner-' + vp.name + '.png') });
+      // The card names the node's line its session is one of.
+      await expect(card.locator('.pl-kind-of')).toHaveText('iso 文档整理');
+      // 进行中的事 lists the node's lines under "Planner 总览", which is
+      // lit: the line's session runs, an item of it is open. The patrol's
+      // item is 其他's; the session, being the line's, is not listed there.
+      await expect(page.locator('#pl-front .pl-group-h')).toHaveText('进行中的事 1');
+      await expect(page.locator('#pl-front .th-row .th-name')).toHaveText(['Planner 总览', 'iso 文档整理']);
+      await expect(page.locator('#pl-front .th-row').first()).toHaveClass(/sel/);
+      const line = page.locator('#pl-front .th-row[data-id="' + LINE + '"]');
+      await expect(line.locator('.th-word')).toHaveText('在跑 1');
+      await expect(line.locator('.th-left')).toHaveText('未了 1');
+      await expect(page.locator('#pl-other-toggle')).toHaveText('其他 巡查 1');
+      await expect(page.locator('#pl-task .tk-card[data-id="' + OLD_TASK + '"]')).toHaveCount(0);
+      // The ledger was read on the node, through the primary; this node's
+      // own was not asked.
+      expect(mock.remoteCalls.some((c) => c.method === 'GET' && c.path === '/api/planner/fronts')).toBe(true);
+      await shot(page, 'remote-planner-left-' + vp.name);
       // Closing it closes the node's item.
       await card.locator('.pl-close').click();
       await expect.poll(() => mock.remoteCalls.filter((c) => c.method === 'POST').map((c) => [c.path, c.body]))
@@ -216,6 +267,247 @@ for (const vp of VIEWPORTS) {
   });
 }
 
+// A node of a version that does not serve its ledger to another's page
+// (its routes answer 404 through the primary): the column is not blank for
+// it. 进行中的事 is "Planner 总览" alone, the node's sessions list under
+// 其他, and no card takes a typed reply.
+test('a node that serves no ledger shows Planner 总览 alone, its sessions under 其他', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  const node = remote();
+  node.inbox.open.push({ id: 'in_r1', kind: 'question', level: 'timely', unit: OLD_TASK, title: 'iso 用哪个标题？', why: '派出的任务在等你决定', created: iso(now - 60000), state: 'open', source: 'report:' + OLD_TASK });
+  node.inbox.counts = { open: 2, badge: 2 };
+  const mock = await startMockServer({ ws: true, sessions: sessions(), remote: { [NODE]: node }, planner: { enabled: false } });
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await waitForWs(page, 'CONNECTED');
+    await page.click('#abnav-planner');
+    await expect(page.locator('#pl-host')).toHaveText('MBP');
+    await expect(page.locator('#pl-wait .pl-card')).toHaveCount(2);
+    await expect(page.locator('#pl-front .pl-group-h')).toHaveText('进行中的事');
+    await expect(page.locator('#pl-front .th-row .th-name')).toHaveText(['Planner 总览']);
+    await expect(page.locator('#pl-front .th-row')).toHaveClass(/sel/);
+    await expect(page.locator('#pl-other-toggle')).toHaveText('其他 会话 1');
+    // With that one row the part is no taller than it, 其他 right under.
+    const part = await page.locator('.pl-g-things').boundingBox();
+    const home = await page.locator('#pl-front .th-row').boundingBox();
+    expect(part.y + part.height - (home.y + home.height)).toBeLessThanOrEqual(2);
+    await openOther(page, 'sess');
+    await expect(page.locator('#pl-task .tk-card[data-id="' + OLD_TASK + '"]')).toContainText('iso 整理 README');
+    // That node takes no message to a session from this page.
+    await expect(page.locator('#pl-wait .pl-reply')).toHaveCount(0);
+    expect(mock.remoteCalls.filter((c) => c.method !== 'GET')).toEqual([]);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+// The node's lines of work are worked from here as this machine's are
+// (D153): a line opens on its conversation, read on the node; the input box
+// speaks to it through the node's fronts/send, with no attachment; a card
+// whose session waits on your word takes a typed reply, sent to that
+// session on the node; 活动 and 没用 on a note of the Planner's go there
+// too. Nothing of it reaches this node's own routes.
+for (const vp of VIEWPORTS) {
+  test(vp.name + ': a node\'s line of work opens on its conversation, takes what you say and a reply to its card', async ({ browser }) => {
+    test.setTimeout(60000);
+    const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, isMobile: !!vp.isMobile, hasTouch: !!vp.hasTouch });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    const node = withLedger(remote());
+    node.inbox.open.push({ id: 'in_r1', kind: 'question', level: 'timely', unit: OLD_TASK, title: 'iso 用哪个标题？', why: '派出的任务在等你决定', created: iso(now - 60000), state: 'open', source: 'report:' + OLD_TASK });
+    node.inbox.counts = { open: 2, badge: 2 };
+    // This node has a ledger and a line of its own with the same id: none
+    // of what follows may touch it.
+    const mock = await startMockServer({
+      ws: true, sessions: sessions(), remote: { [NODE]: node }, planner: { enabled: false },
+      fronts: { writable: true, items: [], fronts: [{ id: LINE, name: 'iso 本机的线', sessions: [], members: [], created: iso(now - 60000), updated: iso(now - 30000) }] },
+      frontTalk: {}, frontSend: {}, frontActivity: {},
+    });
+    const posts = (p) => mock.remoteCalls.filter((c) => c.method === 'POST' && c.path === p).map((c) => c.body);
+    const unfold = async () => { if (vp.isMobile && (await page.locator('#pl-left-toggle').getAttribute('aria-expanded')) !== 'true') await page.click('#pl-left-toggle'); };
+    try {
+      await page.goto(mock.url + '/dashboard');
+      await waitForWs(page, 'CONNECTED');
+      await page.click('#abnav-planner');
+      await expect(page.locator('#pl-host')).toHaveText('MBP');
+      await unfold();
+      const line = page.locator('#pl-front .th-row[data-id="' + LINE + '"]');
+      await expect(line.locator('.th-name')).toHaveText('iso 文档整理');
+
+      // The reply box of the card whose session waits on your word.
+      const card = page.locator('#pl-wait .pl-card[data-id="' + NODE + '|in_r1"]');
+      await expect(card.locator('.pl-kind-of')).toHaveText('iso 文档整理');
+      const reply = card.locator('.pl-reply input');
+      await expect(reply).toBeVisible();
+      await reply.fill('iso 用第二个标题');
+      await reply.press('Enter');
+      await expect(card.locator('.pl-replied')).toHaveText('已回复iso 用第二个标题');
+      await expect.poll(() => posts('/api/planner/fronts/send')).toEqual([{ key: OLD_TASK, text: 'iso 用第二个标题' }]);
+
+      // The line: its conversation, as the node's talk gives it.
+      await line.locator('.th-main').click();
+      await expect(page.locator('#pl-thing')).toBeVisible();
+      await expect(page.locator('#pl-thing-name')).toHaveText('iso 文档整理');
+      const stream = page.locator('#pl-thing-stream');
+      await expect(stream.locator('.tt-brief .tt-brief-goal')).toHaveText('iso 把 README 整理一遍。');
+      await expect(stream.locator('.event.text .event-content')).toContainText('iso 目录理好了，安装步骤还没写。');
+      await expect(stream.locator('.gw-note-pl .gw-note-text')).toHaveText('iso 安装步骤和 CI 脚本对不上');
+      expect(mock.remoteCalls.some((c) => c.method === 'GET' && c.path === '/api/planner/fronts/talk' && c.query === 'id=' + LINE)).toBe(true);
+
+      // The input box speaks to the line, on the node, with no attachment.
+      const input = page.locator('#pl-input');
+      await expect(input).toBeEnabled();
+      // A phone's box is narrow: the name is cut to it.
+      await expect(input).toHaveAttribute('placeholder', vp.isMobile ? /^对「iso 文档.*」说…$/ : '对「iso 文档整理」说…');
+      await expect(page.locator('#pl-target-note')).toHaveText('');
+      await expect(page.locator('#pl-attach')).toBeDisabled();
+      await putImage(page, 'paste');
+      await expect(page.locator('#pl-file-preview .file-thumb')).toHaveCount(0);
+      await expect(page.locator('#toast')).toHaveText('发给别的节点的消息不能带附件');
+      await input.fill('iso 安装步骤照 CI 脚本写');
+      await page.click('#pl-send');
+      await expect.poll(() => posts('/api/planner/fronts/send').at(-1)).toEqual({ id: LINE, text: 'iso 安装步骤照 CI 脚本写' });
+      // What was said shows as yours, once: the node's record holds it.
+      await expect(stream.locator('.pl-pending')).toHaveCount(0, { timeout: 10000 });
+      await expect(stream.locator('.event.user .event-content').last()).toHaveText('iso 安装步骤照 CI 脚本写');
+      await expect(stream.locator('.event.user')).toHaveCount(1);
+      await expect(input).toHaveValue('');
+      await shot(page, 'remote-line-talk-' + vp.name);
+
+      // 没用 on the Planner's note is marked on the node.
+      await stream.locator('.gw-note-pl .gw-note-btn').click();
+      await expect(stream.locator('.gw-note-pl .gw-note-done')).toHaveText('已标没用');
+      await expect.poll(() => posts('/api/sessions/notes/useless')).toEqual([{ key: OLD_TASK, id: 'p0123456789ab' }]);
+
+      // The panel: the line's open item, its session, what was done for it.
+      if (vp.isMobile) {
+        await page.locator('#pl-thing-more > summary').click();
+        await page.locator('#pl-thing-tools [data-action="thing-panel"]').click();
+      }
+      await openPanel(page, 'items');
+      await expect(page.locator('#pl-panel-items .fr-item-t')).toHaveText(['iso 补上安装步骤']);
+      await openPanel(page, 'sess');
+      await expect(page.locator('#pl-panel-sess .th-member')).toHaveCount(1);
+      await openPanel(page, 'act');
+      await expect(page.locator('#pl-panel-act .act-row .act-text')).toHaveText(['iso 安装步骤和 CI 脚本对不上']);
+      expect(mock.remoteCalls.some((c) => c.method === 'GET' && c.path === '/api/planner/fronts/activity' && c.query === 'id=' + LINE)).toBe(true);
+      await shot(page, 'remote-line-panel-' + vp.name);
+
+      // This node's own ledger, line and sessions were asked nothing.
+      expect(mock.frontSendCalls).toEqual([]);
+      expect(mock.frontTalkCalls).toEqual([]);
+      expect(mock.frontActivityCalls).toEqual([]);
+      expect(mock.noteUselessCalls).toEqual([]);
+      expect(mock.sendCalls).toEqual([]);
+      expect(errors).toEqual([]);
+    } finally {
+      await ctx.close();
+      mock.server.close();
+    }
+  });
+}
+
+// The node's ledger is edited from here: an open item added and struck, the
+// line's fields saved, a finding of the patrol's turned down, the Planner's
+// question about the line answered in its conversation, the line ended.
+// Each is written on the node; this node's own ledger, with a line of the
+// same id, is left as it was.
+test('a node\'s ledger is edited from here: items, the line, a finding, a question, and its end', async ({ browser }) => {
+  test.setTimeout(60000);
+  const ctx = await browser.newContext({ viewport: { width: 1512, height: 900 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  const node = withLedger(remote());
+  node.inbox.open.push({ id: 'in_ask', kind: 'question', level: 'timely', unit: PLANNER, title: 'iso 安装步骤写给谁看？', why: 'iso 新人照着装的多', created: iso(now - 30000), state: 'open',
+    source: 'ask:front:' + LINE, decision: { handler: 'ask', actions: ['新人', '老手'] } });
+  node.inbox.counts = { open: 2, badge: 2 };
+  const own = { writable: true, items: [], fronts: [{ id: LINE, name: 'iso 本机的线', state: '本机的现状', sessions: [], members: [], created: iso(now - 60000), updated: iso(now - 30000) }] };
+  const mock = await startMockServer({ ws: true, sessions: sessions(), remote: { [NODE]: node }, planner: { enabled: false }, fronts: own, frontTalk: {}, frontSend: {} });
+  const posts = (p) => mock.remoteCalls.filter((c) => c.method === 'POST' && c.path === p).map((c) => c.body);
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await waitForWs(page, 'CONNECTED');
+    await page.click('#abnav-planner');
+    await expect(page.locator('#pl-host')).toHaveText('MBP');
+    const line = page.locator('#pl-front .th-row[data-id="' + LINE + '"]');
+    await expect(line.locator('.th-name')).toHaveText('iso 文档整理');
+    // The Planner's question about the line makes its row say 等你, and its
+    // card names the line.
+    await expect(line.locator('.th-word')).toHaveText('等你');
+    const asked = page.locator('#pl-wait .pl-card[data-id="' + NODE + '|in_ask"]');
+    await expect(asked.locator('.pl-kind-of')).toHaveText('iso 文档整理');
+
+    // 未了: one added, the report's struck.
+    await line.locator('.th-main').click();
+    await expect(page.locator('#pl-thing')).toBeVisible();
+    await openPanel(page, 'items');
+    const items = page.locator('#pl-panel-items');
+    await items.locator('.fr-add input').fill('iso 加一段卸载说明');
+    await items.locator('.fr-add input').press('Enter');
+    await expect(items.locator('.fr-item-t')).toHaveText(['iso 补上安装步骤', 'iso 加一段卸载说明']);
+    await expect.poll(() => posts('/api/planner/fronts')).toEqual([{ item: { text: 'iso 加一段卸载说明', front: LINE } }]);
+    await items.locator('.fr-item[data-id="i0000101"] .fr-item-x').click();
+    await expect(items.locator('.fr-item-t')).toHaveText(['iso 加一段卸载说明']);
+    await expect.poll(() => posts('/api/planner/fronts').at(-1)).toEqual({ item_done: 'i0000101' });
+
+    // The question stands in the line's conversation and answers there, on
+    // the node; its card leaves 要你处理 and the line no longer waits.
+    const q = page.locator('#pl-thing-stream .tt-q[data-item="' + NODE + '|in_ask"]');
+    await expect(q).toHaveAttribute('data-state', 'open');
+    await expect(q.locator('.pl-card-acts button')).toHaveText(['新人', '老手']);
+    await q.locator('.pl-card-acts button', { hasText: '新人' }).click();
+    await expect.poll(() => posts('/api/inbox/decide')).toEqual([{ id: 'in_ask', action: '新人' }]);
+    await expect(asked).toHaveCount(0);
+    await expect(q).toHaveAttribute('data-state', 'closed');
+    await expect(q.locator('.tt-q-done')).toHaveText('你选了新人');
+    await expect(line.locator('.th-word')).toHaveText('在跑 1');
+
+    // 编辑: the line's fields, saved on the node.
+    await line.hover();
+    await line.locator('.th-line .tk-more').click();
+    await expect(line.locator('.tk-act')).toHaveText(['编辑', '结束']);
+    await line.locator('[data-action="front-edit"]').click();
+    const form = line.locator('.fr-edit');
+    await form.locator('textarea[data-field="state"]').fill('iso 安装步骤在写');
+    await form.locator('[type="submit"]').click();
+    await expect(line.locator('.fr-state')).toHaveText('iso 安装步骤在写');
+    await expect.poll(() => posts('/api/planner/fronts').at(-1)).toEqual({ id: LINE, state: 'iso 安装步骤在写', next: '补安装步骤', waiting: '' });
+    await shot(page, 'remote-line-edit');
+
+    // 巡查: the finding opens with what was found, and 不做 turns it down.
+    await openOther(page, 'patrol');
+    const finding = page.locator('#pl-items .fr-item[data-id="i0000102"]');
+    await finding.locator('[data-action="front-item-more"]').click();
+    await expect(finding.locator('.fr-detail-meta')).toHaveText('doc · S · 把握大');
+    await expect(finding.locator('[data-action="front-item-decide"]')).toHaveText(['做', '不做', '这类别再提', '这个工作区别巡查了']);
+    await finding.locator('[data-choice="skip"]').click();
+    await expect(finding).toHaveCount(0);
+    await expect.poll(() => posts('/api/planner/patrol/decide')).toEqual([{ ref: FINDING, choice: 'skip' }]);
+
+    // 结束: the line leaves the column, which goes back to the Planner's
+    // own conversation.
+    await line.hover();
+    await line.locator('[data-action="front-close"]').click();
+    await expect(page.locator('#pl-front .th-row .th-name')).toHaveText(['Planner 总览']);
+    await expect(page.locator('#pl-thing')).toBeHidden();
+    await expect.poll(() => posts('/api/planner/fronts').at(-1)).toEqual({ id: LINE, close: true });
+
+    // This node's own ledger was neither read into the column nor written.
+    expect(mock.frontsCalls).toEqual([]);
+    expect(mock.patrolCalls).toEqual([]);
+    expect(mock.inboxCalls).toEqual([]);
+    expect(own.fronts[0].state).toBe('本机的现状');
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
 test('a node gone offline says so and takes no message', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await ctx.newPage();
@@ -239,21 +531,22 @@ test('a node gone offline says so and takes no message', async ({ browser }) => 
 
 // The brief shown with another node's Planner is that node's: a session it
 // links opens as that node's (this node may have one of the same key), and
-// a line of work, which is in that node's ledger alone, is not looked for
-// in this one's, where a line of the same id would open instead.
-test('a link in another node\'s brief goes to that node\'s session, and to no line of this node\'s', async ({ browser }) => {
+// a line of work it links is that node's, opened from the ledger the page
+// shows — not the line of the same id this node's ledger has.
+test('a link in another node\'s brief goes to that node\'s session and to that node\'s line', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await ctx.newPage();
-  const node = remote();
+  const node = withLedger(remote());
   const d = new Date(now);
   node.briefs = [{
     day: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'), at: iso(now - 40000), sent: true, counts: { results: 2 },
-    markdown: '自 11/3 08:30 以来：新结果 2\n\n### 新结果（2）\n- [「iso 清日志」](#planner&thing=logs) · iso 整理 README\n- [iso 整理 README](#session=' + encodeURIComponent(OLD_TASK) + ')\n',
+    markdown: '自 11/3 08:30 以来：新结果 2\n\n### 新结果（2）\n- [「iso 文档整理」](#planner&thing=' + LINE + ') · iso 整理 README\n- [iso 整理 README](#session=' + encodeURIComponent(OLD_TASK) + ')\n',
   }];
   const mock = await startMockServer({
     ws: true, sessions: sessions(), remote: { [NODE]: node }, planner: { enabled: false },
     // This node's ledger has a line of the id the other node's brief names.
-    fronts: { writable: true, items: [], fronts: [{ id: 'logs', name: 'iso 本机的线', sessions: [], members: [], created: iso(now - 60000), updated: iso(now - 30000) }] },
+    fronts: { writable: true, items: [], fronts: [{ id: LINE, name: 'iso 本机的线', sessions: [], members: [], created: iso(now - 60000), updated: iso(now - 30000) }] },
+    frontTalk: {},
   });
   try {
     await page.goto(mock.url + '/dashboard');
@@ -262,9 +555,13 @@ test('a link in another node\'s brief goes to that node\'s session, and to no li
     const links = page.locator('#pl-stream > .pl-brief .md a.md-link');
     await expect(links).toHaveCount(2);
     await links.nth(0).click();
-    await expect(page.locator('#toast')).toHaveText('这件事在 MBP 上，到那台机器的页面上看');
-    await expect(page.locator('#pl-thing-name')).not.toHaveText('iso 本机的线');
-    expect(await page.evaluate(() => location.hash)).toBe('');
+    await expect(page.locator('#pl-thing')).toBeVisible();
+    await expect(page.locator('#pl-thing-name')).toHaveText('iso 文档整理');
+    await expect(page.locator('#pl-thing-stream')).toContainText('iso 目录理好了，安装步骤还没写。');
+    expect(mock.frontTalkCalls).toEqual([]);
+    // Back to the brief, in the Planner's own conversation.
+    await page.locator('#pl-front .th-row').first().locator('.th-main').click();
+    await expect(page.locator('#pl-thing')).toBeHidden();
 
     await links.nth(1).click();
     await expect(page.locator('body')).not.toHaveClass(/nz-view-planner/);
@@ -286,7 +583,7 @@ for (const vp of VIEWPORTS) {
     test.setTimeout(60000);
     const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, isMobile: !!vp.isMobile, hasTouch: !!vp.hasTouch });
     const page = await ctx.newPage();
-    const node = remote();
+    const node = withLedger(remote());
     const LOCAL_TASK = 'task:cccccccccccc';
     const s = sessions();
     s.sessions.push({ key: LOCAL_TASK, node: 'local', state: 'ready', platform: 'task', agent: 'general', cli_name: 'claude', purpose: 'task', purpose_title: 'iso EC2 清日志', user_label: 'iso EC2 清日志', workspace: '/home/ec2-user/workspace/naozhi', last_active: now - 30000 });
@@ -336,9 +633,9 @@ for (const vp of VIEWPORTS) {
       if (vp.isMobile) await page.click('#pl-left-toggle');
       await page.screenshot({ path: test.info().outputPath('switch-local-' + vp.name + '.png') });
 
-      // To MBP's: its conversation, its subscription, its sessions and what
-      // waits on you there alone; this node's lines of work are not shown
-      // over them.
+      // To MBP's: its conversation, its subscription, its lines of work,
+      // its sessions and what waits on you there alone; this node's lines
+      // are not shown among them.
       await pick.selectOption(NODE);
       await expect(stream).toContainText('iso 早上好');
       await expect(stream).not.toContainText('iso 这里是 EC2 的 Planner。');
@@ -346,16 +643,19 @@ for (const vp of VIEWPORTS) {
       await expect.poll(() => mock.wsConnections.flatMap((c) => c.messages).some((m) => m.type === 'unsubscribe' && m.key === PLANNER && !m.node)).toBe(true);
       await expect(page.locator('#abnav-planner-count')).toHaveText('1');
       if (vp.isMobile) {
-        await expect(page.locator('#pl-left-toggle')).toHaveText('要你处理 1 · 任务 1');
+        await expect(page.locator('#pl-left-toggle')).toHaveText('要你处理 1 · 事 1');
         await page.click('#pl-left-toggle');
       }
       await expect(page.locator('#pl-wait .pl-card')).toHaveCount(1);
       await expect(page.locator('#pl-wait .pl-card[data-id="' + NODE + '|in_q1"]')).toHaveCount(1);
-      await expect(page.locator('#pl-front .pl-group-h')).toHaveText('进行中的事');
-      await expect(things).toHaveText(['Planner 总览']);
-      await openOther(page, 'sess');
-      await expect(page.locator('#pl-task .tk-card[data-id="' + OLD_TASK + '"]')).toHaveCount(1);
-      await expect(page.locator('#pl-task .tk-card[data-id="' + LOCAL_TASK + '"]')).toHaveCount(0);
+      await expect(page.locator('#pl-front .pl-group-h')).toHaveText('进行中的事 1');
+      await expect(things).toHaveText(['Planner 总览', 'iso 文档整理']);
+      await expect(page.locator('#pl-front .th-row[data-id="logs"]')).toHaveCount(0);
+      await expect(page.locator('#pl-front .th-row[data-id="' + LINE + '"] .th-word')).toHaveText('在跑 1');
+      // 其他 holds MBP's patrol item; neither node's session is listed
+      // there, each being its own line's.
+      await expect(page.locator('#pl-other-toggle')).toHaveText('其他 巡查 1');
+      await expect(page.locator('#pl-task .tk-card')).toHaveCount(0);
       if (vp.isMobile) await page.click('#pl-left-toggle');
       await page.screenshot({ path: test.info().outputPath('switch-remote-' + vp.name + '.png') });
       await page.fill('#pl-input', 'iso 给 MBP 的话');
@@ -373,8 +673,9 @@ for (const vp of VIEWPORTS) {
       await expect(stream).toContainText('iso 这里是 EC2 的 Planner。');
       await expect(stream).not.toContainText('iso 早上好');
       await expect(page.locator('#abnav-planner-count')).toHaveText('2');
-      // This node's lines of work are back with it.
+      // This node's lines of work are back with it, MBP's gone.
       await expect(page.locator('#pl-front .th-row .th-name')).toHaveText(['Planner 总览', 'iso 清日志']);
+      await expect(page.locator('.pl-g-other')).toBeHidden();
       await page.fill('#pl-input', 'iso 给 EC2 的话');
       await page.click('#pl-send');
       await expect.poll(() => mock.plannerSendCalls.map((b) => b.text)).toEqual(['iso 给 EC2 的话']);

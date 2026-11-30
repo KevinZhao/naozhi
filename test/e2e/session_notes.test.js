@@ -217,9 +217,9 @@ test('没用 that is not kept is taken back', async ({ page }) => {
 });
 
 // The primary's page lists the notes of a session on a node running its own
-// Planner from that node's journal; 没用 is clicked on that node's own page,
-// so none shows here and nothing is posted.
-test('a remote node\'s Planner note shows without 没用', async ({ page }) => {
+// Planner from that node's journal, and 没用 marks one there, on the node
+// that wrote it (planner RFC D153); this node's own journal is asked nothing.
+test('a remote node\'s Planner note takes 没用, marked on that node', async ({ page }) => {
   const NODE = 'pc', R = 'dashboard:direct:2026-01-02-090000-1:general';
   const s = defaultSessions();
   s.sessions.push({
@@ -243,10 +243,13 @@ test('a remote node\'s Planner note shows without 没用', async ({ page }) => {
     await expect(n1.locator('.gw-note-by')).toHaveText('Planner');
     await expect(n1.locator('.gw-note-text')).toHaveText('它说做完了，PR 还没合');
     await expect(n1.locator('.gw-note-why summary')).toHaveText('依据');
-    await expect(n1.locator('button')).toHaveCount(0);
-    await expect(n1.locator('.gw-note-done')).toHaveCount(0);
+    await expect(n1.locator('button')).toHaveText('没用');
+    await n1.locator('button').click();
+    await expect(n1.locator('.gw-note-done')).toHaveText('已标没用');
+    await expect(n1).toHaveClass(/gw-note-off/);
+    await expect.poll(() => mock.remoteCalls.filter((c) => c.method !== 'GET').map((c) => [c.node, c.path, c.body]))
+      .toEqual([[NODE, '/api/sessions/notes/useless', { key: R, id: P1 }]]);
     expect(mock.noteUselessCalls).toEqual([]);
-    expect(mock.remoteCalls.filter((c) => c.method !== 'GET')).toEqual([]);
   } finally {
     mock.server.close();
   }

@@ -18,7 +18,6 @@ import (
 	"github.com/naozhi/naozhi/internal/cli/clievent"
 	"github.com/naozhi/naozhi/internal/datadir"
 	"github.com/naozhi/naozhi/internal/monitor/health"
-	"github.com/naozhi/naozhi/internal/node"
 	"github.com/naozhi/naozhi/internal/notify"
 	"github.com/naozhi/naozhi/internal/planner/agent"
 	"github.com/naozhi/naozhi/internal/planner/front"
@@ -585,27 +584,6 @@ func TestHandleFrontTalkReadsDeeper(t *testing.T) {
 	}
 }
 
-// The conversation and what is said to a line stay on the machine that
-// keeps the ledger: a reverse node's `api` calls reach neither route.
-func TestFrontTalkNotANodeRoute(t *testing.T) {
-	for _, r := range []string{"GET /api/planner/fronts/talk", "POST /api/planner/fronts/send"} {
-		if node.IsAPIRoute(r) {
-			t.Errorf("%s is forwarded to nodes", r)
-		}
-	}
-	// Both are routes of this package, so they sit behind the page's auth
-	// with the rest of it.
-	var got []string
-	for _, r := range New(nil, nil, nil, nil).Routes() {
-		got = append(got, r.Pattern)
-	}
-	for _, r := range []string{"GET /api/planner/fronts/talk", "POST /api/planner/fronts/send"} {
-		if !slices.Contains(got, r) {
-			t.Errorf("%s is not among the package's routes", r)
-		}
-	}
-}
-
 // The ledger lists each line with its sessions and what they are doing, as
 // the 任务 list says it, and the sessions on no line.
 func TestHandleFrontsMembers(t *testing.T) {
@@ -740,4 +718,46 @@ func TestHandleFrontTalkQuestions(t *testing.T) {
 	if n := len(fresh.Entries); n != 3 || fresh.Entries[2].Item.Decision.Answer != "退掉" {
 		t.Errorf("a fresh read = %+v", fresh.Entries)
 	}
+}
+
+// A line's question the user settled by speaking is cleared from "要你处理"
+// (notify.Settle, D153), and the line's conversation is where it stays: the
+// news brings it closed, and a fresh read shows it, with what was asked and
+// why it closed.
+func TestHandleFrontTalkKeepsSettledQuestion(t *testing.T) {
+	r := newLineRig(t)
+	inbox := notify.New(notify.Config{Clock: rigClock{r}, System: func(string, string) error { return nil }})
+	r.h.SetInbox(inbox)
+	now := r.now
+	r.now = now.Add(-time.Hour)
+	card, _ := inbox.Add(notify.Item{Kind: notify.KindQuestion, Unit: sessionkey.PlannerMainKey, Title: "多出的 3 台实例退不退？", Source: front.AskSource("cost"),
+		Decision: &notify.Decision{Handler: "ask", Actions: []notify.Action{"退掉", "先不动"}}})
+	r.now = now
+	resp, _ := r.talk(t, "id=cost")
+
+	r.now = now.Add(time.Minute)
+	if err := inbox.Settle(card.ID, "你已在对话里说了"); err != nil {
+		t.Fatal(err)
+	}
+	if _, closed := inbox.List(10); len(closed) != 1 || !closed[0].Quiet {
+		t.Fatalf("the inbox's closed list = %+v, want the card marked quiet", closed)
+	}
+	r.now = now.Add(2 * time.Minute)
+	kept := func(what string, entries []TalkEntry) {
+		t.Helper()
+		var qs []TalkEntry
+		for _, e := range entries {
+			if e.Kind == TalkQuestion {
+				qs = append(qs, e)
+			}
+		}
+		if len(qs) != 1 || qs[0].Item.ID != card.ID || qs[0].Item.State != notify.StateClosed ||
+			qs[0].Item.Title != "多出的 3 台实例退不退？" || qs[0].Item.ClosedWhy != "你已在对话里说了" {
+			t.Errorf("%s = %+v, want the question closed, saying why", what, qs)
+		}
+	}
+	news, _ := r.talk(t, fmt.Sprintf("id=cost&after=%d", resp.Mark))
+	kept("the news", news.Entries)
+	fresh, _ := r.talk(t, "id=cost")
+	kept("a fresh read", fresh.Entries)
 }

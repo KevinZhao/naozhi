@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/naozhi/naozhi/internal/node"
 	"github.com/naozhi/naozhi/internal/planner/front"
 	"github.com/naozhi/naozhi/internal/planner/note"
 )
@@ -153,23 +152,6 @@ func TestHandleFrontActivity(t *testing.T) {
 	bare.HandleFrontActivity(w, httptest.NewRequest("GET", "/api/planner/fronts/activity?id=cost", nil))
 	if got := strings.TrimSpace(w.Body.String()); w.Code != http.StatusOK || got != `{"activity":[]}` {
 		t.Errorf("no journal: %d %s", w.Code, got)
-	}
-}
-
-// What was done for a line stays on the machine that keeps the ledger: a
-// reverse node's `api` calls do not reach the route, and it is one of this
-// package's, behind the page's auth with the rest.
-func TestFrontActivityNotANodeRoute(t *testing.T) {
-	const route = "GET /api/planner/fronts/activity"
-	if node.IsAPIRoute(route) {
-		t.Errorf("%s is forwarded to nodes", route)
-	}
-	var got []string
-	for _, r := range New(nil, nil, nil, nil).Routes() {
-		got = append(got, r.Pattern)
-	}
-	if !slices.Contains(got, route) {
-		t.Errorf("%s is not among the package's routes", route)
 	}
 }
 

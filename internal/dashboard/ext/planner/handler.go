@@ -21,8 +21,7 @@
 //	                         the line (fronts_talk.go)
 //	POST /api/planner/fronts/send {"id" | "key", "text", "file_ids"} — what
 //	                         the user says to a line, or to one session of
-//	                         the page, only straight from loopback
-//	                         (fronts_send.go)
+//	                         the page (fronts_send.go)
 //	GET  /api/planner/fronts/activity ?id=<line> — what was done for the
 //	                         line behind the user's back, the latest first
 //	                         (fronts_activity.go)
@@ -33,10 +32,11 @@
 //	                         check of that workspace now (patrol.go)
 //	POST /api/planner/patrol/decide {"ref", "choice"} or {"workspace",
 //	                         "choice": "mute_ws"} — the user's say on a
-//	                         finding or a workspace's patrol, only
-//	                         straight from loopback (patrol.go)
+//	                         finding or a workspace's patrol (patrol.go)
 //
-// All sit behind the /api/* auth middleware.
+// All sit behind the /api/* auth middleware. All but the scout's run are
+// among a node's `api` routes (node.IsAPIRoute): a primary's page works a
+// node's Planner page as the node's own does (planner RFC D153).
 package planner
 
 import (

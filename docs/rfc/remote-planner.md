@@ -82,10 +82,11 @@
   | `GET /api/tasks`、`POST /api/tasks/state`、`POST /api/tasks/stop` |
   | `GET/PUT /api/custody`、`PUT/DELETE /api/custody/pause`、`POST /api/custody/undo` |
   | `GET /api/sessions/notes`、`GET /api/system/health` |
+  | 2026-11-30 起（planner.md D153，见 §10）：`GET/POST /api/planner/fronts`、`GET /api/planner/fronts/talk`、`POST /api/planner/fronts/send`、`GET /api/planner/fronts/activity`、`POST /api/planner/patrol/decide`、`POST /api/planner/patrol/run`、`POST /api/sessions/notes/useless` |
 
-  其余路径节点回 404，primary 也不转发（两边各查一次）。请求体上限 2 MiB（与 `/api/planner/send` 相同），应答上限沿用反连 RPC 的总上限；超时 15 秒（E6：节点卡死时一个 RPC 能挂 70 秒以上，界面不能等这么久）。
+  其余路径节点回 404，primary 也不转发（两边各查一次）。请求体上限 2 MiB（与 `/api/planner/send` 相同），应答上限沿用反连 RPC 的总上限；超时 15 秒（E6：节点卡死时一个 RPC 能挂 70 秒以上，界面不能等这么久），只有 `fronts/send` 是 60 秒（节点可能要先把收起的会话重新打开）。
 - primary 路由：`/api/remote/{node}/{path...}`（GET / POST / PUT / DELETE），在 dashboard 鉴权链之后，转发 `/api/{path}`。节点未连接 → 503，节点不支持 → 501，超时 → 504。直连节点用它自己的 token 走 HTTP 转发同一路径。
-- `POST /api/planner/send` 的 `file_ids` 指向 primary 的上传区，节点上找不到：经转发发 Planner 时界面不显示附件按钮，primary 也拒绝带 `file_ids` 的转发（400，§7）。
+- `POST /api/planner/send` 与 `POST /api/planner/fronts/send` 的 `file_ids` 指向 primary 的上传区，节点上找不到：经转发发消息时界面停用附件按钮，primary 也拒绝带 `file_ids` 的转发（400，§7）。
 
 **健康台账不收跑着 Planner 的节点**：primary 的健康台账（以及由它而来的 `index.json`、"等你"、早报、单元名字）不再收能力位为 `planner` 的节点的会话与节点状态（`Server.RemoteSessions`）。那些会话由它们自己的 Planner 负责；没跑 Planner 的节点照旧由 primary 覆盖。系统视图的"全会话健康"随之只列本机单元；要看 Mac 的，切到 Mac 的 Planner 页面看。
 
@@ -189,3 +190,13 @@ v2 的用例"两边都开 Planner 时切换"（桌面 / 手机）检查：默认
 - 托管的"你在旁边"只认本机标签页发出的 `viewing` 帧，远端页面正看着 Mac 上的会话时 Mac 不知道；最近 5 分钟发过消息的规则照常生效（经转发的发送就是普通发送）。结果是远端看着时托管可能照常替你回话，你在屏幕上看得到、可以撤回或关掉。
 - 节点的 `session_note`、`inbox_count`、`notify` 帧不经反连转发：远端旁注在打开会话时读一次，"等你"每 15 秒轮询一次。
 - 转发超时在节点卡死时会被反连的写超时拉长到二十多秒（V4）。
+
+## 10. 远端页面与本机页面能力相同（2026-11-30，planner.md D153，修订 D134）
+
+第 1 期（planner.md §15.24）把 Planner 页的骨架换成了工作线台账：左栏每件事一行，中栏是这件事的对话。当时台账只在保存它的机器上显示和编辑（D134）：读接口不进节点的 `api` 路由，写接口只认本机直连。结果是 EC2 页面切到 Mac 的 Planner 时只剩"Planner 总览"。owner 11-30 定：别的节点的页面与本机的页面能力相同。
+
+- **接口**：§4 表里 11-30 加的八条进了节点的 `api` 路由；台账的编辑、对一件事说话、巡查发现的处置三个写接口去掉了"只认本机直连"的判断。`GET /api/planner/fronts` 的 `writable` 在有台账时恒为 true（旧版本的节点对非本机请求仍回 false，页面据此不提供编辑与输入）。
+- **鉴权不变**：这些接口仍只在 dashboard 鉴权链之后（本机 mux），或只经节点自己拨出的反连 / 带节点 token 的直连请求到达（节点 mux，§6）。没有新的监听，也没有放宽别的接口：懂你的写接口仍只认本机直连，`POST /api/scout/run` 仍不进节点路由（页面上没有它的入口）。
+- **暴露面的变化**：能登录主节点 dashboard（含经反向代理的公网入口）并切到某个节点的人，现在可以读写那台机器的工作线台账、对它的事说话（话进那台机器上的会话）、处置巡查发现。此前这些人已经能经同一入口给那台机器的会话与 Planner 发消息（`/api/sessions/send` 带 `node`、`/api/remote/{node}/planner/send`），所以没有新增"能让那台机器执行什么"的能力，新增的是台账的读写。同样，经反向代理打开本机 dashboard 的已登录请求现在也能写本机的台账。
+- **页面**：切到别的节点的 Planner 时，左栏列出那台机器进行中的事与"其他"，点一件事看对话与面板，输入框发到那台机器的 `fronts/send`；未了事项的加与划、线的编辑与结束、巡查的处置、"要你处理"卡片上的回复框、旁注的"没用"都写到那台机器。与转发有关的限制照旧：发给别的节点的消息不带附件；节点的 `viewing` 帧不经转发，所以远端页面上正看着的提问卡挡不住那台机器的托管替你回答（§9 已知局限第一条）。
+- **版本错开**：新页面连旧版本的反连节点时，这些路由在节点侧是 404，页面按"没有台账"显示（只有"Planner 总览"，会话列在"其他"）；连旧版本的直连节点时，台账读得到但 `writable` 为 false，页面只读。旧页面连新节点不受影响。

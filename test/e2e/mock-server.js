@@ -264,7 +264,9 @@ function defaultGitStates() {
  *   POST /api/inbox/close moves the item from open to closed, /decide with its answer (each with
  *   state, closed_by and closed_at, as the gateway closes one);
  *   an open item with `expire` (a why) answers /decide 409 as an expired question does and moves
- *   to closed with closed_why (§15.14 ④),
+ *   to closed with closed_why (§15.14 ④) — a line's question (source `ask:front:<line id>`) with
+ *   `quiet` besides, as the gateway closes one you settled yourself, and leading the line's
+ *   frontActivity when the test gives it one,
  *   PUT / DELETE /api/inbox/pause set
  *   paused_until, and pause or resume custody with it (D94: one pause). Every write lands in
  *   inboxCalls. Unset, the routes 404.
@@ -291,7 +293,7 @@ function defaultGitStates() {
  *   handed, default sent) and `key` as given, else the key posted, else the line's first session in
  *   frontTalk, else planner:main (always planner:main when handed). `fail: {status, error,
  *   files_consumed}` answers that instead; a ledger that is not writable (overrides.fronts.writable
- *   false) answers 403 as a request not from loopback does. A message that reached a session is
+ *   false) answers 403, as a gateway of before D153 does a request not from loopback. A message that reached a session is
  *   added to the line's frontTalk entries as what you said, so the next read shows it; one handed
  *   to the Planner is added as a `handed` entry, as the gateway journals it with the line (a line
  *   overrides.fronts lists gets a conversation for it), and leads the line's frontActivity. Read on
@@ -352,8 +354,15 @@ function defaultGitStates() {
  *   answers the GETs of /api/planner, /api/tasks, /api/inbox, /api/custody, /api/planner/briefs,
  *   /api/planner/notes, /api/system/health, /api/sessions/notes and /api/sessions/digest from it; every write lands in
  *   remoteCalls ({node, method, path, body}) and answers 202 — a POST /api/planner/send also
- *   runs remote[node].onSend(body) when set; GET /api/sessions/events?node=<node> answers
- *   events[key]. A node with `offline: true` answers 503, as the primary does. Unset, 404.
+ *   runs remote[node].onSend(body) when set, and POST /api/inbox/close or /decide moves the
+ *   node's item from open to closed, as this node's moves; GET /api/sessions/events?node=<node>
+ *   answers events[key]. A node with `offline: true` answers 503, as the primary does. Unset, 404.
+ *   A node's ledger of the lines of work is the node's own {fronts, frontTalk, frontSend,
+ *   frontActivity} (and its inbox, for the Planner's questions about a line), each as the
+ *   override of that name is for this node: /api/remote/<node>/planner/fronts, fronts/talk,
+ *   fronts/send, fronts/activity and patrol/decide do there what the same routes do here. Each
+ *   lands in remoteCalls too (a read with its `query`), a write once more in the node's own list.
+ *   Without `fronts` (a node of a version that serves no ledger to another's page) they 404.
  * @param {object} [overrides.memories] - the 懂你 section's memories (planner RFC §15.15 ⑦):
  *   {writable, claude_md, groups: [...], files: {'<project>/<name>': fileResponse}}. GET /api/memories
  *   answers {writable, claude_md, groups}; GET /api/memories/file answers files[key] or 404
@@ -446,6 +455,29 @@ function startMockServer(overrides = {}) {
   const frontSendCalls = [];
   const frontActivityCalls = [];
   const patrolCalls = [];
+  const localLedgerCalls = { fronts: frontsCalls, talk: frontTalkCalls, send: frontSendCalls, activity: frontActivityCalls, patrol: patrolCalls };
+  // LEDGER_ROUTES are the routes ledgerRoute serves.
+  const LEDGER_ROUTES = new Set([NZ_CONTRACT.API.planner_fronts, NZ_CONTRACT.API.planner_fronts_talk, NZ_CONTRACT.API.planner_fronts_send,
+    NZ_CONTRACT.API.planner_fronts_activity, NZ_CONTRACT.API.planner_patrol_decide]);
+  // nodeLedgerCalls is where a node's ledger requests land: lists of its
+  // own, as this node's are kept, each write also in remoteCalls ({node,
+  // method, path, body}) with the node's other writes.
+  const nodeLedgers = new Map();
+  function nodeLedgerCalls(nodeID) {
+    if (!nodeLedgers.has(nodeID)) {
+      const writes = (path) => {
+        const list = [];
+        const push = list.push.bind(list);
+        list.push = (body) => { remoteCalls.push({ node: nodeID, method: 'POST', path, body }); return push(body); };
+        return list;
+      };
+      nodeLedgers.set(nodeID, {
+        fronts: writes(NZ_CONTRACT.API.planner_fronts), send: writes(NZ_CONTRACT.API.planner_fronts_send),
+        patrol: writes(NZ_CONTRACT.API.planner_patrol_decide), talk: [], activity: [],
+      });
+    }
+    return nodeLedgers.get(nodeID);
+  }
   const taskStopCalls = [];
   const tasksSeenCalls = [];
   let tasksReads = 0;
@@ -507,6 +539,220 @@ function startMockServer(overrides = {}) {
     });
     if (sessionsData.stats && typeof sessionsData.stats.version === 'number') sessionsData.stats.version++;
   };
+
+  // ledgerRoute serves the ledger of the lines of work, each line's
+  // conversation and what is said to it, out of src ({fronts, frontTalk,
+  // frontSend, frontActivity, frontActivityFail, inbox}): overrides itself
+  // for this node's routes, overrides.remote[node] for the same routes of a
+  // node (/api/remote/<node>/…, which the primary forwards). calls is
+  // where each request lands. It returns whether the route was one of
+  // these and src serves it.
+  function ledgerRoute(src, calls, auth, route, req, res, url) {
+    // The ledger of the lines of work (src.fronts: {fronts, items,
+    // writable}). A POST lands in calls.fronts and, when writable, changes
+    // the line as the gateway does: the fields named, "" clearing one, close
+    // dropping it from the open list; {item} adds an open item and
+    // {item_done} drops one, both answering 500 while itemsFail is set.
+    if (route === NZ_CONTRACT.API.planner_fronts && req.method === 'GET' && src.fronts) {
+      if (!auth()) return true;
+      const { itemsFail: _, decideFail: __, ...ledger } = src.fronts;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(ledger));
+      return true;
+    }
+    if (route === NZ_CONTRACT.API.planner_fronts && req.method === 'POST' && src.fronts) {
+      if (!auth()) return true;
+      let body = '';
+      req.on('data', c => (body += c));
+      req.on('end', () => {
+        const req2 = JSON.parse(body || '{}');
+        calls.fronts.push(req2);
+        if (!src.fronts.writable) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'fronts_readonly_remote' })); return; }
+        if (req2.item || req2.item_done) {
+          if (src.fronts.itemsFail) { res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '台账写不进去' })); return; }
+          const items = src.fronts.items || (src.fronts.items = []);
+          let it;
+          if (req2.item) {
+            it = { id: 'i' + String(calls.fronts.length).padStart(7, '0'), from: 'user', created: new Date().toISOString(), ...req2.item };
+            items.push(it);
+          } else {
+            it = items.find(x => x.id === req2.item_done);
+            if (!it) { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '找不到这条未了事项' })); return; }
+            src.fronts.items = items.filter(x => x !== it);
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(it));
+          return;
+        }
+        const f = src.fronts.fronts.find(x => x.id === req2.id);
+        if (!f) { res.writeHead(404); res.end(); return; }
+        for (const k of ['state', 'next', 'waiting']) if (typeof req2[k] === 'string') f[k] = req2[k];
+        f.updated = new Date().toISOString();
+        if (req2.close) src.fronts.fronts = src.fronts.fronts.filter(x => x.id !== req2.id);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(f));
+      });
+      return true;
+    }
+    // The conversation of a line of work (src.frontTalk, by line id),
+    // paged as the gateway pages it: the latest page, the one before a
+    // cursor, or the news from a mark on.
+    if (route === NZ_CONTRACT.API.planner_fronts_talk && req.method === 'GET' && (src.frontTalk || src.fronts)) {
+      if (!auth()) return true;
+      const q = url.searchParams;
+      const id = q.get('id') || '';
+      const before = Number(q.get('before') || 0);
+      const limit = Math.min(Number(q.get('limit') || 100), 200);
+      calls.talk.push({ id, before, after: q.has('after') ? Number(q.get('after')) : null,
+        hold: q.has('hold') ? Number(q.get('hold')) : null, limit });
+      // A line the ledger lists with no conversation given has an empty one,
+      // as the gateway answers for a line whose sessions said nothing yet.
+      const listed = src.fronts && (src.fronts.fronts || []).find(f => f.id === id);
+      const talk = (src.frontTalk || {})[id] || (listed ? { front: listed, sessions: listed.members || [], entries: [] } : null);
+      if (!talk) { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '没有这条工作线' })); return true; }
+      // The Planner's questions about the line, as the inbox holds them now.
+      const asked = src.inbox
+        ? (src.inbox.open || []).concat(src.inbox.closed || []).filter(it => it.source === 'ask:front:' + id)
+          .map(it => ({ key: '', kind: 'question', time: Date.parse(it.created), item: it }))
+        : [];
+      const all = (talk.entries || []).concat(asked).sort((a, b) => a.time - b.time);
+      const out = { front: talk.front || { id, name: id }, entries: [], has_more: false };
+      if (q.has('after')) {
+        const after = Number(q.get('after'));
+        if (!(after > 0)) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'id、before、after 或 hold 不对' })); return; }
+        const news = all.filter(e => e.time >= after);
+        // A question asked before the mark that closed since comes again.
+        const closed = asked.filter(e => e.time < after && e.item.state === 'closed' && Date.parse(e.item.closed_at) >= after);
+        out.entries = closed.concat(news.slice(0, limit));
+        out.has_more = news.length > limit;
+        out.mark = Math.max(news.length ? out.entries[out.entries.length - 1].time : after, closed.length ? Date.now() : 0);
+        if (talk.hold) out.hold = talk.hold;
+        // Replies whose turn ended since the mark, written before it: given
+        // once, ahead of the news, as the gateway gives a late reply.
+        if (talk.late && talk.late.length) {
+          out.entries = talk.late.concat(out.entries);
+          (talk.entries || (talk.entries = [])).push(...talk.late);
+          talk.late = [];
+        }
+      } else {
+        out.sessions = talk.sessions || [];
+        const older = before ? all.filter(e => e.time < before) : all;
+        out.entries = older.slice(-limit);
+        out.has_more = older.length > limit;
+        if (out.has_more) out.before = out.entries[0].time;
+        if (!before) {
+          out.mark = all.length ? all[all.length - 1].time : 1;
+          if (talk.hold) out.hold = talk.hold;
+        }
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(out));
+      return true;
+    }
+    // What you say to a line of work, or to one session of the page
+    // (src.frontSend). Lands in calls.send.
+    if (route === NZ_CONTRACT.API.planner_fronts_send && req.method === 'POST' && src.frontSend) {
+      if (!auth()) return true;
+      let body = '';
+      req.on('data', c => (body += c));
+      req.on('end', () => {
+        const req2 = JSON.parse(body || '{}');
+        calls.send.push(req2);
+        const cfg = src.frontSend;
+        const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+        if (src.fronts && src.fronts.writable === false) return json(403, { error: 'fronts_readonly_remote' });
+        if (cfg.fail) {
+          const { status, ...rest } = cfg.fail;
+          return json(status || 403, rest);
+        }
+        let talk = (src.frontTalk || {})[req2.id];
+        const route = cfg.route || 'sent';
+        if (route === 'handed' && req2.id) {
+          // The gateway journals the words with the line: its conversation
+          // holds them from here on, and its activity says so.
+          const listed = src.fronts && (src.fronts.fronts || []).find(f => f.id === req2.id);
+          if (!talk && listed) {
+            talk = { front: listed, sessions: listed.members || [], entries: [] };
+            (src.frontTalk || (src.frontTalk = {}))[req2.id] = talk;
+          }
+          const time = Date.now();
+          if (talk) (talk.entries || (talk.entries = [])).push({ key: '', kind: 'handed', time, text: req2.text || '' });
+          const acts = (src.frontActivity || {})[req2.id];
+          if (acts) acts.unshift({ id: 'front' + time, time: new Date(time).toISOString(), kind: 'handed', text: '这件事没有能接着聊的会话，你的话交给了 Planner 续派', why: req2.text || '' });
+        }
+        const first = talk && talk.sessions && talk.sessions[0] ? talk.sessions[0].key : '';
+        const key = route === 'handed' ? 'planner:main' : cfg.key || req2.key || first || 'planner:main';
+        if (talk && route !== 'handed') {
+          const time = Date.now();
+          const sess = (talk.sessions || []).find(x => x.key === key);
+          (talk.entries || (talk.entries = [])).push({
+            key, title: sess ? sess.title : '', kind: 'user', time,
+            event: { uuid: 'fs' + calls.send.length, type: 'user', time, summary: req2.text || '', detail: req2.text || '' },
+          });
+        }
+        json(202, { status: cfg.status || 'accepted', route, key });
+      });
+      return true;
+    }
+    // What was done for a line of work (src.frontActivity, by line id).
+    if (route === NZ_CONTRACT.API.planner_fronts_activity && req.method === 'GET' && (src.frontActivity || src.fronts)) {
+      if (!auth()) return true;
+      const id = url.searchParams.get('id') || '';
+      calls.activity.push(id);
+      const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      if (src.frontActivityFail) { json(src.frontActivityFail, { error: '读不到' }); return true; }
+      const listed = src.fronts && (src.fronts.fronts || []).some(f => f.id === id);
+      const acts = (src.frontActivity || {})[id];
+      if (!acts && !listed) { json(404, { error: '没有这条工作线' }); return true; }
+      json(200, { activity: acts || [] });
+      return true;
+    }
+    if (route === NZ_CONTRACT.API.planner_patrol_decide && req.method === 'POST' && src.fronts) {
+      if (!auth()) return true;
+      let body = '';
+      req.on('data', c => (body += c));
+      req.on('end', () => {
+        const req2 = JSON.parse(body || '{}');
+        calls.patrol.push(req2);
+        const fail = (code, error) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error })); };
+        const led = src.fronts;
+        if (!led.writable) return fail(403, 'patrol_readonly_remote');
+        if (led.decideFail) return fail(409, led.decideFail);
+        const items = led.items || [];
+        const listed = led.listed || [];
+        const findings = led.findings || {};
+        const refOf = (x) => (x.from === 'patrol' && String(x.source || '').startsWith('patrol:') ? x.source.slice(7) : '');
+        if (req2.choice === 'mute_ws') {
+          led.items = items.filter(x => !(x.from === 'patrol' && x.workspace === req2.workspace && !String(x.source || '').startsWith('check:routine:')));
+          led.listed = listed.filter(l => l.workspace !== req2.workspace);
+        } else {
+          const f = findings[req2.ref];
+          const it = items.find(x => refOf(x) === req2.ref);
+          const li = listed.find(l => l.ref === req2.ref);
+          if (!f || !(it || li)) return fail(404, '没有这条巡查发现');
+          const ws = it ? it.workspace : li.workspace;
+          if (req2.choice === 'do') {
+            f.state = 'doing';
+            // Said to be done, a listed finding is an open item from then on.
+            if (li) {
+              led.listed = listed.filter(l => l !== li);
+              led.items = items.concat([{ id: 'i' + String(calls.patrol.length).padStart(7, '0'), text: li.title, from: 'patrol', workspace: ws, source: 'patrol:' + li.ref, created: new Date().toISOString() }]);
+            }
+          }
+          if (req2.choice === 'skip') { led.items = items.filter(x => x !== it); led.listed = listed.filter(l => l !== li); }
+          if (req2.choice === 'mute_kind') {
+            const gone = (ref, w) => { const o = findings[ref]; return ref === req2.ref || (o && w === ws && o.kind === f.kind && o.state !== 'dispatched' && o.state !== 'pr'); };
+            led.items = items.filter(x => !(x === it || gone(refOf(x), x.workspace)));
+            led.listed = listed.filter(l => !gone(l.ref, l.workspace));
+          }
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ status: 'ok' }));
+      });
+      return true;
+    }
+    return false;
+  }
 
   const server = http.createServer((req, res) => {
     // Auth check helper
@@ -717,6 +963,15 @@ function startMockServer(overrides = {}) {
       const answer = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
       if (!r) { answer(400, { error: 'unknown node', code: 'node_unknown' }); return; }
       if (r.offline) { answer(503, { error: '节点离线', code: 'node_offline' }); return; }
+      // The node's ledger of the lines of work, served by its own handlers
+      // as this node's is (ledgerRoute). A read lands in remoteCalls here,
+      // a write as its handler takes it (nodeLedgerCalls).
+      if (LEDGER_ROUTES.has(route)) {
+        if (req.method === 'GET') remoteCalls.push({ node: nodeID, method: 'GET', path: route, query: url.search.slice(1) });
+        if (ledgerRoute(r, nodeLedgerCalls(nodeID), () => true, route, req, res, url)) return;
+        answer(404, { error: 'not found' });
+        return;
+      }
       if (req.method !== 'GET') {
         let body = '';
         req.on('data', c => (body += c));
@@ -725,6 +980,16 @@ function startMockServer(overrides = {}) {
           try { b = JSON.parse(body || '{}'); } catch { /* recorded as {} */ }
           remoteCalls.push({ node: nodeID, method: req.method, path: route, body: b });
           if (route === NZ_CONTRACT.API.planner_send && r.onSend) r.onSend(b);
+          // The node's item closes there, with its answer when one was
+          // picked, as this node's does.
+          const it = (route === NZ_CONTRACT.API.inbox_close || route === NZ_CONTRACT.API.inbox_decide) && r.inbox ? (r.inbox.open || []).find(x => x.id === b.id) : null;
+          if (it) {
+            Object.assign(it, { state: 'closed', closed_by: 'user', closed_at: new Date().toISOString() });
+            if (b.action) it.decision = Object.assign({}, it.decision, { answer: b.action });
+            r.inbox.closed = [it].concat(r.inbox.closed || []);
+            r.inbox.open = r.inbox.open.filter(x => x !== it);
+            r.inbox.counts = { open: r.inbox.open.length, badge: r.inbox.open.filter(x => x.kind === 'decision' || x.kind === 'question' || x.kind === 'error').length };
+          }
           answer(202, route === NZ_CONTRACT.API.planner_send ? { status: 'accepted', key: 'planner:main' } : { ok: true });
         });
         return;
@@ -967,6 +1232,15 @@ function startMockServer(overrides = {}) {
           const why = expiring.expire;
           delete expiring.expire;
           Object.assign(expiring, { state: 'closed', closed_by: 'auto', closed_at: new Date().toISOString(), closed_why: why });
+          // A line's question expires on your own doing (you spoke in its
+          // conversation, or ended the line): the gateway closes it quietly
+          // and the line's activity keeps what was asked and why it closed.
+          const line = String(expiring.source || '').startsWith('ask:front:') ? expiring.source.slice('ask:front:'.length) : '';
+          if (line) {
+            expiring.quiet = true;
+            const acts = (overrides.frontActivity || {})[line];
+            if (acts) acts.unshift({ id: 'n' + expiring.id, time: expiring.closed_at, kind: 'ask', text: '已关闭（' + why + '）', why: expiring.title || '' });
+          }
           inboxData.closed = [expiring].concat(inboxData.closed || []);
           inboxData.open = inboxData.open.filter(it => it !== expiring);
           inboxData.counts = { open: inboxData.open.length, badge: inboxData.open.filter(it => it.kind === 'decision' || it.kind === 'question' || it.kind === 'error').length };
@@ -1417,212 +1691,13 @@ function startMockServer(overrides = {}) {
       return;
     }
 
+    // The ledger of the lines of work, its lines' conversations and the say
+    // on the patrol's findings (ledgerRoute), of this node.
+    if (ledgerRoute(overrides, localLedgerCalls, checkAuth, pathname, req, res, url)) return;
+
     // GET /api/tasks and POST /api/tasks/state: opt-in via overrides.tasks
     // ({tasks}); a state change sets the task's state, by and at in place,
     // so the test's object shows it, and lands in tasksCalls.
-    // The ledger of the lines of work (overrides.fronts: {fronts, items,
-    // writable}). A POST lands in frontsCalls and, when writable, changes
-    // the line as the gateway does: the fields named, "" clearing one, close
-    // dropping it from the open list; {item} adds an open item and
-    // {item_done} drops one, both answering 500 while itemsFail is set.
-    if (pathname === NZ_CONTRACT.API.planner_fronts && req.method === 'GET' && overrides.fronts) {
-      if (!checkAuth()) return;
-      const { itemsFail: _, decideFail: __, ...ledger } = overrides.fronts;
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(ledger));
-      return;
-    }
-    if (pathname === NZ_CONTRACT.API.planner_fronts && req.method === 'POST' && overrides.fronts) {
-      if (!checkAuth()) return;
-      let body = '';
-      req.on('data', c => (body += c));
-      req.on('end', () => {
-        const req2 = JSON.parse(body || '{}');
-        frontsCalls.push(req2);
-        if (!overrides.fronts.writable) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'fronts_readonly_remote' })); return; }
-        if (req2.item || req2.item_done) {
-          if (overrides.fronts.itemsFail) { res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '台账写不进去' })); return; }
-          const items = overrides.fronts.items || (overrides.fronts.items = []);
-          let it;
-          if (req2.item) {
-            it = { id: 'i' + String(frontsCalls.length).padStart(7, '0'), from: 'user', created: new Date().toISOString(), ...req2.item };
-            items.push(it);
-          } else {
-            it = items.find(x => x.id === req2.item_done);
-            if (!it) { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '找不到这条未了事项' })); return; }
-            overrides.fronts.items = items.filter(x => x !== it);
-          }
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(it));
-          return;
-        }
-        const f = overrides.fronts.fronts.find(x => x.id === req2.id);
-        if (!f) { res.writeHead(404); res.end(); return; }
-        for (const k of ['state', 'next', 'waiting']) if (typeof req2[k] === 'string') f[k] = req2[k];
-        f.updated = new Date().toISOString();
-        if (req2.close) overrides.fronts.fronts = overrides.fronts.fronts.filter(x => x.id !== req2.id);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(f));
-      });
-      return;
-    }
-    // The conversation of a line of work (overrides.frontTalk, by line id),
-    // paged as the gateway pages it: the latest page, the one before a
-    // cursor, or the news from a mark on.
-    if (pathname === NZ_CONTRACT.API.planner_fronts_talk && req.method === 'GET' && (overrides.frontTalk || overrides.fronts)) {
-      if (!checkAuth()) return;
-      const q = url.searchParams;
-      const id = q.get('id') || '';
-      const before = Number(q.get('before') || 0);
-      const limit = Math.min(Number(q.get('limit') || 100), 200);
-      frontTalkCalls.push({ id, before, after: q.has('after') ? Number(q.get('after')) : null,
-        hold: q.has('hold') ? Number(q.get('hold')) : null, limit });
-      // A line the ledger lists with no conversation given has an empty one,
-      // as the gateway answers for a line whose sessions said nothing yet.
-      const listed = overrides.fronts && (overrides.fronts.fronts || []).find(f => f.id === id);
-      const talk = (overrides.frontTalk || {})[id] || (listed ? { front: listed, sessions: listed.members || [], entries: [] } : null);
-      if (!talk) { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '没有这条工作线' })); return; }
-      // The Planner's questions about the line, as the inbox holds them now.
-      const asked = inboxData
-        ? (inboxData.open || []).concat(inboxData.closed || []).filter(it => it.source === 'ask:front:' + id)
-          .map(it => ({ key: '', kind: 'question', time: Date.parse(it.created), item: it }))
-        : [];
-      const all = (talk.entries || []).concat(asked).sort((a, b) => a.time - b.time);
-      const out = { front: talk.front || { id, name: id }, entries: [], has_more: false };
-      if (q.has('after')) {
-        const after = Number(q.get('after'));
-        if (!(after > 0)) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'id、before、after 或 hold 不对' })); return; }
-        const news = all.filter(e => e.time >= after);
-        // A question asked before the mark that closed since comes again.
-        const closed = asked.filter(e => e.time < after && e.item.state === 'closed' && Date.parse(e.item.closed_at) >= after);
-        out.entries = closed.concat(news.slice(0, limit));
-        out.has_more = news.length > limit;
-        out.mark = Math.max(news.length ? out.entries[out.entries.length - 1].time : after, closed.length ? Date.now() : 0);
-        if (talk.hold) out.hold = talk.hold;
-        // Replies whose turn ended since the mark, written before it: given
-        // once, ahead of the news, as the gateway gives a late reply.
-        if (talk.late && talk.late.length) {
-          out.entries = talk.late.concat(out.entries);
-          (talk.entries || (talk.entries = [])).push(...talk.late);
-          talk.late = [];
-        }
-      } else {
-        out.sessions = talk.sessions || [];
-        const older = before ? all.filter(e => e.time < before) : all;
-        out.entries = older.slice(-limit);
-        out.has_more = older.length > limit;
-        if (out.has_more) out.before = out.entries[0].time;
-        if (!before) {
-          out.mark = all.length ? all[all.length - 1].time : 1;
-          if (talk.hold) out.hold = talk.hold;
-        }
-      }
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(out));
-      return;
-    }
-    // What you say to a line of work, or to one session of the page
-    // (overrides.frontSend). Lands in frontSendCalls.
-    if (pathname === NZ_CONTRACT.API.planner_fronts_send && req.method === 'POST' && overrides.frontSend) {
-      if (!checkAuth()) return;
-      let body = '';
-      req.on('data', c => (body += c));
-      req.on('end', () => {
-        const req2 = JSON.parse(body || '{}');
-        frontSendCalls.push(req2);
-        const cfg = overrides.frontSend;
-        const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
-        if (overrides.fronts && overrides.fronts.writable === false) return json(403, { error: 'fronts_readonly_remote' });
-        if (cfg.fail) {
-          const { status, ...rest } = cfg.fail;
-          return json(status || 403, rest);
-        }
-        let talk = (overrides.frontTalk || {})[req2.id];
-        const route = cfg.route || 'sent';
-        if (route === 'handed' && req2.id) {
-          // The gateway journals the words with the line: its conversation
-          // holds them from here on, and its activity says so.
-          const listed = overrides.fronts && (overrides.fronts.fronts || []).find(f => f.id === req2.id);
-          if (!talk && listed) {
-            talk = { front: listed, sessions: listed.members || [], entries: [] };
-            (overrides.frontTalk || (overrides.frontTalk = {}))[req2.id] = talk;
-          }
-          const time = Date.now();
-          if (talk) (talk.entries || (talk.entries = [])).push({ key: '', kind: 'handed', time, text: req2.text || '' });
-          const acts = (overrides.frontActivity || {})[req2.id];
-          if (acts) acts.unshift({ id: 'front' + time, time: new Date(time).toISOString(), kind: 'handed', text: '这件事没有能接着聊的会话，你的话交给了 Planner 续派', why: req2.text || '' });
-        }
-        const first = talk && talk.sessions && talk.sessions[0] ? talk.sessions[0].key : '';
-        const key = route === 'handed' ? 'planner:main' : cfg.key || req2.key || first || 'planner:main';
-        if (talk && route !== 'handed') {
-          const time = Date.now();
-          const sess = (talk.sessions || []).find(x => x.key === key);
-          (talk.entries || (talk.entries = [])).push({
-            key, title: sess ? sess.title : '', kind: 'user', time,
-            event: { uuid: 'fs' + frontSendCalls.length, type: 'user', time, summary: req2.text || '', detail: req2.text || '' },
-          });
-        }
-        json(202, { status: cfg.status || 'accepted', route, key });
-      });
-      return;
-    }
-    // What was done for a line of work (overrides.frontActivity, by line id).
-    if (pathname === NZ_CONTRACT.API.planner_fronts_activity && req.method === 'GET' && (overrides.frontActivity || overrides.fronts)) {
-      if (!checkAuth()) return;
-      const id = url.searchParams.get('id') || '';
-      frontActivityCalls.push(id);
-      const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
-      if (overrides.frontActivityFail) { json(overrides.frontActivityFail, { error: '读不到' }); return; }
-      const listed = overrides.fronts && (overrides.fronts.fronts || []).some(f => f.id === id);
-      const acts = (overrides.frontActivity || {})[id];
-      if (!acts && !listed) { json(404, { error: '没有这条工作线' }); return; }
-      json(200, { activity: acts || [] });
-      return;
-    }
-    if (pathname === NZ_CONTRACT.API.planner_patrol_decide && req.method === 'POST' && overrides.fronts) {
-      if (!checkAuth()) return;
-      let body = '';
-      req.on('data', c => (body += c));
-      req.on('end', () => {
-        const req2 = JSON.parse(body || '{}');
-        patrolCalls.push(req2);
-        const fail = (code, error) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error })); };
-        const led = overrides.fronts;
-        if (!led.writable) return fail(403, 'patrol_readonly_remote');
-        if (led.decideFail) return fail(409, led.decideFail);
-        const items = led.items || [];
-        const listed = led.listed || [];
-        const findings = led.findings || {};
-        const refOf = (x) => (x.from === 'patrol' && String(x.source || '').startsWith('patrol:') ? x.source.slice(7) : '');
-        if (req2.choice === 'mute_ws') {
-          led.items = items.filter(x => !(x.from === 'patrol' && x.workspace === req2.workspace && !String(x.source || '').startsWith('check:routine:')));
-          led.listed = listed.filter(l => l.workspace !== req2.workspace);
-        } else {
-          const f = findings[req2.ref];
-          const it = items.find(x => refOf(x) === req2.ref);
-          const li = listed.find(l => l.ref === req2.ref);
-          if (!f || !(it || li)) return fail(404, '没有这条巡查发现');
-          const ws = it ? it.workspace : li.workspace;
-          if (req2.choice === 'do') {
-            f.state = 'doing';
-            // Said to be done, a listed finding is an open item from then on.
-            if (li) {
-              led.listed = listed.filter(l => l !== li);
-              led.items = items.concat([{ id: 'i' + String(patrolCalls.length).padStart(7, '0'), text: li.title, from: 'patrol', workspace: ws, source: 'patrol:' + li.ref, created: new Date().toISOString() }]);
-            }
-          }
-          if (req2.choice === 'skip') { led.items = items.filter(x => x !== it); led.listed = listed.filter(l => l !== li); }
-          if (req2.choice === 'mute_kind') {
-            const gone = (ref, w) => { const o = findings[ref]; return ref === req2.ref || (o && w === ws && o.kind === f.kind && o.state !== 'dispatched' && o.state !== 'pr'); };
-            led.items = items.filter(x => !(x === it || gone(refOf(x), x.workspace)));
-            led.listed = listed.filter(l => !gone(l.ref, l.workspace));
-          }
-        }
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ status: 'ok' }));
-      });
-      return;
-    }
     if (pathname === NZ_CONTRACT.API.tasks && req.method === 'GET' && overrides.tasks) {
       if (!checkAuth()) return;
       tasksReads++;

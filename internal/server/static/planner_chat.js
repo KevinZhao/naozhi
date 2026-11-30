@@ -411,7 +411,8 @@ function paintComposer() {
     if (note) note.textContent = why || (st.sending ? '发送中…' : '');
     input.placeholder = why ? '' : '对「' + shortName(st.thing.name) + '」说…';
     input.disabled = !!why;
-    $('pl-attach').disabled = input.disabled;
+    // As to the Planner: the uploads stay in this node's store.
+    $('pl-attach').disabled = input.disabled || hostRemote();
     send.disabled = st.sending || !!why;
     row();
     return;
@@ -522,7 +523,7 @@ function sessEvents(evs) {
 
 function sessHtml(events) {
   const p = st.sess;
-  const opts = { key: p.key, includeInternal: p.raw };
+  const opts = { key: p.key, node: p.node, includeInternal: p.raw };
   if (!isBack(p.key) || p.raw) return events.map((e) => eventHtml(e, opts)).join('');
   // The back session's record: what brought a turn is the gateway's, not
   // your bubble, and a reply that says it has nothing to say is no bubble
