@@ -276,6 +276,12 @@ type Config struct {
 	// context size, for the change of shift by size) and the auto-memory the
 	// remember block writes. "" turns both off.
 	ClaudeDir string
+	// PromptFresh is whether the claude CLI on this machine knows
+	// --system-prompt-snapshot (promptFresh), asked once per run: the front
+	// then passes it and takes a new prompt on its conversation. A CLI
+	// without it exits on the flag, so the front starts without and a new
+	// prompt changes its shift.
+	PromptFresh bool
 	// Now is the wall clock; nil is time.Now.
 	Now func() time.Time
 }
@@ -306,8 +312,11 @@ type persisted struct {
 	V       int    `json:"v"`
 	Stopped bool   `json:"stopped"`
 	Shift   string `json:"shift,omitempty"`
-	// Prompt is the prompt version the live process started with: a newer
-	// one restarts the front on its conversation, the back on a fresh one.
+	// Prompt is the prompt version the session runs on: the one its live
+	// process started with, or where a resume keeps a conversation's first
+	// prompt (the back's, the front's on a CLI without promptFresh) the one
+	// its conversation began with. A newer one restarts the front on its
+	// conversation, or changes its shift on such a CLI; the back starts over.
 	Prompt int `json:"prompt,omitempty"`
 	// Handoff names a stored summary not yet handed to a new conversation
 	// (its restart failed, or the send did): the shift day, or the day and
@@ -534,6 +543,28 @@ func (a *Agent) Opts() sessionview.AgentOpts {
 // after a compaction.
 var promptFresh = []string{"--system-prompt-snapshot", "off"}
 
+// PromptFreshFlag is the flag of promptFresh, for the one who asks the CLI
+// whether it knows it (Config.PromptFresh).
+const PromptFreshFlag = "--system-prompt-snapshot"
+
+// frontArgs are the front's extra arguments: the general agent's, and
+// promptFresh where the CLI knows it. What Config.PromptFresh says holds for
+// the run, so every spawn of it builds the same argv; a CLI upgraded since
+// moves the scope's fingerprint at the next start of naozhi, and the front
+// restarts on its conversation once idle (refreshScope).
+func (a *Agent) frontArgs() []string {
+	if !a.cfg.PromptFresh {
+		return a.baseArgs()
+	}
+	return slices.Concat(a.baseArgs(), promptFresh)
+}
+
+// keepsFirstPrompt reports whether a resume of this session's conversation
+// runs on the prompt the conversation began with, whatever the process is
+// started with: the back's always (it starts over instead), the front's on a
+// CLI without promptFresh.
+func (a *Agent) keepsFirstPrompt() bool { return a.cfg.Back || !a.cfg.PromptFresh }
+
 // buildOpts is the launch spec with the scope as it is now, which becomes
 // a.cur. The caller holds a.mu or is New.
 func (a *Agent) buildOpts() sessionview.AgentOpts {
@@ -553,7 +584,7 @@ func (a *Agent) buildOpts() sessionview.AgentOpts {
 		// router-wide permission mode and MCP servers, every built-in tool.
 		opts = a.cfg.Base
 		opts.DefaultBackend = ""
-		opts.ExtraArgs = slices.Concat(a.baseArgs(), promptFresh)
+		opts.ExtraArgs = a.frontArgs()
 		opts.SystemPrompt = strings.TrimSpace(opts.SystemPrompt + "\n\n" + frontPrompt(a.promptVersion, root))
 	}
 	opts.Model, opts.Effort, opts.Backend = Model, Effort, backendClaude
@@ -846,8 +877,8 @@ func memoryIndexes(home string) []string {
 // Start runs the lifecycle until ctx ends: it keeps the session alive and
 // changes its shift when the conversation grew too large (the back's also
 // when it got old or its prompt changed; the front takes a new prompt on its
-// conversation). With planner.enabled off it only stops a Planner an earlier
-// run left alive.
+// conversation, where the CLI knows promptFresh). With planner.enabled off it
+// only stops a Planner an earlier run left alive.
 func (a *Agent) Start(ctx context.Context, turns Turns) {
 	if !a.cfg.Enabled {
 		if st := a.cfg.Sessions.State(a.key); st.Alive && a.cfg.Sessions.Release(a.key) {
@@ -942,13 +973,24 @@ func (a *Agent) reconcile(ctx context.Context) {
 		}
 		a.refreshScope(st)
 		a.flushHeld(now)
+	case a.keepsFirstPrompt() && prompt != a.promptVersion:
+		// The front on a CLI without promptFresh: a resume would run on the
+		// old prompt, and the gateway no longer acts by it (the blocks it
+		// runs, the receipts it sends), so the shift changes as soon as the
+		// front is idle rather than when the conversation next grows too
+		// large. A fresh conversation was marked above, so this is one begun
+		// on the old prompt, even when its session ID is unknown (a shim
+		// adopted before its first turn).
+		if due {
+			a.changeShift(ctx, now, fmt.Sprintf("%s-v%d", shiftDay(now), a.promptVersion))
+		}
 	case pending != "":
 		a.sendHandoff(pending, nil, opts)
 	case due && a.oversized(now, st.SessionID):
 		a.changeShift(ctx, now, a.sizeShiftName(now))
 	default:
 		// A new prompt is taken on the conversation (D148): the process
-		// restarts with it, a shift change only by size.
+		// restarts with it (promptFresh), a shift change only by size.
 		a.refreshScope(st)
 		a.flushHeld(now)
 	}
@@ -1052,15 +1094,16 @@ func (a *Agent) sizeShiftName(now time.Time) string {
 
 // refreshScope keeps the Planner's scope and prompt in step with what is
 // configured: a new scope goes into the spawn options at once, and a live
-// process started on another scope, or on an older prompt (the front's:
-// the back changes its shift instead), is released while idle, to be
-// resumed on its conversation with the new ones at the next reconcile.
+// process started on another scope, or on an older prompt (the front's
+// where the CLI knows promptFresh: any other changes its shift instead), is
+// released while idle, to be resumed on its conversation with the new ones
+// at the next reconcile.
 func (a *Agent) refreshScope(st SessionState) {
 	want := a.scope()
 	a.mu.Lock()
 	a.cur = want
 	want.apply(&a.opts)
-	stale := a.state.Scope != want.sum() || !a.cfg.Back && a.state.Prompt != a.promptVersion
+	stale := a.state.Scope != want.sum() || !a.keepsFirstPrompt() && a.state.Prompt != a.promptVersion
 	shifting := a.shifting
 	a.mu.Unlock()
 	// What the process runs in the background would end with it: the front
@@ -1077,12 +1120,14 @@ func (a *Agent) refreshScope(st SessionState) {
 }
 
 // markScopeLocked records that the process just started runs on a.cur, and
-// the front's on the current prompt. The back's prompt is recorded only with
-// a conversation it began (markShift): one resumed still runs on the prompt it
-// began with, and is the one backStale replaces.
+// the front's on the current prompt. Where a resume keeps the conversation's
+// first prompt (keepsFirstPrompt) the prompt is recorded only with a
+// conversation begun (markShift): one resumed still runs on the prompt it
+// began with, and is the one backStale, or the front's change of shift,
+// replaces.
 func (a *Agent) markScopeLocked() {
 	sum, prompt := a.cur.sum(), a.promptVersion
-	if a.cfg.Back {
+	if a.keepsFirstPrompt() {
 		prompt = a.state.Prompt
 	}
 	if a.state.Scope != sum || a.state.Prompt != prompt {

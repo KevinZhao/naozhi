@@ -136,3 +136,85 @@ func TestDetectCLI_NoBareNamePathPoisoning(t *testing.T) {
 		}
 	}
 }
+
+// A flag is known when the help names it as a word of its own: a longer flag
+// that starts with it, or a bracketed spelling of two flags, is not it.
+func TestHelpListsFlag(t *testing.T) {
+	t.Parallel()
+	const help = `Usage: claude [options] [command] [prompt]
+
+Options:
+  --append-system-prompt <prompt>       Add text to the end of the default
+                                        system prompt
+  --bare                                Minimal mode: skips
+                                        --system-prompt[-file],
+                                        --append-system-prompt[-file], --add-dir
+  -p, --print                           Print response and exit
+  --system-prompt-snapshot <on|off>     Record the system prompt once per
+                                        conversation
+  -v, --version                         Output the version number
+`
+	cases := []struct {
+		name, help, flag string
+		want             bool
+	}{
+		{"defined", help, "--system-prompt-snapshot", true},
+		{"defined after a short form", help, "--print", true},
+		{"only the start of longer flags", help, "--system-prompt", false},
+		{"not in an older CLI's help", strings.Replace(help, "--system-prompt-snapshot <on|off>", "--other <on|off>", 1), "--system-prompt-snapshot", false},
+		{"no help", "", "--system-prompt-snapshot", false},
+	}
+	for _, c := range cases {
+		if got := helpListsFlag(c.help, c.flag); got != c.want {
+			t.Errorf("%s: helpListsFlag(%q) = %v, want %v", c.name, c.flag, got, c.want)
+		}
+	}
+}
+
+// KnowsFlag asks the binary at the wrapper's path. Whatever keeps it from an
+// answer (no binary, a failing one, one that hangs) reads as a flag not
+// known, the side on which the caller's session still starts.
+func TestKnowsFlag(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not available")
+	}
+	dir := t.TempDir()
+	script := func(name, body string) *Wrapper {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return &Wrapper{CLIPath: path}
+	}
+	const flag = "--system-prompt-snapshot"
+	// Each prints its help only when asked for it.
+	newer := script("newer", `[ "$1" = --help ] && printf '  --system-prompt <prompt>  x\n  --system-prompt-snapshot <on|off>  y\n'`+"\n")
+	older := script("older", `[ "$1" = --help ] && printf '  --system-prompt <prompt>  x\n'`+"\n")
+	failing := script("failing", `printf '  --system-prompt-snapshot <on|off>  y\n'; exit 1`+"\n")
+	hanging := script("hanging", "sleep 10\n")
+	ctx := context.Background()
+	if !newer.KnowsFlag(ctx, flag) {
+		t.Error("a CLI whose help defines the flag: not known")
+	}
+	for name, w := range map[string]*Wrapper{"an older CLI": older, "a failing CLI": failing,
+		"no binary": {CLIPath: filepath.Join(dir, "absent")}, "no path": {}, "no wrapper": nil} {
+		if w.KnowsFlag(ctx, flag) {
+			t.Errorf("%s: the flag is known", name)
+		}
+	}
+	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if hanging.KnowsFlag(short, flag) {
+		t.Error("a CLI that hangs: the flag is known")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("a CLI that hangs held the probe %v", d)
+	}
+	done, cancel := context.WithCancel(ctx)
+	cancel()
+	if newer.KnowsFlag(done, flag) {
+		t.Error("asked on a context already ended")
+	}
+}

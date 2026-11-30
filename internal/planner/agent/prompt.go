@@ -11,7 +11,8 @@ import (
 // The versions of the two sessions' system prompts (§15.24, D148), each
 // raised when its text changes. A process keeps the prompt it spawned with:
 // the front takes a new version on its conversation, restarted once idle
-// (promptFresh); the back starts over on it.
+// (promptFresh; on a CLI without that flag it changes its shift); the back
+// starts over on it.
 const (
 	PromptVersionFront = 31
 	PromptVersionBack  = 32

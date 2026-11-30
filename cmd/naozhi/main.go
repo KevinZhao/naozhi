@@ -363,6 +363,7 @@ func main() {
 		// The back's Bash for gh only where the session settings are naozhi's own.
 		OwnSettings: naozhiSettingsFile != "",
 		ClaudeDir:   claudeDir,
+		PromptFresh: plannerPromptFresh(ctx, cfg.Planner.Enabled, backendRuntimes),
 	})
 	// The Planner's patrol (§15.6): weekday scout runs over the mail, Slack
 	// and Asana MCP servers, read tools only; new findings wake the Planner.

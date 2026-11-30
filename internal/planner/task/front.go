@@ -233,9 +233,9 @@ type Lines interface {
 
 // EndIdle ends the lines of work the gateway made that nothing is left of
 // (§15.24: a dispatch that named no line got one of the gateway's making,
-// and nobody else closes it): no open item under it, every session of it
-// over for the user (Over), and nothing written to it nor done in its
-// sessions for front.IdleEnd. A rule with no model in it; a line the
+// and nobody else closes it): no open item under it, nobody it says it
+// waits on, every session of it over for the user (Over), and nothing
+// written to it nor done in its sessions for front.IdleEnd. A rule with no model in it; a line the
 // Planner or the user made is never ended here. It returns the lines ended.
 func (b *Board) EndIdle(l Lines) []front.Front {
 	before := b.cfg.Now().Add(-front.IdleEnd)

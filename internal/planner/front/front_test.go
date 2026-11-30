@@ -453,6 +453,45 @@ func TestIdleEnd(t *testing.T) {
 	}
 }
 
+// A line of the gateway's that says who it waits on is kept however long
+// nothing is written to it: the one waited on may be someone outside, and
+// their silence is not the line being over. Once the wait is cleared the
+// line is idle the time given after that write, as after any other.
+func TestIdleEndWaitingLine(t *testing.T) {
+	now := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	s := New(filepath.Join(t.TempDir(), "fronts.json"), func() time.Time { return now })
+	waiting, _, err := s.Ensure("等客户确认配置")
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet, _, err := s.Ensure("登录页改版")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f, err := s.Apply(Update{ID: waiting.ID, Waiting: ptr("客户确认 2468 的配置")}); err != nil || !f.Auto {
+		t.Fatalf("after the Planner wrote who it waits on: %+v, %v", f, err)
+	}
+	wrote := now
+	now = now.Add(10 * IdleEnd)
+	if got := s.Idle(wrote); len(got) != 1 || got[0].ID != quiet.ID {
+		t.Fatalf("idle = %+v, want the line that waits on nobody alone", got)
+	}
+	if f, ok := s.End(waiting.ID, wrote); ok {
+		t.Fatalf("a line waiting on someone was ended: %+v", f)
+	}
+	if _, err := s.Apply(Update{ID: waiting.ID, Waiting: ptr("")}); err != nil {
+		t.Fatal(err)
+	}
+	if f, ok := s.End(waiting.ID, wrote); ok {
+		t.Fatalf("ended as its wait was cleared: %+v", f)
+	}
+	wrote = now
+	now = now.Add(IdleEnd)
+	if f, ok := s.End(waiting.ID, wrote); !ok || f.Open() {
+		t.Fatalf("End = %+v, %v; want the line ended the time given after its wait was cleared", f, ok)
+	}
+}
+
 // What the user does at a line of the gateway's keeps it. Their words to
 // it that the Planner took (Handed) are the line moving: no session holds
 // them, and the Planner may answer with no block, so the line would

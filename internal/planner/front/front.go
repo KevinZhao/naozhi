@@ -367,7 +367,8 @@ func (s *Store) Ensure(name string) (f Front, made bool, err error) {
 }
 
 // Idle lists the open lines the gateway made (Auto) that nothing was
-// written to after before and that no open item shows under: the ones the
+// written to after before, that wait on nobody and that no open item shows
+// under: the ones the
 // gateway may end, once their sessions are over as well, which the ledger
 // does not know (task.Board.Over). The latest updated first.
 func (s *Store) Idle(before time.Time) []Front {
@@ -390,9 +391,11 @@ func (s *Store) Idle(before time.Time) []Front {
 // nothing was written to after before: not the line, and no item of it
 // filed or closed. Striking a line's last item is the user at the line, not
 // the end of it; a closed item is kept longer than IdleEnd, so its closing
-// is still on record when the line is looked at.
+// is still on record when the line is looked at. A line that says who it
+// waits on is not idle however quiet: the one waited on may be someone
+// outside, whose answer no session of the line will show.
 func (s *Store) idleLocked(f Front, before time.Time) bool {
-	if !f.Open() || !f.Auto || f.Updated.After(before) {
+	if !f.Open() || !f.Auto || f.Waiting != "" || f.Updated.After(before) {
 		return false
 	}
 	return !slices.ContainsFunc(s.items, func(it Item) bool {

@@ -1,11 +1,17 @@
 package main
 
 import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"testing"
 
+	"github.com/naozhi/naozhi/internal/cli"
 	"github.com/naozhi/naozhi/internal/config"
 	"github.com/naozhi/naozhi/internal/cron"
+	"github.com/naozhi/naozhi/internal/session"
 	"github.com/naozhi/naozhi/internal/sessionkey"
 )
 
@@ -121,6 +127,55 @@ func TestPlannerBase(t *testing.T) {
 	}
 	if b := plannerBase(nil, "claude"); b.DefaultBackend != "claude" || len(b.ExtraArgs) != 0 {
 		t.Errorf("no general agent = %+v, want the router's default and nothing else", b)
+	}
+}
+
+// The front Planner passes --system-prompt-snapshot only to a claude CLI
+// whose help lists it: the claude backend's binary (cli.path, or the claude
+// entry of cli.backends), whatever backend is the router's default. With the
+// Planner off nothing is run, and with no claude backend there is nothing to
+// ask.
+func TestPlannerPromptFresh(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not available")
+	}
+	dir := t.TempDir()
+	asked := filepath.Join(dir, "asked")
+	fake := func(name, help string) *cli.Wrapper {
+		path := filepath.Join(dir, name)
+		script := "#!/bin/sh\n: >> " + asked + "\n[ \"$1\" = --help ] && printf '" + help + "\\n'\n"
+		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return &cli.Wrapper{BackendID: "claude", CLIPath: path}
+	}
+	newer := fake("newer", "  --system-prompt-snapshot <on|off>  Record the system prompt")
+	older := fake("older", "  --system-prompt <prompt>  System prompt to use")
+	// Another backend's binary lists the flag: it is not the one asked.
+	other := fake("other", "  --system-prompt-snapshot <on|off>  Record the system prompt")
+	runtimes := func(claude *cli.Wrapper) map[string]session.BackendRuntime {
+		m := map[string]session.BackendRuntime{"kiro": {Wrapper: other}}
+		if claude != nil {
+			m["claude"] = session.BackendRuntime{Wrapper: claude}
+		}
+		return m
+	}
+	ctx := context.Background()
+	if plannerPromptFresh(ctx, false, runtimes(newer)) {
+		t.Error("the Planner off: the flag is passed")
+	}
+	if plannerPromptFresh(ctx, true, runtimes(nil)) {
+		t.Error("no claude backend: the flag is passed")
+	}
+	if _, err := os.Stat(asked); err == nil {
+		t.Fatal("a CLI was run with the Planner off, or one that is not claude's")
+	}
+	if !plannerPromptFresh(ctx, true, runtimes(newer)) {
+		t.Error("a claude CLI listing the flag: not passed")
+	}
+	if plannerPromptFresh(ctx, true, runtimes(older)) {
+		t.Error("a claude CLI without the flag: passed, and the front would not start")
 	}
 }
 
