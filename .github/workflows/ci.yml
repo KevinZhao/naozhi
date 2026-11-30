@@ -46,7 +46,7 @@ jobs:
   # gate below passed, so adding or removing a gate is a change to this
   # needs list, never to the branch protection settings.
   test:
-    needs: [test-shard, lint, lint-js, test-macos, e2e]
+    needs: [test-shard, lint, lint-js, test-macos, audio-macos, e2e]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -59,7 +59,10 @@ jobs:
         run: test "${{ needs.lint-js.result }}" = success
       - name: test-macos passed
         run: test "${{ needs.test-macos.result }}" = success
-      - name: e2e passed
+      - name: audio-macos passed
+        run: test "${{ needs.audio-macos.result }}" = success
+      # A matrix job's result is success only when every shard passed.
+      - name: All e2e shards passed
         run: test "${{ needs.e2e.result }}" = success
 
   # Go lint, fail mode: gofmt (make lint-gofmt), then staticcheck
@@ -144,8 +147,7 @@ jobs:
   # darwin-only red. -short keeps the Short-gated whale tests out.
   test-macos:
     runs-on: macos-latest
-    # naozhi-audio's SwiftPM build (FluidAudio) takes a few minutes cold.
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
@@ -170,8 +172,29 @@ jobs:
             ./internal/selfupdate/... \
             ./internal/meeting/...
 
-      # The meeting-audio helper (Swift, macOS only) must keep compiling; the
-      # release builds and ships it the same way (release.yml build-audio).
+  # The meeting-audio helper (Swift, macOS only) must keep compiling; the
+  # release builds and ships it the same way (release.yml build-audio). Its
+  # own job: the SwiftPM build of FluidAudio takes about 4 minutes cold, and
+  # the Go steps of test-macos need not wait in front of it.
+  audio-macos:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      # A compiler from another Xcode cannot read the cached modules, so the
+      # toolchain is part of the key.
+      - name: Read the Swift toolchain version
+        id: swift
+        run: echo "version=$(swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+      # FluidAudio's checkout and objects. The helper's own sources are
+      # compiled on every run: a fresh checkout gives them new mtimes.
+      - uses: actions/cache@v6
+        with:
+          path: tools/naozhi-audio/.build
+          key: spm-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift.outputs.version }}-${{ hashFiles('tools/naozhi-audio/Package.swift', 'tools/naozhi-audio/Package.resolved') }}
+
       - name: Build naozhi-audio
         run: |
           tools/naozhi-audio/build.sh "$RUNNER_TEMP/naozhi-audio" "$(uname -m)"
@@ -185,21 +208,35 @@ jobs:
   # No workflow-level paths filter: a required check must report a status on
   # every PR, and a paths-filtered job stays "expected" forever on PRs that
   # don't touch the dashboard, blocking the merge.
+  #
+  # Three shards: the suite is about 15 minutes of test time, 7.5 on one
+  # runner's two workers. Every spec file starts its own mock server on a free
+  # port and Playwright keeps a file's tests on one worker, so a shard is a
+  # set of whole files and needs nothing from the others. Workers stay at
+  # Playwright's default, half the runner's 4 cores; the browsers take the
+  # rest.
   e2e:
+    name: e2e (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
-    # The suite runs about 8 minutes since the meeting views joined it.
-    timeout-minutes: 15
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
 
-      # rendered_dashboard.test.js boots the page the Go server renders;
-      # it fails rather than skips under CI when Go is missing.
+      # rendered_dashboard.test.js boots the page the Go server renders, so
+      # it needs Go and the rendered page. Only shard 1 sets those up and
+      # runs it; the sharded run below leaves that file out.
       - uses: actions/setup-go@v7
+        if: matrix.shard == 1
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Render the dashboard page and CSP
+        if: matrix.shard == 1
         run: go run ./tools/render-dashboard -out "$RUNNER_TEMP/rendered-dashboard"
 
       - name: Install Playwright + chromium
@@ -210,17 +247,29 @@ jobs:
           npm install
           npx playwright install --with-deps chromium
 
+      # --grep-invert is matched against "project file describe title", so
+      # the file name leaves rendered_dashboard.test.js out of every shard.
       - name: Run mock-server suite (desktop-chrome)
+        working-directory: test/e2e
+        run: >-
+          npx playwright test --project=desktop-chrome
+          --shard=${{ matrix.shard }}/3
+          --grep-invert 'rendered_dashboard\.test\.js'
+
+      # Named by file: a rename fails here with "no tests found" instead of
+      # dropping the test.
+      - name: Run the rendered dashboard spec
+        if: matrix.shard == 1
         working-directory: test/e2e
         env:
           NAOZHI_RENDERED_DASHBOARD_DIR: ${{ runner.temp }}/rendered-dashboard
-        run: npx playwright test --project=desktop-chrome
+        run: npx playwright test --project=desktop-chrome rendered_dashboard.test.js
 
       - name: Upload traces on failure
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-e2e-test-results
+          name: playwright-e2e-test-results-shard-${{ matrix.shard }}
           path: test/e2e/test-results/
           retention-days: 7
 
