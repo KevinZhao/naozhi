@@ -24,9 +24,10 @@ const { fullTimeline } = require('./planner_left');
 const PLANNER = 'planner:main';
 const FIX = 'task:fix00001';
 const DOCS = 'task:docs0002';
-// The fixture's times sit in one hour of today, so the rows' spans read the
-// same whatever the clock says (a turn of yesterday reads 昨天 HH:MM).
-const base = (() => { const d = new Date(); d.setHours(10, 0, 0, 0); return Math.min(d.getTime(), Date.now() - 3600000); })();
+// The fixture's times sit in one hour of today (a turn of yesterday reads
+// 昨天 HH:MM). The suite runs at midday of its own timezone
+// (playwright.config.js), so 10:00 is two hours back whatever the clock says.
+const base = (() => { const d = new Date(); d.setHours(10, 0, 0, 0); return d.getTime(); })();
 const at = (min) => base + min * 60000;
 const hm = (t) => { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
 const fence = (body) => '```naozhi-action\n' + JSON.stringify(body) + '\n```';

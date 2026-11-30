@@ -11,7 +11,9 @@ const { fullTimeline } = require('./planner_left');
 const PLANNER = 'planner:main';
 const WS = 'ws_ab12cd34';
 const REF = WS + '/bug-reconnect-nil';
-const base = (() => { const d = new Date(); d.setHours(10, 0, 0, 0); return Math.min(d.getTime(), Date.now() - 3600000); })();
+// 10:00 today: two hours back, the suite running at midday of its own
+// timezone (playwright.config.js).
+const base = (() => { const d = new Date(); d.setHours(10, 0, 0, 0); return d.getTime(); })();
 const at = (min) => base + min * 60000;
 const fence = (body) => '```naozhi-action\n' + JSON.stringify(body) + '\n```';
 const snap = '<naozhi-snapshot at="x">\n</naozhi-snapshot>\n\n';
