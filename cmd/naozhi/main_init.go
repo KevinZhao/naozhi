@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"os"
@@ -144,6 +145,17 @@ func buildAgentOpts(cfg *config.Config) (map[string]session.AgentOpts, map[strin
 		cronAgents[id] = toCronAgentOpts(a)
 	}
 	return agents, cronAgents
+}
+
+// plannerBase is what the front Planner starts from: the general agent's
+// options, as a session the user opens gets them (D149), with the backend
+// that agent runs on named, the router's default when it names none. The
+// front runs on claude whatever that is, and takes the agent's arguments
+// only when they are that CLI's.
+func plannerBase(agents map[string]session.AgentOpts, defaultBackend string) session.AgentOpts {
+	base := agents["general"]
+	base.DefaultBackend = cmp.Or(base.DefaultBackend, defaultBackend)
+	return base
 }
 
 // buildRouting is the routing the server and the upstream connector share: the

@@ -11,11 +11,10 @@ import (
 type Dispatched struct {
 	Key   string `json:"key"`
 	Title string `json:"title"`
-	// Front and FrontName are the line of work the session went on, "" for
-	// none.
-	Front     string    `json:"front,omitempty"`
-	FrontName string    `json:"front_name,omitempty"`
-	At        time.Time `json:"at"`
+	// Front is the line of work the session went on, "" for none: its name
+	// is in the snapshot's own list of them.
+	Front string    `json:"front,omitempty"`
+	At    time.Time `json:"at"`
 }
 
 const (

@@ -112,9 +112,6 @@ func (p PlannerRoutines) Delete(id string) error {
 	return nil
 }
 
-// routineResultRunes caps a routine's last result in the snapshot.
-const routineResultRunes = 60
-
 // routineTitle is a job's title, else its prompt's first line.
 func routineTitle(j cron.Job) string {
 	if j.Title != "" {
@@ -135,9 +132,7 @@ func PlannerRoutineList(sched *cron.Scheduler) func() []agent.Routine {
 		out := make([]agent.Routine, 0, len(jobs))
 		for _, jw := range jobs {
 			j := jw.Job
-			line, _, _ := strings.Cut(strings.TrimSpace(j.LastResult), "\n")
-			out = append(out, agent.Routine{ID: j.ID, Title: routineTitle(j), Schedule: j.Schedule, Paused: j.Paused,
-				Failed: j.LastError != "", Result: textutil.TruncateRunes(line, routineResultRunes)})
+			out = append(out, agent.Routine{ID: j.ID, Title: routineTitle(j), Schedule: j.Schedule, Paused: j.Paused, Failed: j.LastError != ""})
 		}
 		return out
 	}

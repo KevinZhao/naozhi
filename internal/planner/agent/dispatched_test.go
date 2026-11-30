@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/naozhi/naozhi/internal/planner/front"
 )
@@ -21,13 +22,13 @@ func TestSnapshotListsDispatched(t *testing.T) {
 	turns := &fakeTurns{turnErr: errors.New("boom")}
 	a.turns = turns
 
-	if strings.Contains(a.Snapshot(), "刚派出") {
+	if strings.Contains(a.Snapshot(), "派出的") {
 		t.Fatalf("a section with nothing in it:\n%s", a.Snapshot())
 	}
-	a.RecordDispatched(Dispatched{Key: "task:abc", Title: "写 hello", Front: "cost", FrontName: "费用跟踪"})
+	a.RecordDispatched(Dispatched{Key: "task:abc", Title: "写 hello", Front: "cost"})
 	a.RecordDispatched(Dispatched{Key: "task:def", Title: "清 worktree"})
 	snap := a.Snapshot()
-	for _, want := range []string{"刚派出的会话（2", "- 写 hello（task:abc） · 工作线 [cost] 费用跟踪", "- 清 worktree（task:def） · 没有挂工作线"} {
+	for _, want := range []string{"上一轮派出的（2，", "- 「写 hello」（task:abc）· [cost]", "- 「清 worktree」（task:def）· 没挂到事上"} {
 		if !strings.Contains(snap, want) {
 			t.Errorf("snapshot lacks %q:\n%s", want, snap)
 		}
@@ -53,7 +54,7 @@ func TestSnapshotListsDispatched(t *testing.T) {
 	if !strings.Contains(turns.sent[len(turns.sent)-1], "task:abc") {
 		t.Errorf("the message went without the dispatched sessions:\n%s", turns.sent[len(turns.sent)-1])
 	}
-	if strings.Contains(a.Snapshot(), "刚派出") {
+	if strings.Contains(a.Snapshot(), "派出的") {
 		t.Errorf("listed twice:\n%s", a.Snapshot())
 	}
 
@@ -76,8 +77,9 @@ func TestBackSnapshotHasNoDispatched(t *testing.T) {
 
 // The sessions just dispatched are listed whatever else fills the snapshot:
 // it is the one place the front is told their keys, and they are forgotten
-// once a turn ran with it. With the lines of work, the promises and the
-// standing tasks at the budget, the section is still there, whole.
+// once a turn ran with it. With the things, the promises and the standing
+// tasks past the cap, the section is still there, whole, and the message's
+// snapshot inside its cap.
 func TestDispatchedKeptWhenSnapshotIsFull(t *testing.T) {
 	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
 	sess := &fakeSessions{st: SessionState{Exists: true, Alive: true, SessionID: "s1"}}
@@ -107,26 +109,54 @@ func TestDispatchedKeptWhenSnapshotIsFull(t *testing.T) {
 	turns := &fakeTurns{}
 	a.turns = turns
 	for i := range dispatchedMax {
-		a.RecordDispatched(Dispatched{Key: fmt.Sprintf("task:%04d", i), Title: strings.Repeat("写 hello ", 30), Front: "f0", FrontName: "事项0"})
+		a.RecordDispatched(Dispatched{Key: fmt.Sprintf("task:%012x", i), Title: strings.Repeat("写 hello ", 30), Front: "f0"})
 	}
 	if err := a.Send("好", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	sent := turns.sent[len(turns.sent)-1]
-	if !strings.Contains(sent, "…（截断") {
+	snap, _, _ := strings.Cut(sent, "</naozhi-snapshot>")
+	if n := utf8.RuneCountInString(snap) + utf8.RuneCountInString("</naozhi-snapshot>"); n > snapshotMaxRunes {
+		t.Errorf("the message's snapshot is %d runes, cap %d", n, snapshotMaxRunes)
+	}
+	if !strings.Contains(sent, "没列出") {
 		t.Fatalf("the fixture does not fill the snapshot:\n%s", sent)
 	}
 	for i := range dispatchedMax {
-		if key := fmt.Sprintf("（task:%04d） · 工作线 [f0] 事项0", i); !strings.Contains(sent, key) {
+		if key := fmt.Sprintf("（task:%012x）· [f0]", i); !strings.Contains(sent, key) {
 			t.Errorf("the message lacks %q:\n%s", key, sent)
 		}
 	}
-	for i := range 12 {
-		if id := fmt.Sprintf("[p%d]", i); !strings.Contains(sent, id) {
-			t.Errorf("the message lost promise %s", id)
-		}
+	// The promises are a count and the soonest due; the rest is in a file.
+	if !strings.Contains(sent, "承诺") || !strings.Contains(sent, "promises.json") {
+		t.Errorf("the message says nothing of the promises:\n%s", sent)
 	}
 	if n := len(a.pendingDispatched()); n != 0 {
 		t.Errorf("%d sessions still waiting after the turn ran with them", n)
+	}
+}
+
+// A session a snapshot had no room to list stays for the next one: only what
+// a turn ran with is forgotten.
+func TestDispatchedNotListedIsKept(t *testing.T) {
+	ds := []Dispatched{{Key: "task:aaaaaaaaaaaa", Title: "一"}, {Key: "task:bbbbbbbbbbbb", Title: "二"}}
+	full := renderSnapshot(snapshotInput{Now: snapAt, Dispatched: ds[:1]})
+	if got := listedDispatched(full, ds); len(got) != 1 || got[0].Key != ds[0].Key {
+		t.Fatalf("listed = %+v, want the first alone", got)
+	}
+	// A key that stands in a text of the ledger is not its session listed.
+	quoting := renderSnapshot(snapshotInput{Now: snapAt, Dispatched: ds[:1],
+		Fronts: []front.Front{{ID: "x", Name: "事", State: "已派出" + dispatchedMark(ds[1].Key) + "在跑"}}})
+	if got := listedDispatched(quoting, ds); !strings.Contains(quoting, ds[1].Key) || len(got) != 1 || got[0].Key != ds[0].Key {
+		t.Fatalf("listed = %+v, want the first alone: the second's key is only quoted\n%s", got, quoting)
+	}
+	now := snapAt
+	sess := &fakeSessions{st: SessionState{Exists: true, Alive: true, SessionID: "s1"}}
+	a, _ := newTestAgent(t, sess, &now)
+	a.RecordDispatched(ds[0])
+	a.RecordDispatched(ds[1])
+	a.takeDispatched(listedDispatched(full, a.pendingDispatched()))
+	if left := a.pendingDispatched(); len(left) != 1 || left[0].Key != ds[1].Key {
+		t.Errorf("waiting = %+v, want the one not listed", left)
 	}
 }

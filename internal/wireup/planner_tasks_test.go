@@ -275,26 +275,3 @@ func TestDispatchGoal(t *testing.T) {
 		}
 	}
 }
-
-// The snapshot's conclusion is the first sentence of the sidecar's report.
-func TestPlannerConclusion(t *testing.T) {
-	side := sidecar.Open("", nil)
-	key := sidecar.TaskKey()
-	if err := side.Put(sidecar.Meta{Key: key, Purpose: sidecar.PurposeTask}); err != nil {
-		t.Fatal(err)
-	}
-	c := PlannerConclusion(side)
-	if got := c(key); got != "" {
-		t.Errorf("conclusion with no report = %q", got)
-	}
-	side.Update(key, func(m *sidecar.Meta) bool {
-		m.Report = &sidecar.Report{State: "done", Summary: "测试全过。文档没动"}
-		return true
-	})
-	if got := c(key); got != "测试全过。" {
-		t.Errorf("conclusion = %q", got)
-	}
-	if got := c("task:nope"); got != "" {
-		t.Errorf("conclusion of no sidecar = %q", got)
-	}
-}

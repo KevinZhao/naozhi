@@ -282,14 +282,40 @@ func TestSplitStatusRearmsFromEither(t *testing.T) {
 	}
 }
 
-// A lookup is for the session whose reply asked it; its question goes with
-// who asked.
-func TestSplitLookupByAsker(t *testing.T) {
+// A lookup is the back's: the front has a session's own tools and searches
+// with them (D149), so its lookup block is not run and its receipt says to
+// look it up itself — a lookup's answer is outside content, and no turn of
+// the front's is started by any.
+func TestSplitLookupIsTheBacks(t *testing.T) {
 	s := newSplit(t)
 	s.r.handle(reply{key: frontKey, words: []Words{{Text: "查"}}, text: block(`{"type":"lookup","q":"费用跟踪的报价","why":"用户问"}`)})
 	s.r.handle(reply{key: backKey, text: block(`{"type":"lookup","q":"另一件事","why":"x"}`)})
-	if !slices.Equal(s.lookups, []string{frontKey + "|费用跟踪的报价", backKey + "|另一件事"}) {
-		t.Errorf("lookups = %q", s.lookups)
+	if !slices.Equal(s.lookups, []string{backKey + "|另一件事"}) {
+		t.Errorf("lookups = %q, want the back's alone", s.lookups)
+	}
+	if len(s.unrun[frontKey]) != 1 || !strings.Contains(s.unrun[frontKey][0], "你自己有搜索和读网页的工具，直接查") || len(s.unrun[backKey]) != 0 {
+		t.Errorf("receipts of blocks not run = %v, want the front told to look it up itself", s.unrun)
+	}
+}
+
+// The back cannot speak in the conversation, so the receipts it gets send it
+// to the blocks that reach the user: its dispatch's receipt no longer tells
+// it to report there, and a turn outside content started is told to ask.
+func TestSplitBackReceiptsNameNoConversation(t *testing.T) {
+	s := newSplit(t)
+	s.r.handle(reply{key: backKey, text: s.dispatchBlock("清 worktree")})
+	if len(s.told[backKey]) != 1 || !strings.Contains(s.told[backKey][0], "网关一行转给你") || strings.Contains(s.told[backKey][0], "在对话里") {
+		t.Errorf("the back's dispatch receipt = %q", s.told[backKey])
+	}
+	s.outside[backKey] = "巡检"
+	s.r.handle(reply{key: backKey, outside: "巡检", text: s.dispatchBlock("回一封邮件")})
+	if len(s.refused[backKey]) != 1 || !strings.Contains(s.refused[backKey][0], "就用 ask（带 options）问用户，他同意的那一轮再做") ||
+		strings.Contains(s.refused[backKey][0], "在对话里") {
+		t.Errorf("the outside turn's receipt = %q", s.refused[backKey])
+	}
+	s.r.handle(reply{key: backKey, watch: true, text: s.dispatchBlock("顺手修一下")})
+	if len(s.watchRefused[backKey]) != 1 || strings.Contains(s.watchRefused[backKey][0], "在对话里") {
+		t.Errorf("the watch turn's receipt = %q", s.watchRefused[backKey])
 	}
 }
 
