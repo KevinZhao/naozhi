@@ -51,7 +51,7 @@ func TestBrief(t *testing.T) {
 	}
 	d.round()
 	want := Report{
-		PRs: []ReadyPR{{Title: "修正重连时的会话恢复", URL: "https://github.com/owner/gateway/pull/31", CI: "通过", Workspace: "gateway"}},
+		PRs: []ReadyPR{{Title: "修正重连时的会话恢复", URL: "https://github.com/owner/gateway/pull/31", CI: "通过", Workspace: "gateway", Ref: ref("bug-pr")}},
 		New: []NewFinding{{Title: "配置热加载丢了 watchdog 的新值", Kind: "bug", Workspace: "gateway"}, {Title: "README 与脚本不符", Kind: "doc", Workspace: "gateway"},
 			{Title: "派出去在修的", Kind: "bug", Workspace: "gateway"}},
 		Stopped: []StoppedKind{{Kind: "debt", Adopted: 3, Of: 10}},

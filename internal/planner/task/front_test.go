@@ -136,6 +136,14 @@ func TestFronts(t *testing.T) {
 	if len(got) != 5 {
 		t.Errorf("members of the line = %+v, want 5", members["cost"])
 	}
+	// A result not looked at says when it came, which the morning brief
+	// dates it by; a session with none says nothing.
+	if s := got["task:cccccccccccc"]; !s.ResultAt.Equal(t0.Add(-time.Hour)) {
+		t.Errorf("the new result is dated %v, want the report's time", s.ResultAt)
+	}
+	if s := got["task:bbbbbbbbbbbb"]; !s.ResultAt.IsZero() {
+		t.Errorf("a session with no result is dated %v", s.ResultAt)
+	}
 	// Each says what its row of the list says.
 	for _, tk := range r.b.List() {
 		if s, ok := got[tk.ID]; ok && (s.Task != tk.State || s.Status != status(tk)) {

@@ -340,26 +340,34 @@ func TestPatrolDecideNotANodeRoute(t *testing.T) {
 	}
 }
 
-// The ledger's read carries the findings its open items point at: what the
-// page shows under such an item, evidence with where it opens.
+// The ledger's read carries the findings its open items point at — what the
+// page shows under such an item, evidence with where it opens — and the
+// ones that wait on the user's say with no item (§15.24: the medium and
+// large ones), which the page lists beside the patrol's items.
 func TestHandleFrontsFindings(t *testing.T) {
 	h, _, ledger, _, _ := decideHandler(t)
-	if _, _, err := ledger.AddItem(front.Item{Text: "手工记的", Workspace: wsGateway, Source: "patrol:" + refTwo, From: front.FromUser}); err != nil {
+	if _, _, err := ledger.AddItem(front.Item{Text: "手工记的", Workspace: wsGateway, Source: "patrol:" + wsGateway + "/bug-none", From: front.FromUser}); err != nil {
 		t.Fatal(err)
 	}
-	w := httptest.NewRecorder()
-	h.HandleFronts(w, frontReq("GET", "", "192.168.1.20:50000", nil))
-	var got struct {
+	type answer struct {
 		Items    []front.Item             `json:"items"`
+		Listed   []patrol.Listed          `json:"listed"`
 		Findings map[string]patrol.Detail `json:"findings"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
-		t.Fatalf("%d %s", w.Code, w.Body)
+	read := func() (got answer) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.HandleFronts(w, frontReq("GET", "", "192.168.1.20:50000", nil))
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+		return got
 	}
+	got := read()
 	d, ok := got.Findings[refOne]
 	// Only what the patrol filed: an item of the user's naming a finding
 	// in its source is the user's.
-	if len(got.Items) != 2 || len(got.Findings) != 1 || !ok {
+	if len(got.Items) != 2 || len(got.Findings) != 2 || !ok {
 		t.Fatalf("items %+v, findings %+v", got.Items, got.Findings)
 	}
 	if d.Kind != "bug" || d.Size != "S" || d.Confidence != "high" || d.Impact != "重连即崩" || d.Fix != "先判空" || d.State != patrol.StateItem {
@@ -370,11 +378,33 @@ func TestHandleFrontsFindings(t *testing.T) {
 	if len(d.Evidence) != 1 || d.Evidence[0] != (patrol.Evidence{Text: "a.go:1"}) {
 		t.Errorf("evidence %+v, want the file line alone", d.Evidence)
 	}
-	// With no finding among the items the field is left out.
+	// The medium one is no item of the ledger: it is listed, with what the
+	// page shows of it.
+	if len(got.Listed) != 1 || got.Listed[0].Ref != refTwo || got.Listed[0].Title != "README 与脚本不符" || got.Listed[0].Workspace != wsGateway || got.Listed[0].First.IsZero() {
+		t.Fatalf("listed %+v, want the medium finding", got.Listed)
+	}
+	if d := got.Findings[refTwo]; d.Size != "M" || d.State != patrol.StateListed || d.Fix != "改 README" {
+		t.Errorf("the listed finding %+v", d)
+	}
+	for _, it := range got.Items {
+		if it.Source == "patrol:"+refTwo {
+			t.Errorf("the medium finding is an open item: %+v", it)
+		}
+	}
+	// 做 on it: handed to the Planner, it is an open item from then on and
+	// no longer listed.
+	if w := patrolDecide(h, `{"ref":"`+refTwo+`","choice":"do"}`, loopback, nil); w.Code != http.StatusOK {
+		t.Fatalf("做 on a listed finding: %d %s", w.Code, w.Body)
+	}
+	got = read()
+	if len(got.Listed) != 0 || len(got.Items) != 3 || got.Findings[refTwo].State != patrol.StateDoing {
+		t.Errorf("after 做: listed %+v, items %+v, finding %+v", got.Listed, got.Items, got.Findings[refTwo])
+	}
+	// With no finding the fields are left out.
 	plain, _ := frontsHandler(t)
-	w = httptest.NewRecorder()
+	w := httptest.NewRecorder()
 	plain.HandleFronts(w, frontReq("GET", "", loopback, nil))
-	if strings.Contains(w.Body.String(), "findings") {
+	if strings.Contains(w.Body.String(), "findings") || strings.Contains(w.Body.String(), "listed") {
 		t.Errorf("a ledger with no finding lists findings: %s", w.Body)
 	}
 }

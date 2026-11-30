@@ -45,6 +45,11 @@
 // dispatched to fix a finding is on no line (§15.24 ①): it lists under its
 // finding here, its word on the item's row, and not among 其他's sessions.
 //
+// A medium or large finding is no item of the ledger (§15.24, D151): the
+// gateway lists it apart (`listed`), waiting on your say, and this fold is
+// the one place it shows — a row like the patrol's items, marked 待处置,
+// with the same choices. 做 makes it the item it then is.
+//
 // The ledger is shown and edited on the machine that keeps it: the route is
 // not among a reverse node's, so while the page shows another node's
 // Planner the part holds only "Planner 总览"; the gateway takes an edit
@@ -79,8 +84,10 @@ const FLOOR_ROWS = 5;
 // FROM names where an item came from. The patrol's are told by their fold
 // (巡查), not one by one.
 const FROM = { report: '汇报', planner: 'Planner', user: '你' };
-// PATROL opens the source of an item that is a deep check's finding.
+// PATROL opens the source of an item that is a deep check's finding;
+// LISTED the ID this page gives the row of a finding that is no item.
 const PATROL = 'patrol:';
+const LISTED = 'finding:';
 // CONFIDENCE and STATE word a finding's sureness and what became of it.
 const CONFIDENCE = { high: '把握大', medium: '把握中等', low: '把握小' };
 const STATE = { doing: '已交给 Planner 派任务', dispatched: '已派任务在修', pr: '已备好 PR' };
@@ -94,7 +101,7 @@ let itemsMount = null;
 // (mountThingPanel): {items, sess, onPaint}; panelId is the line they are of.
 let panel = null;
 let panelId = '';
-let last = null; // { fronts, items, loose, findings, writable }
+let last = null; // { fronts, items (the listed findings among them), loose, findings, writable }
 // reading is the read of the ledger in flight, null with none (frontsRead).
 let reading = null;
 // openId is the line whose "⋯" is open, editId the one being edited;
@@ -193,8 +200,20 @@ function sourceHtml(src) {
   return '<button type="button" class="pl-link fr-src" data-action="planner-open-session" data-key="' + escAttr(src) + '" title="' + escAttr('打开会话：' + sessionTitle(src)) + '">出处</button>';
 }
 
+// listedItems are the findings that wait on your say and are no item of
+// the ledger, each as a row of the patrol's fold: an item of this page's
+// making, its source the finding. One the ledger has an item of already is
+// that item.
+function listedItems(data) {
+  const have = new Set((Array.isArray(data.items) ? data.items : []).map((it) => str(it.source)));
+  return (Array.isArray(data.listed) ? data.listed : []).filter((l) => l && str(l.ref) && !have.has(PATROL + l.ref)).map((l) => ({
+    id: LISTED + l.ref, text: str(l.title), workspace: str(l.workspace), source: PATROL + l.ref, from: 'patrol', created: str(l.first), listed: true,
+  }));
+}
+
 // findingOf is the deep check's finding an item is, with its ref; null for
-// any other item (the gateway lists the findings its open items point at).
+// any other item (the gateway lists the findings its open items point at,
+// and the ones that wait without one).
 function findingOf(it) {
   const src = str(it.source);
   if (!isPatrol(it) || !src.startsWith(PATROL)) return null;
@@ -266,7 +285,7 @@ function itemHtml(it, writable) {
   const open = opens && openItem === id;
   // One being added has no ID of the ledger's yet: nothing to strike. A
   // finding is not struck: it is done, turned down, or left.
-  const strike = writable && !f && !id.startsWith('tmp-')
+  const strike = writable && !f && !it.listed && !id.startsWith('tmp-')
     ? '<button type="button" class="fr-item-x" data-action="front-item-done" data-id="' + escAttr(id) + '" aria-label="划掉这一条" title="划掉：做完了，或不做了">×</button>'
     : '';
   const more = opens
@@ -276,7 +295,7 @@ function itemHtml(it, writable) {
   return '<li class="fr-item' + (open ? ' fr-item-open' : '') + (isLit(id) ? ' inbox-lit' : '') + '" data-id="' + escAttr(id) + '">' +
     '<span class="fr-item-t" title="' + escAttr(text + (src ? '\n出处：' + src : '')) + '">' + esc(text) + '</span>' +
     (m && WORD[m.status] ? '<span class="fr-word" data-status="' + m.status + '">' + WORD[m.status] + '</span>' : '') +
-    (from ? '<span class="fr-from">' + from + '</span>' : '') + sourceHtml(src) + more + strike +
+    (it.listed ? '<span class="fr-from" title="等你定：做、不做，或这类别再提">待处置</span>' : from ? '<span class="fr-from">' + from + '</span>' : '') + sourceHtml(src) + more + strike +
     (open ? detailHtml(it, f, writable) : '') + '</li>';
 }
 
@@ -492,7 +511,7 @@ function looseHtml(items, writable) {
 // here: an item added is yours.
 function patrolHtml(items, writable) {
   if (!items.length) return '';
-  let html = '<h3 class="fr-patrol-h">' + foldHtml(PATROL_FOLD, '巡查', items.length, '项目巡查记下的事；点开一条可以定 做 / 不做') +
+  let html = '<h3 class="fr-patrol-h">' + foldHtml(PATROL_FOLD, '巡查', items.length, '项目巡查记下的事，和等你处置的发现；点开一条可以定 做 / 不做') +
     (items.some((it) => fixerOf(it)?.status === 'new') ? NEW_DOT : '') + '</h3>';
   if (!unfolded.has(PATROL_FOLD)) return html;
   for (const { ws, list, name } of byWorkspace(items)) {
@@ -735,8 +754,13 @@ async function readFronts() {
     }
     for (const [id, h] of heldItems) if (g > h.upTo) heldItems.delete(id);
     for (const [ref, h] of heldDoing) if (g > h.upTo) heldDoing.delete(ref);
-    last = Object.assign({}, data, { fronts: list, items: applyItems(Array.isArray(data.items) ? data.items : []) });
-    if (openItem && !last.items.some((it) => it.id === openItem)) openItem = '';
+    last = Object.assign({}, data, { fronts: list, items: applyItems((Array.isArray(data.items) ? data.items : []).concat(listedItems(data))) });
+    if (openItem && !last.items.some((it) => it.id === openItem)) {
+      // A listed finding said to be done is the ledger's item from then on:
+      // what was open stays open.
+      const it = openItem.startsWith(LISTED) ? last.items.find((x) => isPatrol(x) && str(x.source) === PATROL + openItem.slice(LISTED.length)) : null;
+      openItem = it ? str(it.id) : '';
+    }
     if (openId && !(data.fronts || []).some((f) => f.id === openId)) openId = '';
     if (editId && !(data.fronts || []).some((f) => f.id === editId)) editId = '';
   } catch (e) {
@@ -999,8 +1023,9 @@ async function addItem(form) {
   await refreshFronts();
 }
 
-// decide is the user's choice about a patrol item (§15.23 ④): do, skip and
-// mute_kind about the finding it is, mute_ws about its workspace's patrol.
+// decide is the user's choice about a patrol item, or a finding listed
+// with none (§15.23 ④): do, skip and mute_kind about the finding it is,
+// mute_ws about its workspace's patrol.
 // What the choice takes off the list goes at once — the finding turned
 // down, with mute_kind the workspace's other findings of its kind nobody
 // has in hand, with mute_ws everything the patrol filed under the

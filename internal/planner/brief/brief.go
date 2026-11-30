@@ -1,22 +1,31 @@
 // Package brief is the morning brief, 早报 (docs/rfc/planner.md §10.1,
-// §15.1): on each weekday, at the first reconcile after 08:30 local, the
-// gateway lists what finished and what failed since the last brief (with
-// what custody did about it), the cron jobs whose result changed, and what
-// is still open in the inbox — how many "等你" items wait (the left column
-// lists them), the unclosed errors, the notices (D5: the brief is where a
-// notice is read, and it closes the ones it carried) and the 任务 not done
-// (§15.4) — and, from the scout (§15.6 早报增强), today's calendar, the
-// people waiting on a reply and the Asana tasks due, with what the Planner
-// held for it (notify blocks of level brief), a Midway credential that
-// runs out before 09:00 and, in the week's first brief, the 搁置区
-// (§15.14 ⑤), as short Chinese Markdown, journals it
-// (kind=brief) and pushes it once. It is rendered by fixed rules from the
-// journal, the inbox, the health snapshot, the cron run history and the
-// scout's state; nothing here calls a model.
+// §15.1), written as the day's agenda (§15.24, D152): on each weekday, at
+// the first reconcile after 08:30 local, the gateway lists what waits on the
+// user's say — the open questions and decisions one by one, each with the
+// line of work it is about and how long it has waited — then today's
+// calendar, then the new results: the lines of work with a result not
+// looked at yet, each a link to the line, and the sessions on no line that
+// have one (on a gateway with the Planner off, where nothing tells what was
+// looked at: the sessions that finished since the last brief). After those
+// come the smaller parts: from the scout (§15.6) the people waiting on a
+// reply, the Asana tasks due and the Slack unread digest; what failed, with
+// what custody did about it; the cron jobs whose result changed; the
+// notices (D5: the brief is where a notice is read, and it closes the ones
+// it carried); the project patrol's pull requests and small findings; the
+// 任务 not done (§15.4); what the Planner held for it (notify blocks of
+// level brief); a Midway credential that runs out before 09:00; and, in the
+// week's first brief, the patrol's findings that wait on the user (§15.24,
+// D151) and the 搁置区 (§15.14 ⑤). It is short Chinese Markdown, journaled
+// (kind=brief) and pushed once. It is rendered by fixed rules from the
+// journal, the inbox, the 任务 list, the health snapshot, the cron run
+// history and the scout's state; nothing here calls a model. Where each
+// line of work stands is not said: that is read in the line itself.
 //
-// A day with nothing to report sends nothing. Its judgment is journaled all
-// the same, so a restart later that day does not judge it again, and the
-// next brief starts from it.
+// A day with nothing to report sends nothing, and what an earlier brief
+// listed and that still waits (a result not looked at, a pull request of
+// the patrol's) is nothing to report by itself. Its judgment is journaled
+// all the same, so a restart later that day does not judge it again, and
+// the next brief starts from it.
 package brief
 
 import (
@@ -89,9 +98,11 @@ type Counts struct {
 	Slack int `json:"slack,omitempty"`
 	// Parked is the 搁置区's items, listed in the week's first brief.
 	Parked int `json:"parked,omitempty"`
-	// Fronts are the lines of work in progress the brief leads with, and
-	// Yours the sessions the user opened that got somewhere (§15.18): Done
-	// counts what was handed out.
+	// Fronts are the lines of work in progress, and Yours the sessions the
+	// user opened that got somewhere in the window (§15.18): Done counts
+	// what was handed out. None of the three is a section (§15.24): the
+	// morning tidy reads the sessions, and Results is what the brief says of
+	// them.
 	Fronts int `json:"fronts,omitempty"`
 	Yours  int `json:"yours,omitempty"`
 	// Patrol is what the project patrol's section lists (§15.23 ⑤): the
@@ -99,15 +110,24 @@ type Counts struct {
 	// reporting. PatrolNews are those of them new since the last brief.
 	Patrol     int `json:"patrol,omitempty"`
 	PatrolNews int `json:"patrol_news,omitempty"`
+	// Results are the lines of 新结果: a line of work with a result not
+	// looked at, a session on no line that has one, another node's session
+	// that finished. ResultsNews are those of them whose result came since
+	// the last brief.
+	Results     int `json:"results,omitempty"`
+	ResultsNews int `json:"results_news,omitempty"`
+	// PatrolListed is the patrol's findings that wait on the user's say
+	// (§15.24, D151), summed up in the week's first brief.
+	PatrolListed int `json:"patrol_listed,omitempty"`
 }
 
-// total is what makes a brief worth sending. The lines of work alone do
-// not: they lead a brief that has something new under them. Nor does a
-// pull request of the patrol's that an earlier brief listed and that still
-// waits.
+// total is what makes a brief worth sending: what it lists. A session that
+// got somewhere with the user at it is no news (Done, Yours), nor is what an
+// earlier brief listed and that still waits: a result not looked at, a pull
+// request of the patrol's.
 func (c Counts) total() int {
-	return c.Meetings + c.Replies + c.Deadlines + c.Done + c.Yours + c.Failed + c.Waiting + c.Errors + c.Tasks + c.Planner +
-		c.Routines + c.Notices + c.Custody + c.Midway + c.Slack + c.Parked + c.PatrolNews
+	return c.Meetings + c.Replies + c.Deadlines + c.ResultsNews + c.Failed + c.Waiting + c.Errors + c.Tasks + c.Planner +
+		c.Routines + c.Notices + c.Custody + c.Midway + c.Slack + c.Parked + c.PatrolNews + c.PatrolListed
 }
 
 // ProjectPatrol is what the project patrol has for a brief (§15.23 ⑤).
@@ -118,14 +138,21 @@ type ProjectPatrol struct {
 	New []ProjectFinding
 	// Stopped are the kinds it stopped reporting, said in one brief.
 	Stopped []ProjectStopped
+	// Listed are the findings that wait on the user's say in the page's
+	// 其他 · 巡查 (the medium and large ones, §15.24), the newest first. Only
+	// the week's first brief sums them up.
+	Listed []ProjectFinding
 }
 
 // ProjectPR is a pull request ready: the finding's title, the link, its
 // checks ("通过", "失败", "进行中", "" when not looked at yet), the
 // workspace's name, and whether it became ready in the brief's window.
+// Finding is the finding's ref: the session that made the pull request
+// names it, and is not listed a second time under 新结果.
 type ProjectPR struct {
 	Title, URL, CI, Workspace string
 	Fresh                     bool
+	Finding                   string
 }
 
 // ProjectFinding is a new finding: its title, kind and workspace's name.
@@ -233,13 +260,17 @@ type Config struct {
 	// Parked lists the Planner's 搁置区 (agent.Agent.Parked); the week's
 	// first brief lists it.
 	Parked func() []parked.Entry
-	// Fronts returns the lines of work in progress (front.Store.Open): the
-	// brief leads with them (§15.18, D133).
+	// Fronts returns the lines of work in progress (front.Store.Open): what
+	// the morning tidy brings up to date (§15.18, D133), and the names the
+	// brief says a question or a result is about.
 	Fronts func() []front.Front
-	// Items returns the ledger's open items, each under its line
-	// (front.Store.Items): the brief lists a few under each line (§15.23,
-	// D143). nil lists none.
-	Items func() []front.Item
+	// Members returns the sessions of each of lines by the line's ID, and
+	// the sessions the 任务 list shows on none of them (task.Board.Fronts):
+	// the ones with a result the user has not looked at are the brief's 新
+	// 结果. nil is a gateway where nothing tells what the user has looked at
+	// (the Planner is off): the sessions that finished in the window are
+	// listed instead.
+	Members func(lines []front.Front) (members map[string][]task.FrontSession, loose []task.FrontSession)
 	// Projects returns the project patrol's part of the brief whose window
 	// starts at since (patrol.Patrol.Brief, by wireup.BriefProjects); nil
 	// has no such section. ProjectsBriefed is told the stopped kinds a sent
@@ -372,8 +403,8 @@ func due(now time.Time, lastDay string) bool {
 }
 
 // sameWeek reports whether day (YYYY-MM-DD, local) is in now's ISO week:
-// the 搁置区 goes in the week's first brief, Monday's unless the machine
-// slept through it.
+// the 搁置区 and the patrol's findings that wait go in the week's first
+// brief, Monday's unless the machine slept through it.
 func sameWeek(day string, now time.Time) bool {
 	d, err := time.ParseInLocation(time.DateOnly, day, now.Location())
 	if err != nil {
@@ -429,7 +460,11 @@ func (b *Briefer) Check() {
 		return
 	}
 	in := b.gather(windowStart(now, last.At), now)
-	if b.cfg.Parked != nil && !sameWeek(last.Day, now) {
+	// The week's first brief sums up what is put aside: the 搁置区, and the
+	// patrol's findings that wait on the user.
+	if weekly := !sameWeek(last.Day, now); !weekly {
+		in.Projects.Listed = nil
+	} else if b.cfg.Parked != nil {
 		in.Parked = b.cfg.Parked()
 	}
 	br := Brief{Day: now.Format(time.DateOnly), At: now, Since: in.Since, Counts: in.counts()}
@@ -445,12 +480,12 @@ func (b *Briefer) Check() {
 		slog.Info("brief: nothing to report", "day", br.Day)
 		return
 	}
-	slog.Info("brief: sent", "day", br.Day, "meetings", br.Counts.Meetings, "replies", br.Counts.Replies,
-		"deadlines", br.Counts.Deadlines, "done", br.Counts.Done, "failed", br.Counts.Failed,
-		"waiting", br.Counts.Waiting, "errors", br.Counts.Errors, "tasks", br.Counts.Tasks,
+	slog.Info("brief: sent", "day", br.Day, "waiting", br.Counts.Waiting, "errors", br.Counts.Errors,
+		"meetings", br.Counts.Meetings, "results", br.Counts.Results, "replies", br.Counts.Replies,
+		"deadlines", br.Counts.Deadlines, "failed", br.Counts.Failed, "tasks", br.Counts.Tasks,
 		"planner", br.Counts.Planner, "routines", br.Counts.Routines, "notices", br.Counts.Notices,
 		"custody", br.Counts.Custody, "midway", br.Counts.Midway, "slack", br.Counts.Slack, "parked", br.Counts.Parked,
-		"patrol", br.Counts.Patrol)
+		"patrol", br.Counts.Patrol, "patrol_listed", br.Counts.PatrolListed)
 	if b.cfg.Carried != nil && len(in.Notices) > 0 {
 		ids := make([]string, 0, len(in.Notices))
 		for _, it := range in.Notices {
@@ -475,8 +510,9 @@ func (b *Briefer) Check() {
 // brief is written (§15.18, D133): once a day it sends the sessions that
 // moved since the last brief, then holds the brief while that turn runs, up
 // to tidyWait. The lines of work the user drives in their own sessions are
-// only as current as the Planner's last look at them. true while the brief
-// is to wait.
+// only as current as the Planner's last look at them, and the brief names a
+// question's and a result's line by that ledger. true while the brief is to
+// wait.
 func (b *Briefer) tidyFirst(now time.Time, last Brief) bool {
 	if b.cfg.Tidy == nil || b.cfg.Fronts == nil {
 		return false

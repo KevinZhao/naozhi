@@ -35,7 +35,8 @@ const (
 	// MaxOpenTasks is how many tasks the patrol dispatched may be going in
 	// one workspace at a time; MaxSurfaced how many findings a day are put
 	// in front of the user (a question, a pull request ready), all
-	// workspaces together. Past either the finding is an open item only.
+	// workspaces together. Past either a small finding is an open item
+	// only, a larger one stays listed.
 	MaxOpenTasks = 2
 	MaxSurfaced  = 3
 )
@@ -53,6 +54,13 @@ const (
 	StatePassed = "passed"
 	// StateItem is filed as an open item of the ledger.
 	StateItem = "item"
+	// StateListed is one that waits on the user's say and is no open item
+	// (§15.24, D151): every medium or large finding from the moment it is
+	// found. The Planner page lists it under 其他 · 巡查, where the user says
+	// do it or do not, and the week's first brief sums them up. A new value
+	// of the state, not a new field: a file an older naozhi reads strictly
+	// still reads there.
+	StateListed = "listed"
 	// StateAsked is put to the user as a question.
 	StateAsked = "asked"
 	// StateDispatched is given to a task: session to fix.
@@ -451,9 +459,9 @@ func (p *Patrol) record(ref string, edit func(st *deepState, r *Record) bool) {
 // item saying so. The item's source stays the finding (ItemSource). A
 // report without a pull request leaves the record alone: the Planner has
 // the report and decides, and once the task is over the round files the
-// finding as an open item (follow). A report that comes after that (the
-// task was stopped and taken up again) is taken all the same: the task is
-// still the finding's.
+// finding as an open item, or lists a medium or large one again (follow).
+// A report that comes after that (the task was stopped and taken up again)
+// is taken all the same: the task is still the finding's.
 //
 // A report names other pull requests too ("introduced by #100"). The
 // task's own is the latest opened, so the one with the highest number of
@@ -464,7 +472,7 @@ func (p *Patrol) Reported(ref, task, state string, prs []string) {
 		return
 	}
 	p.record(ref, func(st *deepState, r *Record) bool {
-		if r.Task != task || !slices.Contains([]string{StateDispatched, StatePR, StateItem}, r.State) {
+		if r.Task != task || !slices.Contains([]string{StateDispatched, StatePR, StateItem, StateListed}, r.State) {
 			return false
 		}
 		link, n := "", 0
@@ -502,7 +510,9 @@ func (p *Patrol) Reported(ref, task, state string, prs []string) {
 // Pass records that the Planner let the finding ref names be (action.Patrol):
 // it is covered already, by an issue or an open item, so nothing more
 // comes of it, and the item the gateway may have filed for it meanwhile is
-// closed. known is false for a ref no finding has. One in a task's, a pull
+// closed. So are the questions about it: a listed finding stays listed
+// while it is asked about, and a card left open would ask about one that
+// is over. known is false for a ref no finding has. One in a task's, a pull
 // request's or the user's hands is not the Planner's to pass over: the
 // error says where it is. One that is over already stays as it is.
 func (p *Patrol) Pass(ref string) (known bool, err error) {
@@ -511,13 +521,14 @@ func (p *Patrol) Pass(ref string) (known bool, err error) {
 		return false, nil
 	}
 	var held error
+	passed := false
 	err = p.editDeep(ws, func(st *deepState) bool {
 		r := st.find(id)
 		if known = r != nil; !known {
 			return false
 		}
 		switch r.State {
-		case StateNew, StateTold, StateItem:
+		case StateNew, StateTold, StateItem, StateListed:
 		case StateAsked, StateDoing:
 			held = errors.New("这条发现在等用户的决定，不能放过")
 			return false
@@ -532,8 +543,12 @@ func (p *Patrol) Pass(ref string) (known bool, err error) {
 			source := ItemSource(ref)
 			p.cfg.Items.CloseItems(func(it front.Item) bool { return it.From == front.FromPatrol && it.Source == source }, front.ByPlanner)
 		}
+		passed = true
 		return true
 	})
+	if passed && err == nil {
+		p.closeCards([]string{ref}, "Planner 已放过这条发现：已有 issue 或未了事项覆盖")
+	}
 	return known, cmp.Or(err, held)
 }
 
@@ -542,7 +557,8 @@ func (p *Patrol) Pass(ref string) (known bool, err error) {
 // none of the user's words (unasked) is held to MaxSurfaced findings a
 // day, all workspaces together, a finding surfaced twice a day counting
 // once: past it ErrDailyCap, and nothing is recorded. A turn the user
-// started is theirs to ask in and counts for nothing.
+// started is theirs to ask in and counts for nothing. A listed finding
+// asked about stays listed: the question is one more place to settle it.
 func (p *Patrol) Surface(ref, kind string, unasked bool) error {
 	ws, id, ok := SplitRef(ref)
 	if p == nil || p.cfg.Dir == "" || !ok {
@@ -606,6 +622,9 @@ func (p *Patrol) Surface(ref, kind string, unasked bool) error {
 // record does not read (the error then): the caller files it as any other
 // item. filed says the finding has its item, this one or an earlier one;
 // a finding in a task's hands, or whose pull request is over, gets none.
+// Neither does a medium or large one, whose place is the user's list
+// (StateListed): front.ErrPatrolListed then, so a Planner that wrote the
+// item does not take it for filed.
 func (p *Patrol) File(ref, text, line string) (known, filed bool, err error) {
 	ws, id, ok := SplitRef(ref)
 	if p == nil || p.cfg.Dir == "" || !ok {
@@ -617,7 +636,14 @@ func (p *Patrol) File(ref, text, line string) (known, filed bool, err error) {
 		if known = r != nil; !known {
 			return false
 		}
-		if filed = r.Item != ""; filed || !slices.Contains([]string{StateNew, StateTold, StateAsked}, r.State) {
+		if filed = r.Item != ""; filed {
+			return false
+		}
+		open := slices.Contains([]string{StateNew, StateTold, StateAsked}, r.State)
+		if large(*r) && (open || r.State == StateListed) {
+			failed = front.ErrPatrolListed
+		}
+		if !open || large(*r) {
 			return false
 		}
 		if failed = p.fileLocked(st, r, text, line); failed != nil {
@@ -631,6 +657,13 @@ func (p *Patrol) File(ref, text, line string) (known, filed bool, err error) {
 	})
 	return known, filed, cmp.Or(err, failed)
 }
+
+// large reports whether a finding of r's size waits on the user's say in
+// the page's list (StateListed) rather than as an open item of the ledger:
+// the medium and large ones (§15.24, D151). They are too much for the
+// gateway to have fixed on its own, and filed as items they buried the
+// lines of work.
+func large(r Record) bool { return r.Size != SizeS }
 
 // fileLocked files r of st as an open item from the patrol, its source the
 // finding. Callers hold deepMu.

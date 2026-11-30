@@ -17,9 +17,10 @@ import (
 
 // A reply that ends between two health reconciles is never seen active, so
 // the health journal holds no Active→Idle for it; the morning brief still
-// lists the session as finished, from the turn's result frame, and two such
-// turns are one finished session. The path is the one main wires: the
-// session's read loop → the router's activity sink → the journal → the brief.
+// takes the session as finished, from the turn's result frame, and two such
+// turns are one finished session. The path is the one main wires with the
+// Planner off: the session's read loop → the router's activity sink → the
+// journal → the brief, which lists what finished in its window.
 func TestBriefCountsTurnShorterThanAReconcile(t *testing.T) {
 	const key = "dashboard:direct:host:general"
 	j, err := journal.Open(filepath.Join(t.TempDir(), "journal"))
@@ -82,8 +83,8 @@ func TestBriefCountsTurnShorterThanAReconcile(t *testing.T) {
 		t.Fatal("no brief sent: the short turns were not counted as finished")
 	}
 	md := got[0].Markdown
-	// A session the user opened: listed apart from what was handed out.
-	if !strings.Contains(md, "### 你开的会话有新输出（1）\n- ["+key+"]") {
+	// A session the user opened, once: two turns of one session.
+	if !strings.Contains(md, "### 新结果（1）\n- ["+key+"]") {
 		t.Errorf("brief lacks the session as one finished unit:\n%s", md)
 	}
 	if got[0].Counts.Yours != 1 || got[0].Counts.Done != 0 {
