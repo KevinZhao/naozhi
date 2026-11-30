@@ -31,6 +31,21 @@ func TestLastContextTokens(t *testing.T) {
 		t.Fatalf("FirstContextTokens = %d, %v, %v; want 115, true, nil", n, found, err)
 	}
 
+	// A call that failed before the model answered is no first call.
+	failed := `{"type":"assistant","isApiErrorMessage":true,"message":{"model":"<synthetic>","usage":{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":0}}}`
+	if err := os.WriteFile(path, []byte(failed+"\n"+strings.Join(lines, "\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n, found, err := FirstContextTokens(path); err != nil || !found || n != 115 {
+		t.Fatalf("FirstContextTokens past a failed call = %d, %v, %v; want 115, true, nil", n, found, err)
+	}
+	if err := os.WriteFile(path, []byte(failed+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n, found, err := FirstContextTokens(path); err != nil || found || n != 0 {
+		t.Fatalf("only a failed call, first: %d, %v, %v", n, found, err)
+	}
+
 	if err := os.WriteFile(path, []byte(lines[0]+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

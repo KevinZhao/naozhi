@@ -221,6 +221,44 @@ func TestBackSizeCountsFromItsFirstCall(t *testing.T) {
 	}
 }
 
+// A conversation whose first call failed (an expired credential, the network)
+// begins, in its transcript, with an assistant line whose usage is all zeros.
+// That line is no first call: counted from it, everything the conversation
+// began with would be growth, and it would be replaced after its first turn.
+func TestBackSizeSkipsAFailedFirstCall(t *testing.T) {
+	ctx := context.Background()
+	r := newBackRig(t)
+	failed := `{"type":"assistant","isApiErrorMessage":true,"message":{"model":"<synthetic>","usage":{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":0}}}` + "\n"
+	write := func(grown int64, mod time.Time) {
+		t.Helper()
+		writeGrown(t, r.b, "b1", backStart, backStart+grown, mod)
+		path := claudefs.SessionJSONL(r.b.cfg.ClaudeDir, r.b.workDir(), "b1")
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append([]byte(failed), body...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+		r.b.mu.Lock()
+		r.b.state.ShiftAt = r.now.Add(-time.Hour)
+		r.b.mu.Unlock()
+	}
+	write(1_000, r.now.Add(-10*time.Minute))
+	r.b.reconcile(ctx)
+	if r.recreated() != 0 {
+		t.Fatal("a conversation one turn in started over: its failed first call was counted from")
+	}
+	write(backGrowTokens+1_000, r.now.Add(-11*time.Minute))
+	r.b.reconcile(ctx)
+	if r.recreated() != 1 {
+		t.Fatalf("grown past the limit from its first call that went through: recreated %d, want 1", r.recreated())
+	}
+}
+
 // A back whose process is gone when its prompt changes (stopped and resumed,
 // a shim that did not survive, a reboot) resumes a conversation still on the
 // prompt it began with: the revival records no new version, and the
