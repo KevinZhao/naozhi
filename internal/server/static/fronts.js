@@ -351,6 +351,16 @@ function todosOf(f) {
 // openTodos is how many of them are not done.
 const openTodos = (f) => todosOf(f).filter((t) => t.state !== 'done').length;
 
+// leftTip spells out a line's "未了 N": its open items, the user's own
+// to-dos not done, and what the Planner took on and has yet to do; "" with
+// none of them.
+function leftTip(f, items) {
+  const open = todosOf(f).filter((t) => t.state !== 'done');
+  const mine = open.filter((t) => t.mine).length;
+  return [[items.length, ' 条未了事项'], [mine, ' 条你的待办'], [open.length - mine, ' 条 Planner 答应的']]
+    .filter(([n]) => n).map(([n, what]) => n + what).join('，');
+}
+
 // todoHtml is one promise of a line: the box that ticks it off (or, done,
 // reopens it), its text, and when it is due — past due and not done, said
 // in the colour of what waits.
@@ -513,7 +523,7 @@ function thingHtml(f, items, writable, now) {
   const where = [str(f.state), str(f.next) ? '→ ' + str(f.next) : ''].filter(Boolean).join(' ');
   // What is left on the line: its open items and the promises not done.
   const todo = openTodos(f);
-  const left = [items.length ? items.length + ' 条未了事项' : '', todo ? todo + ' 条待办' : ''].filter(Boolean).join('，');
+  const left = leftTip(f, items);
   return '<div class="th-row' + (sel ? ' sel' : '') + (open ? ' th-open' : '') + '" role="listitem" data-id="' + escAttr(id) + '" data-status="' + st.cls + '">' +
     '<div class="th-line">' +
       '<button type="button" class="th-main" data-action="thing-open" data-id="' + escAttr(id) + '"' + (sel ? ' aria-current="true"' : '') + ' title="' + escAttr(name + (where ? '\n' + where : '')) + '">' +
@@ -668,10 +678,13 @@ export function paintFronts() { paint(); }
 
 // panelItemsHtml is the shown line's 未了 tab: its open items (the patrol's
 // are 其他's) and the input for one more, then the promises listed under it.
+// It says the line has nothing left only when it has neither: the tab's
+// count is of both.
 function panelItemsHtml(f, items, writable) {
   const id = str(f.id);
-  return (itemsHtml(items, listKey(id, ''), writable) || '<div class="pl-none">这件事没有未了事项</div>') +
-    (writable ? addHtml(id, '', '给「' + (str(f.name) || id) + '」加一条未了事项') : '') + todosHtml(f);
+  const todos = todosHtml(f);
+  return (itemsHtml(items, listKey(id, ''), writable) || (todos ? '' : '<div class="pl-none">这件事没有未了事项</div>')) +
+    (writable ? addHtml(id, '', '给「' + (str(f.name) || id) + '」加一条未了事项') : '') + todos;
 }
 
 // paintPanel fills the two tabs of the shown line's panel, and tells its
@@ -682,7 +695,7 @@ function paintPanel() {
   const items = f ? split(last).by.get(f.id) || [] : [];
   put(panel.items, f ? panelItemsHtml(f, items, frontsWritable()) : '');
   put(panel.sess, f ? membersHtml(f) || '<div class="pl-none">这件事还没有会话</div>' : '');
-  panel.onPaint({ items: items.length + (f ? openTodos(f) : 0), sessions: f ? membersOf(f).length : 0 });
+  panel.onPaint({ items: items.length + (f ? openTodos(f) : 0), itemsTip: f ? leftTip(f, items) : '', sessions: f ? membersOf(f).length : 0 });
 }
 
 // mountThingPanel gives this module the two tabs of the shown line's panel
@@ -932,6 +945,9 @@ nzBus.addEventListener('inbox:items', (e) => {
 // which a promise came, went or was marked is when a line's promises may:
 // the ledger is read again, once per change.
 let tasksSig = '';
+// tasksRead is whether a 任务 list was read yet: an empty one's signature is
+// "" as well, and the first task to come into it must still read the ledger.
+let tasksRead = false;
 nzBus.addEventListener('tasks:list', (e) => {
   const tasks = e.detail && Array.isArray(e.detail.tasks) ? e.detail.tasks : [];
   const sig = tasks.map((t) => (t.kind === 'session'
@@ -940,8 +956,9 @@ nzBus.addEventListener('tasks:list', (e) => {
   // A listed session's controls (memberHtml) and a line's promises
   // (todosOf) are their tasks' as just read.
   if (panelId || openItem) paint();
+  const first = !tasksRead;
+  tasksRead = true;
   if (sig === tasksSig) return;
-  const first = !tasksSig;
   tasksSig = sig;
   // The page's opening reads both lists already, and so does coming back to
   // it: off screen the tasks are still read (a session's own header), and

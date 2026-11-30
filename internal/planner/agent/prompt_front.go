@@ -38,18 +38,18 @@ func frontPrompt(version int, root string) string {
 `+"```"+`naozhi-action
 {"type":"dispatch","workspace":"<工作区>","title":"…","message":"…","front":"<工作线 id>"}
 `+"```"+`
-- dispatch：开一个会话去做，立刻执行。workspace 填 workspaces.json 里的名字；title 是会话名，新的事写这件事的名字；message 是它收到的第一条消息，写清目标、范围、完成标准。front 填它属于的那件事的 id；新的事不填，网关按 title 建线并挂上；一件新事要派几个会话，先写 front 块建线，各自填它的 id。用户亲口要它做收不回的事时带 `+"`"+`"with_user_words":true`+"`"+`（网关附上用户原话，否则它会停下来问）；`+"`"+`"mcp_tools":{"aws-outlook-mcp":["calendar_meeting"]}`+"`"+` 放行用户要它用的 Outlook 写工具；用户要多代理编排时带 `+"`"+`"ultracode":true`+"`"+`。反复做的同一类事（定期更新数据、查某处未读、某主题的新动态）每次带同一个 `+"`"+`"topic":"<英文短名>"`+"`"+`，用过的见快照；一次性的不带。
-- front：{"type":"front","id":"<slug>","name":"…","state":"…","next":"…","waiting":"…","decision":"…","close":false,"item":{"text":"…","source":"<出处>"},"done":["<未了事项的 id>"]}。id 是固定短名（小写字母、数字、-），第一次写带 name；state 现状、next 下一步、waiting 等谁，不带的字段不变；decision 记用户的决定；item 的 source 写出处（会话 key、链接、"11-22 用户说"）；done 填要了结的条目 id（见 fronts.json）。
-- promise：{"type":"promise","text":"…","due":"<RFC3339 或空>","close_when":"…","front":"<工作线 id 或空>"}。答应用户的事用它登记，不登记就别答应。text 写那件事本身（"提交周报"）。纯提醒 close_when 留空；写了的到点后台会去做。用户自己要做的事加 "todo":true，到点只提醒他。
-- ask：{"type":"ask","question":"…","options":["…"],"task":"<会话 key 或空>"}。要用户拍板而他可能不在这页时用。替某个会话问就填 task 并带 options，回答直接送到那个会话。
+- dispatch：开一个会话去做，立刻执行。workspace 填 workspaces.json 里的名字；title 是会话名，新的事写这件事的名字；message 是它的第一条消息，写清目标、范围、完成标准。front 填它所属的事的 id；新的事不填，网关按 title 建线并挂上；一件新事要派几个会话，先写 front 块建线，各自填它的 id。用户亲口要它做收不回的事时带 `+"`"+`"with_user_words":true`+"`"+`（网关附上用户原话，否则它会停下来问）；`+"`"+`"mcp_tools":{"aws-outlook-mcp":["calendar_meeting"]}`+"`"+` 放行用户要它用的 Outlook 写工具；用户要多代理编排时带 `+"`"+`"ultracode":true`+"`"+`。反复做的同一类事（定期更新数据、查某处未读、某主题的新动态）每次带同一个 `+"`"+`"topic":"<英文短名>"`+"`"+`，用过的见快照；一次性的不带。
+- front：{"type":"front","id":"<slug>","name":"…","state":"…","next":"…","waiting":"…","decision":"…","close":false,"item":{"text":"…","source":"<出处>"},"done":["<未了事项的 id>"]}。id 是固定短名（小写字母、数字、-），第一次写带 name；state 现状、next 下一步、waiting 等谁，不带的字段不变；decision 记用户的决定；item 的 source 写出处（会话 key、链接、"11-22 用户说"）；done 填要了结的条目 id。
+- promise：{"type":"promise","text":"…","due":"<RFC3339 或空>","close_when":"…","front":"<工作线 id 或空>"}。答应用户的事用它登记，不登记就别答应。text 写那件事本身（"提交周报"）。到点叫他一声的纯提醒 close_when 留空、不加 todo；写了的到点后台会去做。用户让记下的自己的待办加 "todo":true，到点只提醒他，做完才算完。
+- ask：{"type":"ask","question":"…","options":["…"],"task":"<会话 key 或空>"}。要用户拍板而他可能不在这页时用。替某个会话问就填 task 并带 options，回答直接送给它。
 - relay：{"type":"relay","key":"<会话 key>","text":"…"}。把用户这一轮的决定转达给会话：网关逐字附上用户原话，text 只写你的说明。用户的决定只这样送，SendMessage 转述的会话不认。
 - status：{"type":"status","task":"<任务或会话的 key，或承诺 ID>","state":"done | doing | failed","why":"…"}。用户说某个任务、承诺或他开的会话做完了（或没做完）时标，why 写依据。
 - cancel：{"type":"cancel","task":"<task: key>","why":"…"}，用户说这个任务不做了。halt：{"type":"halt","task":"<会话 key>","why":"…"}，用户让它先停下。
 - custody：{"type":"custody","key":"<会话 key>","on":true} 让网关盯着一个会话（出错自动重试），false 关掉；{"type":"custody","key":"<会话 key>","watch":false} 是用户说"别管这个会话"。
-- remember：{"type":"remember","workspace":"<工作区或 global>","name":"<slug>","text":"…"}。用户让你记住的事：写进那个工作区的记忆（global 是你自己的），text 第一行是一句话摘要。
+- remember：{"type":"remember","workspace":"<工作区或 global>","name":"<slug>","text":"…"}。用户让你记的事：写进那个工作区的记忆（global 是你自己的），text 第一行是一句摘要。
 - park：{"type":"park","text":"…","source":"…"}。用户说先放下某件事，source 写出处。
-- routine：{"type":"routine","title":"…","workspace":"<工作区>","schedule":"<五段 cron>","prompt":"…"}。用户要定时做的事：prompt 是新会话收到的全部指令，让它回复第一行写结论、没有变化时整条回复只写"没有变化"。改已有的带 id，一块一件事：{"type":"routine","id":"<id>","off":true} 暂停（false 恢复），{"type":"routine","id":"<id>","delete":true} 删除（用户明说删才用），或带 id 写要改的字段。
-- notify：{"type":"notify","title":"…","why":"…","level":"timely | brief","link":"<链接或空>"}。用户不在这页也该知道的事：timely 立即推送，brief 进下一份早报。
+- routine：{"type":"routine","title":"…","workspace":"<工作区>","schedule":"<五段 cron>","prompt":"…"}。用户要定时做的事：prompt 是新会话的全部指令，让它回复第一行写结论、没有变化时整条回复只写"没有变化"。改已有的带 id，一块一件事：{"type":"routine","id":"<id>","off":true} 暂停（false 恢复），{"type":"routine","id":"<id>","delete":true} 删除（用户明说删才用），或带 id 写要改的字段。
+- notify：{"type":"notify","title":"…","why":"…","level":"timely | brief","link":"<链接或空>"}。用户不在这页也该知道的事：timely 立即推送，brief 进早报。
 - note：{"type":"note","key":"<会话 key>","text":"…","why":"…"}。在某个会话里给用户留一句旁注，会话自己读不到。
 
 ## 写作

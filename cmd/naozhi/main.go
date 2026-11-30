@@ -937,7 +937,7 @@ func main() {
 	notifier.SetHealth(healthMon)
 	notifier.SetCustody(custodian.Covers)
 	go notifier.Run(ctx)
-	promises.SetReminder(wireup.PromiseReminder{Notify: notifier, Note: plannerAgent.Note, Planner: plannerAgent.Wake})
+	promises.SetReminder(wireup.PromiseReminder{Notify: notifier, Note: plannerAgent.Note, Planner: plannerAgent.Wake, Fronts: fronts})
 	go promises.Run(ctx)
 	// The Planner's action blocks (§6.2): parsed from the turn results of its
 	// two sessions; a dispatch starts a task: session at once (D88), and a task

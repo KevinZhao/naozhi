@@ -97,39 +97,81 @@ func TestTodos(t *testing.T) {
 	}
 }
 
-// TestEndIdleHoldsTodoLine: a line of the gateway's making with an open
-// promise listed under it — a to-do of the user's still to be done — is not
-// ended for being quiet; once the promise is closed it is.
+// TestEndIdleHoldsTodoLine: a promise listed under a line of the gateway's
+// making holds the line while it moves — registered, due or yet to come
+// due, ticked off — as an item filed or struck does, and for as long. One
+// that only sits there open does not: a to-do nobody ticks would keep its
+// line in progress for good.
 func TestEndIdleHoldsTodoLine(t *testing.T) {
 	now := t0.Add(-4 * 24 * time.Hour)
 	clock := func() time.Time { return now }
 	ledger := front.New("", clock)
 	proms := promise.New(promise.Config{Now: clock})
 	b := New(Config{Sessions: sidecar.Open(t.TempDir(), clock), Promises: proms, Now: clock})
-	held, _, err := ledger.Ensure("带着待办的事")
-	if err != nil {
+	line := func(name string, p promise.Promise) (string, string) {
+		t.Helper()
+		f, _, err := ledger.Ensure(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Text == "" {
+			return f.ID, ""
+		}
+		p.Source, p.Front = promise.SourceUser, f.ID
+		if p, err = proms.Add(p); err != nil {
+			t.Fatal(err)
+		}
+		return f.ID, p.ID
+	}
+	bare, _ := line("什么都没有的事", promise.Promise{})
+	stale, _ := line("待办一直没人勾的事", promise.Promise{Text: "整理笔记"})
+	overdue, _ := line("待办早就过期的事", promise.Promise{Text: "交报表", Due: t0.Add(-front.IdleEnd - time.Hour)})
+	lately, _ := line("待办刚到期的事", promise.Promise{Text: "回邮件", Due: t0.Add(-time.Hour)})
+	coming, todo := line("待办还没到期的事", promise.Promise{Text: "对账", Due: t0.Add(48 * time.Hour)})
+	// Done long ago, ahead of its due time: the due time of what is done
+	// holds nothing.
+	early, did := line("待办早就提前做完的事", promise.Promise{Text: "订会议室", Due: t0.Add(48 * time.Hour)})
+	if err := proms.Close(did, promise.SourceUser, ""); err != nil {
 		t.Fatal(err)
 	}
-	bare, _, err := ledger.Ensure("什么都没有的事")
-	if err != nil {
+	fresh, _ := line("刚记下待办的事", promise.Promise{})
+	now = t0.Add(-time.Hour)
+	if _, err := proms.Add(promise.Promise{Text: "写总结", Source: promise.SourceUser, Front: fresh}); err != nil {
 		t.Fatal(err)
 	}
-	p, err := proms.Add(promise.Promise{Text: "对账", Source: promise.SourceUser, Front: held.ID})
-	if err != nil {
-		t.Fatal(err)
+	ended := func() []string {
+		var ids []string
+		for _, f := range b.EndIdle(ledger) {
+			ids = append(ids, f.ID)
+		}
+		slices.Sort(ids)
+		return ids
 	}
+	sorted := func(ids ...string) []string { slices.Sort(ids); return ids }
+
 	now = t0
-	ended := b.EndIdle(ledger)
-	if len(ended) != 1 || ended[0].ID != bare.ID {
-		t.Fatalf("ended %+v, want only the line with nothing under it", ended)
+	if got, want := ended(), sorted(bare, stale, overdue, early); !slices.Equal(got, want) {
+		t.Fatalf("ended %q, want %q: the bare line and the ones whose to-do only sits there or was done long ago", got, want)
 	}
-	if f, _ := ledger.Get(held.ID); !f.Open() {
-		t.Fatalf("the line with an open to-do was ended: %+v", f)
-	}
-	if err := proms.Close(p.ID, promise.SourceUser, ""); err != nil {
+	// Ticked off, the to-do is the user at its line: the line stays as long
+	// as one whose last item was struck, so a tick taken back within that
+	// time finds its line.
+	if err := proms.Close(todo, promise.SourceUser, ""); err != nil {
 		t.Fatal(err)
 	}
-	if ended := b.EndIdle(ledger); len(ended) != 1 || ended[0].ID != held.ID {
-		t.Errorf("with the to-do done: ended %+v, want its line", ended)
+	if got := ended(); len(got) != 0 {
+		t.Fatalf("ended %q right after the to-do was ticked off", got)
+	}
+	now = t0.Add(front.IdleEnd - 2*time.Hour)
+	if got := ended(); len(got) != 0 {
+		t.Fatalf("ended %q within %v of a due time and of the tick", got, front.IdleEnd)
+	}
+	now = t0.Add(front.IdleEnd - time.Minute)
+	if got, want := ended(), sorted(lately, fresh); !slices.Equal(got, want) {
+		t.Fatalf("ended %q, want %q: their to-dos came due, or were noted down, %v ago and nobody ticked them", got, want, front.IdleEnd)
+	}
+	now = t0.Add(front.IdleEnd + time.Minute)
+	if got := ended(); !slices.Equal(got, []string{coming}) {
+		t.Errorf("ended %q, want %q: quiet for %v since its to-do was ticked off", got, coming, front.IdleEnd)
 	}
 }

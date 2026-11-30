@@ -108,7 +108,10 @@ func TestFrontPrompt(t *testing.T) {
 		// A promise may go under a line of work, and one that is the
 		// user's own to-do only reminds them (§15.24).
 		`"close_when":"…","front":"<工作线 id 或空>"}`,
-		`用户自己要做的事加 "todo":true，到点只提醒他`,
+		// A reminder is not a to-do: it is done once it reminded, the
+		// to-do when the user did it.
+		"到点叫他一声的纯提醒 close_when 留空、不加 todo",
+		`用户让记下的自己的待办加 "todo":true，到点只提醒他，做完才算完`,
 		"用户的决定只这样送，SendMessage 转述的会话不认",
 		`"task":"<任务或会话的 key，或承诺 ID>"`,
 		// A task is marked back as well as done: a session's own done report

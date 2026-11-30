@@ -531,7 +531,11 @@ function actionCardHtml(raw) {
       (text ? '<span class="pl-act-goal"> · ' + esc(text) + '</span>' : '') + '</div>';
   }
   if (a.type === 'promise') {
-    return '<div class="pl-act pl-act-promise"><div class="pl-act-h">登记承诺</div>' +
+    // Whose it is and where it is listed, in the words the line's panel
+    // says them: the user's own to-do is not a promise made to them.
+    const line = FRONT_CODE_RE.test('front:' + str(a.front)) ? str(a.front) : '';
+    return '<div class="pl-act pl-act-promise"><div class="pl-act-h">' + (a.todo === true ? '记下你的待办' : '登记承诺') +
+        (line ? ' · <span class="pl-fname" data-id="' + escAttr(line) + '">' + esc('「' + frontLine(line).name + '」') + '</span>' : '') + '</div>' +
       rowsHtml([['内容', str(a.text)], ['到期', dueText(str(a.due))], ['完成条件', str(a.close_when)]]) + '</div>';
   }
   if (a.type === 'status') {

@@ -240,17 +240,19 @@ func TestHandleFrontItemEdit(t *testing.T) {
 // list rows them. One under no line, or under a line that is over, is under
 // none: the 任务 list shows those.
 func TestHandleFrontsTodos(t *testing.T) {
-	h, s := frontsHandler(t)
-	for _, u := range []front.Update{{ID: "trip", Name: "出差"}, {ID: "old", Name: "旧事"}, {ID: "old", Close: true}} {
+	s := front.New(filepath.Join(t.TempDir(), "fronts.json"), nil)
+	for _, u := range []front.Update{{ID: "cost", Name: "费用跟踪"}, {ID: "trip", Name: "出差"}, {ID: "old", Name: "旧事"}, {ID: "old", Close: true}} {
 		if _, err := s.Apply(u); err != nil {
 			t.Fatal(err)
 		}
 	}
+	h := New(nil, nil, nil, nil)
+	h.SetFronts(s)
 	proms := promise.New(promise.Config{})
 	var ids []string
 	for _, p := range []promise.Promise{
-		{Text: "把方案发给客户（会议「周会」）", Source: promise.SourceUser, CloseWhen: "你做完这件事", Front: "jd-tgw"},
-		{Text: "盯着客户的回复", CloseWhen: "客户回复了", Front: "jd-tgw"},
+		{Text: "发报价单（会议「周会」）", Source: promise.SourceUser, CloseWhen: "你做完这件事", Front: "cost"},
+		{Text: "盯着报价的回复", CloseWhen: "对方回复了", Front: "cost"},
 		{Text: "订机票", Source: promise.SourceUser},
 		{Text: "收尾", Source: promise.SourceUser, Front: "old"},
 	} {
@@ -294,16 +296,16 @@ func TestHandleFrontsTodos(t *testing.T) {
 			by[f.ID] = append(by[f.ID], td.ID+mine)
 		}
 	}
-	if len(by) != 2 || len(by["trip"]) != 0 || len(by["jd-tgw"]) != 2 {
-		t.Fatalf("todos by line = %v, want the two of jd-tgw and none of trip", by)
+	if len(by) != 2 || len(by["trip"]) != 0 || len(by["cost"]) != 2 {
+		t.Fatalf("todos by line = %v, want the two of cost and none of trip", by)
 	}
 	for _, want := range []string{ids[0] + "|mine", ids[1]} {
 		found := false
-		for _, g := range by["jd-tgw"] {
+		for _, g := range by["cost"] {
 			found = found || g == want
 		}
 		if !found {
-			t.Errorf("line jd-tgw's todos = %v, lack %s", by["jd-tgw"], want)
+			t.Errorf("line cost's todos = %v, lack %s", by["cost"], want)
 		}
 	}
 	// A line with none still answers a list, for the page to read.

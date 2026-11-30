@@ -85,7 +85,7 @@ test('a line lists the promises under it in its panel, yours apart from the Plan
     // has no count.
     const left = row(page, 'cost').locator('.th-left');
     await expect(left).toHaveText('未了 5');
-    await expect(left).toHaveAttribute('title', '2 条未了事项，3 条待办');
+    await expect(left).toHaveAttribute('title', '2 条未了事项，2 条你的待办，1 条 Planner 答应的');
     await expect(row(page, 'trip').locator('.th-left')).toHaveCount(0);
 
     // 其他 counts and lists only the promises on no line; your own to-do
@@ -107,6 +107,7 @@ test('a line lists the promises under it in its panel, yours apart from the Plan
     await expect(page.locator('#pl-thing')).toBeVisible();
     await openPanel(page, 'items');
     await expect(page.locator('#pl-tab-items')).toHaveText('未了5');
+    await expect(page.locator('#pl-tab-items')).toHaveAttribute('title', '2 条未了事项，2 条你的待办，1 条 Planner 答应的');
     const pane = page.locator('#pl-panel-items');
     await expect(pane.locator('.fr-item')).toHaveCount(2);
     await expect(pane.locator('.fr-todo-h')).toHaveText(['你的待办 2', 'Planner 答应的 1']);
@@ -125,11 +126,13 @@ test('a line lists the promises under it in its panel, yours apart from the Plan
     expect(await pane.evaluate((el) => el.scrollWidth > el.clientWidth + 1)).toBe(false);
     await shot(page, 'panel-todos');
 
-    // Another line's panel has none of them.
+    // Another line's panel has none of them, and says it has nothing left.
     await row(page, 'trip').locator('.th-main').click();
     await expect(page.locator('#pl-thing-name')).toHaveText('出差');
     await expect(pane.locator('.fr-todo')).toHaveCount(0);
     await expect(pane.locator('.fr-todo-h')).toHaveCount(0);
+    await expect(pane.locator('.pl-none')).toHaveText('这件事没有未了事项');
+    await expect(page.locator('#pl-tab-items')).toHaveAttribute('title', '');
     expect(errors).toEqual([]);
   } finally {
     await ctx.close();
@@ -156,7 +159,7 @@ test('a to-do is ticked off and reopened in the panel; the row\'s count follows,
     await expect(box).toHaveAttribute('aria-checked', 'true');
     await expect(box).toBeFocused();
     await expect(left).toHaveText('未了 4');
-    await expect(left).toHaveAttribute('title', '2 条未了事项，2 条待办');
+    await expect(left).toHaveAttribute('title', '2 条未了事项，1 条你的待办，1 条 Planner 答应的');
     await expect(page.locator('#pl-tab-items')).toHaveText('未了4');
     await expect(page.locator('#pl-panel-items .fr-todo-h').first()).toHaveText('你的待办 1');
     await expect.poll(() => mock.tasksCalls).toEqual([{ id: 'pr_quote', state: 'done' }]);
@@ -221,13 +224,75 @@ test('a promise that comes under a line since the page opened moves from 其他 
     w.fronts.fronts[1].todos.push(hotel);
     for (const c of mock.wsConnections) c.send({ type: 'inbox_count', count: 0 });
     await expect(row(page, 'trip').locator('.th-left')).toHaveText('未了 1');
-    await expect(row(page, 'trip').locator('.th-left')).toHaveAttribute('title', '1 条待办');
+    await expect(row(page, 'trip').locator('.th-left')).toHaveAttribute('title', '1 条你的待办');
     await expect(page.locator('#pl-other-toggle')).toHaveText('其他 待办 2 · 已完成 1');
+    // A line with to-dos and no open item: its tab counts the to-do, so the
+    // panel does not say the line has nothing left.
+    await row(page, 'trip').locator('.th-main').click();
+    await openPanel(page, 'items');
+    await expect(page.locator('#pl-tab-items')).toHaveText('未了1');
+    await expect(page.locator('#pl-panel-items .fr-todo-h')).toHaveText(['你的待办 1']);
+    await expect(page.locator('#pl-panel-items .pl-none')).toHaveCount(0);
+    await shot(page, 'panel-todos-only');
     // The line ended: what was under it is 其他's again.
     w.fronts.fronts.pop();
     await page.evaluate(() => import('/static/fronts.js').then((m) => m.refreshFronts()));
     await expect(row(page, 'trip')).toHaveCount(0);
     await expect(page.locator('#pl-other-toggle')).toHaveText('其他 待办 3 · 已完成 1');
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('the first promise of an empty 任务 list, registered under a line, shows under the line at once', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1512, height: 900 } });
+  const page = await ctx.newPage();
+  const w = world();
+  // Nothing in 任务 as the page opens: no session, no promise.
+  w.tasks.tasks = [];
+  for (const f of w.fronts.fronts) f.todos = [];
+  const mock = await open(page, w);
+  try {
+    await expect(row(page, 'cost').locator('.th-left')).toHaveText('未了 2');
+    await expect(row(page, 'trip').locator('.th-left')).toHaveCount(0);
+    // A meeting's summary left a to-do under 出差.
+    const hotel = { id: 'pr_hotel', kind: 'promise', title: '订周三的酒店（会议「周会」）', mine: true, state: 'doing', at: iso(Date.now()), created: iso(Date.now()) };
+    w.tasks.tasks.push(hotel);
+    w.fronts.fronts[1].todos.push(hotel);
+    for (const c of mock.wsConnections) c.send({ type: 'inbox_count', count: 0 });
+    await expect(row(page, 'trip').locator('.th-left')).toHaveText('未了 1');
+    // Under its line, it is not among 其他's.
+    await expect(page.locator('#pl-other-toggle')).not.toContainText('待办');
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('a line with only what the Planner took on says so, not 待办; the Planner\'s reply says whose a promise is and its line', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1512, height: 900 } });
+  const page = await ctx.newPage();
+  const w = world();
+  w.fronts.fronts[1].todos = [w.promises.ci];
+  const fence = (o) => '```naozhi-action\n' + JSON.stringify(o) + '\n```';
+  const now = Date.now();
+  const events = [
+    { type: 'user', detail: '记一下我周五前要对账，另外明早提醒我看压测结果', time: now - 60000, uuid: 'td-u1' },
+    { type: 'text', detail: '记下了。\n\n' +
+        fence({ type: 'promise', text: '对 11 月的账单', due: '', close_when: '', front: 'cost', todo: true }) + '\n\n' +
+        fence({ type: 'promise', text: '看压测结果', due: '', close_when: '' }), time: now - 50000, uuid: 'td-t1' },
+  ];
+  const mock = await open(page, w, { plannerEvents: events });
+  try {
+    // The row's tooltip names the Planner's own apart from your to-dos.
+    await expect(row(page, 'trip').locator('.th-left')).toHaveText('未了 1');
+    await expect(row(page, 'trip').locator('.th-left')).toHaveAttribute('title', '1 条 Planner 答应的');
+    // The blocks of the reply: your to-do, under its line by name; the
+    // Planner's own promise as before.
+    const acts = page.locator('#pl-stream .event.text .pl-act-promise .pl-act-h');
+    await expect(acts).toHaveText(['记下你的待办 · 「费用跟踪」', '登记承诺']);
+    await shot(page, 'reply-promise-cards');
   } finally {
     await ctx.close();
     mock.server.close();

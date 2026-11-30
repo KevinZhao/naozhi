@@ -14,7 +14,7 @@ import (
 // (promptFresh; on a CLI without that flag it changes its shift); the back
 // starts over on it.
 const (
-	PromptVersionFront = 34
+	PromptVersionFront = 35
 	PromptVersionBack  = 35
 )
 

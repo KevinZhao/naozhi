@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/naozhi/naozhi/internal/planner/front"
+	"github.com/naozhi/naozhi/internal/planner/promise"
 	"github.com/naozhi/naozhi/internal/planner/sidecar"
 	"github.com/naozhi/naozhi/internal/sessionkey"
 )
@@ -227,15 +228,24 @@ func (b *Board) Todos(lines []front.Front) map[string][]Task {
 	return out
 }
 
-// todoLines are the lines an open promise is listed under.
-func (b *Board) todoLines() map[string]bool {
+// todoLines are the lines a promise listed under them moved on after
+// before: it was registered or closed since, or is open with its due time
+// since or yet to come. Ticking a line's last to-do off is the user at the
+// line, as striking its last item is (front.Store.Idle). An open one that
+// only sits there is not: the to-dos a meeting left are seldom ticked, and
+// one of them would keep a line of the gateway's making in progress for
+// good; its line ended, it is listed with the promises on no line.
+func (b *Board) todoLines(before time.Time) map[string]bool {
 	out := map[string]bool{}
 	if b.cfg.Promises == nil {
 		return out
 	}
-	open, _ := b.cfg.Promises.List(0)
-	for _, p := range open {
-		if p.Front != "" {
+	open, closed := b.cfg.Promises.List(1 << 30)
+	for _, p := range append(open, closed...) {
+		if p.Front == "" {
+			continue
+		}
+		if p.Created.After(before) || p.ClosedAt.After(before) || p.State == promise.StateOpen && p.Due.After(before) {
 			out[p.Front] = true
 		}
 	}
@@ -279,15 +289,15 @@ type Lines interface {
 
 // EndIdle ends the lines of work the gateway made that nothing is left of
 // (§15.24: a dispatch that named no line got one of the gateway's making,
-// and nobody else closes it): no open item under it, no open promise listed
-// under it (a to-do of the user's still to be done is something left),
-// nobody it says it waits on, every session of it over for the user (Over),
-// and nothing written to it nor done in its sessions for front.IdleEnd. A
-// rule with no model in it; a line the Planner or the user made is never
-// ended here. It returns the lines ended.
+// and nobody else closes it): no open item under it, nobody it says it
+// waits on, every session of it over for the user (Over), and nothing
+// written to it, done in its sessions nor moved among the promises listed
+// under it (todoLines) for front.IdleEnd. A rule with no model in it; a
+// line the Planner or the user made is never ended here. It returns the
+// lines ended.
 func (b *Board) EndIdle(l Lines) []front.Front {
 	before := b.cfg.Now().Add(-front.IdleEnd)
-	held := b.todoLines()
+	held := b.todoLines(before)
 	var out []front.Front
 	for _, f := range b.Over(l.Idle(before), before) {
 		if held[f.ID] {
