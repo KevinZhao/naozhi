@@ -261,7 +261,8 @@ function defaultGitStates() {
  *   /api/sessions/digest?key= answers {key, updated, markdown}; other keys 404, as a session
  *   without one does. Each request's key lands in digestCalls. A test may edit it in place.
  * @param {object} [overrides.inbox] - GET /api/inbox body ({open, closed, counts, paused_until});
- *   POST /api/inbox/close drops the item from open, /decide moves it to closed with its answer;
+ *   POST /api/inbox/close moves the item from open to closed, /decide with its answer (each with
+ *   state, closed_by and closed_at, as the gateway closes one);
  *   an open item with `expire` (a why) answers /decide 409 as an expired question does and moves
  *   to closed with closed_why (§15.14 ④),
  *   PUT / DELETE /api/inbox/pause set
@@ -270,7 +271,11 @@ function defaultGitStates() {
  * @param {object} [overrides.frontTalk] - the conversations of the lines of work, by line id:
  *   {front, sessions, entries}, entries oldest first, each {key, title, kind, time, event | note,
  *   report} as GET /api/planner/fronts/talk gives them (kind: user | brief | relay | reply | report |
- *   ask | note | handed — the last of no session: {key: '', kind, time, text}). The route pages them as the gateway does: no cursor is the latest `limit` (100)
+ *   ask | note | handed — the last of no session: {key: '', kind, time, text}). With overrides.inbox, the
+ *   items whose source is `ask:front:<line id>` (open or closed) join the line's entries as the
+ *   Planner's questions about it ({key: '', kind: 'question', time: created, item}), each as the
+ *   inbox holds it when read; one closed since a mark comes again with the next news, as the
+ *   gateway gives it. The route pages them as the gateway does: no cursor is the latest `limit` (100)
  *   with has_more, `before` (the cursor to go back with) and `mark`; ?before= the page before it;
  *   ?after= what came from that mark on (the mark's own time included), oldest first, with the
  *   next mark and, as the gateway answers it, no `sessions`; after=0 is a 400. `hold` (a time, a
@@ -970,11 +975,12 @@ function startMockServer(overrides = {}) {
           return;
         }
         if (pathname === NZ_CONTRACT.API.inbox_close || pathname === NZ_CONTRACT.API.inbox_decide) {
-          // A decision answered moves to closed with its answer.
+          // A decision answered moves to closed with its answer, one closed
+          // with none.
           const it = (inboxData.open || []).find(x => x.id === b.id);
-          if (it && b.action) {
-            it.state = 'closed';
-            it.decision = Object.assign({}, it.decision, { answer: b.action });
+          if (it) {
+            Object.assign(it, { state: 'closed', closed_by: 'user', closed_at: new Date().toISOString() });
+            if (b.action) it.decision = Object.assign({}, it.decision, { answer: b.action });
             inboxData.closed = [it].concat(inboxData.closed || []);
           }
           inboxData.open = (inboxData.open || []).filter(it => it.id !== b.id);
@@ -1484,15 +1490,22 @@ function startMockServer(overrides = {}) {
       const listed = overrides.fronts && (overrides.fronts.fronts || []).find(f => f.id === id);
       const talk = (overrides.frontTalk || {})[id] || (listed ? { front: listed, sessions: listed.members || [], entries: [] } : null);
       if (!talk) { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '没有这条工作线' })); return; }
-      const all = (talk.entries || []).slice().sort((a, b) => a.time - b.time);
+      // The Planner's questions about the line, as the inbox holds them now.
+      const asked = inboxData
+        ? (inboxData.open || []).concat(inboxData.closed || []).filter(it => it.source === 'ask:front:' + id)
+          .map(it => ({ key: '', kind: 'question', time: Date.parse(it.created), item: it }))
+        : [];
+      const all = (talk.entries || []).concat(asked).sort((a, b) => a.time - b.time);
       const out = { front: talk.front || { id, name: id }, entries: [], has_more: false };
       if (q.has('after')) {
         const after = Number(q.get('after'));
         if (!(after > 0)) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'id、before、after 或 hold 不对' })); return; }
         const news = all.filter(e => e.time >= after);
-        out.entries = news.slice(0, limit);
+        // A question asked before the mark that closed since comes again.
+        const closed = asked.filter(e => e.time < after && e.item.state === 'closed' && Date.parse(e.item.closed_at) >= after);
+        out.entries = closed.concat(news.slice(0, limit));
         out.has_more = news.length > limit;
-        out.mark = out.entries.length ? out.entries[out.entries.length - 1].time : after;
+        out.mark = Math.max(news.length ? out.entries[out.entries.length - 1].time : after, closed.length ? Date.now() : 0);
         if (talk.hold) out.hold = talk.hold;
         // Replies whose turn ended since the mark, written before it: given
         // once, ahead of the news, as the gateway gives a late reply.

@@ -191,11 +191,11 @@ func custodyAct(d CustodyData) (string, bool) {
 	return "", false
 }
 
-// act is the Act journal entry e makes for a line whose sessions are keys
-// and whose own unit is unit, if any.
-func (n *Notes) act(e journal.Entry, keys []string, unit string) (Act, bool) {
+// act is the Act journal entry e makes for line, whose sessions are keys,
+// if any.
+func (n *Notes) act(e journal.Entry, keys []string, line string) (Act, bool) {
 	a := Act{ID: fmt.Sprintf("%s%d", e.Kind, e.TS.UnixNano()), Time: e.TS}
-	if e.Unit == unit {
+	if e.Unit == front.Unit(line) {
 		_, c, ok := front.ChangeOf(e)
 		if !ok {
 			return Act{}, false
@@ -260,13 +260,17 @@ func (n *Notes) act(e journal.Entry, keys []string, unit string) (Act, bool) {
 		if json.Unmarshal(e.Data, &d) != nil || d.ID == "" || d.Event != "open" && d.Event != "close" {
 			return Act{}, false
 		}
-		// The Planner's question about a session is its own unit's item,
-		// about that session (notify.Item.Task).
+		// The Planner's question is its own unit's item: about the line
+		// itself (its source the line's, of no session), or about a session
+		// (notify.Item.Task).
 		key := e.Unit
-		if !mine {
-			if n.cfg.About == nil {
-				return Act{}, false
-			}
+		switch {
+		case mine:
+		case d.Source == front.AskSource(line):
+			key = ""
+		case n.cfg.About == nil:
+			return Act{}, false
+		default:
 			if key = n.cfg.About(d.ID); key == "" || !slices.Contains(keys, key) {
 				return Act{}, false
 			}
@@ -282,6 +286,10 @@ func (n *Notes) act(e journal.Entry, keys []string, unit string) (Act, bool) {
 			if a.Text == "" {
 				a.Text = "一条通知"
 			}
+		case d.ClosedBy == "auto" && d.Reason != "":
+			// A question that expired says why (notify.Expire).
+			a.Text = "已关闭（" + d.Reason + "）"
+			a.Why = title
 		case d.ClosedBy == "auto":
 			a.Text = "已关闭（条件已消失）"
 			a.Why = title
@@ -302,8 +310,8 @@ func (n *Notes) act(e journal.Entry, keys []string, unit string) (Act, bool) {
 // Planner's notes on its sessions, the writes of the ledger about it, the
 // "要你处理" items of its sessions opening and closing, its sessions
 // dispatched and reporting, what custody sent for the user, its tasks
-// marked and put away, and what the user said to it that was handed to the
-// Planner.
+// marked and put away, the Planner's questions about the line itself, and
+// what the user said to it that was handed to the Planner.
 func (n *Notes) Activity(keys []string, line string, now time.Time) []Act {
 	since := now.Add(-ActivityWindow)
 	out := []Act{}
@@ -312,13 +320,12 @@ func (n *Notes) Activity(keys []string, line string, now time.Time) []Act {
 		if err != nil {
 			slog.Warn("line activity: journal read", "line", line, "err", err)
 		}
-		unit := front.Unit(line)
 		// One write of the ledger may journal several entries at one
 		// instant (a report's leftovers): the later ones are numbered, in
 		// the journal's order, which a later read keeps.
 		same := map[string]int{}
 		for _, e := range entries {
-			a, ok := n.act(e, keys, unit)
+			a, ok := n.act(e, keys, line)
 			if !ok {
 				continue
 			}

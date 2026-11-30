@@ -991,6 +991,9 @@ func main() {
 	})
 	// A watch line the Planner held goes out as its session stands then.
 	plannerAgent.SetWatchNow(actions.WatchNow)
+	// A line that ended, or that the user spoke to, has no question left
+	// open about it.
+	wireup.LineAsks(plannerState.Journal, actions.LineOver, actions.LineSaid)
 	// The result is judged by the turn's sources before the ledger lets go
 	// of a request carried over from the last run.
 	resultSink := func(key, text string) {

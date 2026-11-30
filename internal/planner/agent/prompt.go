@@ -14,8 +14,8 @@ import (
 // (promptFresh; on a CLI without that flag it changes its shift); the back
 // starts over on it.
 const (
-	PromptVersionFront = 31
-	PromptVersionBack  = 33
+	PromptVersionFront = 32
+	PromptVersionBack  = 34
 )
 
 // memoryList is the auto-memory indexes as a prompt lists them, one a line.

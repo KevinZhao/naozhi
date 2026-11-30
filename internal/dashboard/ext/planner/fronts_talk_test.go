@@ -19,6 +19,7 @@ import (
 	"github.com/naozhi/naozhi/internal/datadir"
 	"github.com/naozhi/naozhi/internal/monitor/health"
 	"github.com/naozhi/naozhi/internal/node"
+	"github.com/naozhi/naozhi/internal/notify"
 	"github.com/naozhi/naozhi/internal/planner/agent"
 	"github.com/naozhi/naozhi/internal/planner/front"
 	"github.com/naozhi/naozhi/internal/planner/journal"
@@ -659,5 +660,84 @@ func TestHandleFrontsMembers(t *testing.T) {
 	slices.Sort(loose)
 	if len(got.Fronts) != 0 || !slices.Equal(loose, []string{kYours, kLive, kLoose}) {
 		t.Errorf("after the line ended: fronts %+v loose %q", got.Fronts, loose)
+	}
+}
+
+// rigClock is the inbox's clock over the rig's.
+type rigClock struct{ r *lineRig }
+
+func (c rigClock) Now() time.Time    { return c.r.now }
+func (rigClock) Mono() time.Duration { return 0 }
+
+// The Planner's questions about a line stand in its conversation (D151), at
+// the time each was asked, as the inbox holds them: open with its answers,
+// or closed with the one picked. Another line's, and a question about no
+// line, are not the line's. One the reader has open comes again with the
+// news once it was answered, though it was asked before the mark.
+func TestHandleFrontTalkQuestions(t *testing.T) {
+	r := newLineRig(t)
+	inbox := notify.New(notify.Config{Clock: rigClock{r}, System: func(string, string) error { return nil }})
+	inbox.HandleDecisions("ask", func(notify.Item, notify.Action) error { return nil })
+	r.h.SetInbox(inbox)
+	ask := func(source, title string) notify.Item {
+		t.Helper()
+		it, opened := inbox.Add(notify.Item{Kind: notify.KindQuestion, Unit: sessionkey.PlannerMainKey, Title: title, Why: "退掉每月省 40%", Source: source,
+			Decision: &notify.Decision{Handler: "ask", Actions: []notify.Action{"退掉", "先不动"}}})
+		if !opened {
+			t.Fatalf("%s not opened", title)
+		}
+		return it
+	}
+	h := time.Hour
+	r.router.records[kLive] = Record{Entries: []clievent.EventEntry{
+		{Type: "user", Time: r.ms(3 * h), Summary: "查一下账单", UUID: "u1"},
+		{Type: "text", Time: r.ms(3*h - time.Minute), Summary: "多出 3 台实例", UUID: "t1"},
+		{Type: "result", Time: r.ms(3*h - 2*time.Minute)},
+	}}
+	now := r.now
+	r.now = now.Add(-2 * h)
+	card := ask(front.AskSource("cost"), "多出的 3 台实例退不退？")
+	ask(front.AskSource("trip"), "航班改不改签？")
+	ask("ask:r1", "今天发版吗？")
+	r.now = now
+
+	resp, code := r.talk(t, "id=cost")
+	if code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+	want := []string{"user " + kLive + " 查一下账单", "reply " + kLive + " 多出 3 台实例", "question  "}
+	if got := lines(resp.Entries); !slices.Equal(got, want) {
+		t.Fatalf("entries = %q, want %q", got, want)
+	}
+	q := resp.Entries[2]
+	if q.Item == nil || q.Item.ID != card.ID || q.Item.State != notify.StateOpen || q.Time != card.Created.UnixMilli() ||
+		!slices.Equal(q.Item.Decision.Actions, []notify.Action{"退掉", "先不动"}) || q.Item.Why != "退掉每月省 40%" {
+		t.Errorf("question entry = %+v, want the open card at the time it was asked", q)
+	}
+
+	// Nothing new: the open question, asked before the mark, is not given again.
+	if news, _ := r.talk(t, fmt.Sprintf("id=cost&after=%d", resp.Mark)); len(news.Entries) != 0 {
+		t.Fatalf("news with nothing changed = %q", lines(news.Entries))
+	}
+	// Answered since the mark: it comes again, closed, with what was picked.
+	r.now = now.Add(time.Minute)
+	if err := inbox.Decide(card.ID, "退掉"); err != nil {
+		t.Fatal(err)
+	}
+	r.now = now.Add(2 * time.Minute)
+	news, _ := r.talk(t, fmt.Sprintf("id=cost&after=%d", resp.Mark))
+	if len(news.Entries) != 1 || news.Entries[0].Kind != TalkQuestion || news.Entries[0].Item.ID != card.ID ||
+		news.Entries[0].Item.State != notify.StateClosed || news.Entries[0].Item.Decision.Answer != "退掉" {
+		t.Fatalf("news after the answer = %+v, want the card closed with its answer", news.Entries)
+	}
+	// And not once more from the mark after that.
+	r.now = now.Add(3 * time.Minute)
+	if again, _ := r.talk(t, fmt.Sprintf("id=cost&after=%d", news.Mark)); len(again.Entries) != 0 {
+		t.Errorf("news from the later mark = %q, want none", lines(again.Entries))
+	}
+	// A fresh read shows it as it stands.
+	fresh, _ := r.talk(t, "id=cost")
+	if n := len(fresh.Entries); n != 3 || fresh.Entries[2].Item.Decision.Answer != "退掉" {
+		t.Errorf("a fresh read = %+v", fresh.Entries)
 	}
 }

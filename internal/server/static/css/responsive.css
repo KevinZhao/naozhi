@@ -130,7 +130,7 @@
   .pl-thing-title{flex-direction:column;gap:0;justify-content:center}
   .pl-thing-title b{max-width:100%}
   .pl-thing-where{max-width:100%}
-  .tt-sep,.tt-brief,.tt-sys{max-width:100%;padding:0 12px}
+  .tt-sep,.tt-brief,.tt-sys,.tt-q{max-width:100%;padding:0 12px}
   .pl-panel{position:fixed;inset:0;z-index:var(--nz-z-drawer);flex:none;border-left:0;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
   body.nz-split-open .pl-panel{display:none}
   /* 交给 alone, on one line: the input box keeps the width. */

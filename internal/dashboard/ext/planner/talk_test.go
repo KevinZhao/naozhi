@@ -176,7 +176,7 @@ func TestMergeTalk(t *testing.T) {
 		Entries: slices.Concat(turn(2000, "二"), []clievent.EventEntry{ev(4000, clievent.KindUser, "四"), ev(4001, clievent.KindText, "还在做")}),
 		More:    true, Running: true}}
 	notes := []note.Note{{ID: "n1", Key: "task:a", Time: time.UnixMilli(2500), Kind: note.KindPlanner, Text: "差额 3 元"}}
-	v := mergeTalk([]talkRecord{a, b}, notes, nil)
+	v := mergeTalk([]talkRecord{a, b}, notes, nil, nil)
 	want := []string{"task:a@01.000", "task:a@01.001", "task:b@02.000", "task:b@02.001", "task:a@02.500", "task:a@03.000", "task:a@03.001", "task:b@04.000"}
 	if got := times(v.entries); !slices.Equal(got, want) {
 		t.Fatalf("merged = %q\nwant %q", got, want)
@@ -199,7 +199,7 @@ func TestMergeTalk(t *testing.T) {
 	v = mergeTalk([]talkRecord{{key: "task:a", Record: Record{Entries: []clievent.EventEntry{
 		ev(5000, clievent.KindUser, "五"), whole, ev(5002, clievent.KindResult, ""),
 		ev(6000, clievent.KindUser, "六"), head, ev(6002, clievent.KindResult, ""),
-	}}}}, nil, nil)
+	}}}}, nil, nil, nil)
 	if len(v.entries) != 4 || v.entries[1].Cut || !v.entries[3].Cut || v.entries[3].Kind != TalkReply || v.entries[2].Cut {
 		t.Errorf("cut marks = %v %v %v %v, want only the reply cut to the cap", v.entries[0].Cut, v.entries[1].Cut, v.entries[2].Cut, v.entries[3].Cut)
 	}
@@ -270,16 +270,16 @@ func TestLateReplies(t *testing.T) {
 	b := talkRecord{key: "task:b", Record: Record{Entries: []clievent.EventEntry{
 		ev(1500, clievent.KindUser, "问"), ev(1501, clievent.KindAskQuestion, "哪个？"), ev(2500, clievent.KindText, "停在这里，没有结果"),
 	}}}
-	late := lateReplies(mergeTalk([]talkRecord{a, b}, nil, nil), 4000)
+	late := lateReplies(mergeTalk([]talkRecord{a, b}, nil, nil, nil), 4000)
 	if got := lines(late); !slices.Equal(got, []string{"reply task:a 拖到后面才收尾", "reply task:b 停在这里，没有结果"}) {
 		t.Errorf("late replies = %q", got)
 	}
 	// Still running, the last text is no reply yet and not late either.
 	b.Running = true
-	if got := lines(lateReplies(mergeTalk([]talkRecord{a, b}, nil, nil), 4000)); !slices.Equal(got, []string{"reply task:a 拖到后面才收尾"}) {
+	if got := lines(lateReplies(mergeTalk([]talkRecord{a, b}, nil, nil, nil), 4000)); !slices.Equal(got, []string{"reply task:a 拖到后面才收尾"}) {
 		t.Errorf("late replies with a turn running = %q", got)
 	}
-	if got := lateReplies(mergeTalk([]talkRecord{a}, nil, nil), 5001); len(got) != 0 {
+	if got := lateReplies(mergeTalk([]talkRecord{a}, nil, nil, nil), 5001); len(got) != 0 {
 		t.Errorf("late replies past the turn's end = %q", lines(got))
 	}
 }

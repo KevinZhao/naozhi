@@ -44,9 +44,6 @@ const (
 	maxPRLinks = 3
 	// maxTidy is how many sessions the morning tidy lists.
 	maxTidy = 30
-	// askFrontSource opens the source of a question the Planner asks about
-	// a line of work (§15.24, D151: "ask:front:<line ID>").
-	askFrontSource = "ask:front:"
 )
 
 // ref is a unit as a brief line shows it.
@@ -494,7 +491,7 @@ func (b *Briefer) gather(since, now time.Time) input {
 			case it.Kind.WaitsOnUser():
 				// The line it is about: the one a question names, else the
 				// one its session is of.
-				if id, ok := strings.CutPrefix(it.Source, askFrontSource); ok {
+				if id, ok := front.AskLine(it.Source); ok {
 					item.Thing = lineByID[id]
 				}
 				item.Thing = cmp.Or(item.Thing, lineOf[it.Task], lineOf[it.Unit])
