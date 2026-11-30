@@ -1,8 +1,10 @@
 // E2E: an ask naming a task expires (planner RFC §15.14 ④, D115): once you
 // wrote to the task's session yourself or the task is done, the question
-// closes without an answer. 等你 keeps it a while as a quiet card saying
-// why, with no answer to press, counted nowhere; an answer that comes too
-// late is refused with that reason, and the card turns into the expired one.
+// closes without an answer. One whose task is done 等你 keeps a while as a
+// card saying why, with no answer to press, counted nowhere; one you wrote to
+// the session about is cleared (quiet), as a line's question you spoke to
+// is. An answer that comes too late is refused with that reason, and the
+// card turns into the expired one.
 // Desktop and phone width.
 const { test, expect } = require('@playwright/test');
 const { startMockServer, defaultSessions } = require('./mock-server');
@@ -25,8 +27,14 @@ function inbox() {
     closed: [
       {
         id: 'in_done', kind: 'question', level: 'timely', unit: PLANNER, task: TASK, title: 'iso 录音怎么处理？', why: 'Planner 问你',
-        created: iso(now - 30 * 60000), state: 'closed', closed_by: 'auto', closed_at: iso(now - 25 * 60000), closed_why: '你已在会话里处理',
+        created: iso(now - 30 * 60000), state: 'closed', closed_by: 'auto', closed_at: iso(now - 25 * 60000), closed_why: '任务已完成',
         source: 'ask:done', decision: { handler: 'ask', actions: ['清理掉并提交'] },
+      },
+      // You wrote to the session yourself: cleared, not shown.
+      {
+        id: 'in_said', kind: 'question', level: 'timely', unit: PLANNER, task: TASK, title: 'iso 要不要补文档？', why: 'Planner 问你',
+        created: iso(now - 15 * 60000), state: 'closed', closed_by: 'auto', closed_at: iso(now - 10 * 60000), closed_why: '你已在会话里处理',
+        quiet: true, source: 'ask:said', decision: { handler: 'ask', actions: ['补'] },
       },
       // Long past, or answered by you: not shown.
       {
@@ -68,7 +76,8 @@ for (const vp of [{ name: 'desktop', width: 1280, height: 800 }, { name: 'phone'
       const done = expired.first();
       await expect(done).toHaveAttribute('data-id', 'in_done');
       await expect(done.locator('.pl-kind')).toHaveText('提问 · 已过期');
-      await expect(done.locator('.pl-card-why')).toHaveText('你已在会话里处理，不用再回答');
+      await expect(done.locator('.pl-card-why')).toHaveText('任务已完成，不用再回答');
+      await expect(page.locator('#pl-wait .pl-card[data-id="in_said"]')).toHaveCount(0);
       await expect(done.locator('.pl-card-acts, [data-action="planner-inbox-close"]')).toHaveCount(0);
       await expect(done.locator('[data-action="session-select"]')).toHaveAttribute('data-key', TASK);
       await expect(page.locator('#pl-wait-h')).toContainText('1');
