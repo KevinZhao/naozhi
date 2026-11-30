@@ -2007,8 +2007,10 @@ func (r *Runner) dispatch(d Dispatch, words []Words, from string) (string, error
 	wsName := ws.Name
 	if d.Finding != "" {
 		r.cfg.Patrol.Dispatched(d.Finding, key)
-	} else if d.Topic != "" && r.cfg.Habit != nil {
-		// The patrol's own tasks are no habit of the user's.
+	} else if d.Topic != "" && from == r.cfg.Planner && r.cfg.Habit != nil {
+		// Neither the patrol's own tasks nor what the back dispatched on a
+		// report or a receipt are a habit of the user's: the card says they
+		// asked for it, and its answer starts a turn of theirs in the front.
 		r.cfg.Habit.Dispatched(ws.ID, d.Topic, d.Title, key)
 	}
 	line, front, frontName, miss := r.join(key, d, len(words) > 0)

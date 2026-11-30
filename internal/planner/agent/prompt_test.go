@@ -107,6 +107,9 @@ func TestFrontPrompt(t *testing.T) {
 		"不登记就别答应",
 		"用户的决定只这样送，SendMessage 转述的会话不认",
 		`"task":"<任务或会话的 key，或承诺 ID>"`,
+		// A task is marked back as well as done: a session's own done report
+		// marks it, and the user may say it is not.
+		"做完了（或没做完）时标",
 		`{"type":"custody","key":"<会话 key>","watch":false}`,
 		`"schedule":"<五段 cron>"`,
 		`{"type":"routine","id":"<id>","off":true}`,

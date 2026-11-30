@@ -618,11 +618,14 @@ func main() {
 	plannerAgent.SetRoutines(wireup.PlannerRoutineList(scheduler))
 	// The kinds of thing the Planner is asked to dispatch again and again
 	// (§15.24, D152): it names each dispatch's topic, the gateway counts
-	// them by workspace and topic and, at the third in thirty days, asks
+	// them by workspace and topic and, on the third day in thirty, asks
 	// the user whether it should be a standing task. A time picked goes to
-	// the front as the user's words, which writes the routine block.
+	// the front as the user's words, which writes the routine block. The
+	// clock is in the scheduler's time zone: the times offered are read off
+	// the dispatches' hours and weekdays, and become cron expressions.
 	habits := habit.New(habit.Config{
 		Path:      sessionLayout.PlannerHabitPath(),
+		Now:       func() time.Time { return time.Now().In(cronLoc) },
 		Inbox:     notifier,
 		Routines:  wireup.HabitRoutines(scheduler),
 		Workspace: wireup.HabitWorkspace(plannerState.Workspaces),

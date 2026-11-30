@@ -1,5 +1,5 @@
 // Package habit counts the dispatches the Planner gave a topic and, once one
-// topic of one workspace came up three times in thirty days, asks the user
+// topic of one workspace came up on three days in thirty, asks the user
 // whether it should be a standing task (docs/rfc/planner.md §15.24, D152).
 //
 // The Planner only names the kind of thing a dispatch is, by a short name it
@@ -29,7 +29,8 @@ import (
 const Version = 1
 
 const (
-	// Times dispatches of one topic within Window are a habit.
+	// Times dispatches of one topic within Window are a habit, a day's
+	// counting once.
 	Times  = 3
 	Window = 30 * 24 * time.Hour
 	// Quiet is how long a topic put to the user is not put to them again:
@@ -41,10 +42,9 @@ const (
 	// LabelNo is the answer that turns the standing task down.
 	LabelNo notify.Action = "不用"
 
-	// maxRuns bounds one topic's dispatches kept, maxTopics the topics, the
-	// least lately used going first: a Planner that names a new topic every
-	// time cannot grow the file.
-	maxRuns   = 20
+	// maxTopics bounds the topics kept, the least lately used going first: a
+	// Planner that names a new topic every time cannot grow the file. One
+	// topic's dispatches are at most one a day of Window.
 	maxTopics = 200
 	maxBytes  = 1 << 20
 	// usedMax is how many topics Recent lists: the list rides in the
@@ -68,7 +68,7 @@ func Name(s string) string {
 	return s
 }
 
-// Run is one dispatch of a topic.
+// Run is a day's dispatch of a topic: the latest, when the day had several.
 type Run struct {
 	At    time.Time `json:"at"`
 	Title string    `json:"title"`
@@ -106,8 +106,10 @@ type Inbox interface {
 type Config struct {
 	// Path is habit.json; "" keeps the counts in memory.
 	Path string
-	// Now is the wall clock; nil is time.Now. Its location is the user's:
-	// the times offered are read off the hours of the dispatches in it.
+	// Now is the wall clock; nil is time.Now. Its location is the one the
+	// standing tasks run in (cron.timezone): the days are told apart and the
+	// times offered read off the dispatches' hours and weekdays in it, and
+	// the schedule the Planner is told to write is read in it again.
 	Now func() time.Time
 	// Inbox takes the question; nil asks none.
 	Inbox Inbox
@@ -162,10 +164,12 @@ func New(cfg Config) *Habits {
 }
 
 // Dispatched counts one dispatch of topic (a Name) in workspace: session key,
-// titled title. The one that makes the topic a habit puts the question to
-// the user, unless they were asked or said no within Quiet, or a standing
-// task of that name is there already. Nothing here fails: the session is
-// already on its way.
+// titled title. A day's dispatches of a topic are one time, the latest
+// standing for the day: three sessions sent out by one reply, or a task sent
+// again after it failed, are the user asking once. The one that makes the
+// topic a habit puts the question to the user, unless they were asked or
+// said no within Quiet, or a standing task of that name is there already.
+// Nothing here fails: the session is already on its way.
 func (h *Habits) Dispatched(workspace, topic, title, key string) {
 	if h == nil || topic == "" {
 		return
@@ -177,7 +181,12 @@ func (h *Habits) Dispatched(workspace, topic, title, key string) {
 		return
 	}
 	t := h.topicLocked(workspace, topic)
-	t.Runs = append(t.Runs, Run{At: now, Title: title, Key: key})
+	run := Run{At: now, Title: title, Key: key}
+	if n := len(t.Runs); n > 0 && dayOf(t.Runs[n-1].At, now.Location()) == dayOf(now, now.Location()) {
+		t.Runs[n-1] = run
+	} else {
+		t.Runs = append(t.Runs, run)
+	}
 	h.saveLocked(now)
 	// saveLocked may have moved the topic.
 	t = h.topicLocked(workspace, topic)
@@ -197,6 +206,9 @@ func (h *Habits) Dispatched(workspace, topic, title, key string) {
 	h.saveLocked(now)
 	h.mu.Unlock()
 }
+
+// dayOf is the calendar day at falls on in loc.
+func dayOf(at time.Time, loc *time.Location) string { return at.In(loc).Format(time.DateOnly) }
 
 // topicLocked is workspace's topic, made when it is new. The pointer holds
 // until the next save.
@@ -227,9 +239,6 @@ func (h *Habits) pruneLocked(now time.Time) {
 	for i := range h.topics {
 		t := &h.topics[i]
 		t.Runs = slices.DeleteFunc(t.Runs, func(r Run) bool { return now.Sub(r.At) > Window })
-		if n := len(t.Runs); n > maxRuns {
-			t.Runs = slices.Delete(t.Runs, 0, n-maxRuns)
-		}
 	}
 	h.topics = slices.DeleteFunc(h.topics, func(t Topic) bool { return len(t.Runs) == 0 && !t.quiet(now) })
 	if n := len(h.topics); n > maxTopics {
@@ -322,13 +331,13 @@ var weekdays = [...]string{"周日", "周一", "周二", "周三", "周四", "�
 // offers are the two times the card puts forward, read off the last Times
 // dispatches in loc. The hour is the part of the day they all fell in (9:00
 // for mornings, 14:00 for afternoons, 20:00 for evenings), 9:00 when they
-// did not agree. Dispatches on one weekday of three different weeks are a
-// weekly thing, offered first with every working day second; anything else
-// is offered every working day, then Mondays.
+// did not agree. Dispatches all on one weekday (they are a day apart at the
+// least, so of three weeks) are a weekly thing, offered first with every
+// working day second; anything else is offered every working day, then
+// Mondays.
 func offers(runs []Run, loc *time.Location) [2]offer {
 	runs = runs[max(len(runs)-Times, 0):]
 	hour, day, weekly := 9, time.Monday, len(runs) == Times
-	days := map[string]bool{}
 	for i, r := range runs {
 		at := r.At.In(loc)
 		h := 9
@@ -344,8 +353,7 @@ func offers(runs []Run, loc *time.Location) [2]offer {
 		if h != hour {
 			hour = 9
 		}
-		weekly = weekly && at.Weekday() == day && !days[at.Format(time.DateOnly)]
-		days[at.Format(time.DateOnly)] = true
+		weekly = weekly && at.Weekday() == day
 	}
 	every := offer{fmt.Sprintf("每个工作日 %d:00", hour), fmt.Sprintf("0 %d * * 1-5", hour)}
 	on := func(d time.Weekday) offer {
@@ -405,7 +413,9 @@ func (h *Habits) handover(p payload, question, pick, cron string) string {
 	}
 	h.mu.Unlock()
 	var b strings.Builder
-	fmt.Fprintf(&b, "网关问用户：%s 用户的回答：%s。\n", textutil.QuoteData(question), pick)
+	// The page reads the first sentence back as the user's bubble
+	// (planner_layers.js ANSWER_RE).
+	fmt.Fprintf(&b, "网关问用户：%s，用户的回答：%s。\n", textutil.QuoteData(question), pick)
 	fmt.Fprintf(&b, "这类事是工作区 %s（%s）里你派活时 topic 写 %s 的那些", textutil.QuoteData(h.workspace(p.Workspace)), p.Workspace, p.Topic)
 	if len(runs) > 0 {
 		b.WriteString("，最近几次：\n")
@@ -424,8 +434,8 @@ func (h *Habits) handover(p payload, question, pick, cron string) string {
 	return b.String()
 }
 
-// Used is a topic as the Planner's snapshot lists it: how often it was
-// dispatched in the last Window, and what the latest one was called.
+// Used is a topic as the Planner's snapshot lists it: on how many days it
+// was dispatched in the last Window, and what the latest one was called.
 type Used struct {
 	Topic string
 	Title string
@@ -434,7 +444,8 @@ type Used struct {
 
 // Recent are the topics dispatched within Window, the latest used first, at
 // most usedMax: the Planner names a thing of the same kind by the name it
-// used before.
+// used before. A name two workspaces used is listed once, counted together:
+// the list is of names, and has no room to say one twice.
 func (h *Habits) Recent() []Used {
 	if h == nil {
 		return nil
@@ -449,9 +460,21 @@ func (h *Habits) Recent() []Used {
 	var all []used
 	for _, t := range h.topics {
 		runs := slices.DeleteFunc(slices.Clone(t.Runs), func(r Run) bool { return now.Sub(r.At) > Window })
-		if n := len(runs); n > 0 {
-			all = append(all, used{Used{Topic: t.Topic, Title: runs[n-1].Title, N: n}, runs[n-1].At})
+		n := len(runs)
+		if n == 0 {
+			continue
 		}
+		u := used{Used{Topic: t.Topic, Title: runs[n-1].Title, N: n}, runs[n-1].At}
+		i := slices.IndexFunc(all, func(o used) bool { return o.Topic == t.Topic })
+		if i < 0 {
+			all = append(all, u)
+			continue
+		}
+		u.N += all[i].N
+		if all[i].at.After(u.at) {
+			u.Title, u.at = all[i].Title, all[i].at
+		}
+		all[i] = u
 	}
 	slices.SortStableFunc(all, func(a, b used) int { return b.at.Compare(a.at) })
 	var out []Used

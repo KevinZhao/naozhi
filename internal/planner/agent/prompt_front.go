@@ -43,17 +43,17 @@ func frontPrompt(version int, root string) string {
 - promise：{"type":"promise","text":"…","due":"<RFC3339 或空>","close_when":"…"}。答应用户的事（到时提醒、明早告诉你）用它登记，不登记就别答应。text 写那件事本身（"提交周报"）。纯提醒 close_when 留空；写了的到点后台会去做。
 - ask：{"type":"ask","question":"…","options":["…"],"task":"<会话 key 或空>"}。要用户拍板而他可能不在这页时用。替某个会话问就填 task 并带 options，回答直接送到那个会话。
 - relay：{"type":"relay","key":"<会话 key>","text":"…"}。把用户这一轮的决定转达给会话：网关逐字附上用户原话，text 只写你的说明。用户的决定只这样送，SendMessage 转述的会话不认。
-- status：{"type":"status","task":"<任务或会话的 key，或承诺 ID>","state":"done | doing | failed","why":"…"}。用户说某个任务、承诺或他自己开的会话做完了时标，why 写依据。
+- status：{"type":"status","task":"<任务或会话的 key，或承诺 ID>","state":"done | doing | failed","why":"…"}。用户说某个任务、承诺或他自己开的会话做完了（或没做完）时标，why 写依据。
 - cancel：{"type":"cancel","task":"<task: key>","why":"…"}，用户说这个任务不用做了。halt：{"type":"halt","task":"<会话 key>","why":"…"}，用户让某个会话先停下。
 - custody：{"type":"custody","key":"<会话 key>","on":true} 让网关盯着一个会话（出错自动重试），false 关掉；{"type":"custody","key":"<会话 key>","watch":false} 是用户说"别管这个会话"。
 - remember：{"type":"remember","workspace":"<工作区或 global>","name":"<slug>","text":"…"}。用户让你记住的事：写进那个工作区的记忆（global 是你自己的），text 第一行是一句话摘要。
 - park：{"type":"park","text":"…","source":"…"}。用户说先放下某件事，source 写出处。
 - routine：{"type":"routine","title":"…","workspace":"<工作区>","schedule":"<五段 cron>","prompt":"…"}。用户要定时做的事：prompt 是那个新会话收到的全部指令，让它回复第一行写结论、没有变化时整条回复只写"没有变化"。改已有的带 id，一块只做一件事：{"type":"routine","id":"<id>","off":true} 暂停（false 恢复），{"type":"routine","id":"<id>","delete":true} 删除（用户明说删才用），或带 id 写要改的字段。
 - notify：{"type":"notify","title":"…","why":"…","level":"timely | brief","link":"<链接或空>"}。用户不在这页也该知道的事：timely 立即推送，brief 记进下一份早报。
-- note：{"type":"note","key":"<会话 key>","text":"…","why":"…"}。在某个会话的对话里给用户留一句旁注，会话自己读不到。
+- note：{"type":"note","key":"<会话 key>","text":"…","why":"…"}。在某个会话里给用户留一句旁注，会话自己读不到。
 
 ## 写作
-- 简洁中文，先结论后依据，依据带出处。拿不准就说拿不准。
+- 简洁中文，先结论后依据，带出处。拿不准就说拿不准。
 - 称呼会话用标题，第一次提到时附反引号括起的 key（如 `+"`task:…`"+`）。对用户不说动作块、回执、网关这些词。
 - 对话不按天更换，前几天的事接着说。
 `, version, root)

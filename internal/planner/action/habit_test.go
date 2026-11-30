@@ -6,24 +6,26 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/naozhi/naozhi/internal/notify"
 	"github.com/naozhi/naozhi/internal/planner/habit"
 )
 
 // habitRig is a split Runner whose dispatches the real habits count, over
-// the Runner's own inbox. picked is what a time picked on the card handed
-// the Planner.
+// the Runner's own inbox, on a clock the test moves. picked is what a time
+// picked on the card handed the Planner.
 type habitRig struct {
 	*split
 	h      *habit.Habits
 	path   string
+	now    time.Time
 	picked []string
 }
 
 func newHabitRig(t *testing.T) *habitRig {
 	t.Helper()
-	g := &habitRig{split: newSplit(t), path: filepath.Join(t.TempDir(), "habit.json")}
+	g := &habitRig{split: newSplit(t), path: filepath.Join(t.TempDir(), "habit.json"), now: time.Date(2026, 11, 3, 9, 12, 0, 0, time.UTC)}
 	g.open()
 	return g
 }
@@ -32,6 +34,7 @@ func newHabitRig(t *testing.T) *habitRig {
 func (g *habitRig) open() {
 	g.h = habit.New(habit.Config{
 		Path:  g.path,
+		Now:   func() time.Time { return g.now },
 		Inbox: g.inbox,
 		// What wireup.HabitAnswer and the front session do with it: the
 		// pick starts a turn of the front's whose words are the user's.
@@ -45,11 +48,17 @@ func (g *habitRig) open() {
 	g.r.cfg.Habit = g.h
 }
 
-// dispatch runs a dispatch block of the front's in a turn the user started;
-// extra are more of its fields (`,"topic":"…"`).
+// dispatchBlock is a dispatch block; extra are more of its fields
+// (`,"topic":"…"`).
+func (g *habitRig) dispatchBlock(title, extra string) string {
+	return block(`{"type":"dispatch","workspace":"` + filepath.Base(g.dir) + `","title":"` + title + `","message":"去做"` + extra + `}`)
+}
+
+// dispatch runs a dispatch block of the front's in a turn the user started,
+// a day after the last.
 func (g *habitRig) dispatch(title, extra string) {
-	g.r.handle(reply{key: frontKey, words: []Words{{Text: "做吧"}}, text: block(
-		`{"type":"dispatch","workspace":"` + filepath.Base(g.dir) + `","title":"` + title + `","message":"去做"` + extra + `}`)})
+	g.now = g.now.Add(24 * time.Hour)
+	g.r.handle(reply{key: frontKey, words: []Words{{Text: "做吧"}}, text: g.dispatchBlock(title, extra)})
 }
 
 func (g *habitRig) cards() []notify.Item {
@@ -115,6 +124,58 @@ func TestDispatchTopicCounted(t *testing.T) {
 	}
 	if len(g.spawned) != 7 {
 		t.Errorf("spawned %d sessions, want 7", len(g.spawned))
+	}
+}
+
+// What one day sent out is the user asking once: a reply that dispatches
+// three sessions of one topic, and another the same day, are no habit. Two
+// more days make it one.
+func TestDispatchTopicOneDay(t *testing.T) {
+	g := newHabitRig(t)
+	topic := `,"topic":"unread"`
+	g.r.handle(reply{key: frontKey, words: []Words{{Text: "查三个频道的未读"}}, text: g.dispatchBlock("频道一的未读", topic) +
+		"\n" + g.dispatchBlock("频道二的未读", topic) + "\n" + g.dispatchBlock("频道三的未读", topic)})
+	g.now = g.now.Add(3 * time.Hour)
+	g.r.handle(reply{key: frontKey, words: []Words{{Text: "频道三再查一次"}}, text: g.dispatchBlock("频道三的未读", topic)})
+	if len(g.spawned) != 4 || len(g.cards()) != 0 {
+		t.Fatalf("spawned %d (want 4), cards %d (want none: one day is one time)", len(g.spawned), len(g.cards()))
+	}
+	g.dispatch("查未读", topic)
+	if n := len(g.cards()); n != 0 {
+		t.Fatalf("%d cards on the second day", n)
+	}
+	g.dispatch("查未读", topic)
+	cards := g.cards()
+	if len(cards) != 1 || cards[0].Title != "「查未读」这类事你让我做了 3 次，要不要定时做？" {
+		t.Fatalf("cards on the third day = %+v", cards)
+	}
+}
+
+// The back's dispatches are not the user's asking: they are dispatched as
+// ever and counted by nobody, whatever topic they name.
+func TestDispatchTopicBackNotCounted(t *testing.T) {
+	g := newHabitRig(t)
+	topic := `,"topic":"cost-refresh"`
+	for range habit.Times + 1 {
+		g.now = g.now.Add(24 * time.Hour)
+		g.r.handle(reply{key: backKey, text: g.dispatchBlock("更新费用数据", topic)})
+	}
+	if len(g.spawned) != habit.Times+1 {
+		t.Fatalf("spawned %d sessions, want %d: %q", len(g.spawned), habit.Times+1, g.notes)
+	}
+	if n, used := len(g.cards()), g.h.Recent(); n != 0 || len(used) != 0 {
+		t.Fatalf("the back's dispatches were counted: %d cards, topics %+v", n, used)
+	}
+	// The front's own of the same topic start from none.
+	for range habit.Times - 1 {
+		g.dispatch("更新费用数据", topic)
+	}
+	if n := len(g.cards()); n != 0 {
+		t.Fatalf("%d cards with two dispatches of the front's", n)
+	}
+	g.dispatch("更新费用数据", topic)
+	if n := len(g.cards()); n != 1 {
+		t.Fatalf("%d cards after the front's third, want 1", n)
 	}
 }
 

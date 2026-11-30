@@ -182,6 +182,106 @@ func TestDeclined(t *testing.T) {
 	}
 }
 
+// The ninety days of a "不用" run from the no, not from the question: a card
+// answered two months after it was put keeps the topic quiet past the
+// question's own ninety days.
+func TestDeclinedLater(t *testing.T) {
+	g := newRig(t)
+	for range Times {
+		g.dispatch(1, "更新费用数据")
+	}
+	card := g.cards()[0]
+	g.now = g.now.Add(60 * 24 * time.Hour) // day 63, the question was day 3
+	if err := g.inbox.Decide(card.ID, LabelNo); err != nil {
+		t.Fatal(err)
+	}
+	g.open()
+	g.now = g.now.Add(27 * 24 * time.Hour)
+	for range Times {
+		g.dispatch(1, "更新费用数据") // days 91 to 93
+	}
+	if n := len(g.cards()); n != 0 {
+		t.Fatalf("%d cards 30 days after 不用: only the question's ninety days were kept", n)
+	}
+	// From day 153 the no is up as well; the dispatches before it are long
+	// out of the window.
+	g.now = g.now.Add(59 * 24 * time.Hour)
+	for range Times {
+		g.dispatch(1, "更新费用数据")
+	}
+	if n := len(g.cards()); n != 1 {
+		t.Fatalf("%d cards after the ninety days of the no were up, want 1", n)
+	}
+}
+
+// A topic the user was asked about is remembered for its ninety days though
+// nothing of it was dispatched in thirty: another topic's write does not
+// drop it, and it is not asked about anew.
+func TestAskedKept(t *testing.T) {
+	g := newRig(t)
+	for range Times {
+		g.dispatch(1, "更新费用数据")
+	}
+	if err := g.inbox.Dismiss(g.cards()[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	g.now = g.now.Add(40 * 24 * time.Hour)
+	g.h.Dispatched("ws_1", "other", "别的事", "task:o")
+	g.open()
+	for range Times {
+		g.dispatch(1, "更新费用数据")
+	}
+	if n := len(g.cards()); n != 0 {
+		t.Fatalf("%d cards within ninety days of the question", n)
+	}
+}
+
+// A day's dispatches of a topic are one time, the latest standing for the
+// day, and the day is the clock's own: recorded on another clock (the
+// standing tasks' time zone changed), the days, the weekday and the hour
+// are read where the clock is now.
+func TestOneDayOnce(t *testing.T) {
+	g := newRig(t)
+	g.dispatch(0, "频道一的未读")
+	for _, title := range []string{"频道二的未读", "频道三的未读", "频道三的未读 再来"} {
+		g.now = g.now.Add(time.Hour)
+		g.h.Dispatched("ws_1", "cost-refresh", title, "task:"+title)
+	}
+	if n := len(g.cards()); n != 0 {
+		t.Fatalf("%d cards for four dispatches of one day", n)
+	}
+	if got := g.h.Recent(); !slices.Equal(got, []Used{{"cost-refresh", "频道三的未读 再来", 1}}) {
+		t.Errorf("recent = %+v, want the day counted once under its latest title", got)
+	}
+
+	// Sunday 23:30 and Monday 00:30 UTC are one Monday morning in +08:00.
+	g = newRig(t)
+	g.now = time.Date(2026, 11, 1, 23, 30, 0, 0, time.UTC)
+	g.dispatch(0, "更新费用数据")
+	g.dispatch(7, "更新费用数据")
+	if got := g.h.Recent(); len(got) != 1 || got[0].N != 2 {
+		t.Fatalf("recent = %+v, want two days", got)
+	}
+	cst := start.Location()
+	g.now = g.now.Add(time.Hour).In(cst)
+	g.open()
+	g.h.Dispatched("ws_1", "cost-refresh", "更新费用数据", "task:b")
+	if got := g.h.Recent(); len(got) != 1 || got[0].N != 2 {
+		t.Fatalf("recent = %+v: the same morning on the new clock was counted as another day", got)
+	}
+	g.dispatch(7, "更新费用数据")
+	cards := g.cards()
+	if len(cards) != 1 {
+		t.Fatalf("%d cards after three Mondays, want 1", len(cards))
+	}
+	if want := []notify.Action{"每周一 9:00", "每个工作日 9:00", LabelNo}; !slices.Equal(cards[0].Decision.Actions, want) {
+		t.Errorf("answers = %q, want %q", cards[0].Decision.Actions, want)
+	}
+	if cards[0].Why != "工作区 账务：11-02 07:30、11-09 08:30、11-16 08:30" {
+		t.Errorf("why = %q", cards[0].Why)
+	}
+}
+
 // A standing task that bears the name of the topic or of one of its
 // dispatches is the answer already; gone, the next dispatch asks.
 func TestNamedRoutine(t *testing.T) {
@@ -230,8 +330,12 @@ func TestPick(t *testing.T) {
 	if rest != card.Title+"|每周一 9:00" {
 		t.Errorf("question|words = %q", rest)
 	}
+	// The first sentence is the one the page shows as the user's bubble.
+	if want := "网关问用户：「『更新费用数据』这类事你让我做了 3 次，要不要定时做？」，用户的回答：每周一 9:00。\n这类事是"; !strings.HasPrefix(text, want) {
+		t.Errorf("the hand-over starts %q, want %q", text[:min(len(text), len(want))], want)
+	}
 	for _, want := range []string{
-		"用户的回答：每周一 9:00。", "workspace 填 ws_1，schedule 写 0 9 * * 1，", "工作区 「账务」（ws_1）", "topic 写 cost-refresh",
+		"workspace 填 ws_1，schedule 写 0 9 * * 1，", "工作区 「账务」（ws_1）", "topic 写 cost-refresh",
 		"- 11-04 09:12 「更新费用数据」（task:更新费用数据）", "用 routine 块把它建成例行任务",
 	} {
 		if !strings.Contains(text, want) {
@@ -272,9 +376,6 @@ func TestOffers(t *testing.T) {
 			[2]offer{{"每周五 14:00", "0 14 * * 5"}, {"每个工作日 14:00", "0 14 * * 1-5"}}},
 		{"three Sundays", []Run{at(1, 9), at(8, 9), at(15, 9)},
 			[2]offer{{"每周日 9:00", "0 9 * * 0"}, {"每个工作日 9:00", "0 9 * * 1-5"}}},
-		// One day's three are no weekly thing.
-		{"one day", []Run{at(6, 9), at(6, 10), at(6, 11)},
-			[2]offer{{"每个工作日 9:00", "0 9 * * 1-5"}, {"每周一 9:00", "0 9 * * 1"}}},
 		// Only the last three are read.
 		{"the last three", []Run{at(2, 22), at(3, 9), at(4, 10), at(6, 8)},
 			[2]offer{{"每个工作日 9:00", "0 9 * * 1-5"}, {"每周一 9:00", "0 9 * * 1"}}},
@@ -364,6 +465,27 @@ func TestBrokenFile(t *testing.T) {
 			t.Errorf("recent = %+v, want nothing counted", got)
 		}
 	})
+	// A card put before the file became one this build cannot read still
+	// takes its "不用", which is written nowhere.
+	t.Run("newer, then no", func(t *testing.T) {
+		g := two(t)
+		g.dispatch(1, "更新费用数据")
+		card := g.cards()[0]
+		newer := []byte(`{"v":99,"topics":[]}`)
+		if err := os.WriteFile(g.path, newer, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		g.open()
+		if err := g.inbox.Decide(card.ID, LabelNo); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(g.path); string(got) != string(newer) {
+			t.Errorf("a newer build's file was overwritten: %s", got)
+		}
+		if n := len(g.cards()); n != 0 {
+			t.Errorf("%d cards after 不用", n)
+		}
+	})
 	t.Run("unreadable", func(t *testing.T) {
 		g := two(t)
 		if err := os.Remove(g.path); err != nil {
@@ -389,30 +511,31 @@ func TestBrokenFile(t *testing.T) {
 }
 
 // Recent lists the topics of the last thirty days, the latest used first,
-// each with its count and its latest title, five at most.
+// each with the days it was dispatched on and its latest title, five at
+// most; a name two workspaces used is one entry, counted together under the
+// latest title of the two.
 func TestRecent(t *testing.T) {
 	g := newRig(t)
 	g.h.Dispatched("ws_1", "old", "很久以前", "task:o")
 	g.now = g.now.Add(Window + time.Hour)
-	for i, topic := range []string{"a", "b", "c", "d", "e", "f"} {
-		g.now = g.now.Add(time.Minute)
+	for _, topic := range []string{"a", "b", "c", "d", "e", "f"} {
+		g.now = g.now.Add(24 * time.Hour)
 		g.h.Dispatched("ws_1", topic, "标题"+topic, "task:"+topic)
-		if i == 0 {
-			g.h.Dispatched("ws_1", topic, "标题 a2", "task:a2")
-		}
 	}
-	g.now = g.now.Add(time.Minute)
+	g.now = g.now.Add(24 * time.Hour)
 	g.h.Dispatched("ws_1", "b", "标题 b2", "task:b2")
+	g.h.Dispatched("ws_2", "d", "别处的 d", "task:d2")
+	g.now = g.now.Add(time.Minute)
+	g.h.Dispatched("ws_2", "b", "别处的 b", "task:b3")
 	got := g.h.Recent()
-	want := []Used{{"b", "标题 b2", 2}, {"f", "标题f", 1}, {"e", "标题e", 1}, {"d", "标题d", 1}, {"c", "标题c", 1}}
+	want := []Used{{"b", "别处的 b", 3}, {"d", "别处的 d", 2}, {"f", "标题f", 1}, {"e", "标题e", 1}, {"c", "标题c", 1}}
 	if !slices.Equal(got, want) {
 		t.Errorf("recent = %+v, want %+v", got, want)
 	}
 }
 
 // A Planner that names a new topic every time does not grow the file: the
-// topics are capped, the least lately used going first, and so are one
-// topic's dispatches.
+// topics are capped, the least lately used going first.
 func TestBounded(t *testing.T) {
 	g := newRig(t)
 	g.h.cfg.Path = "" // in memory: 200 atomic writes are slow
@@ -421,17 +544,12 @@ func TestBounded(t *testing.T) {
 		g.now = g.now.Add(time.Second)
 		g.h.Dispatched("ws_1", "t"+strings.Repeat("x", i%7)+string(rune('a'+i%26))+strings.Repeat("y", i/26), "标题", "")
 	}
-	for range maxRuns + 5 {
-		g.now = g.now.Add(time.Second)
-		g.h.Dispatched("ws_1", "busy", "标题", "")
-	}
 	g.h.mu.Lock()
 	defer g.h.mu.Unlock()
-	if n := len(g.h.topics); n > maxTopics {
+	if n := len(g.h.topics); n != maxTopics {
 		t.Errorf("%d topics kept, cap %d", n, maxTopics)
 	}
-	i := slices.IndexFunc(g.h.topics, func(t Topic) bool { return t.Topic == "busy" })
-	if i < 0 || len(g.h.topics[i].Runs) != maxRuns {
-		t.Errorf("busy topic: %d, want %d dispatches kept", i, maxRuns)
+	if first := g.h.topics[0].Topic; first != "txxxk" {
+		t.Errorf("the oldest topic kept is %q, want the eleventh named", first)
 	}
 }

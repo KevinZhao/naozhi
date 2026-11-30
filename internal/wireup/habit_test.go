@@ -44,10 +44,11 @@ func TestHabitAnswer(t *testing.T) {
 	h := habit.New(habit.Config{Now: clock, Inbox: inbox, Workspace: HabitWorkspace(reg), Answer: HabitAnswer(planner, clock), Routines: HabitRoutines(nil)})
 	inbox.HandleDecisions(habit.Handler, h.Decide)
 	for range habit.Times {
+		now = now.Add(24 * time.Hour)
 		h.Dispatched(w.ID, "cost-refresh", "更新费用数据", "task:ab12")
 	}
 	open, _ := inbox.List(0)
-	if len(open) != 1 || open[0].Why != "工作区 "+w.Name+"：11-17 09:20、11-17 09:20、11-17 09:20" {
+	if len(open) != 1 || open[0].Why != "工作区 "+w.Name+"：11-18 09:20、11-19 09:20、11-20 09:20" {
 		t.Fatalf("open = %+v", open)
 	}
 	card := open[0]
