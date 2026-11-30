@@ -64,7 +64,7 @@ func TestNoteWritten(t *testing.T) {
 		{"user turn", "", []Words{said}},
 		{"receipt turn", "", nil},
 		{"scout turn", "巡检", nil},
-		{"lookup turn", "网页查询结果", nil},
+		{"briefing turn", "会前简报", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rig := newNoteRig(t)
@@ -215,7 +215,7 @@ func TestNoteParse(t *testing.T) {
 		{`{"type":"note","key":"planner:main","text":"t","why":"w"}`, "不能是 planner:main 或一次性会话"},
 		{`{"type":"note","key":"planner:bg","text":"t","why":"w"}`, "不能是 planner:main 或一次性会话"},
 		{`{"type":"note","key":"scout:r1","text":"t","why":"w"}`, "不能是 planner:main 或一次性会话"},
-		{`{"type":"note","key":"reader:r1","text":"t","why":"w"}`, "不能是 planner:main 或一次性会话"},
+		{`{"type":"note","key":"meeting:m1","text":"t","why":"w"}`, "不能是 planner:main 或一次性会话"},
 		{`{"type":"note","key":"k","text":"t","why":"w","level":"timely"}`, "字段不对"},
 		{`{"type":"nope"}`, "front、note）"},
 	})

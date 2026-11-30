@@ -5,9 +5,8 @@
 // Planner's whole reply. Every other turn is one 动态 entry: a receipt (a
 // report, a dispatch's outcome, custody's), a session's SendMessage, a due
 // reminder, the receipt of blocks not run or refused, a scout run, a
-// pre-meeting brief, a web lookup's answer, a session you opened ending a
-// turn (§15.22 ①, D138), which is an entry only when the Planner had
-// something to say. The entries between two of yours fold into one row
+// pre-meeting brief, a session you opened ending a turn (§15.22 ①, D138),
+// which is an entry only when the Planner had something to say. The entries between two of yours fold into one row
 // "▸ HH:MM–HH:MM · N 条动态（…）", which unfolds to one line each (time, task
 // or source, the Planner's first sentence, "→ 等你" when the turn asked you
 // or notified you), a line to the turn's whole reply. A shift change is one
@@ -46,7 +45,11 @@ import { lsGet, lsSet } from './platform.js';
 import { formatAbsTime, formatTimeShort } from './utilities.js';
 import { firstSentence, sessionTitle } from './planner_cards.js';
 
-const DYNAMIC = new Set(NZ_CONTRACT.ENUMS.PLANNER_TURN_DYNAMIC);
+// OLD_LOOKUP is the source of a web lookup's answer, which the gateway
+// brought the Planner before v0.13: a conversation that old still holds such
+// turns, and they fold as the rest the gateway started do.
+const OLD_LOOKUP = 'lookup';
+const DYNAMIC = new Set([...NZ_CONTRACT.ENUMS.PLANNER_TURN_DYNAMIC, OLD_LOOKUP]);
 const SHIFT = new Set(NZ_CONTRACT.ENUMS.PLANNER_TURN_SHIFT);
 // ANSWER is the entry source of your answer to a question (TellAnswer): a
 // receipt in the text, yours by its source.
@@ -57,7 +60,7 @@ const RECEIPT_HEAD_RE = /^<naozhi-receipt>/;
 const RECEIPT_END_RE = /<\/naozhi-receipt>\s*$/;
 const SCOUT_RE = /^<naozhi-scout findings="/;
 const MEETING_RE = /^<naozhi-scout kind="meeting"/;
-const LOOKUP_RE = /^<naozhi-lookup /;
+const OLD_LOOKUP_RE = /^<naozhi-lookup /;
 const PATROL_RE = /^<naozhi-patrol /;
 // WATCH_RE is the gateway's word that a session you opened ended a turn
 // (planner/agent TellWatch), WATCH_KEY_RE each session's line in it.
@@ -97,15 +100,14 @@ const KEY_RE = /\btask:[A-Za-z0-9_-]+|\b(?:dashboard|feishu|slack|discord|weixin
 // not what the turn is about.
 const SNAPSHOT_ANY_RE = /<naozhi-snapshot(?:\s[^>]*\/>|[\s>][\s\S]*?(?:<\/naozhi-snapshot>|$))/g;
 // BY_SOURCE are the turns named by their source alone: what a scout run, a
-// pre-meeting brief, a lookup or a project patrol's deep check brought in
-// names sessions of its own, and the morning tidy lists every session that
-// moved.
-const BY_SOURCE = new Set(['scout', 'briefing', 'lookup', 'morning', 'patrol']);
+// pre-meeting brief or a project patrol's deep check brought in names
+// sessions of its own, and the morning tidy lists every session that moved.
+const BY_SOURCE = new Set(['scout', 'briefing', OLD_LOOKUP, 'morning', 'patrol']);
 
 // SOURCE_NAME names an entry by where it came from when no session does.
 const SOURCE_NAME = {
   receipt: '网关回执', unrun: '没执行的动作', refusal: '被拒的动作', scout: '巡检', briefing: '会前简报',
-  lookup: '网页查询', reminder: '到点提醒', morning: '晨间整理', peer: '会话消息', report: '汇报',
+  [OLD_LOOKUP]: '网页查询', reminder: '到点提醒', morning: '晨间整理', peer: '会话消息', report: '汇报',
   watch: '你开的会话', patrol: '项目巡查',
 };
 // MAX_NAMED is how many tasks or sources a row's parentheses name.
@@ -142,7 +144,7 @@ function partKind(t, merged) {
   }
   if (MEETING_RE.test(t)) return 'briefing';
   if (SCOUT_RE.test(t)) return 'scout';
-  if (LOOKUP_RE.test(t)) return 'lookup';
+  if (OLD_LOOKUP_RE.test(t)) return OLD_LOOKUP;
   if (PATROL_RE.test(t)) return 'patrol';
   if (WATCH_RE.test(t)) return 'watch';
   if (SHIFT_ASK_RE.test(t) || HANDOFF_RE.test(t)) return 'shift';

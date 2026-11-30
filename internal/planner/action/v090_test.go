@@ -112,44 +112,31 @@ func TestReportAlsoSentByPeer(t *testing.T) {
 	})
 }
 
-// TestProgressClassLater (D114): a progress report's line and a dispatch's
-// receipt go through TellLater, the one the agent holds while the user is
-// chatting; done, blocked and need_user, and a failed dispatch, are told at
-// once.
-func TestProgressClassLater(t *testing.T) {
-	for _, c := range []struct {
-		state string
-		later bool
-	}{
-		{"progress", true},
-		{"done", false},
-		{"blocked", false},
-		{"need_user", false},
-	} {
-		t.Run(c.state, func(t *testing.T) {
+// TestReceiptsToldAtOnce: a report's line, whatever its state, and a
+// dispatch's receipt, started or failed, each go to the Planner as they
+// come. The session that takes them is the back's, which the user does not
+// talk in: there is no conversation of theirs for a receipt to wait out.
+func TestReceiptsToldAtOnce(t *testing.T) {
+	for _, state := range []string{"progress", "done", "blocked", "need_user"} {
+		t.Run(state, func(t *testing.T) {
 			e := endedRunner(t)
-			var later []string
-			e.r.cfg.TellLater = func(text string) error { later = append(later, text); return nil }
-			e.reportEnd(reportReply(c.state, "跑了一半"))
-			told := slices.ContainsFunc(e.g.told, func(x string) bool { return strings.Contains(x, "汇报：") })
-			if got := len(later) == 1 && strings.Contains(later[0], "汇报："); got != c.later || told == c.later {
-				t.Errorf("later = %q, told = %q, want later: %v", later, e.g.told, c.later)
+			e.reportEnd(reportReply(state, "跑了一半"))
+			if n := len(slices.DeleteFunc(slices.Clone(e.g.told), func(x string) bool { return !strings.Contains(x, "汇报：") })); n != 1 {
+				t.Errorf("told = %q, want the report's line once", e.g.told)
 			}
 		})
 	}
 
 	r, g, _, side, dir := newRunner(t)
 	r.cfg.Tasks = task.New(task.Config{Sessions: side})
-	var later []string
-	r.cfg.TellLater = func(text string) error { later = append(later, text); return nil }
 	r.Handle(block(`{"type":"dispatch","workspace":"` + filepath.Base(dir) + `","title":"iso 写 hello","model":"","message":"写一个 hello.md"}`))
-	if len(later) != 1 || !strings.HasPrefix(later[0], "已派出：iso 写 hello") || len(g.told) != 0 {
-		t.Errorf("dispatch: later = %q, told = %q", later, g.told)
+	if len(g.told) != 1 || !strings.HasPrefix(g.told[0], "已派出：iso 写 hello") {
+		t.Errorf("dispatch: told = %q", g.told)
 	}
 	g.spawnErr = errors.New("拉不起来")
-	later, g.told = nil, nil
+	g.told = nil
 	r.Handle(block(`{"type":"dispatch","workspace":"` + filepath.Base(dir) + `","title":"iso 写 world","model":"","message":"写一个 world.md"}`))
-	if len(later) != 0 || len(g.told) != 1 || !strings.Contains(g.told[0], "失败") {
-		t.Errorf("failed dispatch: later = %q, told = %q", later, g.told)
+	if len(g.told) != 1 || !strings.Contains(g.told[0], "失败") {
+		t.Errorf("failed dispatch: told = %q", g.told)
 	}
 }

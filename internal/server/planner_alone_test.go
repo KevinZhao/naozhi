@@ -110,7 +110,6 @@ func TestPlannerTurnEntrySource(t *testing.T) {
 		{agent.SourceUnrun, "unrun"},
 		{agent.SourceScout, "scout"},
 		{agent.SourceBriefing, "briefing"},
-		{agent.SourceLookup, "lookup"},
 		{agent.SourceRefusal, "refusal"},
 		{agent.SourceWatch, "watch"},
 		{agent.SourceShift, "shift"},

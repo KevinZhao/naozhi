@@ -138,9 +138,9 @@ func (r *Runner) queueWatch(e ended) {
 
 // checkWatch hands the Planner watched session e.key's turn end once its
 // digest shows the turn (up to watchDigestWait). It keeps nothing and does
-// not wait for an idle Planner: TellWatch holds the line while a turn runs,
-// the user is chatting or the session was told of within its window, a later
-// turn end replacing it. A Planner that takes none (stopped, off) is told
+// not wait for an idle Planner: TellWatch holds the line while a turn runs
+// or the session was told of within its window, a later turn end replacing
+// it. A Planner that takes none (stopped, off) is told
 // nothing later either.
 func (r *Runner) checkWatch(e ended) {
 	defer func() {

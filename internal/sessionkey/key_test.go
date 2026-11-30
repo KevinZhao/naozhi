@@ -136,11 +136,11 @@ func TestDashboardProjectKeyVsPlannerNoCollision(t *testing.T) {
 }
 
 // A project patrol's deep check runs in a one-shot session, as a scout run
-// and a lookup do: every place that leaves those out of the store, the list
-// and the sends goes by IsOneShotKey.
+// and a meeting's summary do: every place that leaves those out of the
+// store, the list and the sends goes by IsOneShotKey.
 func TestOneShotKeys(t *testing.T) {
 	t.Parallel()
-	for _, k := range []string{"scout:r1", "reader:r1", "patrol:20261125T110412-9c1e"} {
+	for _, k := range []string{"scout:r1", "meeting:m1", "patrol:20261125T110412-9c1e"} {
 		if !IsOneShotKey(k) {
 			t.Errorf("IsOneShotKey(%q) = false", k)
 		}

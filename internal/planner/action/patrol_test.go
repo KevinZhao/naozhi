@@ -847,41 +847,39 @@ func TestFindingParse(t *testing.T) {
 	}
 }
 
-// patrolReceipts wires the patrol's three receipt senders of r, returning
+// patrolReceipts wires the patrol's two receipt senders of r, returning
 // what each was handed.
-func patrolReceipts(r *Runner) (now, later, along *[]string) {
-	now, later, along = new([]string), new([]string), new([]string)
+func patrolReceipts(r *Runner) (now, along *[]string) {
+	now, along = new([]string), new([]string)
 	r.cfg.TellPatrol = func(text string) error { *now = append(*now, text); return nil }
-	r.cfg.TellPatrolLater = func(text string) error { *later = append(*later, text); return nil }
 	r.cfg.TellPatrolAlong = func(text string) { *along = append(*along, text) }
-	return now, later, along
+	return now, along
 }
 
 // The receipts about a session dispatched to fix a finding go to the
-// Planner as the patrol's, each kind through its own sender: dispatched,
-// the start that failed, the report, the turn that ended unreported. A
-// plain task's go as any receipt.
+// Planner as the patrol's: dispatched, the start that failed, the report,
+// the turn that ended unreported. A plain task's go as any receipt.
 func TestPatrolTaskReceiptsSource(t *testing.T) {
 	pt := newPatrolTurn(t)
-	now, later, _ := patrolReceipts(pt.r)
+	now, _ := patrolReceipts(pt.r)
 	pt.run(pt.dispatch(`,"finding":"` + refA + `"`))
-	if len(*later) != 1 || !strings.Contains((*later)[0], "已派出：修重连") || len(pt.g.told)+len(*now) != 0 {
-		t.Fatalf("dispatched: patrol later %q now %q, plain %q; want the one receipt as the patrol's", *later, *now, pt.g.told)
+	if len(*now) != 1 || !strings.Contains((*now)[0], "已派出：修重连") || len(pt.g.told) != 0 {
+		t.Fatalf("dispatched: patrol %q, plain %q; want the one receipt as the patrol's", *now, pt.g.told)
 	}
 	pt.g.spawnErr = errors.New("进程数已满")
 	pt.run(pt.dispatch(`,"finding":"` + refB + `"`))
-	if len(*now) != 1 || !strings.Contains((*now)[0], "派出「修重连」失败") || len(pt.g.told) != 0 {
+	if len(*now) != 2 || !strings.Contains((*now)[1], "派出「修重连」失败") || len(pt.g.told) != 0 {
 		t.Fatalf("start failed: patrol %q, plain %q", *now, pt.g.told)
 	}
 	// A dispatch naming no finding, in a receipt's turn: a receipt like any.
 	pt.g.spawnErr, pt.patrol = nil, false
 	pt.run(pt.dispatch(``))
-	if len(pt.g.told) != 1 || len(*later) != 1 {
-		t.Fatalf("a plain dispatch: plain %q, patrol later %q", pt.g.told, *later)
+	if len(pt.g.told) != 1 || len(*now) != 2 {
+		t.Fatalf("a plain dispatch: plain %q, patrol %q", pt.g.told, *now)
 	}
 
 	e := endedRunner(t)
-	now, later, along := patrolReceipts(e.r)
+	now, along := patrolReceipts(e.r)
 	e.end("做完了")
 	if len(e.g.told) != 1 || len(*now) != 0 {
 		t.Fatalf("a plain task's turn end: plain %q, patrol %q", e.g.told, *now)
@@ -893,8 +891,8 @@ func TestPatrolTaskReceiptsSource(t *testing.T) {
 	e.r.cfg.Patrol = &fakePatrol{known: map[string]bool{refA: true}}
 	e.wait(time.Minute)
 	e.end("还在等 CI。\n\n" + reportBlock(`{"state":"progress","summary":"等 CI"}`))
-	if len(*later) != 1 || !strings.Contains((*later)[0], "汇报：") || len(e.g.told)+len(*now) != 0 {
-		t.Fatalf("a progress report: patrol later %q now %q, plain %q", *later, *now, e.g.told)
+	if len(*now) != 1 || !strings.Contains((*now)[0], "汇报：进度") || len(e.g.told) != 0 {
+		t.Fatalf("a progress report: patrol %q, plain %q", *now, e.g.told)
 	}
 	e.wait(time.Minute)
 	proms := promise.New(promise.Config{})
@@ -904,13 +902,13 @@ func TestPatrolTaskReceiptsSource(t *testing.T) {
 	}
 	e.r.cfg.Promises = proms
 	e.end("修好了。\n\n" + reportBlock(`{"state":"done","summary":"已开 PR"}`))
-	if len(*now) != 1 || !strings.Contains((*now)[0], "汇报：") || len(e.g.told) != 0 {
+	if len(*now) != 2 || !strings.Contains((*now)[1], "汇报：完成") || len(e.g.told) != 0 {
 		t.Fatalf("a done report: patrol %q, plain %q", *now, e.g.told)
 	}
 	// The reminder of the promise citing it, after a reply that left it
 	// open: the patrol's too.
 	e.r.handle(reply{key: backKey, text: "好的", from: e.now.Add(-time.Second), to: e.now})
-	if len(*now) != 2 || !strings.Contains((*now)[1], "刚向你汇报；相关的承诺 "+cited.ID+" 还没完成") || len(e.g.told) != 0 {
+	if len(*now) != 3 || !strings.Contains((*now)[2], "刚向你汇报；相关的承诺 "+cited.ID+" 还没完成") || len(e.g.told) != 0 {
 		t.Fatalf("the reminder of the citing promise: patrol %q, plain %q", *now, e.g.told)
 	}
 	// A turn that ended with no report block, the Planner having set the
@@ -918,7 +916,7 @@ func TestPatrolTaskReceiptsSource(t *testing.T) {
 	e.r.handle(reply{key: backKey, text: block(`{"type":"status","task":"` + e.key + `","state":"doing","why":"CI 还没过"}`)})
 	e.wait(time.Minute)
 	e.end("我看了一下，还没弄完")
-	if len(*now) != 3 || !strings.Contains((*now)[2], "这一轮已经结束，没有写汇报块") || len(e.g.told) != 0 {
+	if len(*now) != 4 || !strings.Contains((*now)[3], "这一轮已经结束，没有写汇报块") || len(e.g.told) != 0 {
 		t.Fatalf("an unreported turn end: patrol %q, plain %q", *now, e.g.told)
 	}
 	if len(*along) != 0 {

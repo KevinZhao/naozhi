@@ -607,6 +607,54 @@ test('what comes right after a hidden 无 turn keeps a time above it; a stream o
   }
 });
 
+// The gateway no longer looks things up on the web for the Planner (both of
+// its sessions have the web tools themselves), but a conversation from
+// before v0.13 holds the turns such answers started.
+test('an old web lookup answer is a 动态 entry named by its source, never your bubble', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const asked = [];
+  page.on('request', (r) => { if (/\/api\/planner\/lookup/.test(r.url())) asked.push(r.url()); });
+  const events = [
+    { type: 'user', detail: snap + 'iso 早', time: at(0), uuid: 'lk-u0' },
+    { type: 'text', detail: 'iso 早。', time: at(0.1), uuid: 'lk-t0' },
+    { type: 'result', time: at(0.2), uuid: 'lk-r0' },
+    { type: 'user', source: 'lookup', detail: '<naozhi-lookup q="iso 内存带宽" run="20261110T093000-ab12" state="ok">\n{"answer":"iso 546GB/s"}\n</naozhi-lookup>\n\n' + snap, time: at(5), uuid: 'lk-u1' },
+    { type: 'text', detail: 'iso 查到了，是 546GB/s。', time: at(5.1), uuid: 'lk-t1' },
+    { type: 'result', time: at(5.2), uuid: 'lk-r1' },
+    // One from before entries carried their source.
+    { type: 'user', detail: '<naozhi-lookup q="iso 价格" run="20261110T094500-cd34" state="failed">\n没查成\n</naozhi-lookup>', time: at(8), uuid: 'lk-u2' },
+    { type: 'text', detail: 'iso 这次没查成。', time: at(8.1), uuid: 'lk-t2' },
+    { type: 'result', time: at(8.2), uuid: 'lk-r2' },
+    { type: 'user', detail: snap + 'iso 好', time: at(20), uuid: 'lk-u3' },
+    { type: 'text', detail: 'iso 嗯。', time: at(20.1), uuid: 'lk-t3' },
+    { type: 'result', time: at(20.2), uuid: 'lk-r3' },
+  ];
+  const mock = await startMockServer({ ws: true, plannerEvents: events, tasks: tasks(), planner });
+  try {
+    await openPlanner(page, mock);
+    const stream = page.locator('#pl-stream');
+    await expect(stream.getByText('iso 嗯。')).toBeVisible();
+    await expect(stream.locator('.event.user:visible')).toHaveCount(2);
+    await expect(stream.locator('.pl-dyn .pl-dyn-h')).toHaveText('▸ ' + hm(at(5)) + '–' + hm(at(8)) + ' · 2 条动态（网页查询 2 条）');
+    const reply = stream.locator('.event.text', { hasText: 'iso 查到了，是 546GB/s。' });
+    await expect(reply).toBeHidden();
+    // Unfolded: each is the gateway's line, with the Planner's reply.
+    await fullTimeline(page, true);
+    await expect(stream.locator('.event.system:visible', { hasText: '来自网页查询' })).toHaveCount(2);
+    await expect(reply).toBeVisible();
+    await expect(stream.locator('.event.user:visible')).toHaveCount(2);
+    await expect(stream).not.toContainText('naozhi-lookup');
+    expect(asked).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+    await new Promise((r) => mock.server.close(r));
+  }
+});
+
 test('the shift change is one line: the morning brief beside it, a handoff of an upgrade, a scout named by its source', async ({ browser }) => {
   test.setTimeout(60000);
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });

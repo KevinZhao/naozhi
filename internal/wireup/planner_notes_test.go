@@ -55,7 +55,7 @@ func TestNoteTarget(t *testing.T) {
 	RegisterCLIBackends()
 	r := session.NewRouter(session.RouterConfig{})
 	t.Cleanup(r.Shutdown)
-	for _, key := range []string{"dashboard:direct:u:general", "task:ab12", "cron:job1", "planner:main", "scout:r1", "reader:r1"} {
+	for _, key := range []string{"dashboard:direct:u:general", "task:ab12", "cron:job1", "planner:main", "scout:r1", "meeting:m1"} {
 		r.InjectSession(key, session.NewTestProcess())
 	}
 	target := NoteTarget(r)
@@ -65,7 +65,7 @@ func TestNoteTarget(t *testing.T) {
 		{"cron:job1", ""},
 		{"planner:main", "不能写旁注"},
 		{"scout:r1", "不能写旁注"},
-		{"reader:r1", "不能写旁注"},
+		{"meeting:m1", "不能写旁注"},
 		{"dashboard:direct:gone:general", "找不到会话 dashboard:direct:gone:general"},
 		{"a\nb", "不是合法的会话 key"},
 		{"", "不是合法的会话 key"},

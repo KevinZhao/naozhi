@@ -5,11 +5,10 @@ import "github.com/naozhi/naozhi/internal/dashboard/httputil"
 
 // Routes returns the endpoints this package owns: the global Planner's
 // status, its runtime stop switch, its message entry, the morning briefs,
-// the gateway's notes in its conversation, taking back a memory it kept, a
-// web lookup's record, the ledger of the lines of work with each line's
-// conversation, what the user says to it and what was done for it, a scout
-// run, a project patrol's deep check on demand and the user's say on what
-// it found.
+// the gateway's notes in its conversation, taking back a memory it kept,
+// the ledger of the lines of work with each line's conversation, what the
+// user says to it and what was done for it, a scout run, a project patrol's
+// deep check on demand and the user's say on what it found.
 //
 // Patterns must stay string literals: routes_snapshot_test.go reads them from
 // the AST as the anti-drift gate.
@@ -21,7 +20,6 @@ func (h *Handler) Routes() []httputil.Route {
 		{Pattern: "GET /api/planner/briefs", Handler: h.HandleBriefs},
 		{Pattern: "GET /api/planner/notes", Handler: h.HandleNotes},
 		{Pattern: "POST /api/planner/memory/forget", Handler: h.HandleForget},
-		{Pattern: "GET /api/planner/lookup", Handler: h.HandleLookup},
 		{Pattern: "GET /api/planner/fronts", Handler: h.HandleFronts},
 		{Pattern: "POST /api/planner/fronts", Handler: h.HandleFrontEdit},
 		{Pattern: "GET /api/planner/fronts/talk", Handler: h.HandleFrontTalk},

@@ -44,7 +44,7 @@ func TestProgressList(t *testing.T) {
 	benchSession(r, off, now, 40*time.Minute)
 	_, busyProc := benchSession(r, busy, now, 40*time.Minute)
 	busyProc.SetState(cli.StateRunning)
-	for _, k := range []string{"cron:j1", "planner:main", "scout:r1", "reader:r1", "sys:gc", "scratch:x"} {
+	for _, k := range []string{"cron:j1", "planner:main", "scout:r1", "meeting:m1", "sys:gc", "scratch:x"} {
 		benchSession(r, k, now, 40*time.Minute)
 	}
 	r.InjectSession("dashboard:direct:idle:general", session.NewTestProcess())

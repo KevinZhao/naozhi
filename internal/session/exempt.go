@@ -54,8 +54,6 @@ func exemptCapFor(kind string) int {
 		return maxPlannerExempt
 	case "scout":
 		return maxScoutExempt
-	case "reader":
-		return maxReaderExempt
 	case "meeting":
 		return maxMeetingExempt
 	case "patrol":

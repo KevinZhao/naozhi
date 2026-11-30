@@ -80,8 +80,8 @@ func (h *haltRig) run(text string, outside string, words ...Words) {
 
 // halt and cancel run only in a turn the user started: their message, or
 // their answer to a question. A receipt, a reminder, custody, the receipt
-// of blocks not run, a scout run, a meeting brief and a lookup's answer
-// are refused by the turn's source, said in the receipt.
+// of blocks not run, a scout run and a meeting brief are refused by the
+// turn's source, said in the receipt.
 func TestHaltCancelTurnSources(t *testing.T) {
 	stop := Words{Text: "先把基准停了，那个不用做了", At: time.Now()}
 	answer := Words{Text: "停", Question: "基准还跑吗？", At: time.Now()}
@@ -101,7 +101,6 @@ func TestHaltCancelTurnSources(t *testing.T) {
 		{name: "the receipt of blocks not run", unrun: true},
 		{name: "a scout run", outside: "巡检", receipt: "halt 只在用户让你停的那一轮有效"},
 		{name: "a meeting brief", outside: "会前简报", receipt: "cancel 只在用户让你停的那一轮有效"},
-		{name: "a lookup's answer", outside: "网页查询结果", receipt: "这一轮由网页查询结果触发"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
