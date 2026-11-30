@@ -189,16 +189,24 @@ test('answered in 要你处理, the card in the line\'s conversation follows', a
 test('a question that expired says why in the conversation; one closed unanswered says so', async ({ page }) => {
   await page.setViewportSize({ width: 1512, height: 900 });
   const box = inbox();
-  // The gateway answers the first as expired (the Planner asked anew).
-  box.open[0].expire = 'Planner 就这件事重新问了';
+  // The gateway answers the first as expired (you wrote to a session of the
+  // line since it was asked).
+  box.open[0].expire = '你已在对话里说了';
   const mock = await open(page, { inbox: box });
   try {
     await card(page, ASK).locator('button.pl-card-title').click();
     await expect(asked(page, ASK)).toHaveAttribute('data-state', 'open');
     await asked(page, ASK).locator('.pl-card-acts button', { hasText: '退掉' }).click();
     await expect(asked(page, ASK)).toHaveAttribute('data-state', 'closed');
-    await expect(asked(page, ASK).locator('.tt-q-done')).toHaveText('没有回答：Planner 就这件事重新问了');
+    await expect(asked(page, ASK).locator('.tt-q-done')).toHaveText('没有回答：你已在对话里说了');
     await expect(asked(page, ASK).locator('.pl-card-acts')).toHaveCount(0);
+    // 要你处理 keeps it a while, with its line, so the card has not just
+    // vanished; the line no longer waits on you.
+    const gone = page.locator('#pl-wait .pl-card-expired[data-id="' + ASK + '"]');
+    await expect(gone.locator('.pl-kind-of')).toHaveText('费用跟踪');
+    await expect(gone.locator('.pl-card-why')).toHaveText('你已在对话里说了，不用再回答');
+    await expect(row(page, 'cost').locator('.th-word')).toHaveCount(0);
+    await shot(page, 'ask-front-expired');
 
     // Closed with "×" in 要你处理: the conversation's card closes too.
     await row(page, 'trip').locator('.th-main').click();
@@ -208,6 +216,90 @@ test('a question that expired says why in the conversation; one closed unanswere
     await expect(asked(page, TRIP).locator('.tt-q-done')).toHaveText('已关闭，没有回答');
   } finally {
     await mock.server.close();
+  }
+});
+
+test('a question a new one took the place of is no second card in 要你处理; the line keeps both', async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 900 });
+  const box = inbox();
+  const gone = (id, source, title, why) => Object.assign(ask(id, source, title, ['是', '否'], { created: iso(t(1500)) }),
+    { state: 'closed', closed_by: 'auto', closed_at: iso(t(21)), closed_why: why });
+  // Yesterday's question about 费用跟踪, never answered, gave way to today's;
+  // a question about a session expired as you wrote to the session.
+  box.closed = [
+    gone('in_cost_old', 'ask:front:cost', '十月的账单要不要复核？', 'Planner 就这件事重新问了'),
+    gone('in_sess_old', 'ask:r0', '要合并吗？', '你已在会话里处理'),
+  ];
+  const mock = await open(page, { inbox: box });
+  try {
+    // 要你处理 keeps the expired question about a session for a while, and
+    // one card about the line: today's.
+    await expect(page.locator('#pl-wait .pl-card-expired')).toHaveCount(1);
+    await expect(page.locator('#pl-wait .pl-card-expired .pl-card-title')).toHaveText('要合并吗？');
+    await expect(page.locator('#pl-wait .pl-card[data-id="in_cost_old"]')).toHaveCount(0);
+    await expect(card(page, ASK)).toHaveCount(1);
+    await shot(page, 'ask-front-superseded-left');
+    // The line's conversation has both, the old one saying why it closed.
+    await card(page, ASK).locator('button.pl-card-title').click();
+    await expect(asked(page, 'in_cost_old')).toHaveAttribute('data-state', 'closed');
+    await expect(asked(page, 'in_cost_old').locator('.tt-q-done')).toHaveText('没有回答：Planner 就这件事重新问了');
+    await expect(asked(page, ASK)).toHaveAttribute('data-state', 'open');
+    await expect(stream(page).locator('.tt-q')).toHaveCount(2);
+    await shot(page, 'ask-front-superseded-thing');
+  } finally {
+    await mock.server.close();
+  }
+});
+
+test('an answer picked in the conversation before 要你处理 listed the card holds its answers at once', async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 900 });
+  // The list has not caught up: it answers with nothing open.
+  await page.route('**/api/inbox', (route) => route.fulfill({ json: { open: [], closed: [], counts: { open: 0, badge: 0 } } }));
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route('**/api/inbox/decide', async (route) => { await held; await route.continue(); });
+  const mock = await open(page);
+  try {
+    await expect(card(page, ASK)).toHaveCount(0);
+    await row(page, 'cost').locator('.th-main').click();
+    const q = asked(page, ASK);
+    await expect(q).toHaveAttribute('data-state', 'open');
+    await q.locator('.pl-card-acts button', { hasText: '退掉' }).click();
+    // The answer is on its way: no second one can be picked meanwhile.
+    for (const b of await q.locator('.pl-card-acts button').all()) await expect(b).toBeDisabled();
+    release();
+    await expect(asked(page, ASK)).toHaveAttribute('data-state', 'closed');
+    await expect(asked(page, ASK).locator('.tt-q-done')).toHaveText('你选了退掉');
+    expect(mock.inboxCalls).toEqual([{ path: '/api/inbox/decide', method: 'POST', body: { id: ASK, action: '退掉' } }]);
+    await expect(page.locator('#toast.show')).toHaveCount(0);
+  } finally {
+    release();
+    await mock.server.close();
+  }
+});
+
+test('on a phone the reason is whole in the line\'s conversation', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  const box = inbox();
+  const why = '这 3 台实例过去 7 天没有任何流量，上个月也只在月初跑过一次批处理；' +
+    '退掉每月省 40%，要用时十分钟内能重新拉起；留到月底多花约一周的费用，先不动则下个月账单照旧。' +
+    '同组另外两台有流量的不在这次范围内，预留实例的续费是另一件事，下周到期前再问。';
+  box.open[0].why = why;
+  const mock = await open(page, { inbox: box });
+  try {
+    await page.click('#pl-left-toggle');
+    await card(page, ASK).locator('button.pl-card-title').click();
+    const line = asked(page, ASK).locator('.pl-card-why');
+    await expect(line).toHaveText(why);
+    // Nothing of it is cut off: a phone has no tooltip to read the rest in.
+    expect(await line.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+    // The card stays inside the screen.
+    expect(await asked(page, ASK).evaluate((el) => el.getBoundingClientRect().right <= window.innerWidth)).toBe(true);
+    await shot(page, 'ask-front-phone-long-why');
+  } finally {
+    await mock.server.close();
+    await ctx.close();
   }
 });
 

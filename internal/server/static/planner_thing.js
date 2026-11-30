@@ -475,20 +475,26 @@ function render(fresh) {
 // planner_view.js): an item answered or closed there — or here, the request
 // still out — is off it at once. wasListed are the ones it ever listed: a
 // question the conversation's news brought ahead of the list is not off it.
+// answering are the ones an answer was picked for here, until the list
+// holds them again: the list may not have listed the card yet (without a
+// socket it reads on its own beat), and a second click on it would be told
+// the item is closed already.
 let listed = new Set();
 const wasListed = new Set();
+const answering = new Set();
 
 // holdQuestions keeps the open question cards with "要你处理": one whose
-// item the list held and holds no longer was answered or closed (its answer
-// may still be on its way), so its answers are held until the conversation's
-// news brings it closed, or the list holds it again (the answer did not go
-// through). It returns whether any is held.
+// item the list held and holds no longer, or whose answer was picked here,
+// was answered or closed (its answer may still be on its way), so its
+// answers are held until the conversation's news brings it closed, or the
+// list holds it again (the answer did not go through). It returns whether
+// any is held.
 function holdQuestions() {
   const box = stream();
   if (!box) return false;
   let held = false;
   for (const el of box.querySelectorAll(':scope > .tt-q[data-state="open"]')) {
-    const off = wasListed.has(el.dataset.item) && !listed.has(el.dataset.item);
+    const off = answering.has(el.dataset.item) || (wasListed.has(el.dataset.item) && !listed.has(el.dataset.item));
     held = held || off;
     for (const b of el.querySelectorAll('.pl-card-acts button')) b.disabled = off;
   }
@@ -1124,7 +1130,10 @@ nzBus.addEventListener('tasks:changed', () => { if (th.id) paintHead(); });
 nzBus.addEventListener('inbox:items', (e) => {
   const open = e.detail && Array.isArray(e.detail.open) ? e.detail.open : [];
   listed = new Set(open);
-  for (const ref of open) wasListed.add(ref);
+  for (const ref of open) {
+    wasListed.add(ref);
+    answering.delete(ref);
+  }
   if (th.id && holdQuestions()) poll();
 });
 // Back in view (a session closed over it, the tab shown again): the news
@@ -1176,6 +1185,15 @@ registerActions({
 });
 
 document.addEventListener('DOMContentLoaded', () => {
+  // An answer picked on a question's card here holds the card from the
+  // click on (holdQuestions), whichever of this and the answer's own
+  // handler runs first.
+  stream()?.addEventListener('click', (e) => {
+    const b = e.target.closest('.tt-q[data-state="open"] .pl-card-acts button[data-action="planner-inbox-decide"]');
+    if (!b) return;
+    answering.add(b.closest('.tt-q').dataset.item);
+    if (holdQuestions()) poll();
+  });
   // Scrolled: the page before at the top, and the results that came on
   // screen are looked at (once a frame).
   let seeing = 0;

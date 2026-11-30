@@ -37,7 +37,8 @@
 //
 // The Planner's own questions with answers stand at the conversation's end
 // (#pl-cards), but for one about a line of work (D151), whose whole card the
-// left column keeps and that line's conversation shows; the header pins "要你决定 N" to them (also over an opened
+// left column keeps and that line's conversation shows; the header pins
+// "要你决定 N" to them (also over an opened
 // session, and in the drawer, which holds the same end), and a desktop's
 // left column keeps one line each that points there (UX review 9). A report
 // line in the conversation (planner_cards.js) opens what it is about
@@ -394,18 +395,29 @@ function waitListHtml() {
 // counts nowhere and has nothing to press but its session.
 const EXPIRED_MS = 12 * 3600 * 1000;
 
-// expiredOf picks those questions from GET /api/inbox's closed items.
+// ASK_SUPERSEDED is why a line's question closed when the Planner asked
+// about the line again (planner/action askSuperseded): the new card took
+// its place.
+const ASK_SUPERSEDED = 'Planner 就这件事重新问了';
+
+// expiredOf picks those questions from GET /api/inbox's closed items, each
+// with its node. Not a line's question a new one took the place of: the new
+// card is listed, and this one would be a second about the line with
+// nothing to press (the line's conversation keeps it).
 function expiredOf(closed) {
   const now = Date.now();
-  return closed.filter((it) => it.kind === 'question' && it.closed_why && now - (Date.parse(it.closed_at) || 0) < EXPIRED_MS);
+  return closed.filter((it) => it.kind === 'question' && it.closed_why && !(askLine(it) && it.closed_why === ASK_SUPERSEDED) &&
+    now - (Date.parse(it.closed_at) || 0) < EXPIRED_MS);
 }
 
 function expiredHtml(it) {
   const target = unitTarget(it.task, it.node);
   const closed = Date.parse(it.closed_at);
   const open = target ? '<div class="pl-card-meta"><button type="button" class="pl-link" data-action="session-select" data-key="' + escAttr(target.key) + '" data-node="' + escAttr(target.node) + '">打开会话</button></div>' : '';
+  const of = thingName(askLine(it));
   return '<div class="pl-card pl-k-question pl-card-expired" role="listitem" data-id="' + escAttr(itemRef(it)) + '">' +
     '<div class="pl-card-top"><span class="pl-kind">提问 · 已过期</span>' +
+      (of ? '<span class="pl-kind-of" title="' + escAttr('这件事：' + of) + '">' + esc(of) + '</span>' : '') +
       (isNaN(closed) ? '' : '<span class="pl-wait" title="' + escAttr(formatAbsTime(closed)) + '">' + esc(timeAgo(closed)) + '</span>') + '</div>' +
     '<div class="pl-card-title">' + esc(it.title || '') + '</div>' +
     '<div class="pl-card-why">' + esc(it.closed_why) + '，不用再回答</div>' + open +
@@ -740,7 +752,7 @@ export async function fetchInbox() {
   const held = listed.filter((it) => gone.has(itemRef(it)));
   pl.open = listed.filter((it) => !gone.has(itemRef(it)));
   pl.openState = 'read';
-  pl.expired = expiredOf((res && Array.isArray(res.closed)) ? res.closed : []).map((it) => Object.assign({}, it, { node: host }));
+  pl.expired = expiredOf(((res && Array.isArray(res.closed)) ? res.closed : []).map((it) => Object.assign({}, it, { node: host })));
   // Without a socket this node's notify frames do not come either: its new
   // items are told from the list too. With one, the list only marks them seen.
   if (!local || !wsm.isConnected()) notifyNewRemote(host, pl.open);

@@ -286,6 +286,10 @@ func (n *Notes) act(e journal.Entry, keys []string, line string) (Act, bool) {
 			if a.Text == "" {
 				a.Text = "一条通知"
 			}
+		case d.ClosedBy == "auto" && d.Reason != "":
+			// A question that expired says why (notify.Expire).
+			a.Text = "已关闭（" + d.Reason + "）"
+			a.Why = title
 		case d.ClosedBy == "auto":
 			a.Text = "已关闭（条件已消失）"
 			a.Why = title

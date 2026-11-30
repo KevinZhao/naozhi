@@ -667,6 +667,59 @@ func TestSourced(t *testing.T) {
 	}
 }
 
+// An item handed out is its caller's to read without the lock (an answer
+// being encoded as the user's choice lands): the answer is written to the
+// inbox's own item, never into the one a caller holds.
+func TestAnswerLeavesHandedOutItems(t *testing.T) {
+	n, _, _ := newTest(t, local(9, 0), datadir.Layout{})
+	n.HandleDecisions("h", func(Item, Action) error { return nil })
+	it, _ := n.Add(Item{Kind: KindQuestion, Source: "ask:front:cost", Title: "退不退？",
+		Decision: &Decision{Handler: "h", Actions: []Action{"退掉", "不退"}}})
+	sourced := n.Sourced("ask:front:cost")
+	open, _ := n.List(0)
+	one, _ := n.Item(it.ID)
+	if err := n.Decide(it.ID, "退掉"); err != nil {
+		t.Fatal(err)
+	}
+	for name, held := range map[string]Item{"Add": it, "Sourced": sourced[0], "List": open[0], "Item": one} {
+		if held.Decision.Answer != "" {
+			t.Errorf("the item %s handed out before the answer now says %q", name, held.Decision.Answer)
+		}
+	}
+	if got, _ := n.Item(it.ID); got.State != StateClosed || got.Decision.Answer != "退掉" {
+		t.Errorf("the inbox's item = %+v, want closed with the answer", got)
+	}
+}
+
+// The same under the race detector: the line's conversation is read (and
+// encoded, outside the lock) as the page sends the answer.
+func TestAnswerRacesNoReader(t *testing.T) {
+	for range 50 {
+		n, _, _ := newTest(t, local(9, 0), datadir.Layout{})
+		n.HandleDecisions("h", func(Item, Action) error { return nil })
+		it, _ := n.Add(Item{Kind: KindQuestion, Source: "ask:front:cost", Title: "退不退？",
+			Decision: &Decision{Handler: "h", Actions: []Action{"退掉", "不退"}}})
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if err := n.Decide(it.ID, "退掉"); err != nil {
+				t.Error(err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for range 20 {
+				open, closed := n.List(10)
+				if _, err := json.Marshal([]any{n.Sourced("ask:front:cost"), open, closed}); err != nil {
+					t.Error(err)
+				}
+			}
+		}()
+		wg.Wait()
+	}
+}
+
 // TestFailuresFirstSeenFailing: units already failed when the health machine
 // first sees them are dated by their last activity and merge into no fault,
 // so each is an item of its own.

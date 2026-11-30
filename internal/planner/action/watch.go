@@ -67,6 +67,12 @@ type watchLine struct {
 	// Waiting is an AskUserQuestion of the session's unanswered.
 	Waiting    bool `json:"waiting,omitempty"`
 	Background int  `json:"background,omitempty"`
+	// Front is the line of work in progress the session is one of, by its
+	// ID: the one a question about what the session left names (D151).
+	// Asked is that line's question of today, when it was asked about
+	// (askedToday): a second one today would be refused.
+	Front string `json:"front,omitempty"`
+	Asked string `json:"asked,omitempty"`
 }
 
 // watchEnded has the turn end of a watched session told the Planner
@@ -193,6 +199,12 @@ func (r *Runner) watchState(l *watchLine) {
 		l.Outside = l.Outside || m.Taint != nil
 	}
 	l.Waiting = r.cfg.Asking != nil && r.cfg.Asking(l.Key)
+	l.Front, l.Asked = "", ""
+	if r.cfg.Fronts != nil {
+		if f, ok := r.cfg.Fronts.ByKey(l.Key); ok && f.Open() {
+			l.Front, l.Asked = f.ID, r.askedToday(f.ID)
+		}
+	}
 }
 
 // encode is l as the line the Planner reads.

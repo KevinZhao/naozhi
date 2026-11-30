@@ -743,7 +743,12 @@ func (n *Notifier) closeLocked(i int, by Closer, answer Action) journalLine {
 	it := &n.items[i]
 	it.State, it.ClosedBy, it.ClosedAt = StateClosed, by, n.cfg.Clock.Now()
 	if answer != "" {
-		it.Decision.Answer = answer
+		// A new Decision, the old one left as it was: the items List, Item
+		// and Sourced handed out share it, and their callers read them (an
+		// HTTP answer being encoded) without the lock.
+		d := *it.Decision
+		d.Answer = answer
+		it.Decision = &d
 	}
 	return journalLine{it.Unit, it.WS, notifyData{Event: "close", ID: it.ID, Kind: it.Kind, Source: it.Source, ClosedBy: by, Answer: answer}}
 }

@@ -63,8 +63,8 @@ const (
 	// finding's question leaves room for.
 	maxFindingOptions = 4
 	optionRunes       = 80
-	// askWhyRunes caps an ask's why: one line on the card, and the push's
-	// body with the question.
+	// askWhyRunes caps an ask's why, "…" included: a few lines on the card,
+	// and the push's body with the question.
 	askWhyRunes       = 200
 	workspaceRefRunes = 128
 	// goalRunes caps a dispatch's goal (D103).
@@ -1072,10 +1072,13 @@ func (a *Ask) validate() error {
 		}
 		a.Options[i] = o
 	}
+	// A reason that ran long is cut, as an option is: the question is worth
+	// asking all the same, and the card shows what is left of it.
 	a.Front, a.Why = strings.TrimSpace(a.Front), strings.Join(strings.Fields(a.Why), " ")
+	if utf8.RuneCountInString(a.Why) > askWhyRunes {
+		a.Why = textutil.TruncateRunesNoEllipsis(a.Why, askWhyRunes-1) + "…"
+	}
 	switch {
-	case utf8.RuneCountInString(a.Why) > askWhyRunes:
-		return fmt.Errorf("why 超过 %d 字", askWhyRunes)
 	case a.Front == "":
 	case !front.ValidID(a.Front):
 		return errors.New("front 要写已有工作线的 id（快照里方括号中的那个）；不是哪条线上的事就不填")

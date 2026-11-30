@@ -3,6 +3,7 @@ package note
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -102,6 +103,8 @@ func TestActivity(t *testing.T) {
 	// marks. Nobody's doing: a health transition, custody's switch and a
 	// message it held back, a worktree removed, a push.
 	r.append(journal.KindFront, front.Unit("trip"), front.Change{Event: front.ChangeMade, Name: "出差"})
+	// A question that expired says why it closed.
+	r.append(journal.KindNotify, "planner:main", map[string]string{"event": "close", "id": "in_trip", "kind": "question", "source": front.AskSource("trip"), "closed_by": "auto", "reason": "Planner 就这件事重新问了"})
 	r.append(journal.KindNotify, other, map[string]string{"event": "task_state", "id": other, "state": "done", "by": "user"})
 	r.append(journal.KindCustody, other, CustodyData{Event: "sent", Reason: "出错重试", N: 1})
 	if _, err := r.n.Write(other, "别的事的旁注", ""); err != nil {
@@ -163,8 +166,13 @@ func TestActivity(t *testing.T) {
 
 	// A line with no session yet has its own writes; another line's are its
 	// own.
-	if got := r.n.Activity(nil, "trip", r.now); len(got) != 2 || got[0].Text != "建了这件事「出差」" || got[1].Text != "提问：航班改不改签" {
-		t.Errorf("another line's activity = %+v", got)
+	got = r.n.Activity(nil, "trip", r.now)
+	var trip []string
+	for _, x := range got {
+		trip = append(trip, x.Text+" | "+x.Why)
+	}
+	if want := []string{"建了这件事「出差」 | ", "已关闭（Planner 就这件事重新问了） | 航班改不改签", "提问：航班改不改签 | "}; !slices.Equal(trip, want) {
+		t.Errorf("another line's activity = %q, want %q", trip, want)
 	}
 	// Past the window nothing is left, and with no journal nothing is read.
 	if got := r.n.Activity([]string{a}, line, r.now.Add(ActivityWindow+3*time.Hour)); len(got) != 0 {

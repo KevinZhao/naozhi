@@ -200,7 +200,12 @@ func TestBackPrompt(t *testing.T) {
 		"等用户定的事要问出去",
 		"不要只记进台账等他自己发现",
 		"ask 带 front（这件事的 id，fronts.json 里出处的会话所在的那条线）和 options，你建议的排第一个",
-		"不在任何一条线上的事不带 front，按普通的 ask 问",
+		"不在任何一条线上的事不带 front，按普通的 ask 问（<naozhi-watch> 的回合里不问）",
+		// The gateway says a line was asked about today with what wakes the
+		// back about it, and closes a question settled elsewhere.
+		`汇报行里写着"所在的工作线今天已经问过用户"、<naozhi-watch> 行里 asked 有内容的，今天就不要再就这条线提问`,
+		"没有新的要他定的事，就不要把同一个问题原样再问一遍",
+		`网关会让那张卡过期（写着"你已在对话里说了""这件事已经结束"），不用为同一件事再问`,
 		"why 写建议的依据",
 		"一件事一天只问一次，由网关执行",
 		"不要换成不带 front 的 ask 或 notify 再提",
@@ -243,7 +248,9 @@ func TestBackPrompt(t *testing.T) {
 		"这一轮只能用 note、notify、front 和带 front 的 ask（outside 为 true 的会话也一样）",
 		// What it left for the user to decide goes out as the line's question
 		// (D151), but not while the user is at the session.
-		"照\"等用户定的事要问出去\"合成一个带 front 的 ask——nearby 或 waiting 为 true 时不问",
+		"front 是它所在的进行中的工作线的 id（没有这个字段就是不在哪条线上）、asked 是这条线今天已经问过用户的那个提问和结果",
+		"这个会话又挂在某条工作线上的（行里有 front），照\"等用户定的事要问出去\"合成一个带 front 的 ask——nearby 或 waiting 为 true 时不问",
+		"行里 asked 有内容时也不问",
 		"别的块网关不执行，在随后的回执那一轮重发也不执行",
 		"nearby 为 true 时只写 note",
 		"整条回复只写“无”",

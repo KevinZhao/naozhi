@@ -105,6 +105,8 @@ type notifyData struct {
 	Kind     string `json:"kind"`
 	Source   string `json:"source"`
 	ClosedBy string `json:"closed_by"`
+	// Reason is why an item expired, "" for any other close.
+	Reason string `json:"reason"`
 }
 
 // CustodyStopped is the Event of custody stopping at a limit.

@@ -1157,6 +1157,8 @@ func (r *Runner) checkReport(e ended, tasks []task.Task, i int, now time.Time) {
 	if ok && m.Front != "" && r.cfg.Fronts != nil {
 		if f, ok := r.cfg.Fronts.Get(m.Front); ok && !f.Open() {
 			line += " · 它所在的工作线「" + f.Name + "」已经结束（不用 front 块更新那条线）"
+		} else if how := r.askedToday(m.Front); ok && how != "" {
+			line += " · 它所在的工作线今天已经问过用户（" + how + "），今天不要再就这条线提问"
 		}
 	}
 	// A path is named only where the digest shows the report: one not
@@ -1538,11 +1540,11 @@ func (r *Runner) handle(rep reply) {
 			// its receipt says which blocks it does run. A question is one of
 			// them only about a line of work (D151): what the session left
 			// for the user to decide, let through once a day a line (askLine).
-			// Its front block runs
-			// whether or not the session read outside content (D150): what the
-			// session read does not make the turn an outside one, which only
-			// what started it does (a scout run, a brief, a lookup's answer),
-			// and such a turn is still refused the ledger below.
+			// Its front block runs whether or not the session read outside
+			// content (D150): what the session read does not make the turn an
+			// outside one, which only what started it does (a scout run, a
+			// brief, a lookup's answer), and such a turn is still refused the
+			// ledger below.
 			un.add(i, b, r.refuseWatch(b))
 		case rep.outside != "" && (b.Dispatch != nil || b.Status != nil || b.Custody != nil || b.Relay != nil || b.Remember != nil || b.Lookup != nil || b.Park != nil ||
 			b.Halt != nil || b.Cancel != nil || b.Routine != nil || b.Front != nil):
@@ -2923,19 +2925,8 @@ func (r *Runner) askLine(it notify.Item) error {
 		if opened {
 			return nil
 		}
-		now := r.cfg.Now()
-		if prev.Created.In(now.Location()).Format(time.DateOnly) == now.Format(time.DateOnly) {
-			said := "还没回答"
-			switch {
-			case prev.State == notify.StateOpen:
-			case prev.Decision != nil && prev.Decision.Answer != "":
-				said = "他选了「" + string(prev.Decision.Answer) + "」"
-			case prev.ClosedWhy != "":
-				said = "没等到回答就过期了：" + prev.ClosedWhy
-			default:
-				said = "他没选就关掉了"
-			}
-			return refused{fmt.Errorf("今天这件事已经问过用户（「%s」，%s），一件事一天只问一次，这个提问没有发出；还要他定的并进下一次提问", textutil.TruncateRunes(prev.Title, labelRunes), said)}
+		if r.today(prev.Created) {
+			return refused{fmt.Errorf("今天这件事已经问过用户（%s），一件事一天只问一次，这个提问没有发出；还要他定的并进下一次提问", askedHow(prev))}
 		}
 		// One answered or closed meanwhile is no card to give way: the next
 		// round opens the new one. One being answered right now stays.
@@ -2944,6 +2935,45 @@ func (r *Runner) askLine(it notify.Item) error {
 		}
 	}
 	return refused{errors.New("这件事的提问没有发出（上一张卡片没能关掉），下一轮再问")}
+}
+
+// today reports whether t is on the gateway's day now, as AddDaily counts a
+// day.
+func (r *Runner) today(t time.Time) bool {
+	now := r.cfg.Now()
+	return t.In(now.Location()).Format(time.DateOnly) == now.Format(time.DateOnly)
+}
+
+// askedHow is a line's question as the Planner is told of it: its title and
+// what came of it so far.
+func askedHow(it notify.Item) string {
+	said := "还没回答"
+	switch {
+	case it.State == notify.StateOpen:
+	case it.Decision != nil && it.Decision.Answer != "":
+		said = "他选了「" + string(it.Decision.Answer) + "」"
+	case it.ClosedWhy != "":
+		said = "没等到回答就过期了：" + it.ClosedWhy
+	default:
+		said = "他没选就关掉了"
+	}
+	return "「" + textutil.TruncateRunes(it.Title, labelRunes) + "」，" + said
+}
+
+// askedToday is line id's question of today as askedHow says it, "" when
+// the line was not asked about today. The Planner is told with what wakes
+// it about the line (a report's line, a watch line): its conversation
+// starts over now and then, and a question it does not remember asking
+// would be refused, a receipt and a turn spent on nothing.
+func (r *Runner) askedToday(id string) string {
+	if id == "" || r.cfg.Inbox == nil {
+		return ""
+	}
+	asked := r.cfg.Inbox.Sourced(front.AskSource(id))
+	if len(asked) == 0 || !r.today(asked[len(asked)-1].Created) {
+		return ""
+	}
+	return askedHow(asked[len(asked)-1])
 }
 
 // decideAsk sends the user's answer back to the Planner, as a turn the user
@@ -2958,8 +2988,8 @@ func (r *Runner) decideAsk(it notify.Item, a notify.Action) error {
 	if it.Decision == nil || json.Unmarshal(it.Decision.Payload, &c) != nil {
 		return errors.New("ask card: unreadable payload")
 	}
-	if why := r.expiry(c.Task, it.Created); why != "" {
-		slog.Info("planner actions: an answer to an expired ask not sent", "task", c.Task, "why", why)
+	if why := cmp.Or(r.expiry(c.Task, it.Created), r.lineExpiry(c.Front, "", it.Created)); why != "" {
+		slog.Info("planner actions: an answer to an expired ask not sent", "task", c.Task, "front", c.Front, "why", why)
 		return notify.Expired{Why: why}
 	}
 	// The patrol hears of an answer about one of its findings first: one
@@ -3047,6 +3077,83 @@ const (
 	expiredDone     = "任务已完成"
 )
 
+// Why a line's question (an ask naming a front, D151) closed without an
+// answer, as the line's conversation records it.
+const (
+	expiredLineSaid = "你已在对话里说了"
+	expiredLineOver = "这件事已经结束"
+)
+
+// lineExpiry is why the question about line id, opened at asked, no longer
+// waits on an answer ("" while it does, and for id ""): the line is over,
+// which leaves nothing on it to decide, or the user wrote to a session of
+// it themselves since — the card stands over the line's input box, and what
+// they typed there instead of picking is their word on it, which the
+// session has; an answer picked after it would have the Planner act on the
+// matter a second time. key narrows the sessions looked at to that one (the
+// one whose turn just ended); "" looks at all the line keeps.
+func (r *Runner) lineExpiry(id, key string, asked time.Time) string {
+	if id == "" || r.cfg.Fronts == nil {
+		return ""
+	}
+	f, ok := r.cfg.Fronts.Get(id)
+	switch {
+	case !ok || !f.Open():
+		return expiredLineOver
+	case r.cfg.UserTyped == nil:
+		return ""
+	case key != "" && !slices.Contains(f.Sessions, key):
+		return ""
+	case key != "":
+		if r.cfg.UserTyped(key, asked) {
+			return expiredLineSaid
+		}
+	case slices.ContainsFunc(f.Sessions, func(k string) bool { return r.cfg.UserTyped(k, asked) }):
+		return expiredLineSaid
+	}
+	return ""
+}
+
+// askLineID is the line of work open ask it is about, "" for none or for
+// an item that is no such question.
+func askLineID(it notify.Item) string {
+	if it.State != notify.StateOpen {
+		return ""
+	}
+	id, _ := front.AskLine(it.Source)
+	return id
+}
+
+// expireLine closes the open question about line id, if there is one, as no
+// longer waiting on an answer for why. One being answered is left to its
+// answer, which looks again (decideAsk).
+func (r *Runner) expireLine(id, why string) {
+	if r == nil || r.cfg.Inbox == nil || id == "" {
+		return
+	}
+	for _, it := range r.cfg.Inbox.Sourced(front.AskSource(id)) {
+		if it.State != notify.StateOpen {
+			continue
+		}
+		if err := r.cfg.Inbox.Expire(it.ID, why); err == nil {
+			slog.Info("planner actions: a line's ask expired", "front", id, "why", why)
+		}
+	}
+}
+
+// LineOver is the ledger's word that line id ended (the Planner's close,
+// the user's on the page, the gateway's of a line of its own): the question
+// open about it expires, as a new one about a line that is over is refused
+// (askableFront). Safe on a nil Runner.
+func (r *Runner) LineOver(id string) { r.expireLine(id, expiredLineOver) }
+
+// LineSaid is the ledger's word that the user said something to line id
+// that no session of it took, so it went to the Planner with the line named:
+// the question open about it expires, as it does once a session of the line
+// ends the turn the user's own message started (expireAsks). Safe on a nil
+// Runner.
+func (r *Runner) LineSaid(id string) { r.expireLine(id, expiredLineSaid) }
+
 // expiry is why an ask naming session key, opened at asked, no longer
 // waits on an answer ("" while it does): the user wrote to the session
 // themselves since, or its task was marked done or put away since. An ask
@@ -3121,14 +3228,21 @@ func AskOpen(inbox *notify.Notifier, key string) bool {
 
 // expireAsks closes the open asks naming key whose matter was settled
 // (expiry), all of them for key "": the user wrote to it, its task was
-// marked done or put away. An ask being answered is left to its answer,
-// which looks again.
+// marked done or put away. So it does the questions about the line of work
+// key is a session of (lineExpiry), all the lines' for key "". An ask being
+// answered is left to its answer, which looks again.
 func (r *Runner) expireAsks(key string) {
 	if r == nil || r.cfg.Inbox == nil {
 		return
 	}
 	open, _ := r.cfg.Inbox.List(0)
 	for _, it := range open {
+		if id := askLineID(it); id != "" {
+			if why := r.lineExpiry(id, key, it.Created); why != "" {
+				r.expireLine(id, why)
+				continue
+			}
+		}
 		k := askTask(it)
 		if k == "" || key != "" && k != key {
 			continue
@@ -3224,6 +3338,7 @@ func (r *Runner) routine(t Routine) error {
 // (front.Store).
 type Fronts interface {
 	Get(id string) (front.Front, bool)
+	ByKey(key string) (front.Front, bool)
 	Ensure(name string) (f front.Front, made bool, err error)
 	Attach(id, key string) (front.Front, error)
 }
@@ -3329,6 +3444,12 @@ func (r *Runner) front(f Front, byUser bool) error {
 			failed = append(failed, "未了事项 "+id+" 没有了结："+err.Error())
 			continue
 		}
+		// What the user settled in the conversation is no longer theirs to
+		// pick on a card: the question open about the item's line expires,
+		// or its answer would have the matter done over.
+		if byUser {
+			r.expireLine(r.itemLine(it), expiredLineSaid)
+		}
 		// A finding's item closed is the finding settled, or its record
 		// would go on as open: followed, listed, dispatched again. Struck
 		// on the user's word it is turned down, as 不做 on the page is; by
@@ -3350,6 +3471,17 @@ func (r *Runner) front(f Front, byUser bool) error {
 		return nil
 	}
 	return errors.New(did + strings.Join(failed, "；"))
+}
+
+// itemLine is the line of work open item it shows under, as the ledger
+// lists it: the one it was filed under, else the one that keeps its source
+// session; "" for none.
+func (r *Runner) itemLine(it front.Item) string {
+	if it.Front != "" || it.Source == "" || r.cfg.Fronts == nil {
+		return it.Front
+	}
+	f, _ := r.cfg.Fronts.ByKey(it.Source)
+	return f.ID
 }
 
 // passFinding lets the patrol finding ref names be for the Planner
