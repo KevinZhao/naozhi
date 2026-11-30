@@ -279,7 +279,7 @@ func TestReadScopeHome(t *testing.T) {
 		filepath.Join(lay.PlannerGitHubRoot(), "KevinZhao-naozhi.md"),
 		filepath.Join(home, ".claude", "projects", "-Users-u-w-x", "memory", "MEMORY.md"),
 		filepath.Join(home, ".claude", "projects", "-Users-u-w-x", "0f1e.jsonl"),
-		filepath.Join(home, "workspace", "cpu-capacity", "2026-11-12", "README.md"),
+		filepath.Join(home, "workspace", "demo", "2026-11-12", "README.md"),
 	} {
 		if !covered(o.PermissionsAllow, home, p) {
 			t.Errorf("%s out of the read scope: %q", p, o.PermissionsAllow)

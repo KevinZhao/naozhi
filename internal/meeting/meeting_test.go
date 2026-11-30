@@ -754,9 +754,10 @@ func TestGlossary(t *testing.T) {
 }
 
 func TestMatchWorkspaces(t *testing.T) {
-	all := []ClueWorkspace{{Name: "Orbit", Path: "/w/orbit"}, {Name: "naozhi", Path: "/w/n"}, {Name: "x", Path: "/w/x"}}
-	got := matchWorkspaces(all, Meeting{Title: "Orbit 周会", Attendees: []string{"bob"}})
-	if len(got) != 1 || got[0].Name != "Orbit" {
+	// "QA" is two letters on purpose: the shortest name a meeting can point at.
+	all := []ClueWorkspace{{Name: "QA", Path: "/w/qa"}, {Name: "naozhi", Path: "/w/n"}, {Name: "x", Path: "/w/x"}}
+	got := matchWorkspaces(all, Meeting{Title: "QA 周会", Attendees: []string{"bob"}})
+	if len(got) != 1 || got[0].Name != "QA" {
 		t.Fatalf("matched %v", got)
 	}
 	if got := matchWorkspaces(all, Meeting{Title: "Teams 会议 16:55"}); len(got) != 0 {

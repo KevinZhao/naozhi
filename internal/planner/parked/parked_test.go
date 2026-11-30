@@ -82,7 +82,7 @@ func TestPark(t *testing.T) {
 	}
 	// The user's own note and a deletion.
 	text = strings.Replace(text, "# 搁置区\n", "# 搁置区\n我的备注\n", 1)
-	text += "- CDE 要不要做（出处：#3800） · 移入 2026-11-10\n"
+	text += "- 某项开发 要不要做（出处：#3800） · 移入 2026-11-10\n"
 	if err := os.WriteFile(s.path, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestPark(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ = os.ReadFile(s.path)
-	if got := string(data); !strings.Contains(got, "我的备注\n") || strings.Count(got, "# 搁置区") != 1 || !strings.Contains(got, "CDE") {
+	if got := string(data); !strings.Contains(got, "我的备注\n") || strings.Count(got, "# 搁置区") != 1 || !strings.Contains(got, "某项开发") {
 		t.Fatalf("parked.md lost the user's lines: %q", got)
 	}
 }

@@ -10,8 +10,8 @@ func TestResolveForChat_InheritsBackendAndAccessProfile(t *testing.T) {
 		byChat: map[string]ProjectBinding{
 			"feishu:group:oc_x": {
 				Bound:         true,
-				Name:          "polyquant",
-				WorkspaceDir:  "/w/polyquant",
+				Name:          "myproject",
+				WorkspaceDir:  "/w/myproject",
 				Backend:       "claude",
 				AccessProfile: "1p-fable",
 			},
