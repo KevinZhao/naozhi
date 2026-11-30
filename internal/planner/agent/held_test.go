@@ -278,7 +278,7 @@ const (
 	watchKeyB = "dashboard:direct:u:review"
 )
 
-func watchLine(key, last string) string { return `{"key":"` + key + `","last":"` + last + `"}` }
+func watchLine(key, reply string) string { return `{"key":"` + key + `","reply":"` + reply + `"}` }
 
 // heldWatch is the watch lines waiting, as key=text.
 func heldWatch(a *Agent) []string {

@@ -221,8 +221,8 @@ func (a *Agent) OutsideTurn() string {
 // runner reads it as a turn's result arrives: such a turn's own blocks not
 // run get no receipt, so the two do not go round, while any other turn's do,
 // however the turns queued up between. A watch turn's receipt is a watch
-// turn (TellWatchRefused), not told apart here: the runner spaces those
-// receipts out instead.
+// turn (TellWatchRefused), not told apart here: the runner knows its turn
+// by its place instead, the next watch turn after it.
 func (a *Agent) UnrunTurn() bool {
 	for _, src := range a.TurnSources() {
 		if src == SourceUnrun || src == SourceRefusal || src == SourcePatrolRefusal {

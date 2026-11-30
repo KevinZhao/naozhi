@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/naozhi/naozhi/internal/bgtask"
 	"github.com/naozhi/naozhi/internal/notify"
@@ -207,35 +208,47 @@ func TestWatchEndedTold(t *testing.T) {
 }
 
 // The reply in a line is capped (D150): a line waits with others in
-// agent-bg.json and several go in one turn. One at the cap goes whole; a
-// longer one is cut at the cap, on a rune's edge, and the line says so, so
-// the Planner knows to read the rest in the digest. The field the line is
-// read by is the one the Planner's prompt names.
+// agent-bg.json and several go in one turn. One at the cap goes whole. A
+// longer one keeps its start and its end, where a session says what it left
+// undone, and says how much was left out between, cut on a rune's edge; the
+// line is marked, so the Planner knows it has not the whole. The field the
+// line is read by is the one the Planner's prompt names.
 func TestWatchLineReplyCap(t *testing.T) {
 	w := newWatchRig(t)
 	whole := strings.Repeat("改", watchReplyRunes)
+	const tailRunes = watchReplyRunes - watchReplyHead
+	head := strings.Repeat("头", watchReplyHead)
+	end := "好了，但注册页没动：下一步要你定。"
+	tail := strings.Repeat("尾", tailRunes-len([]rune(end))) + end
 	w.end(0, dashKey, whole)
-	w.end(time.Minute, otherKey, whole+"好了，但注册页没动。")
+	w.end(time.Minute, otherKey, head+strings.Repeat("中", 321)+tail)
 	if len(w.sent) != 2 {
 		t.Fatalf("sent %+v, want both lines", w.sent)
 	}
 	if l := w.sent[0].line; l.Reply != whole || l.Cut {
 		t.Errorf("a reply at the cap: %d runes, cut %v; want it whole and not marked", len([]rune(l.Reply)), l.Cut)
 	}
-	if l := w.sent[1].line; l.Reply != whole || !l.Cut {
-		t.Errorf("a reply past the cap: %d runes, cut %v; want the first %d and the mark", len([]rune(l.Reply)), l.Cut, watchReplyRunes)
+	cut := head + "\n…（中间略去 321 字）…\n" + tail
+	if l := w.sent[1].line; l.Reply != cut || !l.Cut {
+		t.Errorf("a reply past the cap: cut %v, reply\n%s\nwant its first %d runes, what was left out, and its last %d", l.Cut, l.Reply, watchReplyHead, tailRunes)
 	}
 	raw, _ := json.Marshal(w.sent[1].line)
 	var fields map[string]any
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		t.Fatal(err)
 	}
-	if fields["reply"] != whole || fields["reply_cut"] != true || fields["last"] != nil {
+	if fields["reply"] != cut || fields["reply_cut"] != true || fields["last"] != nil {
 		t.Errorf("line fields = %v, want reply and reply_cut", fields)
 	}
 	raw, _ = json.Marshal(w.sent[0].line)
 	if strings.Contains(string(raw), "reply_cut") {
 		t.Errorf("a whole reply's line carries the mark: %s", raw)
+	}
+	// One rune past the cap, of bytes of every width: nothing is split.
+	mixed := strings.Repeat("a改😀", watchReplyRunes/3) + "é"
+	if body, cut := watchReply("  " + mixed + "\n"); !cut || !utf8.ValidString(body) ||
+		!strings.HasPrefix(body, strings.Repeat("a改😀", 5)) || !strings.HasSuffix(body, "a改😀é") || !strings.Contains(body, "中间略去 1 字") {
+		t.Errorf("a mixed reply one past the cap: cut %v, %q … %q", cut, body[:40], body[len(body)-40:])
 	}
 }
 
@@ -378,6 +391,7 @@ func TestWatchEndedHandsEveryTurnOn(t *testing.T) {
 func TestWatchNow(t *testing.T) {
 	w := newWatchRig(t)
 	long := strings.Repeat("改", watchReplyRunes) + "，后面还有。"
+	kept, _ := watchReply(long)
 	w.end(0, dashKey, long)
 	if len(w.sent) != 1 || w.sent[0].line.Outside || w.sent[0].line.Nearby || !w.sent[0].line.Cut {
 		t.Fatalf("sent %+v", w.sent)
@@ -408,7 +422,7 @@ func TestWatchNow(t *testing.T) {
 	if l, ok := now(); !ok || l != want {
 		t.Fatalf("after: %+v ok %v, want %+v", l, ok, want)
 	}
-	if want.Reply != strings.Repeat("改", watchReplyRunes) || !want.Cut || want.Ended != "14:00" {
+	if want.Reply != kept || !strings.HasSuffix(kept, "，后面还有。") || !want.Cut || want.Ended != "14:00" {
 		t.Fatalf("the turn's own was not kept: %+v", want)
 	}
 	// A line handed in as outside stays so, whatever the sidecar says now.
@@ -419,13 +433,6 @@ func TestWatchNow(t *testing.T) {
 	if l, ok := now(); !ok || !l.Outside {
 		t.Errorf("the mark was taken back: outside %v ok %v", l.Outside, ok)
 	}
-	// A line an earlier build held carries the reply's first sentence as
-	// last: it goes on as the reply, not as a line with nothing said.
-	held = []byte(`{"key":"` + dashKey + `","ended":"13:58","last":"改好了。"}`)
-	if l, ok := now(); !ok || l.Reply != "改好了。" || l.Last != "" || l.Ended != "13:58" {
-		t.Errorf("an earlier build's line: %+v ok %v, want its first sentence as the reply", l, ok)
-	}
-	held, _ = json.Marshal(want)
 	if _, ok := w.r.WatchNow(otherKey, string(held)); ok {
 		t.Error("a line went as another session's")
 	}
@@ -648,9 +655,10 @@ func TestWatchTurnBlocks(t *testing.T) {
 // the same limits by its source. What the watch turn was refused is refused
 // there again, asked for a second time: only note and notify run of the
 // reply, and front, which no watch turn is refused. No source marks that
-// turn as a receipt's, so its own blocks not run get no receipt by falling
-// inside watchReceiptEvery: the two do not go round. Past it a watch turn's
-// blocks not run are told again.
+// turn as a receipt's, so it is known by its place — the next watch turn
+// handled — and its own blocks not run get no receipt: the two do not go
+// round. Every other watch turn's blocks not run are told, however soon
+// after.
 func TestWatchReceiptTurnRunsNothingRefused(t *testing.T) {
 	_, _, _, _, dir := newRunner(t)
 	refused := watchRefused(dir)
@@ -686,38 +694,83 @@ func TestWatchReceiptTurnRunsNothingRefused(t *testing.T) {
 	if len(w.g.notes) != 2*len(refused) {
 		t.Errorf("conversation lines = %d, want one per block not run in either turn", len(w.g.notes))
 	}
-	// A third asking inside the window: still nothing, still no receipt.
-	w.now = w.now.Add(watchReceiptEvery - time.Minute - time.Second)
-	w.run(again)
-	if got := w.ran(); got != "" || len(w.g.watchRefused) != 1 {
-		t.Fatalf("a second short of the window: ran %s, receipts %q", got, w.g.watchRefused)
-	}
-	// Past the window a watch turn's blocks not run are told again.
-	w.now = w.now.Add(time.Second)
+	// Another session's turn end a minute later, its turn asking for the
+	// same: nothing runs, and this one is told, as a watch turn again.
+	w.now = w.now.Add(time.Minute)
 	w.run(strings.Join(reply, "\n"))
 	if got := w.ran(); got != "" || len(w.g.watchRefused) != 2 || w.receipts() != "" {
-		t.Fatalf("past the window: ran %s, receipts %q %s; want a second receipt", got, w.g.watchRefused, w.receipts())
+		t.Fatalf("the next watch turn: ran %s, receipts %q %s; want a second receipt", got, w.g.watchRefused, w.receipts())
+	}
+	// And that receipt's turn gets none in its turn.
+	w.run(again)
+	if got := w.ran(); got != "" || len(w.g.watchRefused) != 2 || w.receipts() != "" {
+		t.Fatalf("the second receipt's turn: ran %s, receipts %q %s", got, w.g.watchRefused, w.receipts())
 	}
 }
 
-// The window is each Planner session's own, and only a watch turn's
-// receipts are spaced by it: an outside turn's and an unsourced turn's go as
-// before.
-func TestWatchReceiptWindowIsTheWatchTurns(t *testing.T) {
-	w := newWatchTurn(t, "")
-	bad := block(`{"type":"status","task":"task:ab12","state":"done","why":"它说做完了"}`)
-	w.run(bad)
-	w.run(bad)
-	if len(w.g.watchRefused) != 1 {
-		t.Fatalf("receipts %q, want the second inside the window held back", w.g.watchRefused)
-	}
-	// A turn nothing marks: a block that does not parse gets its receipt.
-	w.r.cfg.WatchTurn = func(string) bool { return false }
-	w.run(block(`{"type":"dispatch","workspace":`))
-	w.run(block(`{"type":"dispatch","workspace":`))
-	if len(w.g.unrun) != 2 {
-		t.Errorf("unsourced turns' receipts = %q, want both", w.g.unrun)
-	}
+// A watch turn's block that could not be written is told the back whenever
+// its turn is not a receipt's own: the back takes no receipt of a front block
+// to mean it was written, and of a note that it was within its limits. So a
+// watch turn minutes after another's receipt, that receipt's turn having said
+// nothing, gets its own; only a watch turn's receipts are held back at all;
+// and a receipt that could not be sent, or whose turn never came, takes no
+// later turn's away.
+func TestWatchReceiptOfEveryOtherTurn(t *testing.T) {
+	status := block(`{"type":"status","task":"task:ab12","state":"done","why":"它说做完了"}`)
+	badFront := block(`{"type":"front","id":"Login Page","name":"登录页改版"}`)
+
+	t.Run("a front block not written two minutes after a receipt", func(t *testing.T) {
+		w := newWatchTurn(t, "")
+		w.run(status)
+		w.run("无") // the receipt's turn
+		w.now = w.now.Add(2 * time.Minute)
+		w.run(badFront)
+		if len(*w.fronts) != 0 || len(w.g.watchRefused) != 2 || !strings.Contains(w.g.watchRefused[1], "front") || w.receipts() != "" {
+			t.Fatalf("fronts %+v receipts %q %s; want the front block not written and the back told", *w.fronts, w.g.watchRefused, w.receipts())
+		}
+	})
+	t.Run("only the next watch turn is the receipt's", func(t *testing.T) {
+		w := newWatchTurn(t, "")
+		w.run(status)
+		w.run(status)
+		w.run(status)
+		if len(w.g.watchRefused) != 2 {
+			t.Fatalf("receipts %q, want the first and the third turn's", w.g.watchRefused)
+		}
+		// A turn nothing marks: a block that does not parse gets its receipt.
+		w.r.cfg.WatchTurn = func(string) bool { return false }
+		w.run(block(`{"type":"dispatch","workspace":`))
+		w.run(block(`{"type":"dispatch","workspace":`))
+		if len(w.g.unrun) != 2 {
+			t.Errorf("unsourced turns' receipts = %q, want both", w.g.unrun)
+		}
+	})
+	t.Run("a receipt whose turn never came", func(t *testing.T) {
+		w := newWatchTurn(t, "")
+		w.run(status)
+		w.now = w.now.Add(watchReceiptWait)
+		w.run(status)
+		if len(w.g.watchRefused) != 2 {
+			t.Fatalf("receipts %q, want the later watch turn told: the first receipt's turn is long overdue", w.g.watchRefused)
+		}
+	})
+	t.Run("a receipt that could not be sent", func(t *testing.T) {
+		w := newWatchTurn(t, "")
+		sent, down := 0, true
+		w.r.cfg.TellWatchRefused = func(string, string) error {
+			if down {
+				return errors.New("the Planner is stopped")
+			}
+			sent++
+			return nil
+		}
+		w.run(status)
+		down = false
+		w.run(status)
+		if sent != 1 {
+			t.Fatalf("receipts sent = %d, want the second turn's: no receipt went for it to be the turn of", sent)
+		}
+	})
 }
 
 // A watched session that read outside content starts a watch turn like any
@@ -767,14 +820,31 @@ func TestWatchTurnOutsideSessionWritesLedger(t *testing.T) {
 			}
 		})
 	}
+	// Such a turn gets no receipt: a watch turn's would start a turn that
+	// runs the front block asked for again, an outside turn's one that runs
+	// a promise or a question, and this turn was refused both. The blocks
+	// not run are said in the conversation.
 	t.Run("a watch turn judged beside a scout's", func(t *testing.T) {
 		w := newWatchTurn(t, "巡检")
-		w.run(reply)
-		if len(*w.fronts) != 0 || len(w.g.spawned) != 0 {
-			t.Fatalf("fronts %+v spawned %q, want neither", *w.fronts, w.g.spawned)
+		w.run(reply + "\n" + block(`{"type":"promise","text":"明早看登录页","due":"","close_when":""}`))
+		if len(*w.fronts) != 0 || len(w.g.spawned) != 0 || w.ran() != "" {
+			t.Fatalf("fronts %+v spawned %q ran %s, want none", *w.fronts, w.g.spawned, w.ran())
 		}
 		if len(w.notes) != 1 || w.notices() != 1 {
 			t.Errorf("notes %+v notices %d, want one of each", w.notes, w.notices())
+		}
+		if len(w.g.watchRefused) != 0 || w.receipts() != "" {
+			t.Fatalf("receipts: watch %q, %s; want none, by either way", w.g.watchRefused, w.receipts())
+		}
+		if len(w.g.notes) != 3 || !strings.Contains(w.g.notes[0], "巡检触发的回合不能改工作线台账：「登录页改版」没有记") {
+			t.Errorf("conversation lines = %q, want one per block not run", w.g.notes)
+		}
+		// Nor is the next watch turn taken for a receipt's: its blocks not
+		// run are told.
+		w.r.cfg.Outside = func(string) string { return "" }
+		w.run(dispatch)
+		if len(w.g.watchRefused) != 1 {
+			t.Errorf("the next watch turn's receipts = %q, want its own", w.g.watchRefused)
 		}
 	})
 }

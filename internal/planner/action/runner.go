@@ -451,18 +451,20 @@ type Runner struct {
 	// the reply of the turn it started comes: that reply is checked for
 	// leaving a promise citing the task open (checkReports).
 	reportTold map[string]time.Time
-	// watchReceipt is, per Planner session, when it was last sent the
-	// receipt of a watch turn's blocks not run (tellUnrun): the next goes
-	// watchReceiptEvery later. Only the handling goroutine touches it; a
-	// restart sends the next one afresh.
+	// watchReceipt is, per Planner session, when it was sent a receipt of a
+	// watch turn's blocks not run whose turn has not been handled yet
+	// (tellUnrun, watchReceiptTurn). Only the handling goroutine touches it;
+	// a restart forgets it, and the receipt's turn then gets a receipt of
+	// its own, once.
 	watchReceipt map[string]time.Time
 }
 
 // ended is a dispatched session's turn end: the reply, when the turn ended
 // (at), the span a report of it may come in (from on), and how long a busy
 // Planner can hold the check off (until). A watched session's (watchEnded)
-// has only its key, when it ended, as text its last reply up to
-// watchReplyRunes (cut when there was more), and when its digest was asked
+// has only its key, when it ended, as text its last reply as its line
+// carries it (watchReply; cut when its middle was left out), and when its
+// digest was asked
 // for (asked).
 type ended struct {
 	key, text       string
@@ -508,13 +510,11 @@ const (
 	// doingQuiet is how long a task the Planner marked doing gets no
 	// receipt of a turn that ended without a report (doingAt).
 	doingQuiet = time.Hour
-	// watchReceiptEvery is how often a Planner session is sent the receipt
-	// of a watch turn's blocks not run. The receipt goes as a watch turn
-	// (Config.TellWatchRefused), so no source marks its own turn as a
-	// receipt's: the turn's blocks not run fall inside the window instead,
-	// and the two do not go round. Any other watch turn's within it are said
-	// in the conversation only.
-	watchReceiptEvery = 10 * time.Minute
+	// watchReceiptWait is how long the receipt of a watch turn's blocks not
+	// run waits for its turn (watchReceiptTurn): a turn that failed or was
+	// dropped from the queue has no reply to be handled, and the mark left
+	// for it must not take a later watch turn's receipt away.
+	watchReceiptWait = 10 * time.Minute
 )
 
 // reply is one Planner turn's result text and the span its turn ran in, and
@@ -1497,6 +1497,9 @@ func (r *Runner) handle(rep reply) {
 			slog.Error("planner actions: panicked", "panic", p)
 		}
 	}()
+	if rep.watch && r.watchReceiptTurn(rep.key) {
+		rep.unrunTurn = true
+	}
 	statused := map[string]string{}   // task or promise → the state a block set
 	dispatched := map[string]string{} // title → task: key, of this reply's dispatches
 	var un unrun
@@ -2261,16 +2264,35 @@ func (r *Runner) refusePatrol(b Block, rep reply) string {
 	return lead + "，只能用 " + runs + "，没有执行"
 }
 
+// watchReceiptTurn reports whether the watch turn of key's whose reply is
+// being handled is the one its last watch receipt started, and takes the
+// mark tellUnrun left. That receipt goes as a watch turn, with no source of
+// its own to know its turn by, so the turn is known by its place: the first
+// watch turn of that Planner session handled after the receipt went, within
+// watchReceiptWait. A watch turn that was queued ahead of the receipt is
+// taken for it, and the receipt's own then gets a receipt once more; no
+// further, for that one's turn is the next.
+func (r *Runner) watchReceiptTurn(key string) bool {
+	at, ok := r.watchReceipt[key]
+	delete(r.watchReceipt, key)
+	return ok && r.cfg.Now().Before(at.Add(watchReceiptWait))
+}
+
 // tellUnrun sends the Planner one receipt naming each block of the reply
 // that was not run, why, and what to do about it, and the notes of the
 // blocks run; an outside turn's goes through TellRefused and a watch
 // turn's, whatever its blocks were not run for, through TellWatchRefused,
 // each held to the same limits. The turn answering such a receipt gets none
-// of its own (the blocks still show in the conversation), judged by its
-// source, so a turn queued ahead of the receipt still gets its own. A watch
-// turn's receipt has no source of its own to be judged by: its turn is a
-// watch turn, and what that one does not run falls inside
-// watchReceiptEvery.
+// of its own (the blocks still show in the conversation), so the two do not
+// go round: judged by its source, so a turn queued ahead of the receipt
+// still gets its own, and a watch receipt's, which has no source of its
+// own, by its place (watchReceiptTurn).
+//
+// A watch turn judged beside an outside one (a request carried over a
+// restart) gets no receipt at all: its front block was refused as outside
+// content, and either receipt would start a turn that runs something this
+// one was refused — a watch turn the front block, an outside turn's receipt
+// a promise or a question.
 func (r *Runner) tellUnrun(rep reply, u unrun) {
 	if len(u.lines)+len(u.notes) == 0 || rep.unrunTurn {
 		return
@@ -2278,12 +2300,9 @@ func (r *Runner) tellUnrun(rep reply, u unrun) {
 	by := rep.outside
 	send := r.cfg.TellUnrun
 	switch {
+	case rep.watch && by != "":
+		return
 	case rep.watch:
-		now := r.cfg.Now()
-		if at, ok := r.watchReceipt[rep.key]; ok && now.Before(at.Add(watchReceiptEvery)) {
-			return
-		}
-		r.watchReceipt[rep.key] = now
 		send = r.cfg.TellWatchRefused
 	case by != "":
 		send = r.cfg.TellRefused
@@ -2337,6 +2356,10 @@ func (r *Runner) tellUnrun(rep reply, u unrun) {
 	}
 	if err := send(to, strings.TrimSpace(b.String())); err != nil {
 		slog.Warn("planner actions: receipt of the blocks not run not sent to the Planner", "to", to, "err", err)
+		return
+	}
+	if rep.watch {
+		r.watchReceipt[to] = r.cfg.Now()
 	}
 }
 

@@ -319,6 +319,14 @@ func TestEndIdle(t *testing.T) {
 		m.Turn = &sidecar.Turn{Ended: t0.Add(-26 * time.Hour)}
 		return m
 	})
+	// Done and looked at days ago, still in the router with a background
+	// task of its open.
+	running := line("后台任务还在跑", func(l string) sidecar.Meta {
+		m := done("task:000000000008", l, seen)
+		m.Retired = time.Time{}
+		return m
+	})
+	r.live["task:000000000008"] = Live{Background: &health.IndexBackground{Count: 1}}
 	// A session the user opened, waiting on them (the rig's health table).
 	waiting := line("等你回答", func(string) sidecar.Meta { return sidecar.Meta{Key: yIM} })
 	empty := line("没有会话", nil)
@@ -350,7 +358,7 @@ func TestEndIdle(t *testing.T) {
 		t.Fatalf("ended %v, want %v (done and looked at, no session, session gone)", got, want)
 	}
 	for name, id := range map[string]string{"有未看的结果": unread, "有未了事项": item, "会话没做完": doing, "会话昨天还在动": active,
-		"会话在等你": waiting, "Planner 建的": "planner-made", "不满三天": recent} {
+		"后台任务还在跑": running, "会话在等你": waiting, "Planner 建的": "planner-made", "不满三天": recent} {
 		if f, ok := ledger.Get(id); !ok || !f.Open() {
 			t.Errorf("%s的线被结束了: %+v", name, f)
 		}
@@ -362,6 +370,11 @@ func TestEndIdle(t *testing.T) {
 	}
 	if got := r.b.EndIdle(ledger); len(got) != 0 {
 		t.Errorf("a second sweep ended %v", ids(got))
+	}
+	// The background task over, nothing of that line is going.
+	delete(r.live, "task:000000000008")
+	if got := ids(r.b.EndIdle(ledger)); !slices.Equal(got, []string{running}) {
+		t.Fatalf("once its background task ended: ended %v, want its line", got)
 	}
 
 	// What held each line gone, it is ended: the result looked at (and the

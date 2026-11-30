@@ -2,9 +2,11 @@ package action
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/naozhi/naozhi/internal/apierr"
 	"github.com/naozhi/naozhi/internal/textutil"
@@ -30,9 +32,13 @@ const (
 	// watchReplyRunes caps the session's last reply in the line (D150): the
 	// Planner judges by what the session said, which its first sentence
 	// seldom holds, and a line waits with up to heldMax others in
-	// agent-bg.json and goes in one turn with those due. A longer reply is
-	// cut and the line says so; the whole of it is in the digest.
+	// agent-bg.json and goes in one turn with those due. A longer reply
+	// keeps its first watchReplyHead runes and its end, and says how much
+	// was left out between: a long reply says what it did, what it left and
+	// what is next where it ends, and the digest keeps only the start of
+	// each reply, so the end would be nowhere the Planner is told to look.
 	watchReplyRunes = 1500
+	watchReplyHead  = 500
 	// watchDigestWait bounds how long a line waits for its session's digest
 	// to show the turn, checked every watchDigestPoll: a session the health
 	// table has not judged yet has none written, and the line goes without.
@@ -50,12 +56,9 @@ type watchLine struct {
 	Digest string `json:"digest,omitempty"`
 	Ended  string `json:"ended"`
 	// Reply is the session's last reply, its output, up to watchReplyRunes
-	// of it; Cut says the reply went on past that.
+	// of it (watchReply); Cut says its middle was left out.
 	Reply string `json:"reply,omitempty"`
 	Cut   bool   `json:"reply_cut,omitempty"`
-	// Last is what a line of an earlier build carried, the reply's first
-	// sentence: read from one still waiting (WatchNow), never written.
-	Last string `json:"last,omitempty"`
 	// Outside is a session that read outside content (its digest headed
 	// 含外部内容): its reply may carry a line of a web page or a mail.
 	Outside bool `json:"outside,omitempty"`
@@ -76,9 +79,8 @@ func (r *Runner) watchEnded(key, text string) {
 	if !r.watching(key) || apierr.IsEnvelope(text) {
 		return
 	}
-	reply := strings.TrimSpace(text)
-	body := textutil.TruncateRunesNoEllipsis(reply, watchReplyRunes)
-	e := ended{key: key, text: body, cut: len(body) < len(reply), at: r.cfg.Now()}
+	body, cut := watchReply(text)
+	e := ended{key: key, text: body, cut: cut, at: r.cfg.Now()}
 	r.after(r.reportGrace, func() {
 		// The Planner is told to read the digest, whose writes are MinGap
 		// apart: one written while the turn ran would show the turn before.
@@ -89,6 +91,27 @@ func (r *Runner) watchEnded(key, text string) {
 		r.cfg.Digests.TouchNow(key)
 		r.queueWatch(e)
 	})
+}
+
+// watchReply is a session's reply as its line carries it: whole up to
+// watchReplyRunes, else its first watchReplyHead runes and its last
+// watchReplyRunes-watchReplyHead with a line between saying how many were
+// left out, and cut true.
+func watchReply(text string) (body string, cut bool) {
+	reply := strings.TrimSpace(text)
+	n := utf8.RuneCountInString(reply)
+	if n <= watchReplyRunes {
+		return reply, false
+	}
+	head := textutil.TruncateRunesNoEllipsis(reply, watchReplyHead)
+	// The tail by walking back from the end: a reply may be far longer
+	// than what is kept of it.
+	at := len(reply)
+	for range watchReplyRunes - watchReplyHead {
+		_, size := utf8.DecodeLastRuneInString(reply[:at])
+		at -= size
+	}
+	return head + fmt.Sprintf("\n…（中间略去 %d 字）…\n", n-watchReplyRunes) + reply[at:], true
 }
 
 // watching reports whether key's turn ends are told the Planner: a session
@@ -145,10 +168,6 @@ func (r *Runner) WatchNow(key, line string) (string, bool) {
 	if !r.watching(key) || json.Unmarshal([]byte(line), &l) != nil || l.Key != key {
 		return "", false
 	}
-	if l.Reply == "" {
-		l.Reply = l.Last
-	}
-	l.Last = ""
 	r.watchState(&l)
 	return l.encode(), true
 }

@@ -199,12 +199,14 @@ func (b *Board) Fronts(lines []front.Front) (members map[string][]FrontSession, 
 // Over lists those of lines whose sessions are all over for the user and
 // quiet since since: every session of the line that the 任务 list knows of
 // has left the list — a dispatched one done and its result looked at, one
-// the user opened done or long idle (left) — and none was active after
-// since. A session the list has no row of (gone, another node's, one the
-// gateway neither dispatched nor observes) holds a line only by its last
-// activity. What the gateway ends a line it made by (front.Store.End): the
-// ledger knows nothing of the sessions. With no sidecars none is known to be
-// over, and no line is.
+// the user opened done or long idle (left) — none was active after since,
+// and none still has a turn or background work going: a session marked
+// done leaves the list whatever it left running, and a line with work
+// still going is not over. A session the list has no row of (gone, another
+// node's, one the gateway neither dispatched nor observes) holds a line
+// only by its last activity. What the gateway ends a line it made by
+// (front.Store.End): the ledger knows nothing of the sessions. With no
+// sidecars none is known to be over, and no line is.
 func (b *Board) Over(lines []front.Front, since time.Time) []front.Front {
 	if b.cfg.Sessions == nil || len(lines) == 0 {
 		return nil
@@ -214,7 +216,7 @@ func (b *Board) Over(lines []front.Front, since time.Time) []front.Front {
 	for _, f := range lines {
 		if !slices.ContainsFunc(b.members(v, f), func(s FrontSession) bool {
 			t, listed := v.rows[s.Key]
-			return s.LastActive.After(since) || listed && !left(t, v.now)
+			return s.LastActive.After(since) || s.Status == StatusRunning || listed && !left(t, v.now)
 		}) {
 			out = append(out, f)
 		}

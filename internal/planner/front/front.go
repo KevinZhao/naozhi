@@ -94,7 +94,10 @@ type Front struct {
 	// Auto is a line the gateway made (Ensure) for a dispatch that named
 	// none: the gateway's own to end once nothing is left of it (End). A
 	// line the Planner or the user made is theirs to close, and is never
-	// marked; the mark stays whoever writes the line later.
+	// marked. The mark goes once the user takes the line for their own
+	// (Apply): edits it on the page, or has it back after it was over.
+	// Ended again three days on, their own act would be undone with
+	// nothing said. The Planner writing to it leaves the mark.
 	Auto bool `json:"auto,omitempty"`
 }
 
@@ -257,6 +260,12 @@ func (s *Store) Apply(u Update) (Front, error) {
 	f.Closed = time.Time{}
 	if u.Close {
 		f.Closed = now
+	}
+	// A line that was over is only ever brought back on the user's word,
+	// whoever wrote the block (the Planner's is refused in a turn the user
+	// did not start).
+	if u.By == ByUser || !was.Open() && f.Open() {
+		f.Auto = false
 	}
 	out := *f
 	s.saveLocked(now)
