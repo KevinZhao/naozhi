@@ -36,7 +36,6 @@ import (
 	"github.com/naozhi/naozhi/internal/planner/habit"
 	"github.com/naozhi/naozhi/internal/planner/patrol"
 	"github.com/naozhi/naozhi/internal/planner/promise"
-	"github.com/naozhi/naozhi/internal/planner/reader"
 	"github.com/naozhi/naozhi/internal/planner/reap"
 	"github.com/naozhi/naozhi/internal/planner/scout"
 	"github.com/naozhi/naozhi/internal/planner/sidecar"
@@ -385,19 +384,6 @@ func main() {
 		// again once the Midway session is renewed, as custody's retry does.
 		CredExpiry: wireup.MidwayExpiry,
 	})
-	// The Planner's web lookups (§15.12 ⑨, D107): a lookup block runs a
-	// one-shot reader session with only the web search MCP tools; its short
-	// answer with sources comes back as a turn that may only notify, promise
-	// and ask.
-	lookups := reader.New(reader.Config{
-		Layout:    sessionLayout,
-		MCPConfig: mcpConfigFile,
-		Session:   wireup.ScoutSession(router),
-		Deliver:   wireup.LookupDeliver(plannerAgent),
-		Shift:     plannerAgent.ShiftName,
-		Journal:   plannerState.Journal,
-		Ctx:       ctx,
-	})
 	// Attachments live under each workspace root, usually outside the state dir
 	// checked above; walking every root must not hold up startup.
 	go warnIfAttachmentsLarge(workspaceRootLister{router: router, projectMgr: projectMgr}, attachmentGCMode(cfg))
@@ -542,7 +528,7 @@ func main() {
 	})
 	// Side notes in the session view (§15.3 ③), read back from the journal
 	// and pushed as the health machine and the inbox write it.
-	notes := wireup.SessionNotes(plannerState.Journal, notifier, sidecars, router, plannerAgent.TellLater, unitNames)
+	notes := wireup.SessionNotes(plannerState.Journal, notifier, sidecars, router, plannerAgent.Tell, unitNames)
 
 	// Morning brief (早报, §15.1): judged after the first health reconcile
 	// past 08:30 on a weekday, pushed once through the notifier. Only the
@@ -811,7 +797,6 @@ func main() {
 		Digests:          digests,
 		Planner:          plannerAgent.Front,
 		Scout:            scouter,
-		Lookups:          lookups,
 		Fronts:           fronts,
 		Patrol:           patroller,
 		PutAway:          wireup.PutAwayRecord{Sidecars: sidecars, EventsDir: sessionLayout.EventsRoot()},
@@ -955,7 +940,6 @@ func main() {
 		Spawn:      wireup.TaskSpawner{Router: router, Opts: taskOpts, Submit: srv.SubmitPlanner, Digests: digests}.Spawn,
 		Note:       plannerAgent.Note,
 		Tell:       plannerAgent.TellTo,
-		TellLater:  plannerAgent.TellLater,
 		TellAlong:  plannerAgent.TellAlong,
 		Dispatched: func(d action.Dispatched) {
 			plannerAgent.RecordDispatched(agent.Dispatched{Key: d.Key, Title: d.Title, Front: d.Front})
@@ -993,7 +977,6 @@ func main() {
 		Front:      fronts.Apply,
 		Items:      fronts,
 		Fronts:     fronts,
-		Lookup:     wireup.PlannerLookup(lookups),
 		TellAnswer: wireup.PlannerTellAnswer(plannerAgent),
 		// The blocks naming a patrol finding, and the turns its findings
 		// start.
@@ -1003,7 +986,6 @@ func main() {
 		// turns they start: held to the patrol's limits as well.
 		PatrolTaskTurn:  plannerAgent.PatrolTaskTurn,
 		TellPatrol:      plannerAgent.TellPatrol,
-		TellPatrolLater: plannerAgent.TellPatrolLater,
 		TellPatrolAlong: plannerAgent.TellPatrolAlong,
 		Patrol:          patroller,
 		Habit:           habits,
@@ -1121,7 +1103,6 @@ func main() {
 				// The scout beside the scheduler, for the same reason: its run's
 				// session calls into the router. A run cut short leaves no record.
 				{name: "scout", run: scouter.Stop},
-				{name: "reader", run: lookups.Stop},
 				// The meeting recorder likewise: its summary session calls into
 				// the router, and its helper closes the segment it is writing.
 				{name: "meeting", run: meetings.Stop},

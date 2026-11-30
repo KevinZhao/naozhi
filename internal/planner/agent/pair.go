@@ -29,11 +29,10 @@ const (
 
 // HomeOf is the session src's turns run in. The front takes the user's
 // messages and the sessions they hand over, and what answers the front's own
-// replies and questions; the back everything else. A web lookup's answer is
-// the back's whoever asked: the front has a session's own tools (D149), so no
-// turn outside content starts runs there. A source this table does not know
-// is the back's: the user's conversation does not queue behind a turn nobody
-// listed.
+// replies and questions; the back everything else, so no turn outside
+// content starts runs in the front, which has a session's own tools (D149).
+// A source this table does not know is the back's: the user's conversation
+// does not queue behind a turn nobody listed.
 func HomeOf(src Source) Home {
 	switch src {
 	case SourceUser, SourceHandover, SourceShift:
@@ -131,19 +130,10 @@ func (p *Pair) Name() string { return p.Back.Name() }
 // Busy reports whether the back is on a turn: a report may wait behind it.
 func (p *Pair) Busy() bool { return p.Back.Busy() }
 
-// ShiftName names the front's conversation's shift, which a web lookup's
-// count is per (the back starts over too often to count by).
-func (p *Pair) ShiftName() string { return p.Front.ShiftName() }
-
 // Wake starts a turn from src with each block, in the session HomeOf names
-// (the back's for a source that answers one: use WakeFor).
+// (the back's for a source that answers one).
 func (p *Pair) Wake(src Source, sent func(block int, err error), blocks ...string) error {
 	return p.For(src, "").Wake(src, sent, blocks...)
-}
-
-// WakeFor is Wake for a source that answers a session, asker.
-func (p *Pair) WakeFor(asker string, src Source, sent func(block int, err error), blocks ...string) error {
-	return p.For(src, asker).Wake(src, sent, blocks...)
 }
 
 // WakeEnded is Wake with each block's turn end told.
@@ -158,13 +148,11 @@ func (p *Pair) Note(text string) { p.Front.Note(text) }
 // RecordDispatched keeps a session the front dispatched for its next snapshot.
 func (p *Pair) RecordDispatched(d Dispatched) { p.Front.RecordDispatched(d) }
 
-// Tell, TellLater, TellAlong, TellPatrol, TellPatrolLater, TellPatrolAlong and
-// TellWatch are the receipts about sessions and what they did: the back's.
+// Tell, TellAlong, TellPatrol, TellPatrolAlong and TellWatch are the
+// receipts about sessions and what they did: the back's.
 func (p *Pair) Tell(text string) error           { return p.Back.Tell(text) }
-func (p *Pair) TellLater(text string) error      { return p.Back.TellLater(text) }
 func (p *Pair) TellAlong(text string)            { p.Back.TellAlong(text) }
 func (p *Pair) TellPatrol(text string) error     { return p.Back.TellPatrol(text) }
-func (p *Pair) TellPatrolLater(t string) error   { return p.Back.TellPatrolLater(t) }
 func (p *Pair) TellPatrolAlong(text string)      { p.Back.TellPatrolAlong(text) }
 func (p *Pair) TellWatch(key, line string) error { return p.Back.TellWatch(key, line) }
 

@@ -49,7 +49,7 @@ func makeWorktreeWorkspace(t *testing.T, name string) (root, claudeDir, workspac
 // returned "" because tryResolveParts can only rejoin hyphen-split segments
 // and never produces the "." of ".claude".
 func TestResolveWorkspaceUnder_WorktreeDotClaude(t *testing.T) {
-	root, _, workspace, encodedDir := makeWorktreeWorkspace(t, "dashboard-pw-replay")
+	root, _, workspace, encodedDir := makeWorktreeWorkspace(t, "feature-x")
 
 	got := resolveWorkspaceUnder(root, encodedDir)
 	if got != workspace {
@@ -87,7 +87,7 @@ func TestResolveWorkspaceUnder_DirScanCaches(t *testing.T) {
 // session must actually reach the history slice. Pre-fix the "--" guard
 // dropped the directory before workspace resolution even ran.
 func TestRecentSessions_IncludesWorktreeSession(t *testing.T) {
-	root, claudeDir, workspace, encodedDir := makeWorktreeWorkspace(t, "dashboard-pw-replay")
+	root, claudeDir, workspace, encodedDir := makeWorktreeWorkspace(t, "feature-x")
 
 	projDir := filepath.Join(claudeDir, "projects", encodedDir)
 	if err := os.MkdirAll(projDir, 0o755); err != nil {
@@ -184,8 +184,8 @@ func TestIsHiddenToolWorkspace(t *testing.T) {
 		in   string
 		want bool
 	}{
-		{"/home/u/workspace/polyquant", false},
-		{"/home/u/workspace/polyquant/.claude/worktrees/dashboard-pw-replay", false},
+		{"/home/u/workspace/myproject", false},
+		{"/home/u/workspace/myproject/.claude/worktrees/feature-x", false},
 		{"/home/u/workspace/naozhi/.claude/worktrees/fix-alb-health-429", false},
 		// Hidden: not the worktrees path.
 		{"/home/u/.claude-mem/observer", true},
@@ -218,7 +218,7 @@ func TestIsHiddenToolWorkspace(t *testing.T) {
 		// …and a relative worktree path must still be visible.
 		{".claude/worktrees/x", false},
 		// Relative non-hidden paths stay visible.
-		{"workspace/polyquant", false},
+		{"workspace/myproject", false},
 		// A path with no separator-dot at all is never hidden, even if a
 		// component merely contains a dot.
 		{"/home/u/workspace/site.com", false},

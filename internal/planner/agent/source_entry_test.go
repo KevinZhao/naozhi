@@ -12,8 +12,8 @@ import (
 // your answer) never fold, nor does the shift change, its separator; every
 // turn the gateway, a session or outside content started does. A source is
 // a turn of its own, never merged with the user's message (Alone), when its
-// limits differ from a user turn's: outside content (scout, briefing, a
-// lookup's answer, the receipts of what those were refused), a watched
+// limits differ from a user turn's: outside content (scout, briefing, the
+// receipts of what those were refused), a watched
 // session's turn end (D138; not outside even when the session read outside
 // content, D150) and the patrol's findings and receipts (§15.23 ③: the
 // user's own repository, so not outside).
@@ -35,7 +35,6 @@ func TestSourceEntryAndDynamic(t *testing.T) {
 		{SourceBriefing, "briefing", true, true, true},
 		{SourceRefusal, "refusal", true, true, true},
 		{SourceUnrun, "unrun", true, false, false},
-		{SourceLookup, "lookup", true, true, true},
 		{SourceMorning, "morning", true, false, false},
 		{SourceWatch, "watch", true, true, false},
 		{SourcePatrol, "patrol", true, true, false},
@@ -84,7 +83,6 @@ func TestTurnSourceJudgement(t *testing.T) {
 		{sources: []Source{SourceUnrun, SourceUser}, unrun: true},
 		{sources: []Source{SourceRefusal}, outside: "被拒动作的回执", unrun: true},
 		{sources: []Source{SourceBriefing, SourceScout}, outside: "会前简报、巡检"},
-		{sources: []Source{SourceLookup}, outside: "网页查询结果"},
 		{sources: []Source{SourceMorning}, tidying: true},
 		{sources: []Source{SourceWatch}, watch: true},
 		// A watch turn beside one outside content started (a request carried
@@ -106,8 +104,8 @@ func TestTurnSourceJudgement(t *testing.T) {
 
 // A due promise's wake (wireup.PromiseReminder) is a turn from
 // SourceReminder with no user words: not outside content, so its dispatch
-// and status run (§15.6 limits only scout, briefing, refusal and lookup
-// turns), and not the user's, so relay, remember and the like are refused
+// and status run (§15.6 limits only scout, briefing and refusal turns),
+// and not the user's, so relay, remember and the like are refused
 // (D98). Wake errors when the Planner cannot take it, for the caller to owe.
 func TestReminderTurnFooting(t *testing.T) {
 	now := time.Now()
@@ -187,11 +185,15 @@ func TestWatchReceiptTurn(t *testing.T) {
 }
 
 // TestSourceCarried: a request the turn ledger kept from a build before
-// D150 under a watch source this build no longer has is a watch turn's, not
-// one of no source, which no limit would hold; the rest are themselves.
+// D150 under a watch source this build no longer has is a watch turn's, and
+// a web lookup's answer from a build that still ran them an outside turn's,
+// not one of no source, which no limit would hold; the rest are themselves.
 func TestSourceCarried(t *testing.T) {
+	if !Source("lookup").Carried().Outside() {
+		t.Error("a lookup's answer carried over is not held as outside content")
+	}
 	for src, want := range map[Source]Source{
-		"watch_outside": SourceWatch, "watch_refusal": SourceWatch,
+		"watch_outside": SourceWatch, "watch_refusal": SourceWatch, "lookup": SourceScout,
 		SourceWatch: SourceWatch, SourceScout: SourceScout, SourceRefusal: SourceRefusal, SourceUser: SourceUser, SourcePatrolRefusal: SourcePatrolRefusal,
 	} {
 		if got := src.Carried(); got != want {

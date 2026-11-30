@@ -20,40 +20,40 @@ func TestApply(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "fronts.json")
 	s := New(path, func() time.Time { return now })
 
-	if _, err := s.Apply(Update{ID: "jd-tgw", State: ptr("x")}); !errors.Is(err, ErrNoName) {
+	if _, err := s.Apply(Update{ID: "net-move", State: ptr("x")}); !errors.Is(err, ErrNoName) {
 		t.Fatalf("a new front with no name: %v", err)
 	}
-	f, err := s.Apply(Update{ID: "jd-tgw", Name: "JD TGW 迁移", State: ptr("EC2 VXLAN 方案被否"), Next: ptr("改迁移路线图"),
-		Waiting: ptr("客户"), Sessions: []string{"dashboard:direct:a:general"}, Decision: "先把 prefix 的资源迁回 JDOS VPC"})
-	if err != nil || f.Name != "JD TGW 迁移" || f.Waiting != "客户" || len(f.Decisions) != 1 || !f.Created.Equal(now) {
+	f, err := s.Apply(Update{ID: "net-move", Name: "网络迁移", State: ptr("第一版方案被否"), Next: ptr("改迁移路线图"),
+		Waiting: ptr("客户"), Sessions: []string{"dashboard:direct:a:general"}, Decision: "先迁回原来的网络"})
+	if err != nil || f.Name != "网络迁移" || f.Waiting != "客户" || len(f.Decisions) != 1 || !f.Created.Equal(now) {
 		t.Fatalf("made %+v, %v", f, err)
 	}
 
 	now = now.Add(time.Hour)
-	f, err = s.Apply(Update{ID: "jd-tgw", Waiting: ptr(""), Sessions: []string{"dashboard:direct:b:general", "dashboard:direct:a:general"}, Decision: "终态放 8468"})
-	if err != nil || f.State != "EC2 VXLAN 方案被否" || f.Next != "改迁移路线图" || f.Waiting != "" {
+	f, err = s.Apply(Update{ID: "net-move", Waiting: ptr(""), Sessions: []string{"dashboard:direct:b:general", "dashboard:direct:a:general"}, Decision: "终态放到下一期"})
+	if err != nil || f.State != "第一版方案被否" || f.Next != "改迁移路线图" || f.Waiting != "" {
 		t.Fatalf("a field not named changed, or waiting not cleared: %+v, %v", f, err)
 	}
 	if !slices.Equal(f.Sessions, []string{"dashboard:direct:b:general", "dashboard:direct:a:general"}) ||
-		f.Decisions[0].Text != "终态放 8468" || len(f.Decisions) != 2 || !f.Updated.Equal(now) {
+		f.Decisions[0].Text != "终态放到下一期" || len(f.Decisions) != 2 || !f.Updated.Equal(now) {
 		t.Fatalf("sessions %q, decisions %+v", f.Sessions, f.Decisions)
 	}
 
-	if _, err := s.Apply(Update{ID: "blog", Name: "trn2 blog"}); err != nil {
+	if _, err := s.Apply(Update{ID: "blog", Name: "发布博客"}); err != nil {
 		t.Fatal(err)
 	}
 	again := New(path, func() time.Time { return now })
-	if open := again.Open(); len(open) != 2 || open[0].ID != "blog" || open[1].ID != "jd-tgw" || len(open[1].Decisions) != 2 {
+	if open := again.Open(); len(open) != 2 || open[0].ID != "blog" || open[1].ID != "net-move" || len(open[1].Decisions) != 2 {
 		t.Fatalf("after a reload: %+v", open)
 	}
 
 	if f, err := again.Apply(Update{ID: "blog", Close: true}); err != nil || f.Open() {
 		t.Fatalf("close: %+v, %v", f, err)
 	}
-	if open := again.Open(); len(open) != 1 || open[0].ID != "jd-tgw" {
+	if open := again.Open(); len(open) != 1 || open[0].ID != "net-move" {
 		t.Fatalf("open after a close: %+v", open)
 	}
-	if f, err := again.Apply(Update{ID: "blog", State: ptr("同事又提了意见")}); err != nil || !f.Open() || f.Name != "trn2 blog" {
+	if f, err := again.Apply(Update{ID: "blog", State: ptr("同事又提了意见")}); err != nil || !f.Open() || f.Name != "发布博客" {
 		t.Fatalf("reopen: %+v, %v", f, err)
 	}
 }
@@ -108,8 +108,8 @@ func TestValidate(t *testing.T) {
 		u    Update
 		ok   bool
 	}{
-		{"plain", Update{ID: " jd-tgw ", Name: " JD ", State: ptr(" x ")}, true},
-		{"bad id", Update{ID: "JD TGW", Name: "x"}, false},
+		{"plain", Update{ID: " net-move ", Name: " 迁移 ", State: ptr(" x ")}, true},
+		{"bad id", Update{ID: "Net Move", Name: "x"}, false},
 		{"no id", Update{Name: "x"}, false},
 		{"long name", Update{ID: "a", Name: strings.Repeat("字", NameRunes+1)}, false},
 		{"long state", Update{ID: "a", State: &long}, false},
@@ -121,7 +121,7 @@ func TestValidate(t *testing.T) {
 		if (err == nil) != tc.ok {
 			t.Errorf("%s: %v", tc.name, err)
 		}
-		if tc.name == "plain" && (tc.u.ID != "jd-tgw" || tc.u.Name != "JD" || *tc.u.State != "x") {
+		if tc.name == "plain" && (tc.u.ID != "net-move" || tc.u.Name != "迁移" || *tc.u.State != "x") {
 			t.Errorf("not trimmed: %+v", tc.u)
 		}
 	}
@@ -468,7 +468,7 @@ func TestIdleEndWaitingLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f, err := s.Apply(Update{ID: waiting.ID, Waiting: ptr("客户确认 2468 的配置")}); err != nil || !f.Auto {
+	if f, err := s.Apply(Update{ID: waiting.ID, Waiting: ptr("客户确认配置")}); err != nil || !f.Auto {
 		t.Fatalf("after the Planner wrote who it waits on: %+v, %v", f, err)
 	}
 	wrote := now

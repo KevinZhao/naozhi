@@ -24,7 +24,6 @@ type split struct {
 	r *Runner
 	// to are the receipts by channel and session.
 	told, unrun, refused, watchRefused, patrolRefused, answered map[string][]string
-	lookups                                                     []string // by|q
 	inbox                                                       *notify.Notifier
 	dir                                                         string
 	// state is the turn state each session reports: key → what it says.
@@ -49,7 +48,6 @@ func newSplit(t *testing.T) *split {
 	r.cfg.TellAnswer = func(key, text string, _ Words) error { s.answered[key] = append(s.answered[key], text); return nil }
 	r.cfg.Outside = func(key string) string { return s.outside[key] }
 	r.cfg.Words = func(key string) []Words { return s.words[key] }
-	r.cfg.Lookup = func(q, _, by string) error { s.lookups = append(s.lookups, by+"|"+q); return nil }
 	r.cfg.Fronts = front.New("", nil)
 	_ = side
 	return s
@@ -135,8 +133,9 @@ func TestSplitReceiptsGoBack(t *testing.T) {
 		{"front, an ordinary turn", frontKey, func(*split) {}, func(s *split) map[string][]string { return s.unrun }},
 		{"back, an ordinary turn", backKey, func(*split) {}, func(s *split) map[string][]string { return s.unrun }},
 		{"back, outside content", backKey, func(s *split) { s.outside[backKey] = "巡检" }, func(s *split) map[string][]string { return s.refused }},
-		// The front's own lookup is outside content on the front.
-		{"front, a lookup's answer", frontKey, func(s *split) { s.outside[frontKey] = "网页查询结果" }, func(s *split) map[string][]string { return s.refused }},
+		// No source of the front's is outside content, but a turn is judged
+		// by what its session reports: the receipt goes where the reply was.
+		{"front, outside content", frontKey, func(s *split) { s.outside[frontKey] = "巡检" }, func(s *split) map[string][]string { return s.refused }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newSplit(t)
@@ -282,19 +281,18 @@ func TestSplitStatusRearmsFromEither(t *testing.T) {
 	}
 }
 
-// A lookup is the back's: the front has a session's own tools and searches
-// with them (D149), so its lookup block is not run and its receipt says to
-// look it up itself — a lookup's answer is outside content, and no turn of
-// the front's is started by any.
-func TestSplitLookupIsTheBacks(t *testing.T) {
+// There is no lookup block: both sessions search and read the web with
+// their own tools (D129, D149). One written by either is a type the gateway
+// does not know, not run, its receipt listing the types there are.
+func TestSplitNoLookupBlock(t *testing.T) {
 	s := newSplit(t)
 	s.r.handle(reply{key: frontKey, words: []Words{{Text: "查"}}, text: block(`{"type":"lookup","q":"费用跟踪的报价","why":"用户问"}`)})
 	s.r.handle(reply{key: backKey, text: block(`{"type":"lookup","q":"另一件事","why":"x"}`)})
-	if !slices.Equal(s.lookups, []string{backKey + "|另一件事"}) {
-		t.Errorf("lookups = %q, want the back's alone", s.lookups)
-	}
-	if len(s.unrun[frontKey]) != 1 || !strings.Contains(s.unrun[frontKey][0], "你自己有搜索和读网页的工具，直接查") || len(s.unrun[backKey]) != 0 {
-		t.Errorf("receipts of blocks not run = %v, want the front told to look it up itself", s.unrun)
+	for _, key := range []string{frontKey, backKey} {
+		if got := s.unrun[key]; len(got) != 1 || !strings.Contains(got[0], "lookup") || !strings.Contains(got[0], "dispatch、promise、ask") ||
+			strings.Contains(got[0], "remember、lookup") {
+			t.Errorf("%s: receipts of blocks not run = %q, want the unknown type named beside the types there are", key, got)
+		}
 	}
 }
 

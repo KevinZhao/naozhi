@@ -243,7 +243,7 @@ func TestRenderSlack(t *testing.T) {
 		{ID: "r0", State: scout.StateOK, Started: at(2, 9, 0), Ended: at(2, 9, 2), Slack: digest(1, conv("iso-old", scout.SlackChannel, 0, "昨天的"))},
 		{ID: "r1", State: scout.StateOK, Started: at(3, 8, 0), Ended: at(3, 8, 2), Slack: digest(1, conv("iso-early", scout.SlackChannel, 0, "08:00 的"))},
 		{ID: "r2", State: scout.StateOK, Started: at(3, 8, 15), Ended: at(3, 8, 17), Slack: digest(4,
-			conv("Pippin", scout.SlackDM, 1, "问 [trn2] 结果"),
+			conv("Pippin", scout.SlackDM, 1, "问 [bench] 结果"),
 			conv("Ann, Bob", scout.SlackGroup, 0, ""),
 			conv("claude-code-interest", scout.SlackChannel, 2, "讨论新版本的 *hooks*"),
 		)},
@@ -253,7 +253,7 @@ func TestRenderSlack(t *testing.T) {
 	b.Check()
 	want := "自 11/2 08:31 以来：Slack 未读 4\n" +
 		"\n### Slack 未读（4）\n" +
-		"- 私信 Pippin · @你 1 · 问 ［trn2］ 结果\n" +
+		"- 私信 Pippin · @你 1 · 问 ［bench］ 结果\n" +
 		"- 群私信 Ann, Bob\n" +
 		"- #claude-code-interest · @你 2 · 讨论新版本的 ＊hooks＊\n" +
 		"- …另有 1 个会话\n"

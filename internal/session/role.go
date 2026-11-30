@@ -33,8 +33,8 @@ const (
 	RolePlanner
 	// RoleTask is a session the Planner dispatched. Key shape "task:<id>".
 	RoleTask
-	// RoleScout is a one-shot read session: a scout run's "scout:<run>" or
-	// a lookup's "reader:<run>".
+	// RoleScout is a one-shot session of the gateway's (sessionkey.IsOneShotKey),
+	// a scout run's "scout:<run>" among them.
 	RoleScout
 )
 

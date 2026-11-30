@@ -18,11 +18,11 @@ const card = (page, id) => page.locator('#pl-task .tk-card[data-id="' + id + '"]
 
 test('marking a session done yourself closes it, and it reopens from its card', async ({ page }) => {
   const data = { tasks: [
-    { id: OPEN, kind: 'session', group: 'yours', title: 'iso 分析 TGW 迁移', state: 'doing', at: iso(now - 30 * M), created: iso(now - 90 * M), health: 'idle',
+    { id: OPEN, kind: 'session', group: 'yours', title: 'iso 分析账单数据', state: 'doing', at: iso(now - 30 * M), created: iso(now - 90 * M), health: 'idle',
       live: { running: false, reply: '路线图改好了', last_active: iso(now - 20 * M) } },
     { id: TASK, kind: 'session', title: 'iso 查容量', state: 'doing', at: iso(now - 40 * M), created: iso(now - 40 * M), health: 'idle',
       live: { running: false, last_active: iso(now - 10 * M) } },
-    { id: AWAY, kind: 'session', group: 'yours', title: 'iso trn2 blog', state: 'done', by: 'user', at: iso(now - 120 * M), created: iso(now - 300 * M),
+    { id: AWAY, kind: 'session', group: 'yours', title: 'iso 写博客', state: 'done', by: 'user', at: iso(now - 120 * M), created: iso(now - 300 * M),
       retired: iso(now - 119 * M), reap: { at: iso(now - 119 * M), by: 'user', worktrees: [] } },
     { id: NOTED, kind: 'session', group: 'yours', title: 'iso 内网调研', state: 'done', by: 'planner', why: '你说做完了', at: iso(now - 60 * M), created: iso(now - 200 * M),
       health: 'idle', seen_at: iso(now - 50 * M), result_at: iso(now - 60 * M) },

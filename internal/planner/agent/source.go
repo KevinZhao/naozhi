@@ -38,10 +38,6 @@ const (
 	// SourceUnrun is the receipt of the action blocks a reply's turn did not
 	// run, in a turn no outside content brought in (TellUnrun).
 	SourceUnrun Source = "unrun"
-	// SourceLookup is a web lookup's answer (planner/reader, §15.12 ⑨):
-	// what the reader read off web pages, so its turn may only notify,
-	// promise and ask, as a scout turn.
-	SourceLookup Source = "lookup"
 	// SourceMorning is the morning tidy (§15.18, D133): before the brief
 	// the gateway lists the sessions that moved since the last one, for the
 	// Planner to bring the ledger of the user's lines of work up to date.
@@ -90,12 +86,16 @@ const (
 // Carried is the source a request the turn ledger carried over from the
 // last run is judged by. A build before D150 recorded a watch turn of a
 // session that read outside content, and the receipt of a watch turn's
-// blocks, under sources of their own: both are a watch turn's, and a name
-// this build no longer knows would leave the turn held to no limit.
+// blocks, under sources of their own: both are a watch turn's. One that
+// still had the web lookups recorded their answers' turns as "lookup":
+// outside content, held as a scout run's. A name this build no longer knows
+// would leave the turn held to no limit.
 func (s Source) Carried() Source {
 	switch s {
 	case "watch_outside", "watch_refusal":
 		return SourceWatch
+	case "lookup":
+		return SourceScout
 	}
 	return s
 }
@@ -137,18 +137,18 @@ func (s Source) Entry() string {
 // is neither: it is the timeline's separator. Sorted, as contract.js lists
 // it.
 func DynamicSources() []string {
-	out := []string{string(SourceBriefing), string(SourceLookup), string(SourceMorning), string(SourcePatrol), string(SourceReceipt), string(SourceRefusal), string(SourceReminder), string(SourceScout), string(SourceUnrun), string(SourceWatch)}
+	out := []string{string(SourceBriefing), string(SourceMorning), string(SourcePatrol), string(SourceReceipt), string(SourceRefusal), string(SourceReminder), string(SourceScout), string(SourceUnrun), string(SourceWatch)}
 	slices.Sort(out)
 	return out
 }
 
 // outsideLabels names the sources whose turns carry outside content (mail,
-// Slack messages, tasks other people wrote, a web lookup's answer), or
-// answer a turn that did: a line in one could pose as a request, so their
-// turns may only notify, promise and ask, and write the user a side note
-// (note), which reaches no session. A watch turn is not among them, even of
-// a session that read outside content: the watch turn's own limits hold it.
-var outsideLabels = map[Source]string{SourceScout: "巡检", SourceBriefing: "会前简报", SourceRefusal: "被拒动作的回执", SourceLookup: "网页查询结果"}
+// Slack messages, tasks other people wrote), or answer a turn that did: a
+// line in one could pose as a request, so their turns may only notify,
+// promise and ask, and write the user a side note (note), which reaches no
+// session. A watch turn is not among them, even of a session that read
+// outside content: the watch turn's own limits hold it.
+var outsideLabels = map[Source]string{SourceScout: "巡检", SourceBriefing: "会前简报", SourceRefusal: "被拒动作的回执"}
 
 // Outside reports whether a turn from s carries outside content (or answers
 // a turn that did).

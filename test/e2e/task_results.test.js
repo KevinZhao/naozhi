@@ -477,16 +477,16 @@ test('a node: the session open on its Planner page is marked read as its turn en
   const YOURS = 'dashboard:direct:u:mbp';
   const s = defaultSessions();
   s.sessions.push({ key: YOURS, node: NODE, state: 'ready', platform: 'dashboard', agent: 'general', cli_name: 'claude',
-    user_label: 'iso MBP 调 trn2', workspace: '/Users/me/workspace/naozhi', last_active: now - 60000, created_at: now - 90000 });
+    user_label: 'iso MBP 调基准', workspace: '/Users/me/workspace/naozhi', last_active: now - 60000, created_at: now - 90000 });
   s.nodes = { local: { display_name: 'EC2', status: 'ok' }, [NODE]: { display_name: 'MBP', status: 'ok', caps: ['files', 'planner', 'subscribe-history'] } };
-  const remoteTasks = { tasks: [{ id: YOURS, kind: 'session', group: 'yours', title: 'iso MBP 调 trn2', state: 'doing', at: iso(now - 60000), created: iso(now - 90000),
+  const remoteTasks = { tasks: [{ id: YOURS, kind: 'session', group: 'yours', title: 'iso MBP 调基准', state: 'doing', at: iso(now - 60000), created: iso(now - 90000),
     health: 'idle', live: { running: false, last_active: iso(now - 60000) } }] };
   const mock = await startMockServer({
     ws: true, sessions: s, tasks: tasks(), plannerEvents: [], inbox: { open: [], closed: [], counts: { open: 0, badge: 0 } },
     planner: { enabled: true, stopped: false, key: PLANNER, alive: true },
     custody: { paused: false, sessions: [] },
     remote: { [NODE]: { planner: { enabled: true, stopped: false, key: PLANNER, alive: true }, tasks: remoteTasks, inbox: { open: [], closed: [], counts: { open: 0, badge: 0 } },
-      custody: { paused: false, sessions: [] }, events: { [PLANNER]: [], [YOURS]: [{ type: 'text', detail: 'iso trn2 调好了一半', time: now - 60000, uuid: 'mbp-t1' }] } } },
+      custody: { paused: false, sessions: [] }, events: { [PLANNER]: [], [YOURS]: [{ type: 'text', detail: 'iso 基准调好了一半', time: now - 60000, uuid: 'mbp-t1' }] } } },
   });
   const seenOnNode = () => mock.remoteCalls.filter((c) => c.method === 'POST' && c.path === '/api/tasks/seen').map((c) => ({ node: c.node, body: c.body }));
   try {

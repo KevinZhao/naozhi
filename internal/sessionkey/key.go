@@ -27,9 +27,6 @@ const (
 	// ScoutKeyPrefix is the namespace of the one-shot scout sessions,
 	// "scout:<run ID>" (docs/rfc/planner.md §15.6).
 	ScoutKeyPrefix = "scout:"
-	// ReaderKeyPrefix is the namespace of the one-shot reader sessions a
-	// Planner lookup runs, "reader:<run ID>" (docs/rfc/planner.md §15.12 ⑨).
-	ReaderKeyPrefix = "reader:"
 	// MeetingKeyPrefix is the namespace of the one-shot meeting summary
 	// sessions, "meeting:<meeting ID>" (docs/rfc/meeting-notes.md §4).
 	MeetingKeyPrefix = "meeting:"
@@ -83,9 +80,6 @@ func IsTaskKey(s string) bool { return strings.HasPrefix(s, TaskKeyPrefix) }
 // IsScoutKey reports whether s belongs to the scout sessions' namespace.
 func IsScoutKey(s string) bool { return strings.HasPrefix(s, ScoutKeyPrefix) }
 
-// IsReaderKey reports whether s belongs to the lookup readers' namespace.
-func IsReaderKey(s string) bool { return strings.HasPrefix(s, ReaderKeyPrefix) }
-
 // IsMeetingKey reports whether s belongs to the meeting summary sessions.
 func IsMeetingKey(s string) bool { return strings.HasPrefix(s, MeetingKeyPrefix) }
 
@@ -93,11 +87,11 @@ func IsMeetingKey(s string) bool { return strings.HasPrefix(s, MeetingKeyPrefix)
 func IsPatrolKey(s string) bool { return strings.HasPrefix(s, PatrolKeyPrefix) }
 
 // IsOneShotKey reports whether s is a one-shot session of the gateway's,
-// a scout run's, a lookup's, a meeting summary's or a project patrol's
-// deep check: spawned for one turn, reset when it ends, never persisted,
-// listed or reachable from a send.
+// a scout run's, a meeting summary's or a project patrol's deep check:
+// spawned for one turn, reset when it ends, never persisted, listed or
+// reachable from a send.
 func IsOneShotKey(s string) bool {
-	return IsScoutKey(s) || IsReaderKey(s) || IsMeetingKey(s) || IsPatrolKey(s)
+	return IsScoutKey(s) || IsMeetingKey(s) || IsPatrolKey(s)
 }
 
 // IsScratchKey reports whether s belongs to the dashboard scratch namespace.

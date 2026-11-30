@@ -89,7 +89,8 @@ func sessionToStoreEntry(s *ManagedSession) (storeEntry, bool) {
 	if sessionkey.IsSysKey(s.key) {
 		return storeEntry{}, false
 	}
-	// A scout, reader or meeting summary session lives for one run and is reset when it ends.
+	// A one-shot session (a scout run's, a meeting summary's, a deep
+	// check's) lives for one run and is reset when it ends.
 	if sessionkey.IsOneShotKey(s.key) {
 		return storeEntry{}, false
 	}

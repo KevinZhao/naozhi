@@ -212,7 +212,7 @@ func TestYoursPutAwayStaysListed(t *testing.T) {
 	}
 	// planner/reap put it away: the record on its sidecar, the session gone.
 	if _, err := r.sc.Update(yDash, func(m *sidecar.Meta) bool {
-		m.Reap = &sidecar.Reap{At: r.now, By: string(ByUser), SessionID: "sid-1", LastPrompt: "分析 TGW 迁移\n第二行"}
+		m.Reap = &sidecar.Reap{At: r.now, By: string(ByUser), SessionID: "sid-1", LastPrompt: "分析账单数据\n第二行"}
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -221,10 +221,10 @@ func TestYoursPutAwayStaysListed(t *testing.T) {
 	r.off[yDash] = true // no longer eligible: not in the router
 
 	d, ok := r.yours()[yDash]
-	if !ok || d.State != Done || d.By != ByUser || d.Reap == nil || d.Group != GroupYours || d.Title != "分析 TGW 迁移" {
+	if !ok || d.State != Done || d.By != ByUser || d.Reap == nil || d.Group != GroupYours || d.Title != "分析账单数据" {
 		t.Fatalf("put away: %+v (listed %v)", d, ok)
 	}
-	if title, ok := r.b.Title(yDash); !ok || title != "分析 TGW 迁移" {
+	if title, ok := r.b.Title(yDash); !ok || title != "分析账单数据" {
 		t.Errorf("Title = %q, %v", title, ok)
 	}
 	// Reopened from the card.

@@ -330,8 +330,8 @@ type persisted struct {
 	// what it started with is not what this binary would start it with after
 	// an upgrade that moved the tools or the rules.
 	Scope string `json:"scope,omitempty"`
-	// Held is the receipts and the watched sessions' turn ends waiting
-	// (held.go), kept so a restart loses none.
+	// Held is the lines waiting to ride on a receipt and the watched
+	// sessions' turn ends waiting (held.go), kept so a restart loses none.
 	Held []heldReceipt `json:"held,omitempty"`
 	// Dispatched are the sessions the front dispatched that no snapshot it
 	// ran with listed yet (RecordDispatched).
@@ -393,13 +393,8 @@ type Agent struct {
 	// parked is the 搁置区 the handoff check and the park block move the
 	// "等你定" items into (§15.14 ⑤).
 	parked *parked.Store
-	// tellMu serializes Tell, from the held receipts read to their drop.
+	// tellMu serializes Tell, from the lines waiting read to their drop.
 	tellMu sync.Mutex
-	// userAt is when the user last sent a message on the Planner page
-	// (Send): progress-class receipts wait chatQuiet from it (TellLater).
-	// Not kept across a restart: the first idle Planner after one gets what
-	// was held.
-	userAt time.Time
 	// watchSent is, per watched session, when a turn last went with its
 	// line (flushWatch): the next waits watchEvery from it. watchNow checks
 	// a waiting line as it goes out (SetWatchNow); nil sends it as held.
@@ -975,7 +970,7 @@ func (a *Agent) reconcile(ctx context.Context) {
 			return
 		}
 		a.refreshScope(st)
-		a.flushHeld(now)
+		a.flushWatch(now)
 	case a.keepsFirstPrompt() && prompt != a.promptVersion:
 		// The front on a CLI without promptFresh: a resume would run on the
 		// old prompt, and the gateway no longer acts by it (the blocks it
@@ -995,7 +990,7 @@ func (a *Agent) reconcile(ctx context.Context) {
 		// A new prompt is taken on the conversation (D148): the process
 		// restarts with it (promptFresh), a shift change only by size.
 		a.refreshScope(st)
-		a.flushHeld(now)
+		a.flushWatch(now)
 	}
 }
 
@@ -1494,17 +1489,14 @@ func (a *Agent) send(text string, images []clievent.Attachment, lead func() (blo
 		return err
 	}
 	turns.PlannerReceipt(a.key, ReceiptText)
-	a.mu.Lock()
-	a.userAt = a.cfg.Now()
-	a.mu.Unlock()
 	return nil
 }
 
 // Tell sends the gateway's own message to the Planner: the outcome of an
 // action block (a dispatch, the user's answer). It carries no snapshot and
-// gets no receipt. The receipts waiting (TellLater, TellAlong) go in the
-// same turn, ahead of text; with none, an empty text sends nothing.
-// Tells run one at a time (tellMu), so two cannot both send the receipts
+// gets no receipt. The lines waiting to ride on a receipt (TellAlong) go in
+// the same turn, ahead of text; an empty text sends nothing.
+// Tells run one at a time (tellMu), so two cannot both send the lines
 // waiting, and drop only what they sent: one held meanwhile stays.
 func (a *Agent) Tell(text string) error { return a.tellHeld(text, false) }
 
@@ -1703,14 +1695,6 @@ func (a *Agent) Status() Status {
 	}
 	st.Workspaces = a.workspaceNames()
 	return st
-}
-
-// ShiftName names the current conversation's shift: the day it started and
-// when. A web lookup's count is per shift (planner/reader).
-func (a *Agent) ShiftName() string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.state.Shift + "@" + a.state.ShiftAt.Format(time.RFC3339)
 }
 
 // SetStopped is the runtime switch, persisted in the state root. Stopping

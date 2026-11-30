@@ -122,9 +122,6 @@ type Config struct {
 	// the outcome of a dispatch to the session whose reply made it, the
 	// reports and turn ends of the sessions to the back.
 	Tell func(key, text string) error
-	// TellLater is Tell for a progress-class receipt, a progress report's
-	// line or a dispatch's (agent.Agent.TellLater). nil is Tell.
-	TellLater func(text string) error
 	// TellAlong keeps text for the next receipt, starting no turn of its
 	// own (agent.Agent.TellAlong): a report line the Planner already has
 	// from the session's cross-session message of the same turn, progress
@@ -229,10 +226,6 @@ type Config struct {
 	// the gateway makes for a thing the user started. nil puts a session on
 	// no line and refuses a dispatch naming one.
 	Fronts Fronts
-	// Lookup starts a web lookup of q for session by (planner/reader.Reader.Lookup):
-	// its answer, or the cache's of the same question today, reaches that
-	// session as a turn of its own. nil refuses lookup blocks.
-	Lookup func(q, why, by string) error
 	// Dispatched is told of a session the front dispatched that started:
 	// that dispatch starts no turn of the front's, a line in its conversation
 	// and the next snapshot tell it instead (agent.Pair.RecordDispatched).
@@ -301,11 +294,10 @@ type Config struct {
 	// was, so it runs what a patrol turn runs, and status and custody
 	// blocks, by which a task is marked and sent on. nil reports none.
 	PatrolTaskTurn func(key string) bool
-	// TellPatrol, TellPatrolLater and TellPatrolAlong are Tell, TellLater
-	// and TellAlong for a receipt about such a session (agent.Agent's of
-	// the same names), whose turn is that one. nil sends it as any receipt.
+	// TellPatrol and TellPatrolAlong are Tell and TellAlong for a receipt
+	// about such a session (agent.Agent's of the same names), whose turn is
+	// that one. nil sends it as any receipt.
 	TellPatrol      func(text string) error
-	TellPatrolLater func(text string) error
 	TellPatrolAlong func(text string)
 	// Patrol is the project patrol's findings (planner/patrol.Patrol): the
 	// blocks naming one are judged and recorded by it. nil refuses them.
@@ -1096,8 +1088,7 @@ func (r *Runner) checkEnded(e ended) {
 // the reply that answers it is the one checked, and so, for a while, does
 // a digest not showing the report yet.
 // The progress line of a report the same turn also sent by SendMessage,
-// its work still running, starts no turn (peerReported); a progress line
-// goes as a progress-class receipt (TellLater), the rest at once (D114).
+// its work still running, starts no turn (peerReported).
 func (r *Runner) checkReport(e ended, tasks []task.Task, i int, now time.Time) {
 	m, ok := r.cfg.Sessions.Get(e.key)
 	if ok && m.Report != nil && m.Report.At.After(e.report.At) {
@@ -1230,11 +1221,7 @@ func (r *Runner) checkReport(e ended, tasks []task.Task, i int, now time.Time) {
 	if e.report.State == ReportDone {
 		r.reportTold[e.key] = now
 	}
-	if e.report.State == ReportProgress {
-		r.tellLaterAbout(patrol, line)
-	} else {
-		r.tellAbout(patrol, r.cfg.Back, line)
-	}
+	r.tellAbout(patrol, r.cfg.Back, line)
 	r.note(note)
 }
 
@@ -1555,10 +1542,9 @@ func (r *Runner) handle(rep reply) {
 			// Its front block runs whether or not the session read outside
 			// content (D150): what the session read does not make the turn an
 			// outside one, which only what started it does (a scout run, a
-			// brief, a lookup's answer), and such a turn is still refused the
-			// ledger below.
+			// brief), and such a turn is still refused the ledger below.
 			un.add(i, b, r.refuseWatch(b))
-		case rep.outside != "" && (b.Dispatch != nil || b.Status != nil || b.Custody != nil || b.Relay != nil || b.Remember != nil || b.Lookup != nil || b.Park != nil ||
+		case rep.outside != "" && (b.Dispatch != nil || b.Status != nil || b.Custody != nil || b.Relay != nil || b.Remember != nil || b.Park != nil ||
 			b.Halt != nil || b.Cancel != nil || b.Routine != nil || b.Front != nil):
 			un.add(i, b, r.refuseOutside(b, rep.outside))
 			un.outside = true
@@ -1570,10 +1556,6 @@ func (r *Runner) handle(rep reply) {
 		case len(rep.words) == 0 && needsUser(b):
 			un.add(i, b, r.refuseNotUser(b))
 			un.notUser = true
-		case b.Lookup != nil && rep.key == r.cfg.Planner:
-			// The front searches with its own tools (D149). A lookup's answer
-			// is outside content, and a turn it starts is the back's alone.
-			un.add(i, b, frontLookup)
 		case b.Dispatch != nil:
 			var key string
 			if key, err = r.dispatch(*b.Dispatch, rep.words, rep.key); key != "" {
@@ -1583,8 +1565,6 @@ func (r *Runner) handle(rep reply) {
 			reopened, err = r.relay(*b.Relay, rep.words)
 		case b.Remember != nil:
 			err = r.remember(*b.Remember)
-		case b.Lookup != nil:
-			err = r.lookup(*b.Lookup, rep.key)
 		case b.Park != nil:
 			err = r.park(*b.Park)
 		case b.Routine != nil:
@@ -1652,10 +1632,6 @@ func (r *Runner) handle(rep reply) {
 		r.checkReports(rep, statused)
 	}
 }
-
-// frontLookup is why a lookup block of the front's was not run, as its
-// receipt says it.
-const frontLookup = "你自己有搜索和读网页的工具，直接查；lookup 的结果是外部内容，只交给后台，没有发起"
 
 // settle takes a reply's status blocks as the Planner's answer to the turn
 // ends it was told of. A doing block re-arms the turn-end receipt, so the task
@@ -1914,31 +1890,6 @@ func (r *Runner) tellAbout(patrol bool, to, text string) {
 	}
 }
 
-// tellLaterAbout is tellLater for a receipt that is the patrol's or not.
-func (r *Runner) tellLaterAbout(patrol bool, text string) {
-	switch {
-	case !patrol:
-		r.tellLater(text)
-	case r.cfg.TellPatrolLater == nil:
-		r.tellAbout(true, r.cfg.Back, text)
-	default:
-		if err := r.cfg.TellPatrolLater(text); err != nil {
-			slog.Warn("planner actions: receipt not sent to the Planner", "err", err)
-		}
-	}
-}
-
-// tellLater is tell for a progress-class receipt (Config.TellLater).
-func (r *Runner) tellLater(text string) {
-	if r.cfg.TellLater == nil {
-		r.tell(r.cfg.Back, text)
-		return
-	}
-	if err := r.cfg.TellLater(text); err != nil {
-		slog.Warn("planner actions: receipt not sent to the Planner", "err", err)
-	}
-}
-
 // resolve finds a workspace's directory on this node.
 func (r *Runner) resolve(ref string) (workspace.Workspace, string, error) {
 	if r.cfg.Workspaces == nil {
@@ -2034,7 +1985,7 @@ func (r *Runner) dispatch(d Dispatch, words []Words, from string) (string, error
 	}
 	// A patrol finding's task: what the Planner does on hearing of it is
 	// the patrol's to limit, as the dispatch was.
-	r.tellLaterAbout(d.Finding != "", "已派出："+d.Title+"（"+key+"），工作区 "+wsName+line+"。它的跨会话名字是「"+d.Title+"」（重名时 CC 会加短 ID，以 ListAgents 为准）。它做完、卡住会在回复末尾写汇报块，网关一行转给你；一轮结束却没写汇报块时网关会再告诉你。")
+	r.tellAbout(d.Finding != "", r.cfg.Back, "已派出："+d.Title+"（"+key+"），工作区 "+wsName+line+"。它的跨会话名字是「"+d.Title+"」（重名时 CC 会加短 ID，以 ListAgents 为准）。它做完、卡住会在回复末尾写汇报块，网关一行转给你；一轮结束却没写汇报块时网关会再告诉你。")
 	return key, nil
 }
 
@@ -2195,10 +2146,6 @@ func (r *Runner) refuseOutside(b Block, by string) string {
 	if p := b.Park; p != nil {
 		r.note(by + "触发的回合不能搁置：「" + textutil.TruncateRunes(p.Text, 60) + "」没有移进搁置区")
 		return "这一轮不能搁置，没有移进搁置区"
-	}
-	if l := b.Lookup; l != nil {
-		r.note(by + "触发的回合不能发起网页查询：「" + textutil.TruncateRunes(l.Q, 60) + "」没有查")
-		return "这一轮不能发起网页查询，没有查"
 	}
 	if h := b.Halt; h != nil {
 		r.note(by + "触发的回合不能叫停会话：「" + r.sessionName(h.Task) + "」没有停")
@@ -2372,7 +2319,7 @@ func (r *Runner) tellUnrun(rep reply, u unrun) {
 		b.WriteString("格式不对的块按系统提示词里的格式改正后重发。\n")
 	}
 	if u.outside {
-		b.WriteString("这一轮由" + by + "触发，网关只执行 notify、promise、ask 与 note；需要派活、改任务状态、托管、记记忆、搁置、网页查询、叫停或停止任务，就用 ask（带 options）问用户，他同意的那一轮再做。\n")
+		b.WriteString("这一轮由" + by + "触发，网关只执行 notify、promise、ask 与 note；需要派活、改任务状态、托管、记记忆、搁置、叫停或停止任务，就用 ask（带 options）问用户，他同意的那一轮再做。\n")
 	}
 	if rep.watch {
 		b.WriteString("这一轮由用户自己开的会话一轮结束触发（<naozhi-watch>），网关只执行 note、notify、front 与带 front 的 ask；回这条回执的这一轮也一样，别的块重发也不执行。\n")
@@ -3315,20 +3262,6 @@ func (r *Runner) expireAsks(key string) {
 // PutAway is planner/reap's word that dispatched session key was put away:
 // the asks naming it expire. Safe on a nil Runner.
 func (r *Runner) PutAway(key string) { r.expireAsks(key) }
-
-// lookup starts a web lookup (§15.12 ⑨). Its card in the conversation says
-// it is being looked up; the answer is a turn of its own, its card the
-// query card. A lookup that did not start (the shift's limit, off) gets a
-// line and the receipt.
-func (r *Runner) lookup(l Lookup, by string) error {
-	if r.cfg.Lookup == nil {
-		return errors.New("网页查询没有开启")
-	}
-	if err := r.cfg.Lookup(l.Q, l.Why, by); err != nil {
-		return fmt.Errorf("网页查询「%s」没有发起：%w", textutil.TruncateRunes(l.Q, 60), err)
-	}
-	return nil
-}
 
 // remember keeps a memory the user asked for (§15.12 ⑧). The card in the
 // conversation says it was kept; only a failure gets a line and a receipt.

@@ -109,8 +109,6 @@ func TestHomeOf(t *testing.T) {
 		{SourceUnrun, HomeAsker},
 		{SourceRefusal, HomeAsker},
 		{SourcePatrolRefusal, HomeAsker},
-		// Outside content: the back's, whoever asked for it (D149).
-		{SourceLookup, HomeBack},
 		{SourceReceipt, HomeBack},
 		{SourceReminder, HomeBack},
 		{SourceScout, HomeBack},
@@ -129,7 +127,7 @@ func TestHomeOf(t *testing.T) {
 	}
 	// The table covers every source the package defines.
 	for _, s := range []Source{SourceUser, SourceHandover, SourceReceipt, SourceReminder, SourceShift, SourceScout, SourceBriefing,
-		SourceRefusal, SourceUnrun, SourceLookup, SourceMorning, SourceAnswer, SourceWatch,
+		SourceRefusal, SourceUnrun, SourceMorning, SourceAnswer, SourceWatch,
 		SourcePatrol, SourcePatrolRefusal, SourcePatrolReceipt} {
 		if !slices.ContainsFunc(cases, func(c struct {
 			src  Source
@@ -167,11 +165,8 @@ func TestPairRoutesBySource(t *testing.T) {
 	must(p.Tell("一个任务汇报了"))
 	must(p.TellPatrol("巡查任务汇报了"))
 	must(p.TellWatch("dashboard:direct:u:general", `{"key":"k"}`))
-	// The back is idle and nobody is chatting on it: the watch line goes at once.
+	// The back is idle: the watch line goes at once.
 
-	// A lookup's answer is outside content: the back's, whoever is named.
-	must(p.WakeFor(main, SourceLookup, nil, "<naozhi-lookup>1</naozhi-lookup>"))
-	must(p.WakeFor(bg, SourceLookup, nil, "<naozhi-lookup>2</naozhi-lookup>"))
 	// The receipts of a reply go back to its session, a question's answer to
 	// whoever asked it.
 	must(p.TellTo(main, "派出失败"))
@@ -190,7 +185,6 @@ func TestPairRoutesBySource(t *testing.T) {
 		{main, SourceUser}, {main, SourceUser}, {main, SourceHandover},
 		{bg, SourceScout}, {bg, SourceBriefing}, {bg, SourceMorning}, {bg, SourceReminder}, {bg, SourcePatrol},
 		{bg, SourceReceipt}, {bg, SourcePatrolReceipt}, {bg, SourceWatch},
-		{bg, SourceLookup}, {bg, SourceLookup},
 		{main, SourceReceipt}, {main, SourceUnrun}, {bg, SourceUnrun}, {bg, SourceRefusal}, {bg, SourceWatch}, {bg, SourcePatrolRefusal},
 		{main, SourceAnswer}, {bg, SourceAnswer},
 	}
@@ -274,8 +268,8 @@ func TestPairOneStopSwitch(t *testing.T) {
 	if !ps.by[sessionkey.PlannerMainKey].st.Alive || !ps.by[sessionkey.PlannerBgKey].st.Alive {
 		t.Fatal("both sessions should be up")
 	}
-	// A line the back holds (the user is chatting on the front: no, the back
-	// waits on its own watchEvery): force one in.
+	// A watch line the back holds (it waits on its session's watchEvery):
+	// force one in.
 	p.Back.mu.Lock()
 	p.Back.holdLocked(heldReceipt{Text: "{}", At: now, Watch: true, Key: "dashboard:direct:u:general"})
 	p.Back.mu.Unlock()

@@ -25,132 +25,84 @@ func heldAgent(t *testing.T, now *time.Time) (*Agent, *fakeSessions, *fakeTurns)
 	return a, sess, turns
 }
 
-// TestTellLaterWhileChatting (D114): a progress-class receipt while the
-// user sent a Planner message in the last 5 minutes waits; it goes merged
-// with the others in one turn once they have been quiet 5 minutes and the
-// Planner is idle, not before, and with none waiting goes at once.
-func TestTellLaterWhileChatting(t *testing.T) {
+// TestLinesAlongRideOnReceipt: a line kept with TellAlong starts no turn of
+// its own, however long it waits; the next receipt takes the ones waiting
+// along, ahead of it and each with when it came, in one turn.
+func TestLinesAlongRideOnReceipt(t *testing.T) {
 	loc := time.FixedZone("CST", 8*3600)
 	now := time.Date(2026, 11, 16, 14, 0, 0, 0, loc)
-	a, sess, turns := heldAgent(t, &now)
-
-	if err := a.TellLater("已派出：甲"); err != nil {
-		t.Fatal(err)
-	}
-	if len(turns.sent) != 1 || !strings.Contains(turns.sent[0], "已派出：甲") || turns.srcs[0] != SourceReceipt {
-		t.Fatalf("with the user away: sent %q, want it at once", turns.sent)
-	}
-	turns.sent, turns.srcs = nil, nil
-
-	if err := a.Send("看下进度", "", nil); err != nil {
-		t.Fatal(err)
-	}
-	now = now.Add(time.Minute)
-	if err := a.TellLater("乙 汇报：进度 · 「跑了一半」"); err != nil {
-		t.Fatal(err)
-	}
-	now = now.Add(time.Minute)
-	if err := a.TellLater("已派出：丙"); err != nil {
-		t.Fatal(err)
-	}
-	if len(turns.sent) != 1 {
-		t.Fatalf("while chatting: sent %q, want only the user's message", turns.sent)
-	}
-	ctx := context.Background()
-	now = now.Add(2 * time.Minute) // 4 minutes after the message
-	a.reconcile(ctx)
-	if len(turns.sent) != 1 {
-		t.Fatalf("4 minutes after the message: sent %q", turns.sent)
-	}
-	now = now.Add(2 * time.Minute)
-	sess.mu.Lock()
-	sess.st.Running = true
-	sess.mu.Unlock()
-	a.reconcile(ctx)
-	if len(turns.sent) != 1 {
-		t.Fatalf("with a turn running: sent %q", turns.sent)
-	}
-	sess.mu.Lock()
-	sess.st.Running = false
-	sess.mu.Unlock()
-	a.reconcile(ctx)
-	if len(turns.sent) != 2 || turns.srcs[1] != SourceReceipt {
-		t.Fatalf("quiet and idle: sent %q, want one receipt", turns.sent)
-	}
-	got := turns.sent[1]
-	for _, want := range []string{"攒着的回执", "（14:01）乙 汇报：进度", "（14:02）已派出：丙"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("merged receipt lacks %q: %s", want, got)
-		}
-	}
-	if strings.Index(got, "乙 汇报") > strings.Index(got, "已派出：丙") {
-		t.Errorf("held receipts out of order: %s", got)
-	}
-	a.reconcile(ctx)
-	if len(turns.sent) != 2 {
-		t.Errorf("sent again: %q", turns.sent)
-	}
-}
-
-// TestHeldRideOnReceipt: an immediate receipt (a done report) takes the
-// ones waiting along, ahead of it, in one turn; a line kept with TellAlong
-// starts no turn of its own, even once the user is quiet.
-func TestHeldRideOnReceipt(t *testing.T) {
-	now := time.Date(2026, 11, 16, 14, 0, 0, 0, time.UTC)
 	a, _, turns := heldAgent(t, &now)
-	a.TellAlong("甲 汇报：完成 · 「好了」。这份汇报它已经用 SendMessage 发给过你")
+	a.TellAlong("甲 汇报：进度 · 「跑了一半」。这份汇报它已经用 SendMessage 发给过你")
+	now = now.Add(2 * time.Minute)
+	a.TellAlong("乙 汇报：进度 · 「在等 CI」")
 	now = now.Add(10 * time.Minute)
 	a.reconcile(context.Background())
 	if err := a.Tell(""); err != nil || len(turns.sent) != 0 {
-		t.Fatalf("a line along started a turn: %q, %v", turns.sent, err)
-	}
-	if err := a.Send("在吗", "", nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.TellLater("已派出：乙"); err != nil {
-		t.Fatal(err)
+		t.Fatalf("lines along started a turn: %q, %v", turns.sent, err)
 	}
 	if err := a.Tell("丙 汇报：完成 · 「合了」"); err != nil {
 		t.Fatal(err)
 	}
-	if len(turns.sent) != 2 {
-		t.Fatalf("sent %q, want the message and one receipt", turns.sent)
+	if len(turns.sent) != 1 || turns.srcs[0] != SourceReceipt {
+		t.Fatalf("sent %q from %q, want one receipt", turns.sent, turns.srcs)
 	}
-	got := turns.sent[1]
-	a1, b, c := strings.Index(got, "甲 汇报"), strings.Index(got, "已派出：乙"), strings.Index(got, "丙 汇报")
+	got := turns.sent[0]
+	a1, b, c := strings.Index(got, "（14:00）甲 汇报"), strings.Index(got, "（14:02）乙 汇报"), strings.Index(got, "丙 汇报")
 	if a1 < 0 || b < a1 || c < b {
-		t.Errorf("receipt = %s, want the lines along, the held one, then its own", got)
+		t.Errorf("receipt = %s, want the lines along with their times, then its own", got)
 	}
 	if len(a.state.Held) != 0 {
 		t.Errorf("held after the receipt: %+v", a.state.Held)
 	}
-	if err := a.Tell(""); err != nil || len(turns.sent) != 2 {
+	if err := a.Tell(""); err != nil || len(turns.sent) != 1 {
 		t.Errorf("an empty receipt with none waiting sent %q, %v", turns.sent, err)
 	}
 }
 
-// TestHeldAcrossRestart: the receipts waiting are in agent.json, so a
-// restart loses none; the next run, not knowing when the user last wrote,
-// sends them at its first idle reconcile.
-func TestHeldAcrossRestart(t *testing.T) {
+// TestReceiptNotHeldByUserMessage: a receipt and a watched session's turn
+// end go at once though the user sent the session a message a moment ago.
+// The session that takes them is the back's, which the user does not talk
+// in: nothing waits for them to go quiet.
+func TestReceiptNotHeldByUserMessage(t *testing.T) {
 	now := time.Date(2026, 11, 16, 14, 0, 0, 0, time.UTC)
 	a, _, turns := heldAgent(t, &now)
 	if err := a.Send("在吗", "", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.TellLater("已派出：乙"); err != nil {
+	now = now.Add(time.Minute)
+	if err := a.Tell("已派出：甲"); err != nil {
 		t.Fatal(err)
 	}
-	a.TellAlong("甲 汇报：完成")
+	if err := a.TellWatch(watchKeyA, watchLine(watchKeyA, "改好了")); err != nil {
+		t.Fatal(err)
+	}
+	if len(turns.sent) != 3 || !slices.Equal(turns.srcs[1:], []Source{SourceReceipt, SourceWatch}) || len(a.state.Held) != 0 {
+		t.Fatalf("a minute after the user's message: sent %q from %q, held %+v; want the receipt and the watch line gone at once",
+			turns.sent[1:], turns.srcs[1:], a.state.Held)
+	}
+}
+
+// TestHeldAcrossRestart: the lines waiting are in the state file, so a
+// restart loses none; the next run's first receipt takes them along.
+func TestHeldAcrossRestart(t *testing.T) {
+	now := time.Date(2026, 11, 16, 14, 0, 0, 0, time.UTC)
+	a, _, turns := heldAgent(t, &now)
+	a.TellAlong("甲 汇报：进度")
+	a.TellAlong("乙 汇报：进度")
 
 	b := New(a.cfg)
 	if len(b.state.Held) != 2 {
 		t.Fatalf("held after the restart: %+v", b.state.Held)
 	}
 	b.turns = turns
-	turns.sent, turns.srcs = nil, nil
 	b.reconcile(context.Background())
-	if len(turns.sent) != 1 || !strings.Contains(turns.sent[0], "已派出：乙") || !strings.Contains(turns.sent[0], "甲 汇报：完成") {
+	if len(turns.sent) != 0 {
+		t.Fatalf("the restarted run started a turn for lines along: %q", turns.sent)
+	}
+	if err := b.Tell("丙 汇报：完成"); err != nil {
+		t.Fatal(err)
+	}
+	if len(turns.sent) != 1 || !strings.Contains(turns.sent[0], "甲 汇报：进度") || !strings.Contains(turns.sent[0], "乙 汇报：进度") {
 		t.Fatalf("after the restart: sent %q", turns.sent)
 	}
 	if c := New(a.cfg); len(c.state.Held) != 0 {
@@ -158,33 +110,28 @@ func TestHeldAcrossRestart(t *testing.T) {
 	}
 }
 
-// TestHeldRefusedWhenStopped: a stopped Planner takes no receipt, held or
-// not, as Tell; and the waiting list is bounded.
+// TestHeldRefusedWhenStopped: a stopped Planner takes no receipt and keeps
+// no line; and the waiting list is bounded.
 func TestHeldRefusedWhenStopped(t *testing.T) {
 	now := time.Date(2026, 11, 16, 14, 0, 0, 0, time.UTC)
 	a, _, turns := heldAgent(t, &now)
-	if err := a.Send("在吗", "", nil); err != nil {
-		t.Fatal(err)
-	}
 	for i := range heldMax + 5 {
-		if err := a.TellLater("已派出：" + string(rune('a'+i%26))); err != nil {
-			t.Fatal(err)
-		}
+		a.TellAlong(fmt.Sprintf("%d 汇报：进度", i))
 	}
-	if len(a.state.Held) != heldMax {
-		t.Errorf("held %d, want the cap %d", len(a.state.Held), heldMax)
+	if len(a.state.Held) != heldMax || a.state.Held[0].Text != "5 汇报：进度" {
+		t.Errorf("held %d from %q, want the newest %d", len(a.state.Held), a.state.Held[0].Text, heldMax)
 	}
 	a.mu.Lock()
 	a.state.Stopped = true
 	a.mu.Unlock()
-	if err := a.TellLater("已派出：x"); err != ErrStopped {
-		t.Errorf("TellLater on a stopped Planner = %v", err)
+	if err := a.Tell("已派出：x"); err != ErrStopped {
+		t.Errorf("Tell on a stopped Planner = %v", err)
 	}
 	a.TellAlong("y")
 	if len(a.state.Held) != heldMax || slices.ContainsFunc(a.state.Held, func(h heldReceipt) bool { return h.Text == "y" }) {
 		t.Errorf("held while stopped: %d", len(a.state.Held))
 	}
-	if len(turns.sent) != 1 {
+	if len(turns.sent) != 0 {
 		t.Errorf("sent %q", turns.sent)
 	}
 }
@@ -207,7 +154,7 @@ func (h *hookTurns) SubmitPlanner(key string, src Source, said *Words, text stri
 	return h.fakeTurns.SubmitPlanner(key, src, said, text, images, opts, done)
 }
 
-// TestHeldDropOnlySent: a Tell drops the held receipts it sent, not as
+// TestHeldDropOnlySent: a Tell drops the lines waiting that it sent, not as
 // many from the front: one held while it submitted stays, though the list
 // lost its oldest past heldMax meanwhile.
 func TestHeldDropOnlySent(t *testing.T) {
@@ -215,43 +162,31 @@ func TestHeldDropOnlySent(t *testing.T) {
 	a, _, _ := heldAgent(t, &now)
 	turns := &hookTurns{fakeTurns: &fakeTurns{}}
 	a.turns = turns
-	if err := a.Send("在吗", "", nil); err != nil {
-		t.Fatal(err)
-	}
 	for i := range heldMax {
-		if err := a.TellLater(fmt.Sprintf("已派出：%d", i)); err != nil {
-			t.Fatal(err)
-		}
+		a.TellAlong(fmt.Sprintf("%d 汇报：进度", i))
 	}
 	turns.during = func() {
 		turns.during = nil
-		if err := a.TellLater("已派出：新"); err != nil {
-			t.Error(err)
-		}
+		a.TellAlong("新 汇报：进度")
 	}
 	if err := a.Tell("甲 汇报：完成"); err != nil {
 		t.Fatal(err)
 	}
-	if len(a.state.Held) != 1 || a.state.Held[0].Text != "已派出：新" {
+	if len(a.state.Held) != 1 || a.state.Held[0].Text != "新 汇报：进度" {
 		t.Fatalf("held = %+v, want the one held during the submit", a.state.Held)
 	}
-	if strings.Contains(turns.sent[len(turns.sent)-1], "已派出：新") {
+	if strings.Contains(turns.sent[len(turns.sent)-1], "新 汇报：进度") {
 		t.Errorf("the receipt carried one held after it was read")
 	}
 }
 
-// TestHeldConcurrentTells: Tells at once send each held receipt once.
+// TestHeldConcurrentTells: Tells at once send each line waiting once.
 func TestHeldConcurrentTells(t *testing.T) {
 	now := time.Date(2026, 11, 16, 14, 0, 0, 0, time.UTC)
 	a, _, _ := heldAgent(t, &now)
 	turns := &hookTurns{fakeTurns: &fakeTurns{}}
 	a.turns = turns
-	if err := a.Send("在吗", "", nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.TellLater("已派出：甲"); err != nil {
-		t.Fatal(err)
-	}
+	a.TellAlong("已派出：甲")
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 	for i := range 8 {
@@ -269,7 +204,7 @@ func TestHeldConcurrentTells(t *testing.T) {
 		n += strings.Count(s, "已派出：甲")
 	}
 	if n != 1 || len(a.state.Held) != 0 {
-		t.Errorf("held receipt sent %d times, held after: %+v", n, a.state.Held)
+		t.Errorf("the line waiting was sent %d times, held after: %+v", n, a.state.Held)
 	}
 }
 
@@ -293,8 +228,8 @@ func heldWatch(a *Agent) []string {
 	return out
 }
 
-// TestTellWatchAtOnce (D138): with the user not chatting and the Planner
-// idle, a watched session's turn end starts a turn from SourceWatch at once,
+// TestTellWatchAtOnce (D138): with the Planner idle, a watched session's
+// turn end starts a turn from SourceWatch at once,
 // its text the <naozhi-watch> block and no receipt's; one of a session that
 // read outside content goes the same way (D150): what the session read is
 // said in its line, not by the turn's source. Nothing stays waiting.
@@ -322,18 +257,20 @@ func TestTellWatchAtOnce(t *testing.T) {
 	}
 }
 
-// TestTellWatchWhileChatting (D114, D138): while the user sent a Planner
-// message in the last 5 minutes the watch lines wait, a session's later
-// line replacing its earlier one; a receipt going meanwhile does not take
-// them along, so they are never answered in a turn that may dispatch. Once
-// the user has been quiet 5 minutes and the Planner is idle they go, in one
-// turn, the oldest waiting first.
-func TestTellWatchWhileChatting(t *testing.T) {
+// TestTellWatchWaitsForIdle (D138): while a Planner turn runs the watch
+// lines wait, a session's later line replacing its earlier one; a receipt
+// going meanwhile does not take them along, so they are never answered in a
+// turn that may dispatch. Once the Planner is idle they go, in one turn, the
+// oldest waiting first.
+func TestTellWatchWaitsForIdle(t *testing.T) {
 	now := time.Date(2026, 11, 22, 14, 0, 0, 0, time.UTC)
-	a, _, turns := heldAgent(t, &now)
-	if err := a.Send("在吗", "", nil); err != nil {
-		t.Fatal(err)
+	a, sess, turns := heldAgent(t, &now)
+	busy := func(on bool) {
+		sess.mu.Lock()
+		sess.st.Running = on
+		sess.mu.Unlock()
 	}
+	busy(true)
 	const keyC, keyD = "dashboard:direct:u:docs", "feishu:direct:alice:general"
 	for _, w := range []struct{ key, last string }{
 		{watchKeyA, "第一轮"},
@@ -347,8 +284,8 @@ func TestTellWatchWhileChatting(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(turns.sent) != 1 {
-		t.Fatalf("while chatting: sent %q, want only the user's message", turns.sent)
+	if len(turns.sent) != 0 {
+		t.Fatalf("with a turn running: sent %q", turns.sent)
 	}
 	wantHeld := []string{
 		watchKeyB + "=" + watchLine(watchKeyB, "查了网页"), watchKeyA + "=" + watchLine(watchKeyA, "第二轮"),
@@ -361,28 +298,28 @@ func TestTellWatchWhileChatting(t *testing.T) {
 	if err := a.Tell("派出「甲」失败"); err != nil {
 		t.Fatal(err)
 	}
-	if len(turns.sent) != 2 || turns.srcs[1] != SourceReceipt || strings.Contains(turns.sent[1], "naozhi-watch") || strings.Contains(turns.sent[1], watchKeyA) {
-		t.Fatalf("receipt = %q from %q, want it alone", turns.sent[1:], turns.srcs[1:])
+	if len(turns.sent) != 1 || turns.srcs[0] != SourceReceipt || strings.Contains(turns.sent[0], "naozhi-watch") || strings.Contains(turns.sent[0], watchKeyA) {
+		t.Fatalf("receipt = %q from %q, want it alone", turns.sent, turns.srcs)
 	}
 	if got := heldWatch(a); !slices.Equal(got, wantHeld) {
 		t.Fatalf("held after a receipt = %q, want %q", got, wantHeld)
 	}
 	ctx := context.Background()
-	now = now.Add(4 * time.Minute) // under 5 minutes after the message
+	now = now.Add(4 * time.Minute)
 	a.reconcile(ctx)
-	if len(turns.sent) != 2 {
-		t.Fatalf("before the user is quiet: sent %q", turns.sent)
+	if len(turns.sent) != 1 {
+		t.Fatalf("still running: sent %q", turns.sent[1:])
 	}
-	now = now.Add(time.Minute)
+	busy(false)
 	a.reconcile(ctx)
 	want := []string{"<naozhi-watch>\n" + watchLine(watchKeyB, "查了网页") + "\n" + watchLine(watchKeyA, "第二轮") + "\n" +
 		watchLine(keyC, "文档写完了") + "\n" + watchLine(keyD, "读了邮件") + "\n</naozhi-watch>"}
-	if !slices.Equal(turns.sent[2:], want) || !slices.Equal(turns.srcs[2:], []Source{SourceWatch}) {
-		t.Fatalf("quiet and idle: sent %q from %q, want %q", turns.sent[2:], turns.srcs[2:], want)
+	if !slices.Equal(turns.sent[1:], want) || !slices.Equal(turns.srcs[1:], []Source{SourceWatch}) {
+		t.Fatalf("idle: sent %q from %q, want %q", turns.sent[1:], turns.srcs[1:], want)
 	}
 	a.reconcile(ctx)
-	if len(turns.sent) != 3 || len(heldWatch(a)) != 0 {
-		t.Errorf("sent again %q, held %q", turns.sent[3:], heldWatch(a))
+	if len(turns.sent) != 2 || len(heldWatch(a)) != 0 {
+		t.Errorf("sent again %q, held %q", turns.sent[2:], heldWatch(a))
 	}
 }
 
@@ -426,29 +363,31 @@ func TestTellWatchWhileBusy(t *testing.T) {
 
 // TestTellWatchPlannerOff: a Planner stopped, not enabled or not started
 // takes no watch line and keeps none; stopping drops the ones waiting (a
-// turn end told once it is back on would be stale) and leaves the receipts.
+// turn end told once it is back on would be stale) and leaves the lines
+// that ride on a receipt.
 func TestTellWatchPlannerOff(t *testing.T) {
 	now := time.Date(2026, 11, 22, 14, 0, 0, 0, time.UTC)
-	a, _, turns := heldAgent(t, &now)
-	if err := a.Send("在吗", "", nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.TellLater("已派出：乙"); err != nil {
-		t.Fatal(err)
-	}
+	a, sess, turns := heldAgent(t, &now)
+	sess.mu.Lock()
+	sess.st.Running = true
+	sess.mu.Unlock()
+	a.TellAlong("乙 汇报：进度")
 	if err := a.TellWatch(watchKeyA, watchLine(watchKeyA, "改好了")); err != nil {
 		t.Fatal(err)
+	}
+	if len(heldWatch(a)) != 1 {
+		t.Fatalf("with a turn running: held %+v, want the watch line waiting", a.state.Held)
 	}
 	if err := a.SetStopped(true); err != nil {
 		t.Fatal(err)
 	}
-	if len(heldWatch(a)) != 0 || len(a.state.Held) != 1 || a.state.Held[0].Text != "已派出：乙" {
-		t.Fatalf("held after the stop: %+v, want the receipt alone", a.state.Held)
+	if len(heldWatch(a)) != 0 || len(a.state.Held) != 1 || a.state.Held[0].Text != "乙 汇报：进度" {
+		t.Fatalf("held after the stop: %+v, want the line along alone", a.state.Held)
 	}
 	if err := a.TellWatch(watchKeyA, watchLine(watchKeyA, "又一轮")); err != ErrStopped {
 		t.Errorf("TellWatch on a stopped Planner = %v, want ErrStopped", err)
 	}
-	if len(heldWatch(a)) != 0 || len(turns.sent) != 1 {
+	if len(heldWatch(a)) != 0 || len(turns.sent) != 0 {
 		t.Errorf("stopped: held %q, sent %q", heldWatch(a), turns.sent)
 	}
 	if c := New(a.cfg); len(heldWatch(c)) != 0 {
@@ -578,7 +517,7 @@ func TestTellWatchWindowFromTheTurnSent(t *testing.T) {
 // was turned off, or whose session is gone, does not go at all.
 func TestTellWatchCheckedAsItGoes(t *testing.T) {
 	now := time.Date(2026, 11, 22, 14, 0, 0, 0, time.UTC)
-	a, _, turns := heldAgent(t, &now)
+	a, sess, turns := heldAgent(t, &now)
 	const keyC = "dashboard:direct:u:docs"
 	gone := map[string]bool{}
 	a.SetWatchNow(func(key, line string) (string, bool) {
@@ -587,24 +526,28 @@ func TestTellWatchCheckedAsItGoes(t *testing.T) {
 		}
 		return line + "@now", true
 	})
-	if err := a.Send("在吗", "", nil); err != nil {
-		t.Fatal(err)
+	busy := func(on bool) {
+		sess.mu.Lock()
+		sess.st.Running = on
+		sess.mu.Unlock()
 	}
+	busy(true)
 	for _, key := range []string{watchKeyA, watchKeyB, keyC} {
 		if err := a.TellWatch(key, watchLine(key, "改好了")); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if len(turns.sent) != 1 || len(heldWatch(a)) != 3 {
-		t.Fatalf("while chatting: sent %q, held %q", turns.sent[1:], heldWatch(a))
+	if len(turns.sent) != 0 || len(heldWatch(a)) != 3 {
+		t.Fatalf("with a turn running: sent %q, held %q", turns.sent, heldWatch(a))
 	}
 	// Meanwhile A's 观察 is turned off.
 	gone[watchKeyA] = true
 	now = now.Add(5 * time.Minute)
+	busy(false)
 	a.reconcile(context.Background())
 	want := []string{"<naozhi-watch>\n" + watchLine(watchKeyB, "改好了") + "@now\n" + watchLine(keyC, "改好了") + "@now\n</naozhi-watch>"}
-	if !slices.Equal(turns.sent[1:], want) || !slices.Equal(turns.srcs[1:], []Source{SourceWatch}) {
-		t.Fatalf("quiet: sent %q from %q, want %q from watch", turns.sent[1:], turns.srcs[1:], want)
+	if !slices.Equal(turns.sent, want) || !slices.Equal(turns.srcs, []Source{SourceWatch}) {
+		t.Fatalf("idle: sent %q from %q, want %q from watch", turns.sent, turns.srcs, want)
 	}
 	if got := heldWatch(a); len(got) != 0 {
 		t.Errorf("held after: %q, want the dropped line gone too", got)
@@ -655,10 +598,10 @@ func TestTellWatchBatch(t *testing.T) {
 
 // TestPatrolReceipts: a receipt about a session dispatched to fix a patrol
 // finding starts a turn from patrol_receipt, which the action runner holds
-// to the patrol's limits; so does a receipt that takes one waiting along,
+// to the patrol's limits; so does a receipt that takes a line waiting along,
 // whichever of the two is the patrol's, the turn answering both. A receipt
 // with none of the patrol's is from receipt as before. The mark is kept in
-// agent.json with the receipt.
+// the state file with the line.
 func TestPatrolReceipts(t *testing.T) {
 	now := time.Date(2026, 11, 16, 14, 0, 0, 0, time.UTC)
 	a, _, turns := heldAgent(t, &now)
@@ -670,12 +613,6 @@ func TestPatrolReceipts(t *testing.T) {
 	if src, text := last(); src != SourcePatrolReceipt || !strings.Contains(text, "task:p1（修重连）汇报：完成") || turns.said[0] != nil {
 		t.Fatalf("TellPatrol sent %q from %q", text, src)
 	}
-	if err := a.TellPatrolLater("已派出：修重连（task:p1）"); err != nil {
-		t.Fatal(err)
-	}
-	if src, _ := last(); len(turns.sent) != 2 || src != SourcePatrolReceipt {
-		t.Fatalf("TellPatrolLater with the user away: sent %q from %q", turns.sent, turns.srcs)
-	}
 	if err := a.Tell("task:n1（写文档）汇报：完成"); err != nil {
 		t.Fatal(err)
 	}
@@ -683,54 +620,37 @@ func TestPatrolReceipts(t *testing.T) {
 		t.Fatalf("a plain receipt went from %q", src)
 	}
 
-	// The user is chatting: the patrol's receipt waits, and the plain one
-	// that takes it along goes from patrol_receipt.
-	if err := a.Send("在吗", "", nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.TellPatrolLater("已派出：修退避（task:p2）"); err != nil {
-		t.Fatal(err)
-	}
+	// A line of the patrol's waiting: the plain receipt that takes it along
+	// goes from patrol_receipt.
+	a.TellPatrolAlong("task:p2 汇报：进度")
 	if len(a.state.Held) != 1 || !a.state.Held[0].Patrol {
-		t.Fatalf("held %+v, want the patrol's receipt marked", a.state.Held)
+		t.Fatalf("held %+v, want the patrol's line marked", a.state.Held)
+	}
+	if b := New(a.cfg); len(b.state.Held) != 1 || !b.state.Held[0].Patrol {
+		t.Fatalf("held after a restart %+v, want the mark kept", b.state.Held)
 	}
 	if err := a.Tell("task:n1（写文档）汇报：完成"); err != nil {
 		t.Fatal(err)
 	}
-	if src, text := last(); src != SourcePatrolReceipt || !strings.Contains(text, "已派出：修退避") || !strings.Contains(text, "task:n1") || len(a.state.Held) != 0 {
+	if src, text := last(); src != SourcePatrolReceipt || !strings.Contains(text, "task:p2 汇报：进度") || !strings.Contains(text, "task:n1") || len(a.state.Held) != 0 {
 		t.Fatalf("a plain receipt carrying the patrol's: sent %q from %q, held %+v", text, src, a.state.Held)
 	}
 
-	// The other way round: a plain one waiting, the patrol's taking it.
-	if err := a.TellLater("已派出：写文档（task:n2）"); err != nil {
-		t.Fatal(err)
-	}
-	a.TellPatrolAlong("task:p2 汇报：进度")
+	// The other way round: a plain line waiting, the patrol's taking it.
+	a.TellAlong("task:n2 汇报：进度")
 	if err := a.TellPatrol("task:p2（修退避）汇报：完成"); err != nil {
 		t.Fatal(err)
 	}
-	if src, text := last(); src != SourcePatrolReceipt || !strings.Contains(text, "已派出：写文档") || !strings.Contains(text, "task:p2 汇报：进度") {
+	if src, text := last(); src != SourcePatrolReceipt || !strings.Contains(text, "task:n2 汇报：进度") || !strings.Contains(text, "task:p2（修退避）") {
 		t.Fatalf("the patrol's receipt carrying a plain one: sent %q from %q", text, src)
 	}
 
-	// Held ones going by themselves once the user is quiet: by their marks.
-	if err := a.TellLater("已派出：写文档（task:n3）"); err != nil {
+	// A plain line on a plain receipt stays a plain receipt's turn.
+	a.TellAlong("task:n3 汇报：进度")
+	if err := a.Tell("task:n3（写文档）汇报：完成"); err != nil {
 		t.Fatal(err)
 	}
-	now = now.Add(10 * time.Minute)
-	a.reconcile(context.Background())
-	if src, text := last(); src != SourceReceipt || !strings.Contains(text, "task:n3") {
-		t.Fatalf("plain receipts waiting went from %q: %q", src, text)
-	}
-	if err := a.Send("在吗", "", nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.TellPatrolLater("已派出：修超时（task:p3）"); err != nil {
-		t.Fatal(err)
-	}
-	now = now.Add(10 * time.Minute)
-	a.reconcile(context.Background())
-	if src, text := last(); src != SourcePatrolReceipt || !strings.Contains(text, "task:p3") {
-		t.Fatalf("the patrol's receipt waiting went from %q: %q", src, text)
+	if src, text := last(); src != SourceReceipt || !strings.Contains(text, "task:n3 汇报：进度") {
+		t.Fatalf("a plain receipt carrying a plain line went from %q: %q", src, text)
 	}
 }

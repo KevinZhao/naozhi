@@ -980,7 +980,7 @@ func TestYoursPutAwayOnOwnMark(t *testing.T) {
 	setup := func(by task.By, holds bool) *fixture {
 		f := newFixture(t, "/x/wt") // a worktree its transcript ran in
 		f.r.cfg.Yours = func(m sidecar.Meta) bool { return holds && m.Key == yours }
-		f.r.cfg.Name = func(string) string { return "分析 TGW 迁移" }
+		f.r.cfg.Name = func(string) string { return "分析账单数据" }
 		session := f.r.cfg.Session
 		f.r.cfg.Session = func(k string) (Session, bool) {
 			if k != yours {
@@ -1002,7 +1002,7 @@ func TestYoursPutAwayOnOwnMark(t *testing.T) {
 	f := setup(task.ByUser, true)
 	f.r.Tick(context.Background())
 	m := get(f)
-	if f.archived != 1 || m.Reap == nil || len(m.Reap.Worktrees) != 0 || m.Title != "分析 TGW 迁移" {
+	if f.archived != 1 || m.Reap == nil || len(m.Reap.Worktrees) != 0 || m.Title != "分析账单数据" {
 		t.Fatalf("the user's mark: archived %d, sidecar %+v", f.archived, m)
 	}
 	if len(f.git.removed) != 0 || len(f.git.statusCalls) != 0 {

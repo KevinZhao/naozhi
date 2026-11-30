@@ -250,11 +250,6 @@ func (l Layout) PlannerMeetingsRoot() string { return l.Join("planner", "meeting
 // out of the Planner's reach (<root>/session-settings/scout-mcp.json).
 func (l Layout) ScoutMCPConfigPath() string { return l.Join("session-settings", "scout-mcp.json") }
 
-// PlannerReaderRoot holds the Planner's web lookups (§15.12 ⑨): the
-// shift's count, today's cache and each run's record
-// (<root>/planner/reader).
-func (l Layout) PlannerReaderRoot() string { return l.Join("planner", "reader") }
-
 // PlannerGitHubRoot holds one markdown file of GitHub issues per
 // registered repository, for the Planner to read (<root>/planner/github,
 // docs/rfc/planner.md §15.14 ⑤).
@@ -264,11 +259,6 @@ func (l Layout) PlannerGitHubRoot() string { return l.Join("planner", "github") 
 // read: one markdown file per workspace looked over and naozhi.md
 // (<root>/planner/patrol, docs/rfc/planner.md §15.23).
 func (l Layout) PlannerPatrolRoot() string { return l.Join("planner", "patrol") }
-
-// ReaderMCPConfigPath is a lookup's reader session's --mcp-config,
-// cli.mcp_config cut down to the web search servers and the internal page
-// read, beside the scout's (<root>/session-settings/reader-mcp.json).
-func (l Layout) ReaderMCPConfigPath() string { return l.Join("session-settings", "reader-mcp.json") }
 
 // PlannerMCPConfigPath is planner:main's --mcp-config, cli.mcp_config cut
 // down to the servers whose read tools the Planner has, beside the scout's

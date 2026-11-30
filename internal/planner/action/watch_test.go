@@ -794,8 +794,7 @@ func TestWatchReceiptOfEveryOtherTurn(t *testing.T) {
 // other (D150): its front block runs, the ledger written, beside its note
 // and notify; a dispatch is refused as in every watch turn. The turns
 // outside content itself started stay shut out of the ledger: a scout run,
-// a pre-meeting brief, a web lookup's answer and the receipt of what those
-// were refused. So does a watch turn judged beside one of those (a request
+// a pre-meeting brief and the receipt of what those were refused. So does a watch turn judged beside one of those (a request
 // carried over a restart): the outside turn's limit holds besides.
 func TestWatchTurnOutsideSessionWritesLedger(t *testing.T) {
 	_, _, _, _, dir := newRunner(t)
@@ -818,7 +817,7 @@ func TestWatchTurnOutsideSessionWritesLedger(t *testing.T) {
 			t.Errorf("receipt = %q, want the dispatch alone", w.g.watchRefused)
 		}
 	})
-	for _, by := range []string{"巡检", "会前简报", "网页查询结果", "被拒动作的回执"} {
+	for _, by := range []string{"巡检", "会前简报", "被拒动作的回执"} {
 		t.Run(by+" 的回合", func(t *testing.T) {
 			w := newWatchTurn(t, by)
 			w.r.cfg.WatchTurn = func(string) bool { return false }

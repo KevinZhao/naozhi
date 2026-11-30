@@ -220,7 +220,6 @@ func buildServerWithHandlers(opts ServerOptions) (*Server, *handlerSet) {
 		},
 		imageDir: plannerImageDir(opts.StateDir),
 	})
-	hs.plannerH.SetLookups(opts.Lookups)
 	hs.plannerH.SetFronts(opts.Fronts)
 	hs.plannerH.SetPatrol(opts.Patrol)
 	// The conversation of a line of work: its sessions read from the

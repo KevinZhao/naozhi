@@ -285,7 +285,7 @@ function mentionedKeys(ev) {
 
 // ---- action blocks (§6.2) ----
 
-const ACTION_TYPES = new Set(['dispatch', 'promise', 'ask', 'status', 'notify', 'custody', 'relay', 'remember', 'lookup', 'park', 'halt', 'cancel', 'routine', 'front', 'note']);
+const ACTION_TYPES = new Set(['dispatch', 'promise', 'ask', 'status', 'notify', 'custody', 'relay', 'remember', 'park', 'halt', 'cancel', 'routine', 'front', 'note']);
 // STOP_HEAD is a halt or cancel block's one line (§15.15 ①): its mark, what
 // the gateway did and the tooltip saying it.
 const STOP_HEAD = {
@@ -380,6 +380,19 @@ function dueText(due) {
   return isNaN(t) ? due : formatMonthDayTime(t);
 }
 
+// oldLookupHtml is the line of a lookup block, '' for any other. The gateway
+// ran these before v0.13 (it looked the question up on the web and handed the
+// answer back), and a conversation kept from then still holds them: one that
+// ran is no 看不懂的动作块, whose red also takes the cards beside it.
+function oldLookupHtml(raw) {
+  let a;
+  try { a = JSON.parse(raw); } catch { return ''; }
+  if (!a || typeof a !== 'object' || a.type !== 'lookup') return '';
+  const q = oneLine(str(a.q));
+  return '<div class="pl-act pl-act-lookup pl-act-line" title="早先由网关替 Planner 查网页；现在 Planner 自己查，不再有这个动作块">' +
+    '<span class="pl-act-k">网页查询</span>' + (q ? ' · <span class="pl-act-goal">' + esc(q) + '</span>' : '') + '</div>';
+}
+
 // actionCardHtml renders one block.
 // findingTagHtml marks a block about a project patrol's finding (its
 // "finding", §15.23 ③): nobody asked for it in so many words.
@@ -391,7 +404,7 @@ function findingTagHtml(a) {
 function actionCardHtml(raw) {
   const { action: a, error } = parseAction(raw);
   if (!a) {
-    return '<div class="pl-act pl-act-bad"><div class="pl-act-h">看不懂的动作块</div>' +
+    return oldLookupHtml(raw) || '<div class="pl-act pl-act-bad"><div class="pl-act-h">看不懂的动作块</div>' +
       '<div class="pl-act-why">' + esc(error) + '</div><pre class="pl-act-raw">' + esc(raw) + '</pre></div>';
   }
   if (a.type === 'dispatch') {
@@ -510,14 +523,6 @@ function actionCardHtml(raw) {
       '<span class="pl-act-k">' + esc(h.k) + '</span>' +
       (key ? ' · <b class="pl-act-name pl-stop-name" data-key="' + escAttr(key) + '">' + esc(sessionTitle(key)) + '</b>' : '') +
       (line ? '<span class="pl-act-goal"> · ' + esc(line) + '</span>' : '') + '</div>';
-  }
-  if (a.type === 'lookup') {
-    // One line: 查一下 · the question; the answer comes later as the query
-    // card (lookupLine, §15.12 ⑨).
-    const q = oneLine(str(a.q));
-    const why = str(a.why);
-    return '<div class="pl-act pl-act-lookup pl-act-line"' + (why ? ' title="' + escAttr('为什么查：' + why) + '"' : '') + '>' +
-      '<span class="pl-act-k">查一下</span>' + (q ? ' · <span class="pl-act-goal">' + esc(q) + '</span>' : '') + '</div>';
   }
   if (a.type === 'note') {
     // One line: 旁注 · the session · the note; it stands in that session's
@@ -699,7 +704,7 @@ function decorateEvent(ev, turn) {
     if (own) own.insertAdjacentHTML('beforebegin', html);
     else content.insertAdjacentHTML('beforeend', html);
   }
-  if (ev.matches('.system') && content && (reportLine(ev, content) || lookupLine(ev, content))) return;
+  if (ev.matches('.system') && content && reportLine(ev, content)) return;
   if (!ev.matches('.text, .peer_message, .system')) return;
   const carded = new Set([...ev.querySelectorAll('.pl-scard[data-key]')].map((b) => b.dataset.key));
   const named = mentionedKeys(ev);
@@ -737,75 +742,6 @@ function emptyContent(content) {
 // (planner/action: "📨 <key> 汇报：<状态> · <summary>", §15.12 ③): the key
 // becomes the session's name, and the line opens its 任务 card.
 const REPORT_NOTE_RE = /^📨 (\S+) 汇报：([\s\S]*)$/;
-
-// LOOKUP_NOTE_RE is the line planner_view.js makes of a lookup's answer to
-// the Planner (<naozhi-lookup run=…>, planner/reader): "🔎 <run> <question>".
-// It becomes the query card, filled from the run's record.
-const LOOKUP_NOTE_RE = /^🔎 (\d{8}T\d{6}-[0-9a-f]{4}) ([\s\S]*)$/;
-const CONFIDENCE_LABEL = { high: '可信度高', medium: '可信度中', low: '可信度低' };
-
-// hostOf is a source link's site, its text in the card.
-function hostOf(url) {
-  try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
-}
-
-// lookupLine renders a lookup's answer as the query card (question · the
-// answer's first sentence, the source links; the whole answer and each
-// fact's quote in the fold), and reports whether the line was one.
-function lookupLine(ev, content) {
-  const m = LOOKUP_NOTE_RE.exec(content.textContent.trim());
-  if (!m) return false;
-  const run = m[1];
-  ev.classList.add('pl-lookup-ev');
-  content.innerHTML = lookupCardHtml(run, { q: m[2], state: 'loading' });
-  const paint = (html) => {
-    content.innerHTML = html;
-    // A 动态 line kept unfolded (planner_layers.js fillLine) copied the card
-    // while it was loading, and nothing copies it again.
-    for (const c of document.querySelectorAll('.pl-dyn-full .pl-lookup-loading[data-run="' + CSS.escape(run) + '"]')) {
-      if (c.parentElement) c.parentElement.innerHTML = html;
-    }
-  };
-  fetchJSON(plannerAPI(NZ_CONTRACT.API.planner_lookup) + '?run=' + encodeURIComponent(run), { timeoutMs: 8000 })
-    .then((rec) => paint(lookupCardHtml(run, rec || {})))
-    .catch(() => paint(lookupCardHtml(run, { q: m[2], state: 'gone' })));
-  return true;
-}
-
-function lookupCardHtml(run, rec) {
-  const q = oneLine(str(rec.q));
-  const head = '<span class="pl-act-k">网页查询</span>' + (q ? ' · <b>' + esc(q) + '</b>' : '');
-  const res = rec.result && typeof rec.result === 'object' ? rec.result : null;
-  if (!res) {
-    const why = rec.state === 'failed' ? '没查成：' + str(rec.error)
-      : rec.state === 'loading' ? '正在读取结果…' : rec.state === 'running' ? '正在查…' : '这次查询的记录已经不在了';
-    return '<div class="pl-lookup pl-lookup-' + escAttr(str(rec.state) || 'gone') + '" data-run="' + escAttr(run) + '"><div class="pl-act-h">' + head + '</div>' +
-      '<div class="pl-act-why">' + esc(why) + '</div></div>';
-  }
-  const answer = str(res.answer);
-  const facts = (Array.isArray(res.facts) ? res.facts : []).filter((f) => f && typeof f === 'object');
-  // One link per site, its first page; the fold has every page.
-  const seen = new Set();
-  const links = facts.map((f) => str(f.url)).filter((u) => /^https?:\/\//i.test(u) && !seen.has(hostOf(u) || u) && seen.add(hostOf(u) || u))
-    .map((u) => '<a class="pl-link" href="' + escAttr(u) + '" target="_blank" rel="noopener noreferrer">' + esc(hostOf(u) || u) + '</a>').join('');
-  const conf = CONFIDENCE_LABEL[res.confidence] || '';
-  // The gateway cut what was past the limits (planner/reader ParseResult).
-  const cut = Array.isArray(res.truncated) && res.truncated.length
-    ? '<span class="pl-lookup-conf pl-lookup-cut" title="' + escAttr('超过长度上限被截断：' + res.truncated.map(str).join('、')) + '">已截断</span>' : '';
-  const factsHtml = facts.map((f) => {
-    const u = str(f.url);
-    return '<li><div class="pl-lookup-claim">' + esc(str(f.claim)) + '</div>' +
-      (f.quote ? '<blockquote class="pl-lookup-quote">' + esc(str(f.quote)) + '</blockquote>' : '') +
-      (/^https?:\/\//i.test(u) ? '<a class="pl-link" href="' + escAttr(u) + '" target="_blank" rel="noopener noreferrer">' + esc(u) + '</a>' : '') + '</li>';
-  }).join('');
-  return '<details class="pl-act pl-lookup" data-run="' + escAttr(run) + '">' +
-    '<summary class="pl-act-h">' + head +
-      '<div class="pl-lookup-one">' + esc(firstSentence(answer)) +
-        (conf ? '<span class="pl-lookup-conf pl-lookup-' + escAttr(res.confidence) + '">' + esc(conf) + '</span>' : '') + cut + '</div></summary>' +
-    '<div class="pl-lookup-ans">' + esc(answer) + '</div>' +
-    (factsHtml ? '<ol class="pl-lookup-facts">' + factsHtml + '</ol>' : '') + '</details>' +
-    (links ? '<div class="pl-lookup-src">来源：' + links + '</div>' : '');
-}
 
 // reportLine renders a report line in place of the system line's text, and
 // reports whether it was one. The line names its session already: no card.

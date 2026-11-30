@@ -133,12 +133,11 @@ func TestFrontPrompt(t *testing.T) {
 		}
 	}
 	// What no longer holds for it (D149), what is the back's, and the two
-	// rules gone with §15.24 ④. It searches the web with its own tools, so
-	// the lookup block is not offered either.
+	// rules gone with §15.24 ④.
 	for _, gone := range []string{
 		"你不亲自做", "要动手的派出去", "只读，不写", "Bash 只用来跑 gh 的只读命令", "写类工具和别的命令用不了", "我读不了",
 		"<naozhi-scout>", "<naozhi-watch>", "<naozhi-patrol", "<naozhi-reminder>", "<naozhi-morning", "finding", "naozhi-report",
-		`"type":"lookup"`, `收到"已派出"的回执前`, "每个任务最多 3 行", "请用户点开接着聊", "你的跨会话名字",
+		`收到"已派出"的回执前`, "每个任务最多 3 行", "请用户点开接着聊", "你的跨会话名字",
 		// D152: the gateway counts what comes up again, not the model.
 		"第三次",
 	} {
@@ -164,6 +163,8 @@ func TestBackPrompt(t *testing.T) {
 		"用户不和你对话，也看不到你的回复正文",
 		"对用户说话只有三条路：note",
 		"不要在正文里对用户说话、提问或许诺",
+		// The log of what it did is read by the user too: in their language.
+		"回复正文同样用中文写，不要用英文",
 		"你的对话不长留：空闲时网关会直接给你换一个新对话，不写交接",
 		"回执里带着你提问那条回复的正文",
 		"必须带 options（最多 6 个，每个不超过 80 字）：用户只能在卡片上点选项回答你",
@@ -372,7 +373,7 @@ func TestBackPrompt(t *testing.T) {
 	for _, gone := range []string{
 		"<naozhi-session-ref>", "<naozhi-front-ref>", "front:<id>", "界面会据此", `"type":"remember"`, `"type":"routine"`, `"watch":false`,
 		"在对话里告诉用户结果", "等用户自己发消息让你做", "等用户在对话里让你做", "这次对话不按天更换", "按三段答",
-		"每个任务最多 3 行", "请用户点开接着聊", "同一条回复里带 state 为 done 的 status 块", `"type":"lookup"`,
+		"每个任务最多 3 行", "请用户点开接着聊", "同一条回复里带 state 为 done 的 status 块",
 		// D150: no closed list of what a note may be about, the line's first
 		// sentence no longer all there is, and no ledger ban on a session
 		// that read outside content.

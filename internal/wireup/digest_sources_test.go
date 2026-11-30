@@ -71,7 +71,7 @@ func TestDigestFacts(t *testing.T) {
 	r.InjectSession(task, tp).SetWorkspaceForTest(dir)
 	cp := session.NewTestProcess()
 	cp.EventLog.Append(clievent.EventEntry{Time: 1000, Type: clievent.KindUser, Source: clievent.SourceRelay, Detail: "转达的"})
-	cp.EventLog.Append(clievent.EventEntry{Time: 1100, Type: clievent.KindUser, Detail: "帮我看看 trn2"})
+	cp.EventLog.Append(clievent.EventEntry{Time: 1100, Type: clievent.KindUser, Detail: "帮我看看基准"})
 	r.InjectSession(chat, cp)
 	r.InjectSession(cronKey, session.NewTestProcess())
 	r.InjectSession(plannerKey, session.NewTestProcess())
@@ -125,7 +125,7 @@ func TestDigestFacts(t *testing.T) {
 	}
 
 	f, ok = src.Facts(chat)
-	if !ok || f.Purpose != sidecar.PurposeChat || f.GoalSeen != "帮我看看 trn2" {
+	if !ok || f.Purpose != sidecar.PurposeChat || f.GoalSeen != "帮我看看基准" {
 		t.Errorf("chat facts = %+v, %v", f, ok)
 	}
 	for _, k := range []string{cronKey, plannerKey, "scout:r1", "scratch:x", "task:gone00000000"} {

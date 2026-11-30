@@ -8,7 +8,7 @@ import (
 )
 
 // A session idle past its TTL whose background tasks still run keeps its
-// CLI: closing it kills them (11-08/11-09 a 40-minute trn2 job died with
+// CLI: closing it kills them (11-08/11-09 a 40-minute benchmark job died with
 // the idle expiry). Once they no longer run it expires as before.
 func TestCleanupKeepsSessionWithBackgroundTasks(t *testing.T) {
 	r := &Router{ss: newSessionTable(), maxProcs: 3, ttl: time.Minute, pruneTTL: 72 * time.Hour}

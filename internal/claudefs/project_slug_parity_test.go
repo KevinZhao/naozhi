@@ -11,14 +11,15 @@ import (
 )
 
 // TestClaudeProjectSlug_MatchesCLIForWorktree pins the encoding against a
-// real observation from claude CLI 2.1.219: running a session in
-// "/home/ec2-user/workspace/polyquant/.claude/worktrees/dashboard-pw-replay"
-// produced exactly this project directory. The pre-fix '/'-only substitution
-// produced "…-polyquant-.claude-…" instead, so every O(1) JSONL lookup missed
+// real observation from claude CLI 2.1.219: running a session in a worktree
+// under "<project>/.claude/worktrees/" produced a project directory of this
+// shape (the project and worktree names here are stand-ins; every separator
+// and the "/." pair are as observed). The pre-fix '/'-only substitution
+// produced "…-myproject-.claude-…" instead, so every O(1) JSONL lookup missed
 // and silently degraded to a full projects/ scan.
 func TestClaudeProjectSlug_MatchesCLIForWorktree(t *testing.T) {
-	const cwd = "/home/ec2-user/workspace/polyquant/.claude/worktrees/dashboard-pw-replay"
-	const want = "-home-ec2-user-workspace-polyquant--claude-worktrees-dashboard-pw-replay"
+	const cwd = "/home/ec2-user/workspace/myproject/.claude/worktrees/feature-x"
+	const want = "-home-ec2-user-workspace-myproject--claude-worktrees-feature-x"
 	if got := ProjectSlug(cwd); got != want {
 		t.Errorf("ProjectSlug(%q) =\n  %q\nwant\n  %q", cwd, got, want)
 	}
@@ -153,7 +154,7 @@ func TestClaudeSlugHash_MatchesJS(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"a", "2p"},
 		{"/home/user", "nm0yb0"},
-		{"/home/ec2-user/workspace/polyquant/.claude/worktrees/dashboard-pw-replay", "7f2k5y"},
+		{"/home/ec2-user/workspace/myproject/.claude/worktrees/feature-x", "t5p5wz"},
 	}
 	for _, tc := range cases {
 		if got := slugHash(tc.in); got != tc.want {

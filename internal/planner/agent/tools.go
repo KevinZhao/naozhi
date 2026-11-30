@@ -11,7 +11,6 @@ import (
 
 	"github.com/naozhi/naozhi/internal/datadir"
 	"github.com/naozhi/naozhi/internal/osutil"
-	"github.com/naozhi/naozhi/internal/planner/reader"
 	"github.com/naozhi/naozhi/internal/planner/scout"
 	"github.com/naozhi/naozhi/internal/session/sessionview"
 )
@@ -22,19 +21,31 @@ import (
 // what any session has (frontScope, D149).
 var Tools = []string{"Read", "Grep", "Glob", "ListAgents", "SendMessage"}
 
-// mcpServers are the MCP servers the back Planner reads through, by their
-// names in cli.mcp_config: the scout's and the reader's.
-var mcpServers = []string{scout.ServerOutlook, scout.ServerSlack, scout.ServerAsana,
-	reader.ServerExa, reader.ServerAgentCore, reader.ServerBuilder}
+// The servers the back Planner reads the web and the internal pages through,
+// by their names in cli.mcp_config.
+const (
+	serverExa       = "exa"
+	serverAgentCore = "agentcore-websearch"
+	serverBuilder   = "builder-mcp"
+)
 
-// moreRead are read tools the back Planner has beyond the scout's and the
-// reader's, by the names the servers list (tools/list, checked 2026-11-20):
-// what a question asked in conversation needs and a patrol does not.
+// mcpServers are the MCP servers the back Planner reads through, by their
+// names in cli.mcp_config: the scout's and the web's.
+var mcpServers = []string{scout.ServerOutlook, scout.ServerSlack, scout.ServerAsana,
+	serverExa, serverAgentCore, serverBuilder}
+
+// moreRead are read tools the back Planner has beyond the scout's, by the
+// names the servers list (tools/list, checked 2026-11-10 / 11-20): the web
+// search and fetch, and what a question asked in conversation needs and a
+// scout run does not. Of builder-mcp's many tools (Taskei, CR, ticket
+// writes among them) only these reads.
 var moreRead = map[string][]string{
-	scout.ServerOutlook:  {"calendar_availability"},
-	scout.ServerSlack:    {"get_canvas_content"},
-	scout.ServerAsana:    {"asana___AsanaSearch", "asana___GetProject", "asana___GetTasksFromProject", "asana___GetSubtasksForTask"},
-	reader.ServerBuilder: {"InternalSearch", "InternalCodeSearch", "TicketingReadActions", "SearchAcronymCentral"},
+	scout.ServerOutlook: {"calendar_availability"},
+	scout.ServerSlack:   {"get_canvas_content"},
+	scout.ServerAsana:   {"asana___AsanaSearch", "asana___GetProject", "asana___GetTasksFromProject", "asana___GetSubtasksForTask"},
+	serverExa:           {"web_search_exa", "web_fetch_exa"},
+	serverAgentCore:     {"web-search-tool___WebSearch"},
+	serverBuilder:       {"ReadInternalWebsites", "InternalSearch", "InternalCodeSearch", "TicketingReadActions", "SearchAcronymCentral"},
 }
 
 // ghRead are the Bash commands the back Planner may run: gh's reads of pull
@@ -56,7 +67,7 @@ var ghRead = []string{
 // write tools denied by name, as the CLI names them, in server order.
 func mcpRead(servers []string) (read, write []string) {
 	for _, s := range servers {
-		for _, t := range slices.Concat(scout.ReadTools(s), reader.Tools(s), moreRead[s]) {
+		for _, t := range slices.Concat(scout.ReadTools(s), moreRead[s]) {
 			read = append(read, scout.MCPTool(s, t))
 		}
 		for _, t := range scout.WriteTools(s) {

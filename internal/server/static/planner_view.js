@@ -1309,9 +1309,10 @@ const RECEIPT_RE = /^<naozhi-receipt>/;
 // MEETING_RE is a pre-meeting brief's material, marked 来自会前简报.
 const SCOUT_RE = /^<naozhi-scout findings="(\d+)"/;
 const MEETING_RE = /^<naozhi-scout kind="meeting" start="(\d\d:\d\d)"/;
-// LOOKUP_RE is a web lookup's answer (planner/reader): the turn shows as the
-// query card (planner_cards.js lookupLine) rather than your bubble.
-const LOOKUP_RE = /^<naozhi-lookup q="([^"]*)" run="(\d{8}T\d{6}-[0-9a-f]{4})"/;
+// OLD_LOOKUP_RE is a web lookup's answer, which the gateway brought the
+// Planner before v0.13: a conversation that old still holds such turns,
+// marked 来自网页查询 rather than shown as your bubble.
+const OLD_LOOKUP_RE = /^<naozhi-lookup /;
 // WATCH_RE is the gateway telling the Planner a session you opened ended a
 // turn (planner/agent TellWatch, D138): written for the model, as a receipt
 // is, so it is not shown.
@@ -1320,8 +1321,6 @@ const WATCH_RE = /^<naozhi-watch>/;
 // what it found in a workspace (planner/patrol): the turn is marked 来自项目巡查
 // with the workspace's name rather than shown as your bubble.
 const PATROL_RE = /^<naozhi-patrol workspace="[^"]*" name="([^"]*)" run="[^"]*" findings="(\d+)"/;
-// unescapeAttr undoes the gateway's html.EscapeString of an attribute.
-const unescapeAttr = (s) => s.replace(/&(lt|gt|quot|#39|#34|amp);/g, (_, n) => ({ lt: '<', gt: '>', quot: '"', '#39': "'", '#34': '"', amp: '&' })[n]);
 // COALESCE_HEAD leads requests that queued while the Planner was busy and
 // were merged into one turn (turn.Coalesce): each follows as "\n[HH:MM] ".
 // Every part gets the rules above, the gateway's as their lines and yours
@@ -1372,8 +1371,7 @@ function withoutSnapshot(e) {
   if (mt) return Object.assign({}, e, { type: 'system', summary: '来自会前简报：' + mt[1] + ' 开始的会议', detail: '' });
   const pa = e.type === 'user' && PATROL_RE.exec(e.detail || e.summary || '');
   if (pa) return Object.assign({}, e, { type: 'system', summary: '来自项目巡查 · ' + pa[1] + '：' + pa[2] + ' 条新发现', detail: '' });
-  const lk = e.type === 'user' && LOOKUP_RE.exec(e.detail || e.summary || '');
-  if (lk) return Object.assign({}, e, { type: 'system', summary: '🔎 ' + lk[2] + ' ' + unescapeAttr(lk[1]), detail: '' });
+  if (e.type === 'user' && OLD_LOOKUP_RE.test(e.detail || e.summary || '')) return Object.assign({}, e, { type: 'system', summary: '来自网页查询', detail: '' });
   if (e.type !== 'user' || !GATEWAY_HEAD_RE.test(e.detail || e.summary || '')) return e;
   let ref = '';
   let front = '';

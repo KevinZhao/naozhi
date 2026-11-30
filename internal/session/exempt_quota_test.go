@@ -57,7 +57,6 @@ func TestExemptInfo(t *testing.T) {
 		{"planner:main", true, "planner"},
 		{"planner:bg", true, "planner"},
 		{"scout:run1", true, "scout"},
-		{"reader:run1", true, "reader"},
 		{"meeting:m1", true, "meeting"},
 		{"patrol:run1", true, "patrol"},
 		{"task:abc", false, ""},
@@ -135,7 +134,7 @@ func TestExemptCapFor(t *testing.T) {
 // the relief valve, never the primary trigger. R242-ARCH-2.
 func TestExemptSubQuotasFitGlobalCeiling(t *testing.T) {
 	t.Parallel()
-	sum := maxCronExempt + maxProjectExempt + maxSysExempt + maxPlannerExempt + maxScoutExempt + maxReaderExempt + maxMeetingExempt + maxPatrolExempt
+	sum := maxCronExempt + maxProjectExempt + maxSysExempt + maxPlannerExempt + maxScoutExempt + maxMeetingExempt + maxPatrolExempt
 	if sum > maxExemptSessions {
 		t.Fatalf("sum of sub-quotas %d exceeds maxExemptSessions %d", sum, maxExemptSessions)
 	}

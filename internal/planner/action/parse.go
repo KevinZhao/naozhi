@@ -9,16 +9,15 @@
 // a session in custody, planner/custody), relay (the user's decision
 // passed on to a session with the user's own words, D98), remember (a
 // memory the user asked for, written into a workspace's auto-memory,
-// §15.12 ⑧), lookup (a web lookup by a one-shot reader, §15.12 ⑨), park
-// (an item the user put down, moved into the 搁置区, §15.14 ⑤), halt (a
-// session the user asked to stop: its custody stopped, its process closed,
-// D119), cancel (a task the user said is not wanted, stopped as from 任务,
-// D120), routine (a standing task, D131), front (a line of work in the
-// ledger, D132) and note (a side note on a session, for the user alone,
-// §15.22 ②). A block
-// that does not parse, or names an unknown type, a bad field or a task that
-// does not exist, is not run: the Planner conversation shows it as it was
-// written, with the reason, and the Planner gets a receipt naming it.
+// §15.12 ⑧), park (an item the user put down, moved into the 搁置区,
+// §15.14 ⑤), halt (a session the user asked to stop: its custody stopped,
+// its process closed, D119), cancel (a task the user said is not wanted,
+// stopped as from 任务, D120), routine (a standing task, D131), front (a
+// line of work in the ledger, D132) and note (a side note on a session, for
+// the user alone, §15.22 ②). A block that does not parse, or names an
+// unknown type, a bad field or a task that does not exist, is not run: the
+// Planner conversation shows it as it was written, with the reason, and the
+// Planner gets a receipt naming it.
 package action
 
 import (
@@ -96,7 +95,6 @@ const (
 	TypeCustody  Type = "custody"
 	TypeRelay    Type = "relay"
 	TypeRemember Type = "remember"
-	TypeLookup   Type = "lookup"
 	TypePark     Type = "park"
 	TypeHalt     Type = "halt"
 	TypeCancel   Type = "cancel"
@@ -107,7 +105,7 @@ const (
 
 // allTypes lists the block types as the refusal of an unknown one names
 // them.
-const allTypes = "dispatch、promise、ask、status、notify、custody、relay、remember、lookup、park、halt、cancel、routine、front、note"
+const allTypes = "dispatch、promise、ask、status、notify、custody、relay、remember、park、halt、cancel、routine、front、note"
 
 // Dispatch asks for a session in a workspace.
 type Dispatch struct {
@@ -267,15 +265,6 @@ type Remember struct {
 // rememberTextRunes caps a memory's text.
 const rememberTextRunes = 2000
 
-// Lookup asks the gateway to look Q up on the web (§15.12 ⑨, D107): a
-// one-shot reader session searches and reads the pages, and its short
-// answer with sources comes back as a <naozhi-lookup> block. Why is what the
-// Planner wants it for, given to the reader.
-type Lookup struct {
-	Q   string `json:"q"`
-	Why string `json:"why"`
-}
-
 // Park moves an item the user put down into the 搁置区, planner/parked.md
 // (§15.14 ⑤, D116): Text is the item, Source where it came from (a task
 // key, a promise ID, an #issue, the time the user said it). Only a turn the
@@ -329,7 +318,7 @@ func (n *Note) validate() error {
 	}
 	switch {
 	case sessionkey.IsPlannerNSKey(n.Key) || sessionkey.IsOneShotKey(n.Key):
-		return errors.New("note 的 key 不能是 planner:main 或一次性会话（巡检、网页查询）")
+		return errors.New("note 的 key 不能是 planner:main 或一次性会话（巡检、会议纪要、项目巡查的深查）")
 	case n.Text == "":
 		return errors.New("note 缺少 text")
 	case utf8.RuneCountInString(n.Text) > noteTextRunes:
@@ -384,25 +373,6 @@ func (c *Cancel) validate() error {
 	}
 	if !sessionkey.IsTaskKey(c.Task) {
 		return errors.New("cancel 的 task 要是 task: key（你派出的任务）；用户自己开的会话由用户结束，做完了用 status 标 done")
-	}
-	return nil
-}
-
-// Lookup limits.
-const (
-	lookupQRunes   = 200
-	lookupWhyRunes = 300
-)
-
-func (l *Lookup) validate() error {
-	l.Q, l.Why = strings.TrimSpace(l.Q), strings.TrimSpace(l.Why)
-	switch {
-	case l.Q == "":
-		return errors.New("lookup 缺少 q（要查的问题）")
-	case utf8.RuneCountInString(l.Q) > lookupQRunes:
-		return fmt.Errorf("q 超过 %d 字", lookupQRunes)
-	case utf8.RuneCountInString(l.Why) > lookupWhyRunes:
-		return fmt.Errorf("why 超过 %d 字", lookupWhyRunes)
 	}
 	return nil
 }
@@ -590,8 +560,8 @@ func (f *Front) validate() error {
 }
 
 // Block is one action block of a reply: exactly one of Dispatch, Promise,
-// Ask, Status, Notify, Custody, Relay, Remember, Lookup, Park, Halt, Cancel,
-// Routine, Front and Note is set, or Err says why it is not run.
+// Ask, Status, Notify, Custody, Relay, Remember, Park, Halt, Cancel, Routine,
+// Front and Note is set, or Err says why it is not run.
 type Block struct {
 	// Raw is the block's body as written.
 	Raw      string
@@ -604,7 +574,6 @@ type Block struct {
 	Custody  *Custody
 	Relay    *Relay
 	Remember *Remember
-	Lookup   *Lookup
 	Park     *Park
 	Halt     *Halt
 	Cancel   *Cancel
@@ -774,15 +743,6 @@ func (b *Block) decode() {
 		if err = strict(b.Raw, &m); err == nil {
 			err = m.validate()
 			b.Remember = &m.Remember
-		}
-	case TypeLookup:
-		var l struct {
-			Type Type `json:"type"`
-			Lookup
-		}
-		if err = strict(b.Raw, &l); err == nil {
-			err = l.validate()
-			b.Lookup = &l.Lookup
 		}
 	case TypePark:
 		var pk struct {

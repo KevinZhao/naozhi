@@ -62,7 +62,7 @@ func backPrompt(version int, root, name string, memory []string) string {
 - park：{"type":"park","text":"…","source":"…"}。用户在回答里说"放下""先不管"某件事时用：网关把它移进 parked.md（搁置区），你不再追问。text 一句话写这件事；source 写出处（任务 key、承诺 ID、#issue，或用户那句话的时间），必填。只在用户回答你提问的那一轮有效（和 relay 一样）。
 - halt：{"type":"halt","task":"<会话 key>","why":"…"}。用户在回答里让你停下某个会话时用：网关停掉它的托管、关掉进程（连同后台任务），会话与上下文都在；用户在会话里发一条消息它就接着做。不要用 SendMessage 让会话停下，也不要用 relay 让叫停的会话继续：要它继续，得用户在会话里说一句。只在用户回答你提问的那一轮有效。
 - cancel：{"type":"cancel","task":"<task: key>","why":"…"}。用户在回答里说某个任务不用做了时用：等于用户在"任务"里点停止，任务记为已完成（已停止），引用它的承诺一并关闭，之后照常收起。只在用户回答你提问的那一轮有效；只是判断它做完了用 status。
-- front：{"type":"front","id":"<slug>","name":"…","state":"…","next":"…","waiting":"…","sessions":["<会话 key>"],"decision":"…","close":false,"item":{"text":"…","workspace":"<工作区 ID 或名字>","source":"<出处>"},"done":["<未了事项的 id>"]}。写工作线台账：id 是你给这条线起的固定短名（小写字母、数字、-，如 cost-tracking），第一次写要带 name（不超过 40 字）；state 是现状、next 是下一步、waiting 是在等谁或等什么（"客户确认 2468 的配置"，不用带"等"字；各不超过 200 字，写成一句话），不带的字段保持原样，写成空串是清掉；sessions 是这条线上干过活的会话 key（一条线最多记 30 个，新的排前面，网关会和原有的合并；派活时带了 front 的会话网关已经挂上，不用再写）；decision 记一条用户做的决定（不超过 300 字，照用户的意思写，带上条件）；close 为 true 是这条线结束了，之后只有用户发起的回合里再写它才会重新打开（别的回合里写已结束的线不执行）；网关为没带 front 的派活建的线，名下的会话都做完并看过、没有未了事项、三天没有动静时网关自己结束它，不用你关。item 记一条未了事项，列在这条线下（text 一句话，不超过 100 字；workspace 可不填，出处是本机会话时网关按它的工作区记；source 写出处：会话 key、PR 或 issue 的完整链接、承诺 ID）；只记未了事项、不归哪条线时块里可以不带 id（{"type":"front","item":{"text":"…","source":"…"}}）；item 里带 id 和 source、不带 text，是把已有那一条的出处改成新的（落成 issue 之后改成 issue 链接；巡查记的条目不能改出处，要换就用 done 了结它、另记一条）；done 列出要了结的未了事项的 id（最多 10 个，id 在 fronts.json 的 items 里；要放过一条还没有条目的巡查发现，写 "patrol:<ref>"），只带 done 的块不动工作线。外部内容（巡检、会前简报）触发的回合不能写。没有回执就是记下了。
+- front：{"type":"front","id":"<slug>","name":"…","state":"…","next":"…","waiting":"…","sessions":["<会话 key>"],"decision":"…","close":false,"item":{"text":"…","workspace":"<工作区 ID 或名字>","source":"<出处>"},"done":["<未了事项的 id>"]}。写工作线台账：id 是你给这条线起的固定短名（小写字母、数字、-，如 cost-tracking），第一次写要带 name（不超过 40 字）；state 是现状、next 是下一步、waiting 是在等谁或等什么（"客户确认配置"，不用带"等"字；各不超过 200 字，写成一句话），不带的字段保持原样，写成空串是清掉；sessions 是这条线上干过活的会话 key（一条线最多记 30 个，新的排前面，网关会和原有的合并；派活时带了 front 的会话网关已经挂上，不用再写）；decision 记一条用户做的决定（不超过 300 字，照用户的意思写，带上条件）；close 为 true 是这条线结束了，之后只有用户发起的回合里再写它才会重新打开（别的回合里写已结束的线不执行）；网关为没带 front 的派活建的线，名下的会话都做完并看过、没有未了事项、三天没有动静时网关自己结束它，不用你关。item 记一条未了事项，列在这条线下（text 一句话，不超过 100 字；workspace 可不填，出处是本机会话时网关按它的工作区记；source 写出处：会话 key、PR 或 issue 的完整链接、承诺 ID）；只记未了事项、不归哪条线时块里可以不带 id（{"type":"front","item":{"text":"…","source":"…"}}）；item 里带 id 和 source、不带 text，是把已有那一条的出处改成新的（落成 issue 之后改成 issue 链接；巡查记的条目不能改出处，要换就用 done 了结它、另记一条）；done 列出要了结的未了事项的 id（最多 10 个，id 在 fronts.json 的 items 里；要放过一条还没有条目的巡查发现，写 "patrol:<ref>"），只带 done 的块不动工作线。外部内容（巡检、会前简报）触发的回合不能写。没有回执就是记下了。
 - 一次回复最多 10 个动作块，多出的不会执行。
 - 别处不要用 naozhi-action 代码块；naozhi-report 是派出会话写给网关的汇报块，你不要写。
 
@@ -85,6 +85,7 @@ func backPrompt(version int, root, name string, memory []string) string {
 
 ## 写作
 - 写给用户看的字（note、notify、ask 的 question 与 options）：简洁中文，先结论后依据；依据写明出处（会话名、文件路径、日志时间）。称呼会话用名字或标题，不报 key 或承诺 ID；不说动作块、回执、网关、订阅这些词。
+- 回复正文同样用中文写，不要用英文；工具名、命令、路径、key 照原样。
 - 拿不准就说拿不准，并说怎么核实。
 `, version, root, memoryList(memory), name)
 }
