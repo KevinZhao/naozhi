@@ -237,6 +237,46 @@ test('a node gone offline says so and takes no message', async ({ browser }) => 
   }
 });
 
+// The brief shown with another node's Planner is that node's: a session it
+// links opens as that node's (this node may have one of the same key), and
+// a line of work, which is in that node's ledger alone, is not looked for
+// in this one's, where a line of the same id would open instead.
+test('a link in another node\'s brief goes to that node\'s session, and to no line of this node\'s', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  const node = remote();
+  const d = new Date(now);
+  node.briefs = [{
+    day: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'), at: iso(now - 40000), sent: true, counts: { results: 2 },
+    markdown: '自 11/3 08:30 以来：新结果 2\n\n### 新结果（2）\n- [「iso 清日志」](#planner&thing=logs) · iso 整理 README\n- [iso 整理 README](#session=' + encodeURIComponent(OLD_TASK) + ')\n',
+  }];
+  const mock = await startMockServer({
+    ws: true, sessions: sessions(), remote: { [NODE]: node }, planner: { enabled: false },
+    // This node's ledger has a line of the id the other node's brief names.
+    fronts: { writable: true, items: [], fronts: [{ id: 'logs', name: 'iso 本机的线', sessions: [], members: [], created: iso(now - 60000), updated: iso(now - 30000) }] },
+  });
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await waitForWs(page, 'CONNECTED');
+    await page.click('#abnav-planner');
+    const links = page.locator('#pl-stream > .pl-brief .md a.md-link');
+    await expect(links).toHaveCount(2);
+    await links.nth(0).click();
+    await expect(page.locator('#toast')).toHaveText('这件事在 MBP 上，到那台机器的页面上看');
+    await expect(page.locator('#pl-thing-name')).not.toHaveText('iso 本机的线');
+    expect(await page.evaluate(() => location.hash)).toBe('');
+
+    await links.nth(1).click();
+    await expect(page.locator('body')).not.toHaveClass(/nz-view-planner/);
+    await expect(page.locator('.session-card.active')).toHaveAttribute('data-node', NODE);
+    await expect(page.locator('.session-card.active')).toHaveAttribute('data-key', OLD_TASK);
+    expect(ctx.pages()).toHaveLength(1);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
 // Both nodes run a Planner (remote-planner.md §2: each manages its own
 // node). The page opens on this node's; the header switches to the other,
 // and the conversation, the message sent, 任务, 等你 and its count follow
