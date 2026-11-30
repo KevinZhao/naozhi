@@ -445,6 +445,12 @@ func (s *Store) newIDLocked() string {
 // ValidID reports whether id has the shape of a front's ID.
 func ValidID(id string) bool { return idRE.MatchString(id) }
 
+// AskSource is the inbox source (notify.Item.Source) of the Planner's
+// question to the user about line id, an ask block naming it (§15.24, D151):
+// by it a line has one such question a day, and the page and the line's
+// activity know the question for the line's.
+func AskSource(id string) string { return "ask:front:" + id }
+
 // Has reports whether a front, open or closed, has the ID.
 func (s *Store) Has(id string) bool {
 	s.mu.Lock()

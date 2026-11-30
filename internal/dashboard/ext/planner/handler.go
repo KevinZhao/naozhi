@@ -20,7 +20,8 @@
 //	                         why it failed, for the query card
 //	GET  /api/planner/fronts/talk ?id=<line> — the conversation of one
 //	                         line of work: its sessions' milestones merged
-//	                         by time (fronts_talk.go)
+//	                         by time, and the Planner's questions about
+//	                         the line (fronts_talk.go)
 //	POST /api/planner/fronts/send {"id" | "key", "text", "file_ids"} — what
 //	                         the user says to a line, or to one session of
 //	                         the page, only straight from loopback
@@ -50,6 +51,7 @@ import (
 	"time"
 
 	"github.com/naozhi/naozhi/internal/dashboard/httputil"
+	"github.com/naozhi/naozhi/internal/notify"
 	"github.com/naozhi/naozhi/internal/planner/agent"
 	"github.com/naozhi/naozhi/internal/planner/brief"
 	"github.com/naozhi/naozhi/internal/planner/front"
@@ -75,10 +77,11 @@ type Handler struct {
 	fronts *front.Store
 	// patrol is the project patrol (SetPatrol).
 	patrol *patrol.Patrol
-	// tasks, notes, sessions and reopen serve the conversation of a line
-	// of work (SetTasks, SetNotes, SetSessions, SetReopen).
+	// tasks, notes, inbox, sessions and reopen serve the conversation of a
+	// line of work (SetTasks, SetNotes, SetInbox, SetSessions, SetReopen).
 	tasks    *task.Board
 	notes    *note.Notes
+	inbox    *notify.Notifier
 	sessions Sessions
 	reopen   func(ctx context.Context, key string) error
 	// now is the clock a line's conversation marks its answers by; nil is

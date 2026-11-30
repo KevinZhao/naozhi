@@ -647,6 +647,26 @@ func TestAddDaily(t *testing.T) {
 	}
 }
 
+// Sourced lists what a source opened, closed ones too, the oldest first,
+// and nothing of another source.
+func TestSourced(t *testing.T) {
+	n, clock, _ := newTest(t, local(9, 0), datadir.Layout{})
+	first, _ := n.Add(Item{Kind: KindQuestion, Source: "ask:front:cost", Title: "退不退？"})
+	n.Add(Item{Kind: KindQuestion, Source: "ask:front:trip", Title: "改不改签？"})
+	if err := n.Dismiss(first.ID); err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(24 * time.Hour)
+	second, _ := n.Add(Item{Kind: KindQuestion, Source: "ask:front:cost", Title: "续不续？"})
+	got := n.Sourced("ask:front:cost")
+	if len(got) != 2 || got[0].ID != first.ID || got[0].State != StateClosed || got[1].ID != second.ID || got[1].State != StateOpen {
+		t.Errorf("Sourced = %+v, want the closed one then the open one", got)
+	}
+	if got := n.Sourced("ask:front:none"); len(got) != 0 {
+		t.Errorf("Sourced of an unused source = %+v", got)
+	}
+}
+
 // TestFailuresFirstSeenFailing: units already failed when the health machine
 // first sees them are dated by their last activity and merge into no fault,
 // so each is an item of its own.

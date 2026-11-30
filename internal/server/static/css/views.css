@@ -731,6 +731,14 @@ div.pl-lookup{max-width:560px;margin:8px 0;padding:8px 12px;border:1px solid var
 .tt-report[data-state="done"] .tt-report-k{color:var(--nz-green)}
 .tt-report ul{margin:4px 0 0;padding-left:18px;font-size:var(--nz-fs-xs);color:var(--nz-text-mute)}
 .tt-cut{margin-top:6px;font-size:var(--nz-fs-xs);color:var(--nz-text-mute)}
+/* The Planner's question to you about the line: the card 要你处理 lists,
+   in the conversation at the time it was asked. */
+.tt-q{width:100%;max-width:clamp(760px,65vw,1200px);margin:6px auto;padding:0 24px;box-sizing:border-box}
+.tt-q>.pl-card{max-width:560px}
+.tt-q[data-state="closed"]>.pl-card{background:transparent}
+.tt-q[data-state="closed"] .pl-kind{color:var(--nz-text-mute)}
+.tt-q-done{margin-top:8px;font-size:var(--nz-fs-xs);color:var(--nz-text-mute);word-break:break-word}
+.tt-q-done b{margin-right:6px;color:var(--nz-green)}
 /* The page's own line: what you said went to the Planner. */
 .tt-sys{width:100%;max-width:clamp(760px,65vw,1200px);margin:2px auto 8px;padding:0 24px;box-sizing:border-box;text-align:center;font-size:var(--nz-fs-xs);color:var(--nz-text-mute)}
 .tt-sys .pl-link{margin-left:6px;font-size:inherit}

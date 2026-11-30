@@ -103,6 +103,7 @@ type notifyData struct {
 	Event    string `json:"event"`
 	ID       string `json:"id"`
 	Kind     string `json:"kind"`
+	Source   string `json:"source"`
 	ClosedBy string `json:"closed_by"`
 }
 

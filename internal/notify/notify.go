@@ -401,6 +401,21 @@ func (n *Notifier) Item(id string) (Item, bool) {
 	return Item{}, false
 }
 
+// Sourced returns the items source opened that are open or still kept
+// closed, the oldest first.
+func (n *Notifier) Sourced(source string) []Item {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var out []Item
+	for _, it := range n.items {
+		if it.Source == source {
+			out = append(out, it)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Item) int { return a.Created.Compare(b.Created) })
+	return out
+}
+
 // Counts returns the open counts the inbox_count frame carries.
 func (n *Notifier) Counts() Counts {
 	n.mu.Lock()

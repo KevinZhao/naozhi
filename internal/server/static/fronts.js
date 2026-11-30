@@ -7,7 +7,8 @@
 // The part's first row is always "Planner 总览", the Planner's own
 // conversation. Under it each line is one row: a dot, its name (cut to the
 // row, whole in the tooltip), one word for where it stands — 等你 (one of
-// its sessions waits on your answer, or the ledger says it waits on you),
+// its sessions waits on your answer, the Planner has a question open about
+// it, or the ledger says it waits on you),
 // else 新结果 (one finished and you have not looked), else 在跑 N — and the
 // count of its open items (未了事项, §15.23). A row is chosen with a click
 // (openThing): the middle column shows the line's conversation
@@ -364,11 +365,16 @@ function membersHtml(f) {
   return ms.length ? '<ul class="th-members" aria-label="会话">' + ms.map((m) => memberHtml(m, str(f.id))).join('') + '</ul>' : '';
 }
 
+// asked are the lines the Planner has a question open about (§15.24, D151),
+// as "要你处理" last listed them ('inbox:items', planner_view.js): such a
+// line waits on you.
+let asked = new Set();
+
 // thingStatus is the one word a line's row says, and its dot's class: 等你
 // before 新结果 before 在跑 N, none when its sessions are idle.
 function thingStatus(f) {
   const ms = membersOf(f);
-  if (ms.some((m) => m.status === 'waiting') || WAITS_ON_YOU.test(waitText(f.waiting))) return { cls: 'wait', word: '等你' };
+  if (ms.some((m) => m.status === 'waiting') || WAITS_ON_YOU.test(waitText(f.waiting)) || asked.has(str(f.id))) return { cls: 'wait', word: '等你' };
   if (ms.some((m) => m.status === 'new')) return { cls: 'new', word: '新结果' };
   const n = ms.filter((m) => m.status === 'running').length;
   return n ? { cls: 'run', word: '在跑 ' + n } : { cls: 'idle', word: '' };
@@ -829,6 +835,14 @@ nzBus.addEventListener('planner:shown', (e) => {
   const d = e.detail || {};
   shown = { thing: str(d.thing), key: str(d.key) };
   paint();
+});
+
+// "要你处理" listed anew: the lines the Planner has a question open about.
+nzBus.addEventListener('inbox:items', (e) => {
+  const lines = e.detail && Array.isArray(e.detail.asked) ? e.detail.asked : [];
+  if (lines.length === asked.size && lines.every((id) => asked.has(id))) return;
+  asked = new Set(lines);
+  if (mount) paint();
 });
 
 // A read of the 任务 list in which a session moved on (a turn started or

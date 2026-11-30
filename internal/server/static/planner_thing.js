@@ -12,7 +12,9 @@
 //     Planner told a session it dispatched (a folded "Planner 交代" card,
 //     never your bubble), each turn's last reply in full, a dispatched
 //     session's report under the reply it ended, the question cards, which
-//     answer in place, and the Planner's side notes. Where it passes from
+//     answer in place, the Planner's side notes, and the Planner's questions
+//     to you about the line (D151: the card "要你处理" lists, answered here
+//     or there, the other following). Where it passes from
 //     one session to another stands a line "会话：标题 · 时间" whose title
 //     opens that session by itself, on its raw record (planner_chat.js: the
 //     expert's view). The latest page comes first; scrolling to the top
@@ -58,7 +60,7 @@ import { eventHtml, withoutGatewayNote } from './event_render.js';
 import { plannerNoteHtml } from './session_notes.js';
 import { hydrateAskAnsweredFromHistory, lockRenderedAskCards } from './ask_card.js';
 import { renderMd, runPendingAsync } from './render_md.js';
-import { firstSentence, sessionTitle } from './planner_cards.js';
+import { decisionActsHtml, firstSentence, sessionTitle } from './planner_cards.js';
 import { REPORT_WORD, isRunningTask, refreshTasks, seenTask, taskOf } from './tasks.js';
 import { frontCounts, frontsWritable, mountThingPanel, showThingPanel, thingInfo } from './fronts.js';
 import { clearPending, closePlannerSession, repaintComposer, setThingTarget, showPlannerHome, showPlannerLeft } from './planner_chat.js';
@@ -102,6 +104,12 @@ const REPORT_FENCE_RE = /^[ \t]*`{3,}[ \t]*naozhi-report[ \t]*$/gm;
 // the conversation's entry that keeps it: it went to the Planner with the
 // line named.
 const HANDED = 'handed';
+// QUESTION is the kind of the entry that is the Planner's question to you
+// about the line: an inbox item, of no session.
+const QUESTION = 'question';
+// ASK_WHY is the reason a question's card carries when the Planner gave
+// none: the card's own label says as much.
+const ASK_WHY = 'Planner 问你';
 // ACT_MS is the least time between two reads of 活动 that nobody asked for
 // (the ledger painted again, a turn ended): one that comes sooner waits
 // for it.
@@ -194,10 +202,14 @@ function inView() {
 // ---- entries ----
 
 // entryId names an entry for the dedup: a note by its own ID, words handed
-// to the Planner by their time, a record's entry by its session and uuid.
+// to the Planner by their time, the Planner's question by its item and
+// whether it is open, a record's entry by its session and uuid.
 function entryId(e) {
   if (e.kind === 'note') return 'n ' + ((e.note && e.note.id) || e.time);
   if (e.kind === HANDED) return 'h ' + e.time;
+  // A question comes again once it closed: as it then stands it is another
+  // entry, which takes the open card's place (render).
+  if (e.kind === QUESTION) return 'q ' + ((e.item && e.item.id) || e.time) + ' ' + ((e.item && e.item.state) || '');
   const ev = e.event || {};
   return e.key + ' ' + (ev.uuid || e.kind + ':' + e.time);
 }
@@ -256,6 +268,29 @@ function handedHtml(h) {
     '<button type="button" class="pl-link" data-action="thing-open" data-id="">去 Planner 总览看它怎么接 ›</button></div></div>';
 }
 
+// questionHtml is the Planner's question to you about the line, as its
+// card in "要你处理": the question, why the first answer is the one the
+// Planner would pick, and the answers, which answer as that card's do (one
+// item, POST /api/inbox/decide). Closed, it says how: what you picked, why
+// it expired, or that it was closed unanswered.
+function questionHtml(e) {
+  const it = e.item || {};
+  const why = it.why && it.why !== ASK_WHY ? it.why : '';
+  let end = '';
+  if (it.state !== 'open') {
+    const answer = it.decision && it.decision.answer;
+    end = answer ? '<b>你选了</b>' + esc(answer) : it.closed_why ? esc('没有回答：' + it.closed_why) : '已关闭，没有回答';
+  }
+  return '<div class="tt-q" data-item="' + escAttr(it.id || '') + '" data-state="' + (it.state === 'open' ? 'open' : 'closed') + '">' +
+    '<div class="pl-card pl-k-question" role="group" aria-label="' + escAttr('Planner 问你：' + (it.title || '')) + '">' +
+      '<div class="pl-card-top"><span class="pl-kind">Planner 问你</span>' +
+        '<span class="pl-wait" title="' + escAttr(formatAbsTime(e.time)) + '">' + esc(formatTimeShort(e.time)) + '</span></div>' +
+      '<div class="pl-card-title">' + esc(it.title || '') + '</div>' +
+      (why ? '<div class="pl-card-why" title="' + escAttr(why) + '">' + esc(why) + '</div>' : '') +
+      (end ? '<div class="tt-q-done">' + end + '</div>' : decisionActsHtml(it)) +
+    '</div></div>';
+}
+
 // entryEl is an entry's element, null for one that shows nothing. Each
 // carries the session it is of (data-key), its time and its entryId; a
 // question card names its session for its answer (ask_card.js).
@@ -265,6 +300,7 @@ function entryEl(e) {
   if (e.kind === 'note') html = noteHtml(e);
   else if (e.kind === 'brief') html = briefHtml(e);
   else if (e.kind === HANDED) html = handedHtml(e);
+  else if (e.kind === QUESTION) html = e.item ? questionHtml(e) : '';
   else if (e.event) {
     let ev = e.event;
     if (e.kind === 'report' && e.report) {
@@ -419,8 +455,12 @@ function render(fresh) {
     const el = entryEl(e);
     if (!el) continue;
     if (e.title) el.dataset.title = e.title;
-    place(box, el);
+    // A question that closed stands where it stood open.
+    const was = e.kind === QUESTION ? box.querySelector(':scope > .tt-q[data-item="' + CSS.escape(el.dataset.item) + '"]') : null;
+    if (was) was.replaceWith(el);
+    else place(box, el);
   }
+  holdQuestions();
   // A card already on screen that what came answered locks: only the
   // cards of the session it came to.
   for (const [key, tuids] of done) {
@@ -429,6 +469,30 @@ function render(fresh) {
   lay();
   runPendingAsync();
   return keys;
+}
+
+// listed are the refs of the items "要你处理" lists ('inbox:items',
+// planner_view.js): an item answered or closed there — or here, the request
+// still out — is off it at once. wasListed are the ones it ever listed: a
+// question the conversation's news brought ahead of the list is not off it.
+let listed = new Set();
+const wasListed = new Set();
+
+// holdQuestions keeps the open question cards with "要你处理": one whose
+// item the list held and holds no longer was answered or closed (its answer
+// may still be on its way), so its answers are held until the conversation's
+// news brings it closed, or the list holds it again (the answer did not go
+// through). It returns whether any is held.
+function holdQuestions() {
+  const box = stream();
+  if (!box) return false;
+  let held = false;
+  for (const el of box.querySelectorAll(':scope > .tt-q[data-state="open"]')) {
+    const off = wasListed.has(el.dataset.item) && !listed.has(el.dataset.item);
+    held = held || off;
+    for (const b of el.querySelectorAll('.pl-card-acts button')) b.disabled = off;
+  }
+  return held;
 }
 
 // emptyHtml is what the stream says with nothing to show.
@@ -1055,6 +1119,14 @@ nzBus.addEventListener('tasks:list', () => {
   if (inView()) poll();
 });
 nzBus.addEventListener('tasks:changed', () => { if (th.id) paintHead(); });
+// "要你处理" listed anew: a question answered or closed there is held here
+// at once, and the conversation's news, asked now, brings it closed.
+nzBus.addEventListener('inbox:items', (e) => {
+  const open = e.detail && Array.isArray(e.detail.open) ? e.detail.open : [];
+  listed = new Set(open);
+  for (const ref of open) wasListed.add(ref);
+  if (th.id && holdQuestions()) poll();
+});
 // Back in view (a session closed over it, the tab shown again): the news
 // at once, not a tick later.
 nzBus.addEventListener('planner:shown', (e) => {

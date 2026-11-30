@@ -566,9 +566,10 @@ func watchRefused(dir string) []string {
 }
 
 // A turn a watched session's turn end started runs its note, notify and
-// front blocks and nothing else: a dispatch, relay, status, promise, ask or
-// custody block is refused by the turn's source, said in the conversation,
-// and listed in the receipt of blocks not run, which says what such a turn
+// front blocks, a question about a line of work (D151), and nothing else: a
+// dispatch, relay, status, promise, custody block or a question about no
+// line is refused by the turn's source, said in the conversation, and listed
+// in the receipt of blocks not run, which says what such a turn
 // may do. The receipt is the watch turn's own (TellWatchRefused), whatever
 // the blocks were not run for: its turn is a watch turn too, so a block
 // refused is not run by asking for it again.
@@ -580,6 +581,20 @@ func TestWatchTurnBlocks(t *testing.T) {
 		w.run("有一处冲突。\n" + block(noteBlock) + "\n" + block(watchNotify) + "\n" + block(watchFront))
 		if len(w.notes) != 1 || w.notices() != 1 || len(*w.fronts) != 1 {
 			t.Fatalf("notes %+v, notices %d, fronts %+v; want one of each", w.notes, w.notices(), *w.fronts)
+		}
+		if n := len(w.g.notes) + len(w.g.watchRefused); n != 0 || w.receipts() != "" {
+			t.Errorf("notes %q receipts %q %s, want none", w.g.notes, w.g.watchRefused, w.receipts())
+		}
+	})
+	// What the session left for the user to decide goes out as the line's
+	// question, in the turn that saw it.
+	t.Run("a question about a line runs", func(t *testing.T) {
+		w := newWatchTurn(t, "")
+		ledger(t, w.r)
+		w.run(block(`{"type":"ask","front":"gateway-refactor","question":"迁移脚本现在跑吗？","options":["跑","等周末"],"why":"它说脚本已备好"}`))
+		open, _ := w.inbox.List(0)
+		if len(open) != 1 || open[0].Source != front.AskSource("gateway-refactor") || open[0].Decision == nil {
+			t.Fatalf("inbox = %+v, want the line's question", open)
 		}
 		if n := len(w.g.notes) + len(w.g.watchRefused); n != 0 || w.receipts() != "" {
 			t.Errorf("notes %q receipts %q %s, want none", w.g.notes, w.g.watchRefused, w.receipts())
@@ -610,7 +625,7 @@ func TestWatchTurnBlocks(t *testing.T) {
 			t.Errorf("conversation lines = %q, want one per refused block", w.g.notes)
 		}
 		for _, n := range w.g.notes {
-			if !strings.HasPrefix(n, "你开的会话一轮结束触发的回合只能写旁注、发通知、更新工作线：") || !strings.HasSuffix(n, "没有执行") {
+			if !strings.HasPrefix(n, "你开的会话一轮结束触发的回合只能写旁注、发通知、更新工作线、就一件事提问：") || !strings.HasSuffix(n, "没有执行") {
 				t.Errorf("conversation line %q", n)
 			}
 		}
@@ -624,8 +639,10 @@ func TestWatchTurnBlocks(t *testing.T) {
 				t.Errorf("receipt lacks %q: %s", line, got)
 			}
 		}
-		if strings.Count(got, "只能用 note、notify、front，没有执行") != len(refused) || strings.Contains(got, "第 7 块") ||
-			!strings.Contains(got, "这一轮由用户自己开的会话一轮结束触发（<naozhi-watch>），网关只执行 note、notify 与 front；回这条回执的这一轮也一样，别的块重发也不执行") {
+		// The question is told what would let it through.
+		if strings.Count(got, "只能用 note、notify、front 和带 front 的 ask，没有执行") != len(refused)-1 || strings.Contains(got, "第 7 块") ||
+			!strings.Contains(got, "- 第 5 块（ask「注册页也改吗？」）：这一轮由用户自己开的会话一轮结束触发，ask 要带 front（这件事所在工作线的 id），没有发出") ||
+			!strings.Contains(got, "这一轮由用户自己开的会话一轮结束触发（<naozhi-watch>），网关只执行 note、notify、front 与带 front 的 ask；回这条回执的这一轮也一样，别的块重发也不执行") {
 			t.Errorf("receipt = %s", got)
 		}
 		// Not the reasons of a turn the user did not start, nor an outside
@@ -796,7 +813,7 @@ func TestWatchTurnOutsideSessionWritesLedger(t *testing.T) {
 		if len(w.notes) != 1 || w.notices() != 1 || len(w.g.spawned) != 0 {
 			t.Fatalf("notes %+v notices %d spawned %q", w.notes, w.notices(), w.g.spawned)
 		}
-		if len(w.g.watchRefused) != 1 || !strings.Contains(w.g.watchRefused[0], "- 第 4 块（dispatch「改注册页」）：这一轮由用户自己开的会话一轮结束触发，只能用 note、notify、front，没有执行") ||
+		if len(w.g.watchRefused) != 1 || !strings.Contains(w.g.watchRefused[0], "- 第 4 块（dispatch「改注册页」）：这一轮由用户自己开的会话一轮结束触发，只能用 note、notify、front 和带 front 的 ask，没有执行") ||
 			strings.Contains(w.g.watchRefused[0], "第 1 块") {
 			t.Errorf("receipt = %q, want the dispatch alone", w.g.watchRefused)
 		}

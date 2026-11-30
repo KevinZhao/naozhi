@@ -227,6 +227,7 @@ func buildServerWithHandlers(opts ServerOptions) (*Server, *handlerSet) {
 	// router or the records kept, and the user's words sent to one.
 	hs.plannerH.SetTasks(opts.Tasks)
 	hs.plannerH.SetNotes(opts.Notes)
+	hs.plannerH.SetInbox(opts.Notify)
 	hs.plannerH.SetSessions(frontSessions{s: s, putAway: opts.PutAway})
 	hs.plannerH.SetReopen(opts.Reopen)
 
