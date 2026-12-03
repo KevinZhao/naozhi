@@ -90,7 +90,12 @@ type Front struct {
 func summaryPrompt(m Meeting, transcript string, clues Clues, fronts []Front, now time.Time) string {
 	var b strings.Builder
 	b.WriteString("请为下面这场会议写纪要。只依据文字稿和会议信息，不要编造；听不清或不确定的地方照实写「不确定」。\n\n")
-	b.WriteString("「你」是录音的用户本人（麦克风那一轨）；「说话人 A/B…」或「对方」是会议另一端的人。能从文字稿和参会人名单确定是谁时，写成人名并注明「（推断）」。\n\n")
+	b.WriteString("「你」是录音的用户本人（麦克风那一轨）；「说话人 A/B…」或「对方」是会议另一端的人。能从文字稿和参会人名单确定是谁时，写成人名并注明「（推断）」。\n")
+	if m.Manual {
+		// The microphone of a meeting in the room hears everyone in it, all labelled 你.
+		b.WriteString("这是用户手动开的录音，多半是现场会议或面谈：麦克风那一轨录到的是房间里所有人，都标成了「你」。按说话内容区分是谁在说；拿不准是不是用户本人说的，就不要算作用户的待办（mine 写 false，owner 写「不确定」）。\n")
+	}
+	b.WriteString("\n")
 	b.WriteString("用 Markdown 输出，依次是这些小节，某一节没有内容就写「无」：\n")
 	b.WriteString("## 会议信息（时间、标题、参会人）\n## 结论\n## 决定\n## 待办（谁 · 做什么 · 截止）\n## 未决问题\n## 原话引用（每条前面带文字稿里的时间戳，如 `[12:34]`）\n\n")
 	b.WriteString("最后单独附一个 ```json 代码块，列出全部待办：\n")
@@ -121,8 +126,12 @@ func summaryPrompt(m Meeting, transcript string, clues Clues, fronts []Front, no
 		}
 		b.WriteString("</clues>\n\n")
 	}
+	app := m.App
+	if m.Manual {
+		app = "手动录音（麦克风，加上当时在放声音的会议软件和浏览器）"
+	}
 	fmt.Fprintf(&b, "今天是 %s。\n\n<meeting>\n标题：%s\n时间：%s 起，时长 %s\n软件：%s\n",
-		now.Local().Format("2006-01-02 Monday"), m.Title, m.Started.Local().Format("2006-01-02 15:04"), Clock(m.Seconds), m.App)
+		now.Local().Format("2006-01-02 Monday"), m.Title, m.Started.Local().Format("2006-01-02 15:04"), Clock(m.Seconds), app)
 	if len(m.Attendees) > 0 {
 		fmt.Fprintf(&b, "参会人（日历）：%s\n", strings.Join(m.Attendees, "、"))
 	}

@@ -54,6 +54,11 @@ type fakeHelper struct {
 	exits   []int
 	starts  []int
 	records int
+	// optional is each Record call's optionalTap; bundles the last call's bundles.
+	optional []bool
+	bundles  []string
+	// tapped are the bundles the next part's "started" line reports.
+	tapped []string
 }
 
 func (f *fakeHelper) Status(context.Context) (Auth, error)  { return f.auth, nil }
@@ -69,11 +74,18 @@ func (f *fakeHelper) Watch(ctx context.Context, snap func([]Proc)) error {
 	}
 }
 
-func (f *fakeHelper) Record(_ context.Context, dir string, _ []string, start int, stop <-chan struct{}, events func(Event)) (Event, error) {
+func (f *fakeHelper) Record(_ context.Context, dir string, bundles []string, optional bool, start int, stop <-chan struct{}, events func(Event)) (Event, error) {
 	f.mu.Lock()
 	f.records++
 	f.starts = append(f.starts, start)
+	f.optional = append(f.optional, optional)
+	f.bundles = bundles
+	var procs []Proc
+	for _, b := range f.tapped {
+		procs = append(procs, Proc{Bundle: b, Output: true})
+	}
 	f.mu.Unlock()
+	events(Event{Event: "started", Procs: procs})
 	remote := int16(1000)
 	if f.silent {
 		remote = 0
@@ -991,5 +1003,157 @@ func TestRetranscribeKeepsTheLine(t *testing.T) {
 	defer x.mu.Unlock()
 	if td := x.only(t).Todos; len(x.promises) != 1 || len(td) != 1 || td[0].Promise != "p1" || td[0].Front != "cost" {
 		t.Fatalf("promises = %q under %q, todos = %+v; want the one promise still under cost", x.promises, x.lines, td)
+	}
+}
+
+// manual is the user's 手动录音, once Run is under way.
+func (x *harness) manual(t *testing.T) Meeting {
+	t.Helper()
+	var mt Meeting
+	waitFor(t, "manual start", func() bool {
+		var err error
+		mt, err = x.m.StartManual()
+		if errors.Is(err, errNotRunning) {
+			return false
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return true
+	})
+	return mt
+}
+
+func (x *harness) records() int {
+	x.h.mu.Lock()
+	defer x.h.mu.Unlock()
+	return x.h.records
+}
+
+func TestManualRecordingRunsUntilTheUserStops(t *testing.T) {
+	x := newHarness(t, func(c *Config, h *fakeHelper) { c.Calendar = nil; h.silent = true })
+	mt := x.manual(t)
+	if !mt.Manual || mt.App != "" || mt.Title != "手动录音 10:00" {
+		t.Fatalf("manual = %+v", mt)
+	}
+	waitFor(t, "segments", func() bool { r := x.m.Status().Recording; return r != nil && r.Segments == 3 })
+	x.h.mu.Lock()
+	optional, bundles := x.h.optional, x.h.bundles
+	x.h.mu.Unlock()
+	// The microphone alone when nothing plays; every meeting program and browser when one does.
+	if fmt.Sprint(optional) != "[true]" || !slices.Contains(bundles, "com.microsoft.teams") || !slices.Contains(bundles, "com.google.Chrome") {
+		t.Fatalf("optional=%v bundles=%v", optional, bundles)
+	}
+	if _, err := x.m.StartManual(); !errors.Is(err, ErrRecording) {
+		t.Fatalf("second start: %v", err)
+	}
+	if _, err := x.m.Start(); !errors.Is(err, ErrRecording) {
+		t.Fatalf("meeting start while recording: %v", err)
+	}
+	// A meeting program taking the microphone is not offered: the helper starts a new part to
+	// take it in, and its leaving ends nothing.
+	x.snap(teams)
+	waitFor(t, "retap", func() bool { return x.records() == 2 })
+	if st := x.m.Status(); st.Detected != nil || st.Recording == nil {
+		t.Fatalf("status = %+v", st)
+	}
+	x.snap()
+	x.clock.Add(Grace + time.Second)
+	x.snap()
+	x.snap()
+	if x.m.Status().Recording == nil {
+		t.Fatal("the meeting program's leaving stopped a manual recording")
+	}
+	x.h.mu.Lock()
+	starts := fmt.Sprint(x.h.starts)
+	x.h.mu.Unlock()
+	if starts != "[1 4]" {
+		t.Fatalf("starts %s", starts)
+	}
+	if !x.m.StopRecording("user") {
+		t.Fatal("nothing to stop")
+	}
+	waitFor(t, "done", func() bool {
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		return x.only(t).State == StateDone && len(x.notices) == 1
+	})
+	mt = x.only(t)
+	if !mt.Manual || mt.StopBy != "user" || mt.Seconds != 6 || mt.Error != "" {
+		t.Fatalf("meeting = %+v", mt)
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	// No 录音吗 offer, and a silent far end is no grant missing for a manual recording.
+	if strings.Contains(x.notices[0], "要录音吗") || strings.Contains(x.notices[0], "静音") || !strings.Contains(x.notices[0], "纪要好了") {
+		t.Fatalf("notices = %q", x.notices)
+	}
+	if !strings.Contains(x.prompts[0], "手动开的录音") || !strings.Contains(x.prompts[0], "软件：手动录音") {
+		t.Fatalf("prompt = %s", x.prompts[0])
+	}
+}
+
+func TestManualTakesTheCalendarEvent(t *testing.T) {
+	x := newHarness(t, nil)
+	mt := x.manual(t)
+	if mt.Title != "客户 A 周会" || fmt.Sprint(mt.Attendees) != "[Bob]" {
+		t.Fatalf("manual = %+v", mt)
+	}
+}
+
+func TestManualDoesNotRetapAProgramAlreadyTapped(t *testing.T) {
+	x := newHarness(t, func(_ *Config, h *fakeHelper) { h.tapped = []string{"com.microsoft.teams2"} })
+	x.manual(t)
+	waitFor(t, "segments", func() bool { r := x.m.Status().Recording; return r != nil && r.Segments == 3 })
+	x.snap(teams)
+	x.snap(teams)
+	if n := x.records(); n != 1 {
+		t.Fatalf("records = %d", n)
+	}
+	if x.m.Status().Detected != nil {
+		t.Fatal("offered while recording")
+	}
+}
+
+func TestManualTakesOverTheOfferedMeeting(t *testing.T) {
+	x := newHarness(t, nil)
+	x.snap(teams)
+	waitFor(t, "detected", func() bool { return x.m.Status().Detected != nil })
+	x.manual(t)
+	if st := x.m.Status(); st.Detected != nil || st.Recording == nil || !st.Recording.Manual {
+		t.Fatalf("status = %+v", st)
+	}
+	x.snap()
+	x.clock.Add(Grace + time.Second)
+	x.snap()
+	x.snap()
+	if x.m.Status().Recording == nil {
+		t.Fatal("the offered meeting's end stopped the manual recording")
+	}
+}
+
+func TestManualResumesAfterRestart(t *testing.T) {
+	root := t.TempDir()
+	x := newHarness(t, func(c *Config, _ *fakeHelper) { c.Root = root })
+	x.manual(t)
+	waitFor(t, "recording", func() bool { r := x.m.Status().Recording; return r != nil && r.Segments == 3 })
+	x.stop()
+	// Nobody stopped it: the next run goes on with it, no meeting program needed.
+	y := newHarness(t, func(c *Config, _ *fakeHelper) { c.Root = root })
+	waitFor(t, "resumed", func() bool { r := y.m.Status().Recording; return r != nil && r.Segments == 6 })
+	if mt := y.only(t); !mt.Manual {
+		t.Fatalf("meeting = %+v", mt)
+	}
+}
+
+func TestManualWithOldHelperFails(t *testing.T) {
+	x := newHarness(t, func(_ *Config, h *fakeHelper) {
+		h.perPart = 0
+		h.exits = []int{exitNoProcess}
+	})
+	x.manual(t)
+	waitFor(t, "failed", func() bool { ms := x.m.Store().List(); return len(ms) == 1 && ms[0].State == StateFailed })
+	if mt := x.only(t); mt.Error != errOldHelper.Error() {
+		t.Fatalf("error = %q", mt.Error)
 	}
 }

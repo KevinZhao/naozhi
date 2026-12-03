@@ -70,8 +70,9 @@ type Helper interface {
 	// Watch prints process snapshots until ctx ends or the helper exits.
 	Watch(ctx context.Context, snap func([]Proc)) error
 	// Record records into dir until stop is closed; events get every line; the returned event
-	// is the last one with ExitCode set.
-	Record(ctx context.Context, dir string, bundles []string, startIndex int, stop <-chan struct{}, events func(Event)) (Event, error)
+	// is the last one with ExitCode set. optionalTap records the microphone alone (the far-end
+	// track silent) when no process of bundles is there.
+	Record(ctx context.Context, dir string, bundles []string, optionalTap bool, startIndex int, stop <-chan struct{}, events func(Event)) (Event, error)
 	// Encode writes an AAC copy of a WAV file.
 	Encode(ctx context.Context, wav, m4a string) error
 }
@@ -200,10 +201,13 @@ func (h ExecHelper) Watch(ctx context.Context, snap func([]Proc)) error {
 // recorder that does not exit within StopGrace of the stop, or prints nothing for StallAfter, is
 // killed with its process group: the helper re-spawns itself (TCC disclaim) and the child holds
 // stdout too, so killing the parent alone would leave the read blocked.
-func (h ExecHelper) Record(ctx context.Context, dir string, bundles []string, startIndex int, stop <-chan struct{}, events func(Event)) (Event, error) {
+func (h ExecHelper) Record(ctx context.Context, dir string, bundles []string, optionalTap bool, startIndex int, stop <-chan struct{}, events func(Event)) (Event, error) {
 	args := []string{"record", "-out", dir, "-segment", "30", "-start-index", strconv.Itoa(startIndex)}
 	for _, b := range bundles {
 		args = append(args, "-bundle", b)
+	}
+	if optionalTap {
+		args = append(args, "-optional-tap")
 	}
 	// Not ctx: a kill loses the segment being written; stop closes stdin instead.
 	c, err := h.cmd(context.WithoutCancel(ctx), args...)
