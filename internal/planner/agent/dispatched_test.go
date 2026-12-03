@@ -35,7 +35,7 @@ func TestSnapshotListsDispatched(t *testing.T) {
 	}
 
 	// Restarted: still there.
-	if again := New(Config{Enabled: true, Layout: lay, Sessions: sess}); len(again.pendingDispatched()) != 2 {
+	if again := New(Config{Enabled: true, Layout: lay, Sessions: sess, Now: func() time.Time { return now }}); len(again.pendingDispatched()) != 2 {
 		t.Errorf("after a restart: %+v", again.pendingDispatched())
 	}
 
