@@ -1,6 +1,7 @@
-// Meeting recording in the dashboard (meetings.js, docs/rfc/meeting-notes.md §6–§7): a detected
-// meeting is offered (录音 posts /api/meetings/start); the red "录音中" strip follows
-// meeting_state frames on every view and its 停止 posts /api/meetings/stop; 设置 shows the two macOS grants and brings up their prompts; the 成品库's
+// Meeting recording in the dashboard (meetings.js, docs/rfc/meeting-notes.md §6–§7.1): one small
+// recording chip follows meeting_state frames — a detected meeting is offered (录音 posts
+// /api/meetings/start), a recording shows a dot and the time above every dialog and its 停止
+// posts /api/meetings/stop, and 手动录音 posts /api/meetings/start {"manual":true}; 设置 shows the two macOS grants and brings up their prompts; the 成品库's
 // "会议纪要" row opens the meetings panel, whose meeting shows its summary and transcript.
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
@@ -29,36 +30,92 @@ function meetingsFixture(auth) {
 
 for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['mobile', { width: 390, height: 844 }]]) {
   test.describe(`meeting recording (${name})`, () => {
-    test('the red strip follows meeting_state and 停止 stops the recording', async ({ browser }) => {
-      const mock = await startMockServer({ ws: true, meetings: meetingsFixture({ microphone: 'authorized', audio_capture: 'authorized' }) });
+    test('the recording chip follows meeting_state and 停止 stops the recording', async ({ browser }) => {
+      const mock = await startMockServer({ ws: true, meetings: meetingsFixture({ microphone: 'authorized', audio_capture: 'not_determined' }) });
       const ctx = await browser.newContext({ viewport });
       const page = await ctx.newPage();
       try {
         await page.goto(mock.url + '/dashboard');
         await waitForWs(page);
-        const strip = page.locator('#rec-strip');
-        await expect(strip).toBeHidden();
+        const chip = page.locator('#rec-pill');
+        const btn = chip.locator('#rec-pill-btn');
+        const pop = chip.locator('#rec-pop');
+        // Not granted and nothing recording: no chip.
+        await expect(chip).toBeHidden();
         const conn = mock.wsConnections[mock.wsConnections.length - 1];
         const st = { available: true, auth: { microphone: 'authorized', audio_capture: 'authorized' } };
-        // A meeting nothing records yet is offered, and waits for 录音.
+        // A meeting nothing records yet is offered once, and waits for 录音.
         conn.send({ type: 'meeting_state', state: { ...st, detected: { app: 'Teams', since: started(), title: '客户 A 周会' } } });
-        const offer = page.locator('#rec-offer');
-        await expect(offer).toBeVisible();
-        await expect(offer.locator('#rec-offer-title')).toHaveText('检测到「客户 A 周会」');
-        await expect(strip).toBeHidden();
-        await offer.locator('#rec-start').click();
-        await expect.poll(() => mock.meetingCalls.map((c) => c.path)).toContain('/api/meetings/start');
+        await expect(chip).toHaveAttribute('data-state', 'offer');
+        await expect(pop).toBeVisible();
+        await expect(pop.locator('#rec-open')).toHaveText('「客户 A 周会」');
+        await pop.locator('#rec-start').click();
+        await expect.poll(() => mock.meetingCalls.map((c) => c.path + ' ' + JSON.stringify(c.body))).toContain('/api/meetings/start null');
         conn.send({ type: 'meeting_state', state: { ...st, recording: { id: ID, title: '客户 A 周会', app: 'Teams', started: started(), state: 'recording', seconds: 60 } } });
-        await expect(strip).toBeVisible();
-        await expect(offer).toBeHidden();
-        await expect(strip.locator('#rec-open')).toHaveText('录音中 · 客户 A 周会');
-        await expect(strip.locator('#rec-time')).toHaveText(/^01:0\d$/);
-        await strip.locator('#rec-mine').click();
+        // Recording: a small dot and the time, the strip gone; the chip stays above a dialog.
+        await expect(chip).toHaveAttribute('data-state', 'rec');
+        await expect(chip.locator('#rec-time')).toHaveText(/^01:0\d$/);
+        await expect(pop).toBeHidden();
+        await expect(page.locator('.rec-strip')).toHaveCount(0);
+        const box = await btn.boundingBox();
+        expect(box.height).toBeLessThan(48);
+        await page.evaluate(async () => { const m = await import('/static/meetings.js'); m.openMeetings(); });
+        await expect(page.locator('#mtg-panel')).toBeVisible();
+        const onTop = await page.evaluate(() => {
+          const r = document.getElementById('rec-pill-btn').getBoundingClientRect();
+          return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('#rec-pill') !== null;
+        });
+        expect(onTop).toBe(true);
+        await page.keyboard.press('Escape');
+        await btn.click();
+        await expect(pop).toBeVisible();
+        await expect(pop.locator('#rec-kind')).toHaveText('Teams 会议录音中');
+        await expect(pop.locator('#rec-open')).toHaveText('客户 A 周会');
+        await pop.locator('#rec-mine').click();
         await expect.poll(() => mock.meetingCalls.map((c) => c.path + ' ' + JSON.stringify(c.body))).toContain('/api/meetings/pause-mine {"paused":true}');
-        await strip.locator('#rec-stop').click();
+        await pop.locator('#rec-stop').click();
         await expect.poll(() => mock.meetingCalls.map((c) => c.path)).toContain('/api/meetings/stop');
         conn.send({ type: 'meeting_state', state: st });
-        await expect(strip).toBeHidden();
+        await expect(chip).not.toHaveAttribute('data-state', 'rec');
+      } finally {
+        await ctx.close();
+        await new Promise((r) => mock.server.close(r));
+      }
+    });
+
+    test('手动录音 starts a manual recording, marked as such', async ({ browser }) => {
+      const fx = meetingsFixture({ microphone: 'authorized', audio_capture: 'authorized' });
+      fx.meetings.unshift({ id: '2026-12-03-d4e5f6', title: '手动录音 09:40', manual: true, app: '', started: '2026-12-03T01:40:00Z', state: 'done', seconds: 600 });
+      const mock = await startMockServer({ ws: true, meetings: fx });
+      const ctx = await browser.newContext({ viewport });
+      const page = await ctx.newPage();
+      try {
+        await page.goto(mock.url + '/dashboard');
+        await waitForWs(page);
+        const chip = page.locator('#rec-pill');
+        await expect(chip).toHaveAttribute('data-state', 'idle');
+        if (name === 'desktop') {
+          // The faint mic in the rail opens to 手动录音.
+          await chip.locator('#rec-pill-btn').click();
+          await chip.locator('#rec-manual').click();
+        } else {
+          // A phone has no idle chip; the meetings panel starts one.
+          await expect(chip).toBeHidden();
+          await page.evaluate(async () => { const m = await import('/static/meetings.js'); m.openMeetings(); });
+          await page.locator('#mtg-panel [data-manual]').click();
+        }
+        await expect.poll(() => mock.meetingCalls.map((c) => c.path + ' ' + JSON.stringify(c.body))).toContain('/api/meetings/start {"manual":true}');
+        const conn = mock.wsConnections[mock.wsConnections.length - 1];
+        conn.send({ type: 'meeting_state', state: { available: true, auth: { microphone: 'authorized', audio_capture: 'authorized' }, recording: { id: '2026-12-03-a1b2c3', title: '手动录音 10:00', manual: true, app: '', started: started(), state: 'recording', seconds: 60 } } });
+        await expect(chip).toBeVisible();
+        await expect(chip).toHaveAttribute('data-state', 'rec');
+        await expect(chip.locator('#rec-pill-btn')).toHaveAttribute('aria-label', /^手动录音中 01:0\d，点开可停止$/);
+        // In the list beside the meetings, marked 手动录音.
+        await page.evaluate(async () => { const m = await import('/static/meetings.js'); m.openMeetings(); });
+        const rows = page.locator('#mtg-panel .mtg-row');
+        await expect(rows).toHaveCount(2);
+        await expect(rows.nth(0).locator('.mtg-manual')).toHaveText('手动录音');
+        await expect(rows.nth(1).locator('.mtg-manual')).toHaveCount(0);
       } finally {
         await ctx.close();
         await new Promise((r) => mock.server.close(r));
@@ -91,7 +148,7 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['mob
       const page = await ctx.newPage();
       try {
         await page.goto(mock.url + '/dashboard');
-        await page.waitForFunction(() => !!document.getElementById('rec-strip'));
+        await page.waitForFunction(() => !!document.getElementById('rec-pill'));
         await page.evaluate(async () => { const m = await import('/static/meetings.js'); m.openMeetings(); });
         const panel = page.locator('#mtg-panel');
         await expect(panel.locator('.mtg-row')).toHaveCount(1);

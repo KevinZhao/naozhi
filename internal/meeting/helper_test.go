@@ -31,7 +31,7 @@ func record(h ExecHelper, stop <-chan struct{}) (res <-chan recordResult, starte
 	out, first := make(chan recordResult, 1), make(chan struct{})
 	var once sync.Once
 	go func() {
-		ev, err := h.Record(context.Background(), "", []string{"b"}, 1, stop, func(Event) { once.Do(func() { close(first) }) })
+		ev, err := h.Record(context.Background(), "", []string{"b"}, false, 1, stop, func(Event) { once.Do(func() { close(first) }) })
 		out <- recordResult{ev, err}
 	}()
 	return out, first

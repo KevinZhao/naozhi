@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -74,7 +75,7 @@ type Config struct {
 	Unnotify func(key string)
 	// Journal records a step as an activity entry.
 	Journal func(data map[string]any)
-	// Changed is told after every change of Status (the dashboard's red strip).
+	// Changed is told after every change of Status (the dashboard's recording chip).
 	Changed func(Status)
 	Now     func() time.Time
 	// AuthPollEvery overrides authPollEvery (tests).
@@ -104,12 +105,19 @@ type Detected struct {
 	Title string `json:"title,omitempty"`
 }
 
-// Errors of Start.
+// Errors of Start and StartManual.
 var (
-	ErrNoMeeting = errors.New("没有检测到正在进行的会议")
-	ErrRecording = errors.New("已经在录音")
-	ErrNotReady  = errors.New("还没有录音授权：先在 设置 → 会议录音 里授权")
+	ErrNoMeeting  = errors.New("没有检测到正在进行的会议")
+	ErrRecording  = errors.New("已经在录音")
+	ErrNotReady   = errors.New("还没有录音授权：先在 设置 → 会议录音 里授权")
+	errNotRunning = errors.New("录音器还没启动")
+	// errOldHelper is a manual recording's error when naozhi-audio predates -optional-tap: it
+	// then refuses to record with no meeting program playing.
+	errOldHelper = errors.New("naozhi-audio 版本太旧，不支持手动录音：升级 naozhi 后再试")
 )
+
+// ManualTitle is a manual recording's title when no calendar event is under way.
+const ManualTitle = "手动录音"
 
 // Manager owns detection, recording and processing.
 type Manager struct {
@@ -142,9 +150,15 @@ type recording struct {
 	m       Meeting
 	stop    chan struct{}
 	stopped chan struct{}
-	by      string
-	heard   bool
-	micOn   bool
+	// retap ends the helper's current part without ending the recording, for a manual
+	// recording to take in a meeting program that started after the part did: the tap is
+	// made from the programs present when the helper starts.
+	retap chan struct{}
+	// tapped are the bundle IDs the current part's tap holds (its "started" line).
+	tapped []string
+	by     string
+	heard  bool
+	micOn  bool
 	// partStart is when the current helper run started: with the last segment's time it places
 	// "now" on the recording's timeline.
 	partStart time.Time
@@ -182,6 +196,7 @@ func (m *Manager) Run(ctx context.Context) {
 			m.enqueue(mt.ID)
 		}
 	}
+	m.resumeManual(ctx)
 	m.wg.Add(3)
 	go func() { defer m.wg.Done(); m.processLoop(ctx) }()
 	// The helper is stopped through its stdin, never killed with ctx: it then closes the
@@ -341,9 +356,30 @@ func (m *Manager) observe(ctx context.Context, procs []Proc) {
 	m.mu.Unlock()
 	switch act {
 	case ActStart:
+		// Something records already (a manual recording, or this program's meeting resumed):
+		// nothing to offer, and the meeting is the recording's, so its end ends nothing. A
+		// manual recording takes the program in.
+		m.mu.Lock()
+		r := m.rec
+		if r != nil {
+			m.det.Decline()
+		}
+		m.mu.Unlock()
+		if r != nil {
+			m.mu.Lock()
+			in := slices.ContainsFunc(r.tapped, func(b string) bool { a, ok := AppFor(b); return ok && a.Name == app.Name })
+			m.mu.Unlock()
+			if r.m.Manual && !in {
+				select {
+				case r.retap <- struct{}{}:
+				default:
+				}
+			}
+			return
+		}
 		// A recording a restart cut across goes on by itself: the user chose to record it.
 		if m.resumable(*app, now) {
-			m.startRecording(ctx, *app, "resume")
+			m.startRecording(ctx, app, "resume")
 			return
 		}
 		if !auth.Ready() && now.Sub(authAt) > time.Minute {
@@ -364,7 +400,7 @@ func (m *Manager) observe(ctx context.Context, procs []Proc) {
 		m.detected = nil
 		m.mu.Unlock()
 		m.unnotify("meeting:detected")
-		if !m.StopRecording("auto") && had {
+		if !m.stopAuto() && had {
 			m.changed()
 		}
 	}
@@ -373,6 +409,18 @@ func (m *Manager) observe(ctx context.Context, procs []Proc) {
 		m.heldForAuth = false
 	}
 	m.mu.Unlock()
+}
+
+// stopAuto ends the recording of the meeting whose program left the microphone; a manual
+// recording runs until the user stops it.
+func (m *Manager) stopAuto() bool {
+	m.mu.Lock()
+	r := m.rec
+	m.mu.Unlock()
+	if r == nil || r.m.Manual {
+		return false
+	}
+	return m.StopRecording("auto")
 }
 
 // offer puts the 录音 / 不录 strip up for app's meeting and pushes it once.
@@ -392,7 +440,7 @@ func (m *Manager) offer(app App, now time.Time) {
 		if d.Title != "" {
 			what = "「" + d.Title + "」"
 		}
-		m.cfg.Notify("meeting:detected", "检测到"+what+"，要录音吗？", "在 dashboard 顶部点「录音」开始；不录就不用管。")
+		m.cfg.Notify("meeting:detected", "检测到"+what+"，要录音吗？", "在 dashboard 的录音标记里点「录音」开始；不录就不用管。")
 	}
 }
 
@@ -424,13 +472,68 @@ func (m *Manager) Start() (Meeting, error) {
 	case !auth.Ready():
 		return Meeting{}, ErrNotReady
 	}
-	m.startRecording(ctx, *app, "user")
+	m.startRecording(ctx, app, "user")
+	return m.started()
+}
+
+func (m *Manager) started() (Meeting, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.rec == nil {
 		return Meeting{}, errors.New("录音没能开始")
 	}
 	return m.rec.m, nil
+}
+
+// StartManual is the user's 手动录音: the microphone, and whatever meeting program or browser
+// plays sound (what a meeting's recording takes in), until the user stops it. A meeting the
+// detector offers is recorded as part of it.
+func (m *Manager) StartManual() (Meeting, error) {
+	if !m.available() {
+		return Meeting{}, ErrNoHelper
+	}
+	m.mu.Lock()
+	rec, ctx, auth := m.rec, m.runCtx, m.auth
+	m.mu.Unlock()
+	switch {
+	case rec != nil:
+		return rec.m, ErrRecording
+	case ctx == nil:
+		return Meeting{}, errNotRunning
+	case !auth.Ready():
+		return Meeting{}, ErrNotReady
+	}
+	m.startRecording(ctx, nil, "user")
+	return m.started()
+}
+
+// resumeManual goes on with a manual recording the last run of the gateway was making when it
+// stopped (an upgrade, a restart): nobody stopped it. One left longer than orphanAge is
+// processed as ended by sweepOrphans.
+func (m *Manager) resumeManual(ctx context.Context) {
+	now := m.cfg.Now()
+	m.mu.Lock()
+	found := false
+	for _, o := range m.orphans {
+		if o.Manual && now.Sub(lastActive(o)) < orphanAge {
+			found = true
+			break
+		}
+	}
+	m.mu.Unlock()
+	if found {
+		m.startRecording(ctx, nil, "resume")
+	}
+}
+
+// manualBundles is what a manual recording taps: every meeting program and browser, as their
+// meetings are recorded.
+func manualBundles() []string {
+	var out []string
+	for _, a := range Apps {
+		out = append(out, a.Bundles...)
+	}
+	return out
 }
 
 // Dismiss is the user's 不录: the detected meeting is left alone until its program leaves the
@@ -460,33 +563,52 @@ func (m *Manager) tellUnauthorised(app App, now time.Time) {
 		return
 	}
 	m.cfg.Notify("meeting:auth", "检测到 "+app.Name+" 会议，但还没有录音授权",
-		"在 dashboard 的 设置 → 会议录音 里授权「麦克风」和「屏幕与系统录音」。授权后，正在开的这场和以后的会议开始时，顶部会出现「录音」按钮，点了才录。")
+		"在 dashboard 的 设置 → 会议录音 里授权「麦克风」和「屏幕与系统录音」。授权后，正在开的这场和以后的会议开始时，录音标记会提示「录音」，点了才录；也可以随时手动录音。")
 }
 
-func (m *Manager) startRecording(ctx context.Context, app App, by string) {
+// startRecording records app's meeting, or a manual recording when app is nil.
+func (m *Manager) startRecording(ctx context.Context, app *App, by string) {
 	now := m.cfg.Now()
+	manual := app == nil
 	m.mu.Lock()
 	if m.rec != nil {
 		m.mu.Unlock()
 		return
 	}
 	// A recording the last run of the gateway left behind continues when the same program is
-	// still (or again) in a meeting.
+	// still (or again) in a meeting, or, a manual one, when the user starts again.
 	var mt Meeting
 	resumed := false
 	for i, o := range m.orphans {
-		if o.App == app.Name && now.Sub(lastActive(o)) < orphanAge {
+		if o.Manual == manual && (manual || o.App == app.Name) && now.Sub(lastActive(o)) < orphanAge {
 			mt, resumed = o, true
 			m.orphans = append(m.orphans[:i], m.orphans[i+1:]...)
 			break
 		}
 	}
+	if manual {
+		// The meeting the detector follows, offered or not, is this recording's now: its end
+		// must not end it, nor be offered again.
+		m.det.Decline()
+		m.heldForAuth = false
+	}
 	m.mu.Unlock()
 	if !resumed {
-		mt = Meeting{App: app.Name, Bundles: app.Bundles, Started: now, State: StateRecording,
-			Title: fmt.Sprintf("%s 会议 %s", app.Name, now.Local().Format("15:04"))}
+		if manual {
+			mt = Meeting{Manual: true, Started: now, State: StateRecording,
+				Title: fmt.Sprintf("%s %s", ManualTitle, now.Local().Format("15:04"))}
+		} else {
+			mt = Meeting{App: app.Name, Bundles: app.Bundles, Started: now, State: StateRecording,
+				Title: fmt.Sprintf("%s 会议 %s", app.Name, now.Local().Format("15:04"))}
+		}
 		if m.cfg.Calendar != nil {
-			if e, ok := eventAt(m.cfg.Calendar(), now, app); ok {
+			// A manual recording takes the event under way in any program (or none: a meeting
+			// in the room).
+			var in App
+			if app != nil {
+				in = *app
+			}
+			if e, ok := eventAt(m.cfg.Calendar(), now, in); ok {
 				mt.Title, mt.Attendees = e.Title, e.Attendees
 			}
 		}
@@ -496,13 +618,13 @@ func (m *Manager) startRecording(ctx context.Context, app App, by string) {
 			return
 		}
 	}
-	r := &recording{m: mt, stop: make(chan struct{}), stopped: make(chan struct{})}
+	r := &recording{m: mt, stop: make(chan struct{}), stopped: make(chan struct{}), retap: make(chan struct{}, 1)}
 	m.mu.Lock()
 	m.rec = r
 	m.detected = nil
 	m.mu.Unlock()
 	m.unnotify("meeting:detected")
-	m.journal(map[string]any{"meeting": mt.ID, "step": "record_start", "summary": "开始录音：" + mt.Title, "app": app.Name, "by": by, "resumed": resumed})
+	m.journal(map[string]any{"meeting": mt.ID, "step": "record_start", "summary": "开始录音：" + mt.Title, "app": mt.App, "manual": manual, "by": by, "resumed": resumed})
 	m.changed()
 	m.wg.Add(1)
 	go func() {
@@ -531,7 +653,13 @@ func (m *Manager) record(ctx context.Context, r *recording) {
 		m.mu.Lock()
 		r.partStart = m.cfg.Now()
 		m.mu.Unlock()
-		ev, err := m.cfg.Helper.Record(ctx, dir, r.m.Bundles, next, r.stop, func(ev Event) { m.onEvent(r, ev) })
+		bundles, optional := r.m.Bundles, false
+		if r.m.Manual {
+			bundles, optional = manualBundles(), true
+		}
+		partStop, endPart, retapped := partStopper(r)
+		ev, err := m.cfg.Helper.Record(ctx, dir, bundles, optional, next, partStop, func(ev Event) { m.onEvent(r, ev) })
+		endPart()
 		select {
 		case <-r.stop:
 			m.finishRecording(r, "")
@@ -548,19 +676,23 @@ func (m *Manager) record(ctx context.Context, r *recording) {
 		switch {
 		case err != nil:
 			lastErr = err.Error()
-		case ev.ExitCode == ExitInputChanged:
+		case ev.ExitCode == ExitInputChanged || retapped():
 			lastErr = ""
+		case ev.ExitCode == exitNoProcess && r.m.Manual:
+			lastErr = errOldHelper.Error()
 		case ev.Event == "error":
 			lastErr = ev.Error
 		default:
 			lastErr = fmt.Sprintf("naozhi-audio exited %d", ev.ExitCode)
 		}
-		if nextIndex(m.store, r.m.ID) > before {
+		if nextIndex(m.store, r.m.ID) > before || retapped() {
 			restarts = 0
 		} else {
 			restarts++
 		}
-		if restarts > maxRestarts || ev.ExitCode == 77 || errors.Is(err, ErrNoHelper) {
+		// An old helper refusing a manual recording would only refuse it again.
+		oldHelper := r.m.Manual && ev.ExitCode == exitNoProcess
+		if restarts > maxRestarts || ev.ExitCode == 77 || oldHelper || errors.Is(err, ErrNoHelper) {
 			m.finishRecording(r, lastErr)
 			return
 		}
@@ -573,6 +705,27 @@ func (m *Manager) record(ctx context.Context, r *recording) {
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// exitNoProcess is naozhi-audio record's exit code when no process matches the bundles.
+const exitNoProcess = 66
+
+// partStopper is the stop channel of one helper part: closed by the recording's stop or by a
+// retap. end is called once the part is over; retapped then reports whether a retap ended it.
+func partStopper(r *recording) (stop <-chan struct{}, end func(), retapped func() bool) {
+	c, done := make(chan struct{}), make(chan struct{})
+	var by atomic.Bool
+	go func() {
+		select {
+		case <-r.stop:
+		case <-r.retap:
+			by.Store(true)
+		case <-done:
+			return
+		}
+		close(c)
+	}()
+	return c, func() { close(done) }, by.Load
 }
 
 func nextIndex(s *Store, id string) int {
@@ -589,6 +742,16 @@ func nextIndex(s *Store, id string) int {
 }
 
 func (m *Manager) onEvent(r *recording, ev Event) {
+	if ev.Event == "started" {
+		var tapped []string
+		for _, p := range ev.Procs {
+			tapped = append(tapped, p.Bundle)
+		}
+		m.mu.Lock()
+		r.tapped = tapped
+		m.mu.Unlock()
+		return
+	}
 	if ev.Event != "segment" {
 		return
 	}
@@ -990,7 +1153,7 @@ func (m *Manager) process(ctx context.Context, id string) error {
 		if mine > 0 {
 			body += fmt.Sprintf("（你的 %d 条已放进任务）", mine)
 		}
-		if mt.Silent {
+		if mt.Silent && !mt.Manual {
 			body += "。对方那一轨全是静音：检查「屏幕与系统录音」授权"
 		}
 		m.cfg.Notify("meeting:"+id, "会议「"+mt.Title+"」的纪要好了", body)

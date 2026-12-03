@@ -27,9 +27,13 @@ const AudioRetention = 30 * 24 * time.Hour
 // Meeting is a meeting's meta.json.
 type Meeting struct {
 	ID string `json:"id"`
-	// Title is the calendar event's, else "<app> 会议 HH:MM".
-	Title    string    `json:"title"`
-	App      string    `json:"app"`
+	// Title is the calendar event's, else "<app> 会议 HH:MM" ("手动录音 HH:MM" for a manual one).
+	Title string `json:"title"`
+	// App is the meeting program, "" for a manual recording.
+	App string `json:"app"`
+	// Manual is set on a recording the user started themselves (手动录音): the microphone and
+	// whatever meeting program plays, until the user stops it.
+	Manual   bool      `json:"manual,omitempty"`
 	Bundles  []string  `json:"bundles,omitempty"`
 	Started  time.Time `json:"started"`
 	Ended    time.Time `json:"ended,omitzero"`

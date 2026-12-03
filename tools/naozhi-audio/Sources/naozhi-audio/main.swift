@@ -5,9 +5,11 @@
 //   status                       microphone / system-audio authorisation, never prompts
 //   request                      ask for both authorisations (shows the system prompts once)
 //   watch [-interval 2]          a line whenever the set of processes using audio changes
-//   record -out DIR -bundle B... [-segment 30] [-start-index N]
+//   record -out DIR -bundle B... [-segment 30] [-start-index N] [-optional-tap]
 //                                mic + a process tap of the bundles, one private aggregate
-//                                device, 16 kHz mono WAV segments in DIR/mic and DIR/remote
+//                                device, 16 kHz mono WAV segments in DIR/mic and DIR/remote;
+//                                -optional-tap records the mic alone (DIR/remote silent) when
+//                                no process of the bundles is there (a manual recording)
 //   encode IN OUT.m4a|OUT.wav    AAC copy for retention, or back to 16 kHz PCM
 //   diarize IN.wav OUT.json      speaker turns of the far-end track (Diarize.swift)
 //
@@ -249,6 +251,7 @@ final class SegmentTrack {
 final class Recorder {
     let out: String
     let bundles: [String]
+    let optionalTap: Bool
     let segmentFrames: Int
     var index: Int
     var tapID = AudioObjectID(0)
@@ -268,9 +271,10 @@ final class Recorder {
     let writer = DispatchQueue(label: "naozhi-audio.writer")
     var stopping = false
 
-    init(out: String, bundles: [String], segmentSeconds: Int, startIndex: Int) {
+    init(out: String, bundles: [String], optionalTap: Bool, segmentSeconds: Int, startIndex: Int) {
         self.out = out
         self.bundles = bundles
+        self.optionalTap = optionalTap
         self.index = startIndex
         segmentFrames = segmentSeconds
     }
@@ -283,23 +287,31 @@ final class Recorder {
         let (micDev, _) = prop(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice, AudioObjectID(0))
         guard micDev != 0, let micUID = propString(micDev, kAudioDevicePropertyDeviceUID) else { fail(66, "no default input device") }
         let procs = matchingProcesses()
-        if procs.isEmpty { fail(66, "no audio process matches \(bundles)") }
-        let tapDesc: CATapDescription
-        if #available(macOS 26.0, *) {
-            // Bundle IDs (with restore) keep helper processes the meeting app starts later in the tap.
-            tapDesc = CATapDescription(monoMixdownOfProcesses: procs.map { $0.obj })
-            tapDesc.bundleIDs = Array(Set(procs.map { $0.bundle }))
-            tapDesc.isProcessRestoreEnabled = true
-        } else {
-            tapDesc = CATapDescription(monoMixdownOfProcesses: procs.map { $0.obj })
+        if procs.isEmpty && !optionalTap { fail(66, "no audio process matches \(bundles)") }
+        // No process to tap: the aggregate holds the mic alone and the remote track is silence of
+        // the same length, so the two tracks stay aligned as the gateway expects.
+        let withTap = !procs.isEmpty
+        var st: OSStatus = noErr
+        var tapUID = ""
+        if withTap {
+            let tapDesc: CATapDescription
+            if #available(macOS 26.0, *) {
+                // Bundle IDs (with restore) keep helper processes the meeting app starts later in the tap.
+                tapDesc = CATapDescription(monoMixdownOfProcesses: procs.map { $0.obj })
+                tapDesc.bundleIDs = Array(Set(procs.map { $0.bundle }))
+                tapDesc.isProcessRestoreEnabled = true
+            } else {
+                tapDesc = CATapDescription(monoMixdownOfProcesses: procs.map { $0.obj })
+            }
+            tapDesc.uuid = UUID()
+            tapDesc.muteBehavior = .unmuted
+            tapDesc.isPrivate = true
+            tapDesc.name = "naozhi-audio"
+            st = AudioHardwareCreateProcessTap(tapDesc, &tapID)
+            if st != noErr { fail(69, "create process tap: \(st)") }
+            tapUID = tapDesc.uuid.uuidString
         }
-        tapDesc.uuid = UUID()
-        tapDesc.muteBehavior = .unmuted
-        tapDesc.isPrivate = true
-        tapDesc.name = "naozhi-audio"
-        var st = AudioHardwareCreateProcessTap(tapDesc, &tapID)
-        if st != noErr { fail(69, "create process tap: \(st)") }
-        let desc: [String: Any] = [
+        var desc: [String: Any] = [
             kAudioAggregateDeviceNameKey: "naozhi-audio",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
             kAudioAggregateDeviceMainSubDeviceKey: micUID,
@@ -307,14 +319,16 @@ final class Recorder {
             kAudioAggregateDeviceIsStackedKey: false,
             kAudioAggregateDeviceTapAutoStartKey: true,
             kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: micUID]],
-            kAudioAggregateDeviceTapListKey: [[kAudioSubTapDriftCompensationKey: true, kAudioSubTapUIDKey: tapDesc.uuid.uuidString]],
         ]
+        if withTap {
+            desc[kAudioAggregateDeviceTapListKey] = [[kAudioSubTapDriftCompensationKey: true, kAudioSubTapUIDKey: tapUID]]
+        }
         st = AudioHardwareCreateAggregateDevice(desc as CFDictionary, &agg)
         if st != noErr { cleanup(); fail(69, "create aggregate device: \(st)") }
         rate = prop(agg, kAudioDevicePropertyNominalSampleRate, Float64(48000)).0
         micStreams = inputStreamChannels(micDev).count
         let layout = inputStreamChannels(agg)
-        if layout.count <= micStreams { cleanup(); fail(69, "aggregate device has no tap stream (layout \(layout))") }
+        if withTap && layout.count <= micStreams { cleanup(); fail(69, "aggregate device has no tap stream (layout \(layout))") }
         do {
             mic = try SegmentTrack(dir: out + "/mic", inputRate: rate)
             remote = try SegmentTrack(dir: out + "/remote", inputRate: rate)
@@ -324,9 +338,9 @@ final class Recorder {
         let ms = micStreams
         st = AudioDeviceCreateIOProcIDWithBlock(&procID, agg, nil) { [unowned self] _, inData, _, _, _ in
             let abl = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inData))
-            guard abl.count > ms else { return }
+            guard abl.count > 0, withTap ? abl.count > ms : true else { return }
             let m = Recorder.firstChannel(abl[0])
-            let r = Recorder.mixdown(abl, from: ms)
+            let r = withTap ? Recorder.mixdown(abl, from: ms) : [Float](repeating: 0, count: m.count)
             os_unfair_lock_lock(&self.lock)
             self.pendingMic.append(contentsOf: m)
             self.pendingRemote.append(contentsOf: r)
@@ -461,7 +475,8 @@ func runRecord(_ args: [String]) -> Never {
     let start = Int(flagValues(args, "start-index").last ?? "1") ?? 1
     if audioCaptureStatus() == "denied" { fail(77, "system audio recording not authorised") }
     if micStatus() == "denied" { fail(77, "microphone not authorised") }
-    let rec = Recorder(out: out, bundles: bundles, segmentSeconds: max(seg, 1), startIndex: max(start, 1))
+    let optional = args.contains("-optional-tap") || args.contains("--optional-tap")
+    let rec = Recorder(out: out, bundles: bundles, optionalTap: optional, segmentSeconds: max(seg, 1), startIndex: max(start, 1))
     rec.start()
     for sig in [SIGTERM, SIGINT, SIGHUP] {
         signal(sig, SIG_IGN)

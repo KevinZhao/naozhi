@@ -1624,18 +1624,45 @@ button.wf-row-btn:focus-visible{outline:2px solid var(--nz-focus);outline-offset
 .sa-actions{display:flex;gap:var(--nz-space-2);justify-content:flex-end}
 .sa-hint{font-size:var(--nz-fs-xs);color:var(--nz-text-faint);margin-top:var(--nz-space-2)}
 
-/* Meeting recording (meetings.js, docs/rfc/meeting-notes.md §6–§7). The red
-   strip sits above everything while a meeting records: it is the one place
-   recording is always visible, so no dialog may cover it. */
-.rec-strip{position:fixed;top:0;left:0;right:0;z-index:calc(var(--nz-z-modal) + 2);display:flex;align-items:center;justify-content:center;gap:10px;padding:calc(4px + env(safe-area-inset-top)) 12px 4px;background:var(--nz-red);color:#fff;font-size:var(--nz-fs-base)}
-.rec-strip[hidden]{display:none}
-.rec-dot{width:8px;height:8px;border-radius:50%;background:#fff;animation:rec-pulse 1.4s ease-in-out infinite}
-@keyframes rec-pulse{50%{opacity:.35}}
-.rec-title{background:none;border:none;color:#fff;font:inherit;cursor:pointer;max-width:50vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rec-time{font-variant-numeric:tabular-nums}
-.rec-stop{padding:2px 12px;border:1px solid #fff;border-radius:var(--nz-radius-pill);background:transparent;color:#fff;font:inherit;cursor:pointer}
-.rec-stop:hover{background:rgba(255,255,255,.15)}
-body.nz-recording{padding-top:30px}
+/* Meeting recording (meetings.js, docs/rfc/meeting-notes.md §6–§7.1). One small
+   chip for every recording, in the rail's foot on a desktop (the middle of the
+   header on a phone): low-key, yet never hidden while anything records, so it sits above every
+   dialog and the lightbox (only toasts go over it). */
+.rec-pill{position:fixed;left:4px;bottom:64px;z-index:calc(var(--nz-z-toast) - 1);width:48px}
+.rec-pill[hidden]{display:none}
+.rec-pill-btn{display:flex;flex-direction:column;align-items:center;gap:3px;width:48px;padding:6px 0 5px;border:1px solid transparent;border-radius:var(--nz-radius-md);background:transparent;color:var(--nz-text-mute);font:inherit;font-size:10px;line-height:1;cursor:pointer}
+.rec-pill-btn:hover,.rec-pill-btn[aria-expanded="true"]{background:var(--nz-bg-2)}
+.rec-pill[data-state="rec"] .rec-pill-btn{border-color:color-mix(in srgb,var(--nz-red) 35%,var(--nz-border));background:color-mix(in srgb,var(--nz-red) 8%,var(--nz-bg-1));color:var(--nz-text)}
+.rec-dot{display:none;width:8px;height:8px;border-radius:50%;background:color-mix(in srgb,var(--nz-red) 80%,var(--nz-text-mute))}
+.rec-pill[data-state="rec"] .rec-dot{display:block;animation:rec-pulse 2.4s ease-in-out infinite}
+.rec-pill.rec-paused .rec-dot{animation:none;opacity:.5}
+.rec-pill[data-state="offer"] .rec-dot{display:block;background:transparent;border:1.5px solid var(--nz-blue)}
+@keyframes rec-pulse{50%{opacity:.4}}
+@media (prefers-reduced-motion:reduce){.rec-pill[data-state="rec"] .rec-dot{animation:none}}
+.rec-mic{display:none;width:16px;height:16px}
+.rec-mic svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+.rec-pill[data-state="idle"] .rec-mic{display:block}
+.rec-pill[data-state="idle"] .rec-pill-btn{opacity:.75}
+.rec-time{font-variant-numeric:tabular-nums;white-space:nowrap}
+.rec-pill[data-state="offer"] .rec-time{color:var(--nz-blue)}
+.rec-pop{position:absolute;left:56px;bottom:0;width:260px;padding:10px 12px;background:var(--nz-bg-0);border:1px solid var(--nz-border);border-radius:var(--nz-radius-md);box-shadow:var(--nz-shadow-2);color:var(--nz-text);font-size:var(--nz-fs-sm,12px)}
+.rec-pop[hidden],.rec-pop-acts[hidden]{display:none}
+.rec-pop-head{display:flex;align-items:center;justify-content:space-between;color:var(--nz-text-mute)}
+.rec-pop-x{border:none;background:none;color:inherit;font-size:16px;line-height:1;cursor:pointer;padding:0 2px}
+.rec-pop-title{display:block;width:100%;margin:4px 0 8px;padding:0;border:none;background:none;color:var(--nz-text-strong);font:inherit;font-size:var(--nz-fs-base);font-weight:600;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.rec-pop-acts{display:flex;flex-wrap:wrap;gap:6px}
+.rec-pop-acts button{padding:3px 10px;border:1px solid var(--nz-border);border-radius:var(--nz-radius-pill);background:none;color:inherit;font:inherit;cursor:pointer}
+.rec-pop-acts button:hover{background:var(--nz-bg-2)}
+.rec-pop-acts .rec-pop-stop{border-color:color-mix(in srgb,var(--nz-red) 50%,var(--nz-border));color:var(--nz-red)}
+.rec-pop-acts .rec-pop-go{font-weight:600}
+.rec-pop-hint{margin:8px 0 0;color:var(--nz-text-dim);line-height:1.45}
+.mtg-manual{display:inline-block;padding:0 6px;border:1px solid var(--nz-border);border-radius:var(--nz-radius-pill);font-size:11px;line-height:16px}
+@media(max-width:768px){
+  .rec-pill{left:50%;bottom:auto;top:calc(env(safe-area-inset-top) + 6px);width:auto;transform:translateX(-50%)}
+  .rec-pill[data-state="idle"]{display:none}
+  .rec-pill-btn{flex-direction:row;gap:5px;width:auto;padding:4px 9px;border-radius:var(--nz-radius-pill);background:color-mix(in srgb,var(--nz-bg-1) 92%,transparent);border-color:var(--nz-border);font-size:var(--nz-fs-xs,11px)}
+  .rec-pop{left:50%;bottom:auto;top:calc(100% + 6px);width:min(280px,calc(100vw - 16px));transform:translateX(-50%)}
+}
 .mtg-overlay{position:fixed;inset:0;z-index:var(--nz-z-modal);background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center}
 .mtg-overlay[hidden]{display:none}
 .mtg-card{width:min(860px,96vw);max-height:88vh;display:flex;flex-direction:column;background:var(--nz-bg-1);border-radius:var(--nz-radius-md);box-shadow:var(--nz-shadow-2);overflow:hidden}
@@ -1666,6 +1693,4 @@ body.nz-recording{padding-top:30px}
 .mtg-auth-authorized{color:var(--nz-green)}
 .mtg-auth-denied{color:var(--nz-red)}
 .mtg-libro{display:block;width:100%;padding:10px 12px;margin-bottom:6px;border:1px solid var(--nz-bg-2);border-radius:var(--nz-radius-md);background:none;color:inherit;text-align:left;font-weight:600;cursor:pointer}
-.rec-offer{background:var(--nz-blue)}
-.rec-start{font-weight:600}
 .rec-mine-paused{background:#fff;color:var(--nz-red)!important}

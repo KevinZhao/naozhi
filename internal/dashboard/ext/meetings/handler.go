@@ -4,7 +4,8 @@
 //	GET    /api/meetings                  the recorder's status and every meeting
 //	GET    /api/meetings/{id}             one meeting with its summary and transcript
 //	GET    /api/meetings/{id}/audio/{track}  the mic / remote audio (m4a, else wav)
-//	POST   /api/meetings/start            record the detected meeting (the strip's 录音)
+//	POST   /api/meetings/start            record the detected meeting (the 录音 button), or
+//	                                      with {"manual":true} start a manual recording
 //	POST   /api/meetings/dismiss          leave the detected meeting unrecorded (不录)
 //	POST   /api/meetings/stop             stop the recording now
 //	POST   /api/meetings/pause-mine       {"paused":bool}: pause / resume the user's own track
@@ -142,13 +143,26 @@ func (h *Handler) HandleAudio(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, p)
 }
 
-// HandleStart serves POST /api/meetings/start.
-func (h *Handler) HandleStart(w http.ResponseWriter, _ *http.Request) {
+// HandleStart serves POST /api/meetings/start: with no body the detected meeting (the 录音
+// button), with {"manual":true} a manual recording (手动录音).
+func (h *Handler) HandleStart(w http.ResponseWriter, r *http.Request) {
 	if h.m == nil {
 		http.Error(w, "meeting recording not available", http.StatusServiceUnavailable)
 		return
 	}
-	mt, err := h.m.Start()
+	var req struct {
+		Manual bool `json:"manual"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, httputil.MaxRequestBodyBytes)
+	if err := httputil.DecodeJSONBody(r, &req); err != nil && !errors.Is(err, httputil.ErrEmptyJSONBody) {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	start := h.m.Start
+	if req.Manual {
+		start = h.m.StartManual
+	}
+	mt, err := start()
 	if err != nil {
 		code := http.StatusConflict
 		if errors.Is(err, meeting.ErrNoHelper) {
