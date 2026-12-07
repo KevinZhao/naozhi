@@ -311,13 +311,16 @@ final class Recorder {
             if st != noErr { fail(69, "create process tap: \(st)") }
             tapUID = tapDesc.uuid.uuidString
         }
+        // No kAudioAggregateDeviceTapAutoStartKey: with it the device's IO waits for the first
+        // audio a tapped process plays, so a tap of programs that are open but silent (a manual
+        // recording's browsers and idle meeting apps) records nothing at all, the microphone
+        // included. The mic clocks the device from the start; an idle tap reads as silence.
         var desc: [String: Any] = [
             kAudioAggregateDeviceNameKey: "naozhi-audio",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
             kAudioAggregateDeviceMainSubDeviceKey: micUID,
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: false,
-            kAudioAggregateDeviceTapAutoStartKey: true,
             kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: micUID]],
         ]
         if withTap {
