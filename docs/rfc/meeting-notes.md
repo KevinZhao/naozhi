@@ -168,6 +168,7 @@
 
 - 进程结构：Teams 的音频在 helper 子进程里（`com.microsoft.teams2.modulehost`、`…teams2.helper`），主进程不在 Core Audio 的进程列表中；捕获按 bundle 前缀取整组进程，macOS 26 上用 `CATapDescription.bundleIDs` + `processRestoreEnabled`，会中新起的 helper 也在捕获里。
 - 两条音轨由同一个私有聚合设备（主设备 = 麦克风，加进程 tap，开漂移补偿）的同一个 IOProc 交付，按帧数同步切段，第 k 段两轨覆盖同一时段。
+- 聚合设备不设 `kAudioAggregateDeviceTapAutoStartKey`：设了它，设备要等被捕获的进程放出第一段声音才开始 IO，捕获的程序开着却没出声（手动录音时空闲的浏览器、`com.apple.WebKit.GPU`）就连麦克风也一帧录不到。不设时麦克风从开始就驱动设备，空闲的捕获轨是静音，程序出声后照常采到（12-07 本机实测）。
 - 待用户在场实测：真实会议非全零、拍手对齐。
 
 ### 11.3 识别（③）
