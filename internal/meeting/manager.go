@@ -302,6 +302,18 @@ func (m *Manager) pollEvery() time.Duration {
 	return cmp.Or(m.cfg.AuthPollEvery, authPollEvery)
 }
 
+// notifyOutcome pushes how a run of the meeting ended. The notice of an
+// earlier run (a failure a retry follows, or the done notice of the run a
+// retranscribe replaces) is closed first: the inbox keeps one open item per
+// source and would otherwise hand back that stale one, pushing nothing.
+func (m *Manager) notifyOutcome(id, title, body string) {
+	if m.cfg.Notify == nil {
+		return
+	}
+	m.unnotify("meeting:" + id)
+	m.cfg.Notify("meeting:"+id, title, body)
+}
+
 func (m *Manager) unnotify(key string) {
 	if m.cfg.Unnotify != nil {
 		m.cfg.Unnotify(key)
@@ -1059,9 +1071,7 @@ func (m *Manager) processLoop(ctx context.Context) {
 					}
 				})
 				m.journal(map[string]any{"meeting": id, "step": "failed", "summary": "会议纪要没有做成：" + err.Error()})
-				if m.cfg.Notify != nil {
-					m.cfg.Notify("meeting:"+id, "会议「"+mt.Title+"」的纪要没有做成", err.Error())
-				}
+				m.notifyOutcome(id, "会议「"+mt.Title+"」的纪要没有做成", err.Error())
 			}
 			m.changed()
 		}
@@ -1156,7 +1166,7 @@ func (m *Manager) process(ctx context.Context, id string) error {
 		if mt.Silent && !mt.Manual {
 			body += "。对方那一轨全是静音：检查「屏幕与系统录音」授权"
 		}
-		m.cfg.Notify("meeting:"+id, "会议「"+mt.Title+"」的纪要好了", body)
+		m.notifyOutcome(id, "会议「"+mt.Title+"」的纪要好了", body)
 	}
 	return nil
 }
