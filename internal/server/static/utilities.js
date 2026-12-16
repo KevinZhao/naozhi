@@ -90,20 +90,24 @@ function formatHomeCost(cost) {
   return '$0.00';
 }
 
-// buildHomeHealthLines turns a stats snapshot into up to 2 Chinese lines for
-// the bottom health strip of the Home panel. Pure function so a contract
-// test can exercise each data-path without driving the DOM. Returns [] when
-// the snapshot is missing entirely — caller suppresses the strip.
+// buildHomeHealthLines turns a stats snapshot into the lines of the bottom
+// health strip of the Home panel. No DOM access, so a contract test can
+// exercise each data-path directly. Returns [] when the snapshot is missing
+// entirely — caller suppresses the strip.
 //
-// Line shape:
-//   Line 1: uptime (the session counts are the 全会话健康 table's)
-//   Line 2: CLI name + version (when defaultCLIName is set)
-//   Line 3 (gated): watchdog kills — only when > 0; signals prod trouble
+// Lines, in order, each only when its condition holds:
+//   - uptime: stats.uptime is set (the session counts are the 全会话健康
+//     table's, not repeated here)
+//   - claude 子进程 running/max: stats.max_procs > 0; warn when saturated
+//   - CLI name + version: stats.cli_name is set (version appended when
+//     stats.cli_version is)
+//   - naozhi build tag: stats.version_tag is set
+//   - backends roll-up: more than one backend configured. This one reads
+//     the global serverInfo.cliBackends, not `stats`; warn when any
+//     backend is unavailable
+//   - watchdog kills: stats.watchdog.total_kills > 0; always warn
 //
-// Scope: leans entirely on fields ALREADY in /api/sessions `stats`. The TODO
-// lists claude 子进程数 / shim 连通 / cron 队列长度 / 状态文件大小 as future
-// additions — those need backend extensions, so omit here rather than
-// inventing empty placeholders that would never fill.
+// Everything but the backends line comes from /api/sessions `stats`.
 function buildHomeHealthLines(stats) {
   if (!stats || typeof stats !== 'object') return [];
   const lines = [];
@@ -120,7 +124,7 @@ function buildHomeHealthLines(stats) {
       kind: running >= maxProcs ? 'warn' : 'info',
     });
   }
-  // Line 2: CLI identity. Helpful when operators have multiple naozhi
+  // CLI identity. Helpful when operators have multiple naozhi
   // deployments on different CLI versions.
   if (stats.cli_name) {
     let cli = stats.cli_name;
@@ -146,7 +150,7 @@ function buildHomeHealthLines(stats) {
       kind: okCount === totalCount ? 'info' : 'warn',
     });
   }
-  // Line 3 (gated): watchdog kills > 0 is a prod signal operators should see.
+  // Watchdog kills > 0 is a prod signal operators should see.
   const wd = stats.watchdog || {};
   const totalKills = typeof wd.total_kills === 'number' ? wd.total_kills : 0;
   if (totalKills > 0) {
