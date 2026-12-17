@@ -327,11 +327,15 @@ type toolResultBlock struct {
 }
 
 // toolResultImageEntries is the Claude JSONL tier of cli.toolResultImageEntries:
-// one tool_result entry per result that returned an image. Its thumbnails come
-// from the same bytes through the same ThumbnailFn and ThumbMaxDim, so
-// merged.contentKey pairs it with the naozhi event-log copy. ImagePaths stays
-// empty: the JSONL does not know where naozhi stored the original.
+// one tool_result entry per result that returned an image, none for a Read of
+// an image, PDF or notebook. Its thumbnails come from the same bytes through the
+// same ThumbnailFn and ThumbMaxDim, so merged.contentKey pairs it with the
+// naozhi event-log copy. ImagePaths stays empty: the JSONL does not know where
+// naozhi stored the original.
 func toolResultImageEntries(hl claudefs.Line, ts int64, raw json.RawMessage) []clievent.EventEntry {
+	if clievent.ParseToolUseResultKind(hl.ToolUseResult).IsMediaRead() {
+		return nil
+	}
 	var blocks []toolResultBlock
 	if json.Unmarshal(raw, &blocks) != nil {
 		return nil

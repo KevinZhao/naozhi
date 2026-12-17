@@ -1,10 +1,11 @@
 package cli
 
-// tool_result_images.go — the images a tool returns (a screenshot, a Read of
-// an image file) reach the event stream: ClaudeProtocol pulls them out of the
-// user frame, the process stores each original under the state root, and
+// tool_result_images.go — the images a tool returns (a screenshot, a rendered
+// chart) reach the event stream: ClaudeProtocol pulls them out of the user
+// frame, the process stores each original under the state root, and
 // EventEntriesFromEventAt turns them into a thumbnail tool_result entry
-// (docs/rfc/computer-use.md §4.2).
+// (docs/rfc/computer-use.md §4.2). A Read of an image, PDF or notebook
+// is left out.
 
 import (
 	"encoding/base64"
@@ -24,7 +25,8 @@ const toolImageGate = `"type":"image"`
 // reads. A tool_result's content stays raw: it is a plain string for a
 // text-only result.
 type wireToolResultFrame struct {
-	Message struct {
+	ToolUseResult clievent.ToolUseResultKind `json:"tool_use_result"`
+	Message       struct {
 		Content []struct {
 			Type      string          `json:"type"`
 			ToolUseID string          `json:"tool_use_id"`
@@ -40,10 +42,11 @@ type wireToolResultPart struct {
 }
 
 // parseToolResultImages returns the tool_result blocks of a user frame that
-// carry at least one base64 image, nil when none does.
+// carry at least one base64 image, nil when none does or the frame answers a
+// Read of an image, PDF or notebook.
 func parseToolResultImages(line string) []clievent.ToolResultImages {
 	var f wireToolResultFrame
-	if json.Unmarshal(stringToBytesUnsafe(line), &f) != nil {
+	if json.Unmarshal(stringToBytesUnsafe(line), &f) != nil || f.ToolUseResult.IsMediaRead() {
 		return nil
 	}
 	var out []clievent.ToolResultImages

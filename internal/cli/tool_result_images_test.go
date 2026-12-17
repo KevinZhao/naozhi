@@ -129,6 +129,37 @@ func TestReadEvent_ToolResultImages(t *testing.T) {
 			line: `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"!!"}}]}]}}`,
 		},
 		{
+			name: "Read of an image file left out",
+			line: `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":[` + image + `]}]},"tool_use_result":{"type":"image","file":{"base64":"` + b64 + `","type":"image/png"}}}`,
+		},
+		{
+			name: "Read of a PDF left out",
+			line: `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":[{"type":"text","text":"PDF pages extracted: 1 page(s)"},` + image + `]}]},"tool_use_result":{"type":"parts","file":{"filePath":"/w/a.pdf","count":1}}}`,
+		},
+		{
+			name: "MCP screenshot with a list tool_use_result kept",
+			line: `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":[` + image + `]}]},"tool_use_result":[{"type":"image"}]}`,
+			want: []clievent.ToolResultImages{{ToolUseID: "tu1", Images: []clievent.ToolImage{{MimeType: "image/png", Data: pngData}}}},
+		},
+		{
+			name: "malformed tool_use_result kept",
+			line: `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":[` + image + `]},{"type":"tool_result","tool_use_id":"tu2","content":[` + image + `]}]},"tool_use_result":{"type":123}}`,
+			want: []clievent.ToolResultImages{
+				{ToolUseID: "tu1", Images: []clievent.ToolImage{{MimeType: "image/png", Data: pngData}}},
+				{ToolUseID: "tu2", Images: []clievent.ToolImage{{MimeType: "image/png", Data: pngData}}},
+			},
+		},
+		{
+			name: "null tool_use_result kept",
+			line: `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":[` + image + `]}]},"tool_use_result":null}`,
+			want: []clievent.ToolResultImages{{ToolUseID: "tu1", Images: []clievent.ToolImage{{MimeType: "image/png", Data: pngData}}}},
+		},
+		{
+			name: "string tool_use_result kept",
+			line: `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":[` + image + `]}]},"tool_use_result":"Took the screenshot"}`,
+			want: []clievent.ToolResultImages{{ToolUseID: "tu1", Images: []clievent.ToolImage{{MimeType: "image/png", Data: pngData}}}},
+		},
+		{
 			name: "replay echo ignored",
 			line: `{"type":"user","isReplay":true,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":[` + image + `]}]}}`,
 		},
