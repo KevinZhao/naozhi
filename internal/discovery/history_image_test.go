@@ -272,6 +272,38 @@ func TestParseHistoryLine_ToolResultImages(t *testing.T) {
 	}
 }
 
+// TestParseHistoryLine_FileReadImagesLeftOut: the images of a Read of an image,
+// PDF or notebook, the model's own crops and page renders, never replay; a
+// screenshot whose toolUseResult is not such a Read still does.
+func TestParseHistoryLine_FileReadImagesLeftOut(t *testing.T) {
+	setThumbnailFn(t, stubThumb)
+	msg, _ := json.Marshal(map[string]any{"role": "user", "content": []map[string]any{
+		{"type": "tool_result", "tool_use_id": "tu1", "content": imageBlockContent("", b64("png"))},
+	}})
+	tests := []struct {
+		name          string
+		toolUseResult string
+		want          int
+	}{
+		{name: "Read of an image", toolUseResult: `{"type":"image","file":{"base64":"eA==","type":"image/png"}}`},
+		{name: "Read of a PDF", toolUseResult: `{"type":"parts","file":{"filePath":"/w/a.pdf","count":2}}`},
+		{name: "Read of a notebook", toolUseResult: `{"type":"notebook","file":{"cells":[]}}`},
+		{name: "MCP screenshot list", toolUseResult: `[{"type":"image"}]`, want: 1},
+		{name: "string result", toolUseResult: `"done"`, want: 1},
+		{name: "other object", toolUseResult: `{"type":"text"}`, want: 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			line := `{"type":"user","timestamp":"2026-01-01T00:00:00Z","uuid":"0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0","message":` +
+				string(msg) + `,"toolUseResult":` + tc.toolUseResult + `}`
+			entries, _ := parseHistoryLine([]byte(line), 0, true)
+			if len(entries) != tc.want {
+				t.Errorf("entries = %d, want %d", len(entries), tc.want)
+			}
+		})
+	}
+}
+
 // TestParseHistoryLine_ToolResultImagesSkipped: a line newer than the paging
 // cursor, or a whole-file preview read, never thumbnails a tool screenshot.
 func TestParseHistoryLine_ToolResultImagesSkipped(t *testing.T) {

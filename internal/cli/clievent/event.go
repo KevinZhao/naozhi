@@ -275,8 +275,7 @@ type ContentBlock struct {
 }
 
 // ToolResultImages is what one tool_result block returned besides text: the
-// images of a screenshot, a Read of an image file, a rendered chart
-// (docs/rfc/computer-use.md §4.2).
+// images of a screenshot or a rendered chart (docs/rfc/computer-use.md §4.2).
 type ToolResultImages struct {
 	ToolUseID string
 	// Text is the block's text parts joined, the entry's summary.
