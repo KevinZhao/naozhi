@@ -37,7 +37,7 @@
 // is hidden, and stopped it is disabled.
 // Layering: never import dashboard.js back; setActivityView is a shell slot.
 import { NZ_CONTRACT } from './contract.js';
-import { composer, selection, sessionList, ui } from './state.js';
+import { composer, perSession, selection, sessionList, ui } from './state.js';
 import { esc, escAttr, fetchJSON, isComposingKey, nzBus, registerActions, showToast } from './nz_util.js';
 import { isDiscoveredKey, sid } from './session_ident.js';
 import { eventHtml } from './event_render.js';
@@ -53,6 +53,7 @@ import { wsm } from './ws_manager.js';
 import { shell } from './shell.js';
 import { followPane, notePane, settlePane } from './scroll_follow.js';
 import { getMsgValue, isMobile, pushView, replaceView, setMsgValue } from './utilities.js';
+import { MAYBE_SENT, noteMaybe, registerDrafts, saveDrafts, takeMaybe } from './draft_store.js';
 import { awaitPendingOrients, clearFiles, createFileTray, filesBlockSend, handleFiles, renderFilePreviews } from './composer_files.js';
 import { eventsURL, hostOnline, hostRemote, isLocalNode, plannerAPI, plannerHost } from './planner_host.js';
 
@@ -73,6 +74,9 @@ const st = {
   status: null, // GET /api/planner; null until read
   statusLoading: false,
   sending: false,
+  // posting: {target, text} of the box's send while it is out; its text left
+  // the box already.
+  posting: null,
   // acked: the gateway took a message to the Planner whose answer has not
   // come yet.
   acked: false,
@@ -110,28 +114,59 @@ let boxOf = '';
 const boxTarget = () => boxOf || draftOf();
 
 // stashDraft moves the box's text and attachments into drafts, emptying it.
+// Before mountComposer there is no box: it and restoreDraft leave the stored
+// drafts where they are.
 function stashDraft() {
   const input = $('pl-input');
-  const text = input ? input.value : '';
+  if (!input) return;
+  const text = input.value;
   const files = tray.files;
   const k = boxTarget();
   if (text || files.length) drafts.set(k, { text, files });
   else drafts.delete(k);
   tray.files = [];
-  if (input) { input.value = ''; fitInput(input); }
+  input.value = '';
+  fitInput(input);
   renderFilePreviews(tray);
 }
 
 // restoreDraft puts the target's own draft back into the box.
 function restoreDraft() {
+  const input = $('pl-input');
+  if (!input) return;
   boxOf = draftOf();
   const d = drafts.get(boxOf);
   drafts.delete(boxOf);
   tray.files = d ? d.files : [];
-  const input = $('pl-input');
-  if (input) { input.value = d ? d.text : ''; fitInput(input); }
+  input.value = d ? d.text : '';
+  fitInput(input);
+  if (d && !st.sending && takeMaybe('planner', boxOf, d.text)) showToast(MAYBE_SENT, 'warning', 8000);
   renderFilePreviews(tray);
 }
+
+// texts lists every target's unsent text: those stashed, the box's, and a
+// send still out, ahead of what was typed for that target since.
+function texts() {
+  const all = new Map([...drafts].map(([k, d]) => [k, d.text]));
+  const input = $('pl-input');
+  if (input) all.set(boxTarget(), input.value);
+  const p = st.posting;
+  if (p) all.set(p.target, [p.text, all.get(p.target)].filter(Boolean).join('\n'));
+  return all;
+}
+
+for (const [k, text] of registerDrafts('planner', {
+  texts,
+  holds: () => st.sending || !!tray.files.length || [...drafts.values()].some((d) => d.files.length),
+  adopt(k, text) {
+    if ($('pl-input') && k === boxTarget()) return false;
+    const files = drafts.get(k)?.files || [];
+    if (text || files.length) drafts.set(k, { text, files });
+    else drafts.delete(k);
+    return true;
+  },
+  forget: (key, node) => { drafts.delete(draftKey(node || 'local', key)); },
+})) drafts.set(k, { text, files: [] });
 
 // dropDraftFiles takes files a send took out of every stashed draft: the
 // box may have moved to another target while it was out.
@@ -332,7 +367,6 @@ export function mountComposer() {
   if (!box || box.dataset.mounted) return;
   box.dataset.mounted = '1';
   box.dataset.fileTray = TRAY;
-  boxOf = draftOf();
   box.innerHTML =
     '<div class="pl-target" id="pl-target" hidden><span class="pl-target-to" id="pl-target-to"></span>' +
       '<span class="pl-target-note" id="pl-target-note"></span></div>' +
@@ -360,6 +394,7 @@ export function mountComposer() {
     if (!$('pl-attach').disabled) handleFiles(e.dataTransfer.files, tray);
     else if (!input.disabled && e.dataTransfer.files.length) showToast('发给别的节点的消息不能带附件', 'warning');
   });
+  restoreDraft();
   paintComposer();
 }
 
@@ -449,6 +484,8 @@ async function sendFromComposer() {
   paintComposer();
   const box = thing ? thing.box() : key === PLANNER_KEY ? $('pl-stream') : $('pl-sess-stream');
   const target = boxTarget();
+  st.posting = { target, text };
+  noteMaybe('planner', target, text);
   addPending(box, text);
   input.value = '';
   fitInput(input);
@@ -472,9 +509,11 @@ async function sendFromComposer() {
         });
         if (st.sess && st.sess.key === key) loadSession(false);
       }
+      takeMaybe('planner', target);
       clearFiles(tray, files);
       dropDraftFiles(files);
     } catch (e) {
+      if (e.status) takeMaybe('planner', target);
       if (filesConsumed(e)) {
         clearFiles(tray, files);
         dropDraftFiles(files);
@@ -487,15 +526,18 @@ async function sendFromComposer() {
     // The text goes back to the target it was written for: the box may show
     // another one by now.
     if (boxTarget() === target) {
-      if (!input.value) { input.value = text; fitInput(input); }
+      input.value = [text, input.value].filter(Boolean).join('\n');
+      fitInput(input);
     } else if (text) {
       const d = drafts.get(target);
       if (!d) drafts.set(target, { text, files: [] });
-      else if (!d.text) d.text = text;
+      else d.text = [text, d.text].filter(Boolean).join('\n');
     }
     showToast('没有发出：' + apiError(e), 'error');
   } finally {
     st.sending = false;
+    st.posting = null;
+    saveDrafts();
     paintComposer();
     input.focus();
   }
@@ -814,13 +856,20 @@ async function handoff(key, text, done) {
   paintHandoffButton();
   paintComposer();
   let files = [];
+  // The text stays in key's box, or its draft once another session is opened,
+  // until the Planner took it.
+  const s = sid(key, plannerHost.node);
   try {
     await awaitPendingOrients();
+    noteMaybe('chat', s, text);
     files = hostRemote() ? [] : composer.pendingFiles.slice();
     await sendToPlanner(text, key, files.map((f) => f.id).filter(Boolean));
+    takeMaybe('chat', s);
+    if (perSession.drafts[s] === text) delete perSession.drafts[s];
     clearFiles(undefined, files);
     done();
   } catch (e) {
+    if (e.status) takeMaybe('chat', s);
     if (filesConsumed(e)) {
       clearFiles(undefined, files);
       showToast('附件已失效，请重新添加后再发送', 'warning');
@@ -828,6 +877,7 @@ async function handoff(key, text, done) {
     showToast('没有交给 Planner：' + apiError(e), 'error');
   } finally {
     st.sending = false;
+    saveDrafts();
     paintHandoffButton();
     paintComposer();
   }

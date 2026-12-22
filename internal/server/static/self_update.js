@@ -5,8 +5,9 @@
 import { NZ_CONTRACT } from './contract.js';
 import { showToast } from './nz_util.js';
 import { sid } from './session_ident.js';
-import { composer, perSession, selection, sessionList, ui } from './state.js';
+import { selection, sessionList, ui } from './state.js';
 import { confirmDialog } from './utilities.js';
+import { draftsHeld, saveDrafts } from './draft_store.js';
 import { wsm } from './ws_manager.js';
 
 // --- Self-Update Chip ---
@@ -334,8 +335,8 @@ document.addEventListener('DOMContentLoaded', initUpdateChip);
 //
 // nz-asset-version names the assets this page booted with, auth_ok those served
 // now. On a difference a banner with no close control offers the reload and an
-// idle tab reloads itself. Sessions survive it, so idle guards only unsent input
-// (memory-only drafts of other sessions too), an open surface and a watched turn.
+// idle tab reloads itself. Sessions survive it, so idle guards only the text on
+// screen, what draft_store.js cannot keep, an open surface and a watched turn.
 const SKEW_IDLE_MS = 60000;
 // SKEW_BUSY matches every surface a reload would close under the operator.
 const SKEW_BUSY = '.modal-overlay, .cmd-palette-overlay, .lightbox-overlay.active, .voice-overlay.show, ' +
@@ -344,9 +345,8 @@ const skew = { server: '', lastInputAt: 0 };
 
 function skewIdle() {
   const texts = [...document.querySelectorAll('#msg-input, textarea')].map((el) => el.value ?? el.innerText);
-  if (texts.concat(Object.values(perSession.drafts)).some((t) => (t || '').trim()) || composer.sending) return false;
-  // Attachments a session switched away from (perSession.files) would be lost too.
-  if (composer.pendingFiles.length || Object.keys(perSession.files).length || ui.activePopover || document.querySelector(SKEW_BUSY)) return false;
+  if (texts.some((t) => (t || '').trim()) || draftsHeld() || saveDrafts()) return false;
+  if (ui.activePopover || document.querySelector(SKEW_BUSY)) return false;
   if (document.hidden) return true;
   const sd = sessionList.sessionsData[sid(selection.key, selection.node)];
   return Date.now() - skew.lastInputAt >= SKEW_IDLE_MS && !(sd && sd.state === 'running');

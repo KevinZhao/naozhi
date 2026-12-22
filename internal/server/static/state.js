@@ -48,6 +48,10 @@ export const composer = {
   // {file, id, status: 'uploading'|'ready'|'error'}
   pendingFiles: [],
   sending: false,
+  // owner: {key, node} of the session the box on screen was built for. The
+  // new-session dialog's node picker writes selection.node while the box still
+  // shows the session left.
+  owner: null,
   // voiceInputMode: the composer shows the hold-to-talk mic instead of the
   // textarea (toggled by voice.js, read by the composer render).
   voiceInputMode: false,
@@ -232,7 +236,8 @@ export const perSession = {
   // this mirror lets the chips show the pick meanwhile. Dropped on promotion.
   // key -> { model, effort }
   pendingTuning: {},
-  // key -> draft text, preserved across session switches
+  // sid(key,node) -> draft text, preserved across session switches and, by
+  // draft_store.js, a page death
   drafts: {},
   // sid(key,node) -> the composer attachments (composer.pendingFiles entries)
   // of a session switched away from, put back when it is opened again

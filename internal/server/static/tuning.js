@@ -11,6 +11,7 @@ import { dropSidebarRow, mainEmptyHtml, promptDialog, removePendingSession, repa
 import { dropDiscovered, findDiscovered, isDiscoveredKey, parseDiscoveredPid, sameDiscovered, sid } from './session_ident.js';
 import { gitChipHtml, gitStateCache, setHeaderGitChip } from './session_header.js';
 import { wireQuickAskInput } from './auth_modal.js';
+import { forgetDrafts } from './draft_store.js';
 import { shell } from './shell.js';
 import { pendingBackendID } from './features.js';
 import { fetchAccessProfiles } from './backend_catalog.js';
@@ -631,7 +632,7 @@ function hideUndoToast(p) {
 
 // forgetSession drops what this browser keeps for a removed key.
 function forgetSession(key, node) {
-  delete perSession.drafts[key];
+  forgetDrafts(key, node);
   delete perSession.scrollPos[sid(key, node)];
   // Its stashed attachments can never be reopened, and a leftover stash keeps
   // skewIdle false for the life of the tab.
