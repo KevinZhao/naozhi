@@ -4,7 +4,7 @@
 .activity-bar{flex-shrink:0;width:56px;background:var(--nz-bg-1);border-right:1px solid var(--nz-border);display:flex;flex-direction:column;align-items:center;padding:10px 0;gap:4px}
 /* Top nav group is the natural-flow column; .ab-bottom is pushed to the rail
    foot with margin-top:auto so connection status + settings sit at the bottom
-   (codex-style). On mobile both groups collapse via display:contents (≤768px). */
+   (codex-style). On a phone both groups collapse via display:contents. */
 .ab-top{display:flex;flex-direction:column;align-items:center;gap:4px}
 .ab-bottom{margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:6px;padding-top:8px}
 .ab-nav{position:relative;width:44px;height:48px;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;cursor:pointer;color:var(--nz-text-mute);border:none;background:none;transition:background .15s,color .15s}
@@ -17,7 +17,7 @@
    pinned to the icon's top-right. */
 .ab-badge{position:absolute;top:6px;right:6px;min-width:8px;height:8px;border-radius:var(--nz-radius-sm);background:var(--nz-red)}
 /* Desktop keeps the 系统 rail tab, so its mirror badge on 设置 stays off
-   (the ≤768px block re-enables it when the 系统 tab is hidden). */
+   (the phone block re-enables it when the 系统 tab is hidden). */
 #abnav-settings-badge{display:none}
 .ab-badge[hidden]{display:none}
 
@@ -499,7 +499,7 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
 /* The Planner's own question in the left column (UX review 9): one line
    to the conversation's end, where it is answered; a phone keeps the card. */
 .pl-card-ref{display:none}
-@media(min-width:769px){
+@media(min-width:769px) and (min-height:500.02px),(min-width:1000.02px),(min-width:769px) and (pointer:fine),(min-width:769px) and (pointer:none){
   .pl-card-mine{padding:6px 10px}
   .pl-card-mine>.pl-card-full{display:none}
   .pl-card-mine>.pl-card-ref{display:flex;align-items:center;gap:8px;min-width:0}
@@ -942,13 +942,13 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
 .resizer-handle:hover{background:var(--nz-bg-2);color:var(--nz-text);border-color:var(--nz-accent)}
 .resizer-handle:focus-visible{outline:2px solid var(--nz-accent);outline-offset:2px;opacity:1}
 .resizer-handle svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s}
-/* Sidebar fully-collapsed state (PC ≥769px). body.sidebar-collapsed hides
+/* Sidebar fully-collapsed state (PC). body.sidebar-collapsed hides
    the sidebar entirely so .main occupies the full viewport. The resizer
    stays as a thin vertical strip with the same mid-line handle so collapse
-   and restore share one affordance. On mobile (≤768px) the sidebar is
+   and restore share one affordance. On a phone the sidebar is
    already a fixed drawer overlay, so this state is a no-op there and the
    existing mobile-list-view / mobile-chat-view rules keep winning. */
-@media(min-width:769px){
+@media(min-width:769px) and (min-height:500.02px),(min-width:1000.02px),(min-width:769px) and (pointer:fine),(min-width:769px) and (pointer:none){
   body.sidebar-collapsed .sidebar{display:none}
   /* Flip the chevron when collapsed so the same DOM node serves both
      directions. Restore = click handle = expand. */
@@ -1014,7 +1014,7 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
 .main{flex:1;display:flex;flex-direction:column;overflow:hidden;min-width:0;position:relative}
 /* The idle Home's 最近会话 repeats the sidebar beside it: shown only where the
    sidebar is not (folded away on a desktop). */
-@media(min-width:769px){
+@media(min-width:769px) and (min-height:500.02px),(min-width:1000.02px),(min-width:769px) and (pointer:fine),(min-width:769px) and (pointer:none){
   body:not(.sidebar-collapsed) .recent-panel-wrap{display:none}
 }
 .main-header{padding:8px 20px;border-bottom:1px solid var(--nz-border);flex-shrink:0;display:flex;align-items:center;gap:8px}
@@ -1168,7 +1168,7 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
    The left side takes what keeps the column (.event's max-width) where it
    was: a wide pane's column does not move, a narrow one loses only the
    right 46px. A phone hides the pill. */
-@media(min-width:769px){.events:has(+ .nav-pill.visible){padding-right:46px;padding-left:clamp(0px,calc((100% - clamp(760px,65vw,1200px)) / 2),46px)}}
+@media(min-width:769px) and (min-height:500.02px),(min-width:1000.02px),(min-width:769px) and (pointer:fine),(min-width:769px) and (pointer:none){.events:has(+ .nav-pill.visible){padding-right:46px;padding-left:clamp(0px,calc((100% - clamp(760px,65vw,1200px)) / 2),46px)}}
 .nav-pill button{width:32px;height:28px;background:none;border:none;color:var(--nz-text-mute);cursor:pointer;font-size:var(--nz-fs-base);display:flex;align-items:center;justify-content:center;border-radius:14px;transition:all .15s}
 .nav-pill button:hover{background:var(--nz-border);color:var(--nz-text)}
 .nav-pill .nav-counter{font-size:var(--nz-fs-2xs);color:var(--nz-text-dim);padding:0 4px;white-space:nowrap;cursor:pointer;transition:color .15s}
@@ -1535,7 +1535,7 @@ a.files-row{color:inherit;text-decoration:none}
 /* ⤢ 放大: the pane covers the window (the split rule in split_view.css
    widens it past the docked width). */
 .fv-drawer.wb-max{width:100%;max-width:100vw;z-index:var(--nz-z-split-front)}
-@media(max-width:768px){.wb-max-btn{display:none}.fv-drawer{width:100%;max-width:100vw;top:var(--vv-top,0);height:var(--vv-height,100%);bottom:auto}.fv-body iframe{height:calc(100vh - 144px)}}
+@media(max-width:768px),(max-width:1000px) and (max-height:500px) and (orientation:landscape) and (pointer:coarse){.wb-max-btn{display:none}.fv-drawer{width:100%;max-width:100vw;top:var(--vv-top,0);height:var(--vv-height,100%);bottom:auto}.fv-body iframe{height:calc(100vh - 144px)}}
 
 /* Workflow panel (docs/rfc/workflow-dashboard.md §7.2-7.4): one <details> per
    Workflow tool run, above the transcript, in the session-runs-panel's quiet
@@ -1597,7 +1597,7 @@ button.wf-row-btn:focus-visible{outline:2px solid var(--nz-focus);outline-offset
 .wf-result-text,.wf-log-text{margin:0;max-height:12em;overflow:auto;padding:var(--nz-space-2);font-family:var(--nz-font-mono);font-size:var(--nz-fs-xs);color:var(--nz-text);background:var(--nz-bg-0);border:1px solid var(--nz-border);border-radius:var(--nz-radius-sm);white-space:pre-wrap;word-break:break-word}
 /* Phone: a lower cap, and a row keeps label, state and tokens on its first
    line with the last tool on a second, single ellipsised line. */
-@media(max-width:768px){.workflow-panel{max-height:32vh}.wf-sum{padding:var(--nz-space-2) var(--nz-space-3)}.wf-desc,.wf-model,.wf-cur{display:none}.wf-row-btn .wf-stat{min-width:0}.wf-body{padding:0 var(--nz-space-3) var(--nz-space-2)}.wf-rows{padding-left:var(--nz-space-2)}.wf-row-btn{flex-wrap:wrap;row-gap:0}.wf-detail{flex-basis:100%;padding-left:var(--nz-space-4)}}
+@media(max-width:768px),(max-width:1000px) and (max-height:500px) and (orientation:landscape) and (pointer:coarse){.workflow-panel{max-height:32vh}.wf-sum{padding:var(--nz-space-2) var(--nz-space-3)}.wf-desc,.wf-model,.wf-cur{display:none}.wf-row-btn .wf-stat{min-width:0}.wf-body{padding:0 var(--nz-space-3) var(--nz-space-2)}.wf-rows{padding-left:var(--nz-space-2)}.wf-row-btn{flex-wrap:wrap;row-gap:0}.wf-detail{flex-basis:100%;padding-left:var(--nz-space-4)}}
 /* 访问档与模型 (settings_auth.js): two plain lists, an inline form per edit. */
 .sa-grid{display:grid;grid-template-columns:1fr 1fr;gap:var(--nz-space-4)}
 @media (max-width:640px){.sa-grid{grid-template-columns:1fr}}
@@ -1657,7 +1657,7 @@ button.wf-row-btn:focus-visible{outline:2px solid var(--nz-focus);outline-offset
 .rec-pop-acts .rec-pop-go{font-weight:600}
 .rec-pop-hint{margin:8px 0 0;color:var(--nz-text-dim);line-height:1.45}
 .mtg-manual{display:inline-block;padding:0 6px;border:1px solid var(--nz-border);border-radius:var(--nz-radius-pill);font-size:11px;line-height:16px}
-@media(max-width:768px){
+@media(max-width:768px),(max-width:1000px) and (max-height:500px) and (orientation:landscape) and (pointer:coarse){
   .rec-pill{left:50%;bottom:auto;top:calc(env(safe-area-inset-top) + 6px);width:auto;transform:translateX(-50%)}
   .rec-pill[data-state="idle"]{display:none}
   .rec-pill-btn{flex-direction:row;gap:5px;width:auto;padding:4px 9px;border-radius:var(--nz-radius-pill);background:color-mix(in srgb,var(--nz-bg-1) 92%,transparent);border-color:var(--nz-border);font-size:var(--nz-fs-xs,11px)}

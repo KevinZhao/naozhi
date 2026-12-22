@@ -13,7 +13,7 @@ import { copyText, isMobile, mobileQuery, poppedView, pushView } from './utiliti
 
 /* ===== Mobile Navigation ===== */
 
-// Re-initialise when crossing the 768px breakpoint (e.g. orientation change)
+// Re-initialise when crossing the phone breakpoint
 mobileQuery().addEventListener('change', e => {
   if (!e.matches) {
     document.body.classList.remove('mobile-list-view', 'mobile-chat-view');
@@ -412,15 +412,11 @@ function initSwipeBack() {
 /* ===== Sidebar fully-collapse (PC only) =====
    Toggle body.sidebar-collapsed so .main occupies the full viewport. State is
    persisted via lsSet so a refresh keeps the user's preference. The mobile
-   layout (≤768px) already treats the sidebar as a fixed drawer overlay, so
+   layout already treats the sidebar as a fixed drawer overlay, so
    the toggle is a no-op there: we suppress the click and let mobile's own
    list/chat-view classes drive visibility. Keyboard shortcut: `[` (mirroring
    editor conventions like VS Code's Ctrl+B / Cursor's `[`). */
 const LS_SIDEBAR_COLLAPSED = 'sidebar_collapsed';
-
-function isMobileViewport() {
-  return window.matchMedia && window.matchMedia('(max-width: 768px)').matches;
-}
 
 // applySidebarCollapsed is the single state-mutator. moveFocus drives whether
 // to relocate keyboard focus to the now-visible button — true on user-driven
@@ -445,7 +441,7 @@ function applySidebarCollapsed(collapsed, moveFocus) {
 function toggleSidebarCollapsed() {
   // Mobile drawer has its own list/chat-view contract — do not piggyback on
   // it; just bail so the existing back-button + drawer flow stays canonical.
-  if (isMobileViewport()) return;
+  if (isMobile()) return;
   // A manual toggle means the user took control of the sidebar state — a
   // pending drawer-driven collapse must no longer be undone on drawer close.
   _sidebarAutoCollapsed = false;
@@ -469,7 +465,7 @@ let _sidebarAutoCollapsed = false;
 // since focus belongs to the drawer being opened, not the toggle handle.
 // Mobile viewport is skipped (sidebar is a modal drawer there, not a column).
 function collapseSidebarForDrawer() {
-  if (isMobileViewport()) return;
+  if (isMobile()) return;
   if (document.body.classList.contains('sidebar-collapsed')) return;
   _sidebarAutoCollapsed = true;
   applySidebarCollapsed(true, false);
@@ -483,7 +479,7 @@ function collapseSidebarForDrawer() {
 // intentionally no localStorage write: the user's persisted preference was
 // never touched, the screen just returns to it.
 function restoreSidebarAfterDrawer() {
-  if (isMobileViewport()) return;
+  if (isMobile()) return;
   if (!_sidebarAutoCollapsed) return;
   if (splitDock.anyDrawerOpen()) return;
   _sidebarAutoCollapsed = false;
@@ -495,7 +491,7 @@ function restoreSidebarAfterDrawer() {
 // when the user pops the dashboard open on a phone (different viewport,
 // different mental model). dashboard.js calls it once from its boot sequence.
 function initSidebarCollapsed() {
-  if (isMobileViewport()) return;
+  if (isMobile()) return;
   if (lsGet(LS_SIDEBAR_COLLAPSED, 0)) {
     applySidebarCollapsed(true, false);
   }
@@ -505,7 +501,7 @@ function initSidebarCollapsed() {
 // tablet rotation, manual resize). On mobile we drop the PC class so the
 // drawer rules win; switching back to PC re-applies the saved flag.
 if (window.matchMedia) {
-  const mql = window.matchMedia('(max-width: 768px)');
+  const mql = mobileQuery();
   const onMqlChange = (e) => {
     // Crossing the boundary re-derives the sidebar state below (mobile drawer
     // rules / persisted preference), so a pending drawer-driven collapse is
@@ -535,7 +531,7 @@ document.addEventListener('keydown', function(e) {
   const tgt = e.target;
   if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.isContentEditable)) return;
   if (document.querySelector('.modal-overlay, .cmd-palette-overlay')) return;
-  if (isMobileViewport()) return;
+  if (isMobile()) return;
   e.preventDefault();
   toggleSidebarCollapsed();
 });

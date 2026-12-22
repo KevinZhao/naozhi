@@ -1183,10 +1183,14 @@ export function stopPreviewPolling() {
   transcript.previewGen++;
 }
 
+// PHONE is the phone layout's condition, the same as in the css files: a narrow
+// window, or a touch screen as low as a phone's on its side.
+const PHONE = '(max-width:768px),(max-width:1000px) and (max-height:500px) and (orientation:landscape) and (pointer:coarse)';
+
 // mobileQuery is the phone breakpoint, created on first use: a module-scope
 // matchMedia call would run at import time.
 const mobileMQ = { list: null };
-export function mobileQuery() { return mobileMQ.list || (mobileMQ.list = window.matchMedia('(max-width:768px)')); }
+export function mobileQuery() { return mobileMQ.list || (mobileMQ.list = window.matchMedia(PHONE)); }
 export function isMobile() { return mobileQuery().matches; }
 
 // nav is the view of the history entry the page is on, as the dashboard's

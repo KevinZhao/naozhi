@@ -7,8 +7,8 @@
    into the remaining width, and the fixed drawer fills the reserved strip.
    The transcript stays fully visible and keeps showing its latest progress.
    A draggable #split-resizer sits on the
-   seam. Phone (≤768px) keeps the original full-width slide-over overlay, so
-   every rule here is gated behind the ≥769px breakpoint. */
+   seam. Phone keeps the original full-width slide-over overlay, so
+   every rule here is gated behind the condition opposite to its. */
 /* --nz-split-w defaults to half the viewport at runtime (set by the JS
    controller's splitDefaultW); the 50vw fallback here keeps the very first
    paint sensible before JS runs. The split docks the preview / 追问 panes at
@@ -21,7 +21,7 @@
    assets / cron / settings views while a drawer is open would squeeze those
    (drawer-less) views into the left strip and reserve an empty right strip.
    The .nz-split-chat shorthand keeps the long :not() chain in one place. */
-@media(min-width:769px){
+@media(min-width:769px) and (min-height:500.02px),(min-width:1000.02px),(min-width:769px) and (pointer:fine),(min-width:769px) and (pointer:none){
   body.nz-split-open:not(.nz-view-assets):not(.nz-view-cron):not(.nz-view-settings) .container{padding-right:var(--nz-split-w)}
   /* Docked drawers fill the reserved strip and drop the floating shadow —
      the border-left now reads as the split seam, not a drawer edge. */
