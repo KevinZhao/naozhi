@@ -40,7 +40,7 @@ func TestRotate_InterruptedBetweenRenames(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			cutIdx := chooseCutIndex(idxEntries, DefaultKeepRecords, 4)
+			cutIdx := chooseCutIndex(idxEntries, DefaultKeepRecords)
 			if cutIdx <= 0 {
 				t.Fatalf("nothing to cut: %d idx entries", len(idxEntries))
 			}
@@ -173,7 +173,7 @@ func TestSweepOrphans_LoneHalfOfFailedRotateIsDeleted(t *testing.T) {
 	}
 	tmpLog := tmpLogPath(dir, stem, 1)
 	tmpIdx := tmpIdxPath(dir, stem, 1)
-	_, newIdx, err := spliceLog(logPath, tmpLog, idxEntries, chooseCutIndex(idxEntries, DefaultKeepRecords, 4))
+	_, newIdx, err := spliceLog(logPath, tmpLog, idxEntries, chooseCutIndex(idxEntries, DefaultKeepRecords))
 	if err != nil {
 		t.Fatal(err)
 	}
