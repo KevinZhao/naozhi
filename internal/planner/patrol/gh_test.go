@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/naozhi/naozhi/internal/planner/front"
 )
 
 // run is a check run of a pull request's rollup; status one commit status.
@@ -298,6 +300,88 @@ func TestBranchLookupCap(t *testing.T) {
 	md := e.read(wsA + ".md")
 	if strings.Count(md, "- 分支 b") != maxHeadLookups || !strings.Contains(md, "- 另有 2 个分支这一轮没查有没有开过 PR（一轮最多查 10 个）\n") {
 		t.Errorf("file:\n%s", md)
+	}
+}
+
+// manyBranches is a repository in dir with n old pushed branches b00, b01,
+// …, the oldest first, the first hadPR of which had a pull request.
+func manyBranches(e *env, dir string, n, hadPR int) *fakeGH {
+	repo := &fakeRepo{remotes: githubRemote, remoteRefs: []string{"main"}}
+	g := &fakeGH{def: "main", heads: map[string]string{}}
+	for i := range n {
+		name := fmt.Sprintf("b%02d", i)
+		repo.remoteRefs = append(repo.remoteRefs, name)
+		repo.branches = append(repo.branches, branchLine(name, "", now.Add(-time.Duration(60-i)*day), ""))
+		if i < hadPR {
+			g.heads[name] = `[{"number":2}]`
+		}
+	}
+	e.fe.repos[dir], e.fe.gh["acme/gateway"] = repo, g
+	return g
+}
+
+// The item of a branch the round's lookups did not reach stays open: after
+// a restart the branches that had a pull request are asked about again
+// before it. In a workspace of several directories the item is told by its
+// directory as well.
+func TestUncheckedBranchItemStays(t *testing.T) {
+	for _, dirs := range []int{1, 2} {
+		e := newEnv(t)
+		dir := e.workspace(wsA, "gateway")
+		if dirs == 2 {
+			e.workspace(wsA, "notes")
+		}
+		g := manyBranches(e, dir, maxHeadLookups+1, maxHeadLookups)
+		e.round()
+		e.round()
+		before := e.items.Items()
+		if len(before) != 1 || !strings.HasPrefix(before[0].Source, "check:branch:b10") {
+			t.Fatalf("%d directories: items = %v, want b10's", dirs, e.open())
+		}
+		e.p = New(e.cfg)
+		e.round()
+		if after := e.items.Items(); len(after) != 1 || after[0].ID != before[0].ID {
+			t.Errorf("%d directories: after a restart items = %v, want b10's as it was", dirs, e.open())
+		}
+		// Asked about and found to have one, it is closed.
+		g.heads["b10"] = `[{"number":9}]`
+		e.round()
+		if got := e.open(); len(got) != 0 {
+			t.Errorf("%d directories: with the pull request opened items = %v", dirs, got)
+		}
+	}
+}
+
+// Branches with no pull request do not take every round's lookups: each is
+// asked about in turn. The items kept meanwhile count toward the cap, and
+// one the user struck does not come back.
+func TestBranchLookupsTakeTurns(t *testing.T) {
+	const n = 2*maxHeadLookups + 5
+	e := newEnv(t)
+	manyBranches(e, e.workspace(wsA, "gateway"), n, 0)
+	const struck = "check:branch:b00"
+	for i := range 10 {
+		e.round()
+		if got := e.open(); len(got) > maxPerCheck {
+			t.Fatalf("round %d: %d items, want at most %d: %v", i, len(got), maxPerCheck, got)
+		}
+		if i == 0 {
+			e.items.CloseItems(func(it front.Item) bool { return it.Source == struck }, front.ByUser)
+		}
+	}
+	for i := range n {
+		// 10 rounds of 10 lookups over 25 branches.
+		if c := e.fe.count(fmt.Sprintf("gh pr list -R acme/gateway --head=b%02d ", i)); c != 4 {
+			t.Errorf("b%02d asked about %d times, want 4", i, c)
+		}
+	}
+	for _, it := range e.items.Items() {
+		if it.Source == struck {
+			t.Errorf("the struck item is back: %+v", it)
+		}
+	}
+	if len(e.open()) == 0 {
+		t.Error("no items left")
 	}
 }
 

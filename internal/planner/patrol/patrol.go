@@ -143,8 +143,9 @@ type Session func(ctx context.Context, key string, opts sessionview.AgentOpts, t
 // check's open items be its hits, CloseItems closes those of a workspace no
 // longer registered and of a finding whose pull request is over, AddItem
 // and EditItem file a deep check's finding and say its pull request is
-// ready.
+// ready. Items lists the open ones.
 type Items interface {
+	Items() []front.Item
 	Reconcile(match func(front.Item) bool, want []front.Item, by string) (added, closed []front.Item)
 	CloseItems(match func(front.Item) bool, by string) []front.Item
 	AddItem(front.Item) (front.Item, bool, error)
@@ -185,12 +186,16 @@ type Patrol struct {
 	cfg Config
 
 	// mu is held by the round in flight: two never overlap. It guards
-	// hasPR.
+	// hasPR, asked and asks.
 	mu sync.Mutex
 	// hasPR are the branches known to have had a pull request, by
 	// repository and branch name: a fact that does not change, so the
 	// lookup is made once per run of naozhi.
 	hasPR map[string]bool
+	// asked is when a branch was last asked about, by the same key, as a
+	// count of the lookups made (asks).
+	asked map[string]int
+	asks  int
 
 	runMu  sync.Mutex
 	cancel context.CancelFunc
@@ -236,7 +241,7 @@ func New(cfg Config) *Patrol {
 	if cfg.Ctx == nil {
 		cfg.Ctx = context.Background()
 	}
-	p := &Patrol{cfg: cfg, hasPR: map[string]bool{}, sending: map[string]bool{}, had: map[string]time.Time{}, stateAlarmed: map[string]bool{}}
+	p := &Patrol{cfg: cfg, hasPR: map[string]bool{}, asked: map[string]int{}, sending: map[string]bool{}, had: map[string]time.Time{}, stateAlarmed: map[string]bool{}}
 	p.deepCtx, p.deepCancel = context.WithCancel(cfg.Ctx)
 	return p
 }
@@ -446,6 +451,9 @@ func (p *Patrol) workspace(ctx context.Context, rd *round, t target) {
 			for i := range r.branches {
 				r.branches[i].Source += ":" + r.dir
 			}
+			for i := range r.unchecked {
+				r.unchecked[i] += ":" + r.dir
+			}
 		}
 	}
 	// A check's items are the workspace's, whichever of its directories
@@ -465,16 +473,20 @@ func (p *Patrol) workspace(ctx context.Context, rd *round, t target) {
 			continue // not wired: not checked, its items not this round's to close
 		}
 		var hits []hit
+		var unchecked []string
 		ok := true
 		for _, r := range reps {
 			ok = ok && c.ok(r)
 			hits = append(hits, c.hits(r)...)
+			if c.name == checkBranch {
+				unchecked = append(unchecked, r.unchecked...)
+			}
 		}
 		if !ok {
 			rd.failed++
 			continue
 		}
-		p.reconcile(rd, t.ID, hits, func(it front.Item) bool {
+		p.reconcile(rd, t.ID, hits, unchecked, func(it front.Item) bool {
 			g, _ := groupOf(it.Source)
 			return it.From == front.FromPatrol && it.Workspace == t.ID && g == c.name
 		})
@@ -511,12 +523,25 @@ type hit struct {
 
 // reconcile makes the open items match takes be hits, the first
 // maxPerCheck of them, filed under workspace ws; it marks the rest unfiled.
-func (p *Patrol) reconcile(rd *round, ws string, hits []hit, match func(front.Item) bool) {
-	want := make([]front.Item, 0, min(len(hits), maxPerCheck))
-	for i := maxPerCheck; i < len(hits); i++ {
+// The open items whose source is in unchecked, the things this round did
+// not look at, stay as they are and take their share of the cap.
+func (p *Patrol) reconcile(rd *round, ws string, hits []hit, unchecked []string, match func(front.Item) bool) {
+	limit := maxPerCheck
+	if len(unchecked) > 0 {
+		group := match
+		match = func(it front.Item) bool { return group(it) && !slices.Contains(unchecked, it.Source) }
+		for _, it := range p.cfg.Items.Items() {
+			if group(it) && slices.Contains(unchecked, it.Source) {
+				limit--
+			}
+		}
+	}
+	limit = min(max(limit, 0), len(hits))
+	want := make([]front.Item, 0, limit)
+	for i := limit; i < len(hits); i++ {
 		hits[i].unfiled = true
 	}
-	for _, h := range hits[:min(len(hits), maxPerCheck)] {
+	for _, h := range hits[:limit] {
 		// The ledger refuses a text or a source past its bounds; a source
 		// cannot be cut and still tell the item apart.
 		if utf8.RuneCountInString(h.Source) > front.SourceRunes {

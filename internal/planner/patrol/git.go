@@ -39,9 +39,11 @@ type dirReport struct {
 	dirty       []hit
 	// branches are the branches pushed and left; branchErr is that check
 	// not made (the pull requests could not be asked for), notes what it
-	// left out.
+	// left out. unchecked are the items' sources of the branches this
+	// round's lookups did not reach: theirs stay as they are.
 	branches  []hit
 	branchErr error
+	unchecked []string
 	notes     []string
 	worktrees []hit
 	// gh is the GitHub repository dir is in, nil for none.
@@ -247,9 +249,10 @@ func (p *Patrol) branches(ctx context.Context, rd *round, rep *dirReport, main b
 		}
 		left = append(left, b)
 	}
-	slices.SortFunc(left, func(a, b branch) int {
+	older := func(a, b branch) int {
 		return cmp.Or(a.tip.Compare(b.tip), strings.Compare(a.name, b.name))
-	})
+	}
+	slices.SortFunc(left, older)
 	if len(left) == 0 {
 		return
 	}
@@ -265,23 +268,34 @@ func (p *Patrol) branches(ctx context.Context, rd *round, rep *dirReport, main b
 		rep.branchErr = rep.gh.err
 		return
 	}
-	unknown := 0
+	// Those never asked about go first, then those asked the longest ago:
+	// the lookups of the rounds go around all of them.
+	slices.SortStableFunc(left, func(a, b branch) int {
+		return cmp.Compare(p.asked[rep.gh.branchKey(a.remote)], p.asked[rep.gh.branchKey(b.remote)])
+	})
+	var none []branch
 	for _, b := range left {
 		has, known, err := p.hasPull(ctx, rep.gh, dir, b.remote)
 		switch {
 		case err != nil:
-			rep.branches, rep.branchErr = nil, err
+			rep.branchErr = err
 			return
 		case !known:
-			unknown++
+			rep.unchecked = append(rep.unchecked, branchSource(b))
 		case !has:
-			rep.branches = append(rep.branches, branchHit(b, "还没开 PR", rd.now))
+			none = append(none, b)
 		}
 	}
-	if unknown > 0 {
+	slices.SortFunc(none, older)
+	for _, b := range none {
+		rep.branches = append(rep.branches, branchHit(b, "还没开 PR", rd.now))
+	}
+	if unknown := len(rep.unchecked); unknown > 0 {
 		rep.notes = append(rep.notes, fmt.Sprintf("另有 %d 个分支这一轮没查有没有开过 PR（一轮最多查 %d 个）", unknown, maxHeadLookups))
 	}
 }
+
+func branchSource(b branch) string { return sourcePrefix + checkBranch + ":" + b.name }
 
 func branchHit(b branch, what string, now time.Time) hit {
 	as := " "
@@ -289,7 +303,7 @@ func branchHit(b branch, what string, now time.Time) hit {
 		as = "（远端是 " + clip(fold(b.remote), branchRunes) + "）"
 	}
 	text := fmt.Sprintf("分支 %s%s推上去了%s，最后的提交在 %d 天前", clip(fold(b.name), branchRunes), as, what, days(now, b.tip))
-	return hit{Source: sourcePrefix + checkBranch + ":" + b.name, Text: text, Line: text}
+	return hit{Source: branchSource(b), Text: text, Line: text}
 }
 
 // reports tells whether dir is the directory that reports a branch checked
