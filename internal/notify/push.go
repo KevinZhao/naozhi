@@ -15,6 +15,7 @@ import (
 	"github.com/naozhi/naozhi/internal/osutil"
 	"github.com/naozhi/naozhi/internal/sessionkey"
 	"github.com/naozhi/naozhi/internal/textutil"
+	"github.com/naozhi/naozhi/internal/webpush"
 )
 
 // Push rules (§15.1). Constants until the Planner can change them by a
@@ -100,13 +101,24 @@ func (n *Notifier) Announce(p Push) bool {
 	return ok
 }
 
-// deliver sends p to both exits. The hub only queues frames; the system
-// notification runs a process, on its own goroutine so a hung one holds up
-// nothing. It has no click callback, so its body ends with the dashboard
-// link to what it is about (linkFor), kept whole under the body cap.
+// deliver sends p to every exit, without n.mu (WatchPeer). The hub and Web
+// Push only queue; the system notification runs a process, on its own
+// goroutine so a hung one holds up nothing. It has no click callback, so its
+// body ends with the dashboard link to what it is about (linkFor), kept whole
+// under the body cap.
 func (n *Notifier) deliver(p Push) {
 	if b := n.browser.Load(); b != nil {
 		(*b).Notify(p)
+	}
+	if push := n.webPush.Load(); push != nil {
+		(*push)(webpush.Message{
+			ID:    p.ID,
+			Title: clean(p.Title, titleRunes),
+			Body:  clean(p.Body, bodyRunes),
+			URL:   linkFor("/dashboard", p),
+			Badge: int(n.badge.Load()),
+			High:  p.Kind.WaitsOnUser() || p.Level == LevelUrgent,
+		})
 	}
 	if n.cfg.System == nil {
 		return

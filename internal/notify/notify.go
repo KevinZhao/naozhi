@@ -28,6 +28,7 @@ import (
 	"github.com/naozhi/naozhi/internal/osutil"
 	"github.com/naozhi/naozhi/internal/osutil/jsonfile"
 	"github.com/naozhi/naozhi/internal/planner/journal"
+	"github.com/naozhi/naozhi/internal/webpush"
 )
 
 // Version is the inbox.json / notify.json format this build reads and writes.
@@ -257,6 +258,10 @@ type Notifier struct {
 	upgraded *Item
 
 	browser atomic.Pointer[Browser]
+	webPush atomic.Pointer[func(webpush.Message)]
+	// badge mirrors countsLocked().Badge for deliver, which may run because
+	// something is stuck holding mu (WatchPeer).
+	badge atomic.Int64
 	// pausedUntil mirrors pushState.PausedUntil (Unix nanoseconds, 0 when
 	// not paused) for the peer watchdog, which must not wait on mu.
 	pausedUntil atomic.Int64
@@ -328,6 +333,7 @@ func New(cfg Config) *Notifier {
 	case out == jsonfile.Parsed:
 		n.items = f.Items
 		n.seedDismissed()
+		n.badge.Store(int64(n.countsLocked().Badge))
 	}
 	if st, out, err := jsonfile.Load[pushState](lay.PlannerPushStatePath(), jsonfile.Options{MaxBytes: maxBytes, Label: "push state"}); err == nil && out == jsonfile.Parsed && st.V <= Version {
 		n.st = st
@@ -369,6 +375,10 @@ func (n *Notifier) Close() {
 
 // SetBrowser binds the dashboard exit.
 func (n *Notifier) SetBrowser(b Browser) { n.browser.Store(&b) }
+
+// SetWebPush binds the exit to subscribed browsers (webpush.Service.Push),
+// which must not block.
+func (n *Notifier) SetWebPush(push func(webpush.Message)) { n.webPush.Store(&push) }
 
 // HandleDecisions registers fn for decision items whose Decision.Handler is
 // handler.
@@ -810,6 +820,7 @@ func (n *Notifier) saveLocked(now time.Time) {
 		}
 		return false
 	})
+	n.badge.Store(int64(n.countsLocked().Badge))
 	path := n.cfg.Layout.PlannerInboxPath()
 	if n.readOnly || path == "" {
 		return

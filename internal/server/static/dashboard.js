@@ -52,6 +52,7 @@ import { workbenchButtonHtml } from './workbench_panes.js';
 import { startSessionNotes } from './session_notes.js';
 import { mountAuthSettings } from './settings_auth.js';
 import './settings_devices.js';
+import './push.js';
 import { mountMemoryView, showMemoryView } from './memory_view.js';
 import {
   applyFeatureGates,
@@ -1589,7 +1590,8 @@ function renderSettingsView() {
   document.getElementById('settings-top').innerHTML = sysLinkHtml +
     '<section class="settings-sec"><h2>主题</h2>' +
       '<div class="settings-theme" id="settings-theme-group" role="group" aria-label="主题">' + themeBtns + '</div>' +
-    '</section>';
+    '</section>' +
+    '<section class="settings-sec" id="settings-push" hidden></section>';
   document.getElementById('settings-rest').innerHTML =
     '<section class="settings-sec" id="settings-devices" hidden></section>' +
     '<section class="settings-sec" id="settings-auth"></section>' +
@@ -1605,7 +1607,8 @@ function renderSettingsView() {
   });
   const sysBtn = document.getElementById('settings-open-system');
   if (sysBtn) sysBtn.addEventListener('click', function () { setActivityView('system'); });
-  // meetings.js fills #settings-meeting, settings_devices.js #settings-devices.
+  // meetings.js fills #settings-meeting, settings_devices.js #settings-devices,
+  // push.js #settings-push.
   nzBus.dispatchEvent(new CustomEvent('settings:rendered'));
 }
 

@@ -529,6 +529,7 @@ function startMockServer(overrides = {}) {
   let loginCalls = [];
   let devices = overrides.devices || [];
   const deviceCalls = [];
+  const pushCalls = [];
   let favoriteCalls = [];
   let authedCookies = new Set();
   // listSession lists key as a ready dashboard session, as a send or a
@@ -857,7 +858,7 @@ function startMockServer(overrides = {}) {
     }
     if (pathname === '/sw.js') {
       res.writeHead(200, { 'Content-Type': 'application/javascript' });
-      res.end('// mock sw');
+      res.end(overrides.push ? fs.readFileSync(path.join(__dirname, '../../internal/server/static/sw.js')) : '// mock sw');
       return;
     }
 
@@ -906,6 +907,21 @@ function startMockServer(overrides = {}) {
       devices = id === 'revoke-others' ? devices.filter((d) => d.current) : devices.filter((d) => d.id !== id);
       res.writeHead(overrides.deviceStatus || 200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(overrides.deviceStatus ? { error: 'iso 没能写入磁盘' } : { ok: true }));
+      return;
+    }
+
+    // Web Push: overrides.push is GET's answer ({key, eligible}, or {error,
+    // status}); pushCalls what the page asked for. It also turns the real
+    // service worker on.
+    if (overrides.push && pathname.startsWith(NZ_CONTRACT.API.push)) {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        const answer = req.method === 'GET' ? overrides.push : overrides.pushAnswer || { ok: true };
+        if (req.method !== 'GET') pushCalls.push([req.method, pathname, JSON.parse(body)]);
+        res.writeHead(answer.status || 200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(answer));
+      });
       return;
     }
 
@@ -1956,6 +1972,7 @@ function startMockServer(overrides = {}) {
         get deleteCalls() { return deleteCalls; },
         get loginCalls() { return loginCalls; },
         get deviceCalls() { return deviceCalls; },
+        get pushCalls() { return pushCalls; },
         get favoriteCalls() { return favoriteCalls; },
         get wsConnections() { return wsConnections; },
         get workflowCalls() { return workflowCalls; },

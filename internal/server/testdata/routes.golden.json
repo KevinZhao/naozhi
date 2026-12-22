@@ -395,6 +395,26 @@
     "handler_type": "*dashproject.Handlers"
   },
   {
+    "method": "GET",
+    "path": "/api/push",
+    "handler_type": "*push.Handler"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/push/subscription",
+    "handler_type": "*push.Handler"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/push/subscription",
+    "handler_type": "*push.Handler"
+  },
+  {
+    "method": "POST",
+    "path": "/api/push/test",
+    "handler_type": "*push.Handler"
+  },
+  {
     "method": "DELETE",
     "path": "/api/remote/{node}/{path...}",
     "handler_type": "*Server"

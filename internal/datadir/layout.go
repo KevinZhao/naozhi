@@ -133,6 +133,9 @@ func (l Layout) UISettingsPath() string { return l.Join("ui-settings.json") }
 // per signed-in device, by the hash of its cookie.
 func (l Layout) DevicesPath() string { return l.Join("devices.json") }
 
+// WebPushRoot holds the Web Push key and subscriptions (<root>/webpush).
+func (l Layout) WebPushRoot() string { return l.Join("webpush") }
+
 // UpdateSchedulePath is the auto-update checker's next check time
 // (<root>/update-check.json), kept so a restart does not start the interval
 // over.

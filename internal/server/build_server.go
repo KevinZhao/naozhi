@@ -18,6 +18,7 @@ import (
 	"github.com/naozhi/naozhi/internal/dashboard/ext/meetings"
 	"github.com/naozhi/naozhi/internal/dashboard/ext/memory"
 	dashplanner "github.com/naozhi/naozhi/internal/dashboard/ext/planner"
+	"github.com/naozhi/naozhi/internal/dashboard/ext/push"
 	"github.com/naozhi/naozhi/internal/dashboard/ext/uisettings"
 	"github.com/naozhi/naozhi/internal/dashboard/ext/workflows"
 	"github.com/naozhi/naozhi/internal/datadir"
@@ -127,6 +128,7 @@ func buildServerWithHandlers(opts ServerOptions) (*Server, *handlerSet) {
 		routerEvents:  opts.Relays.Router,
 		runTelemetry:  opts.Relays.RunTelemetry,
 		notify:        opts.Notify,
+		webPush:       opts.WebPush,
 		meetings:      opts.Meetings,
 		notes:         opts.Notes,
 		stateDir:      opts.StateDir,
@@ -180,6 +182,7 @@ func buildServerWithHandlers(opts ServerOptions) (*Server, *handlerSet) {
 		cronH:           buildCronHandlers(opts, claudeDir),
 		transcribeH:     buildTranscribeHandler(opts),
 		inboxH:          buildInboxHandler(opts),
+		pushH:           push.New(opts.WebPush, s.auth),
 		meetingsH:       meetings.New(opts.Meetings, nil),
 		tasksH:          buildTasksHandler(opts),
 		custodyH:        buildCustodyHandler(opts),

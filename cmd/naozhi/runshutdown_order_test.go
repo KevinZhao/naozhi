@@ -26,12 +26,13 @@ func TestRunShutdownSteps_PreservesContractOrder(t *testing.T) {
 		{name: "sysmgr", run: rec("sysmgr")},
 		{name: "scheduler", run: rec("scheduler")},
 		{name: "http-drain", run: rec("http-drain")},
+		{name: "webpush", run: rec("webpush")},
 		{name: "router", run: rec("router")},
 	}
 
 	ran := runShutdownSteps(steps)
 
-	want := []string{"sysmgr", "scheduler", "http-drain", "router"}
+	want := []string{"sysmgr", "scheduler", "http-drain", "webpush", "router"}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatalf("teardown call order = %v, want %v (sysmgr must stop before scheduler/router; router last)", calls, want)
 	}

@@ -67,7 +67,8 @@ import { sid } from './session_ident.js';
 import { eventHtml, leadingTimeDivider } from './event_render.js';
 import { dedupEarlierPage, hasMoreHeader } from './event_stream.js';
 import { renderMd, runPendingAsync } from './render_md.js';
-import { inbox, isLit, light, notifySupported, onInboxCount, onNotify, requestNotifyPermission, revealFocus } from './notify.js';
+import { inbox, isLit, light, notifySupported, onInboxCount, onNotify, revealFocus } from './notify.js';
+import { allowNotifications, preparePush } from './push.js';
 import { followWorkbenchSubject, noteWorkbenchEvent } from './workbench_panes.js';
 import { decisionActsHtml, decorateEvents, noteWorkspaces, paintSessionCards, refreshHealth, tidyEmpty, unitName, webLinkHtml, workspaceName } from './planner_cards.js';
 import { clearAck, clearPending, mountComposer, noteAck, notePlannerStatus, openPlannerSession, showPlannerHome, showPlannerLeft } from './planner_chat.js';
@@ -902,6 +903,7 @@ function onHostChanged() {
 // allowed or refused there is nothing to do here.
 function notifyToolHtml() {
   if (!notifySupported() || Notification.permission !== 'default') return '';
+  preparePush();
   return '<div class="pl-tool"><button type="button" class="pl-btn" data-action="planner-notify-perm">允许浏览器通知</button></div>';
 }
 
@@ -2021,7 +2023,7 @@ registerActions({
     paintOther();
   },
   'planner-notify-perm': async () => {
-    await requestNotifyPermission();
+    await allowNotifications();
     paintTools();
   },
   'planner-host': (el) => choosePlannerNode(el.value),

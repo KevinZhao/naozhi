@@ -36,6 +36,7 @@ import (
 	"github.com/naozhi/naozhi/internal/session"
 	"github.com/naozhi/naozhi/internal/sysession"
 	transcribepkg "github.com/naozhi/naozhi/internal/transcribe"
+	"github.com/naozhi/naozhi/internal/webpush"
 )
 
 // ServerOptions holds optional configuration for a Server.
@@ -147,6 +148,9 @@ type ServerOptions struct {
 	// Notify is the "等你" inbox /api/inbox serves; the server binds the
 	// Hub to it as its dashboard push exit. nil serves an empty inbox.
 	Notify *notify.Notifier
+	// WebPush is what /api/push registers browsers with; the server binds it
+	// to the login sessions. nil answers 503.
+	WebPush *webpush.Service
 	// Meetings is the meeting recorder /api/meetings serves
 	// (docs/rfc/meeting-notes.md); nil serves none.
 	Meetings *meeting.Manager

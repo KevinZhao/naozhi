@@ -6,6 +6,7 @@ import { NZ_CONTRACT } from './contract.js';
 import { esc, escAttr, fetchJSON, nzBus, showToast } from './nz_util.js';
 import { confirmDialog } from './utilities.js';
 import { formatAgoColloquial } from './cron_format.js';
+import { clearBadge } from './push.js';
 
 const API = NZ_CONTRACT.API;
 
@@ -60,10 +61,12 @@ async function signOut(b) {
       showToast(why || '登出失败（HTTP ' + r.status + '）', 'error', 6000);
       // Signed out all the same: the list would only answer 401.
       if (own) {
+        clearBadge();
         setTimeout(() => location.replace('/dashboard'), 6000);
         return;
       }
     } else if (own) {
+      clearBadge();
       location.replace('/dashboard');
       return;
     }

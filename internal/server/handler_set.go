@@ -43,6 +43,7 @@ import (
 	"github.com/naozhi/naozhi/internal/dashboard/ext/meetings"
 	"github.com/naozhi/naozhi/internal/dashboard/ext/memory"
 	dashplanner "github.com/naozhi/naozhi/internal/dashboard/ext/planner"
+	"github.com/naozhi/naozhi/internal/dashboard/ext/push"
 	"github.com/naozhi/naozhi/internal/dashboard/ext/scratch"
 	"github.com/naozhi/naozhi/internal/dashboard/ext/system"
 	"github.com/naozhi/naozhi/internal/dashboard/ext/tasks"
@@ -62,6 +63,7 @@ import (
 	"github.com/naozhi/naozhi/internal/session"
 	"github.com/naozhi/naozhi/internal/sysession"
 	"github.com/naozhi/naozhi/internal/turn"
+	"github.com/naozhi/naozhi/internal/webpush"
 )
 
 // handlerSet carries the dashboard handlers from construction to route
@@ -86,6 +88,7 @@ type handlerSet struct {
 	accessProfilesH *accessprofile.Handler
 	plannerH        *dashplanner.Handler
 	inboxH          *inbox.Handler
+	pushH           *push.Handler
 	meetingsH       *meetings.Handler
 	tasksH          *tasks.Handler
 	custodyH        *dashcustody.Handler
@@ -132,6 +135,8 @@ type wiring struct {
 	runTelemetry *runtelemetry.Relay
 	// notify is opts.Notify; buildDashboard binds the hub to it.
 	notify *notify.Notifier
+	// webPush is opts.WebPush; buildDashboard binds the login sessions to it.
+	webPush *webpush.Service
 	// meetings is the meeting recorder, bound to the Hub as its status exit.
 	meetings *meeting.Manager
 	// notes is opts.Notes; buildDashboard binds the hub to it.

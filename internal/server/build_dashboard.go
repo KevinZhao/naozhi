@@ -25,6 +25,14 @@ func (s *Server) buildDashboard(hs *handlerSet) {
 
 	s.hub = s.buildWSStack(hs.wiring)
 	s.auth.Devices.OnGone(func(_, owner string) { s.hub.CloseOwner(owner) })
+	if p := hs.wiring.webPush; p != nil {
+		s.auth.Devices.OnGone(func(id, _ string) { p.Drop(id) })
+		var live func(string) bool
+		if s.auth.DashboardToken != "" {
+			live = s.auth.Devices.Live
+		}
+		p.Bind(live)
+	}
 
 	hs.sendH = &SendHandler{
 		nodeAccess:   s.nodes,

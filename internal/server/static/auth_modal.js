@@ -37,6 +37,7 @@ async function saveToken() {
       wsm.disconnect();
       wsm.connect();
       shell.fetchSessions();
+      nzBus.dispatchEvent(new CustomEvent('auth:login'));
     } else if (r.status === 429) {
       // Rate-limited, token never compared: gate the input for Retry-After
       // (plain integer seconds) instead of inviting more 429s.
