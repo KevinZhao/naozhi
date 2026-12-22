@@ -399,7 +399,7 @@ function interruptSession() {
         const sel = window.getSelection();
         if (sel) { sel.removeAllRanges(); sel.addRange(range); }
       } catch (_) {}
-      perSession.drafts[selection.key] = lastText;
+      perSession.drafts[sid(selection.key, selection.node)] = lastText;
       delete perSession.lastSent[sid(selection.key, selection.node)];
     }
   }

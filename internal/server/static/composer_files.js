@@ -8,6 +8,7 @@ import { featureForCurrent } from './features.js';
 import { ICONS } from './icons.js';
 import { formatFileSize, getMsgValue, setMsgValue, showAuthModal } from './utilities.js';
 import { sid } from './session_ident.js';
+import { MAYBE_SENT, registerDrafts, takeMaybe } from './draft_store.js';
 
 // --- File handling ---
 //
@@ -522,16 +523,20 @@ function renderFilePreviews(tray = mainTray) {
 // session's draft and attachments come back with it and never ride along
 // with another session's send.
 
-// saveDraft keeps the selected session's unsent text for its return. It reads
+// ownerSid is the session the composer on screen belongs to, '' for none.
+const ownerSid = () => (selection.key && composer.owner?.key === selection.key ? sid(composer.owner.key, composer.owner.node) : '');
+
+// saveDraft keeps the shown session's unsent text for its return. It reads
 // the composer only while the chat view shows it: innerText of an element that
 // is not rendered is its textContent, which drops the line breaks of a
 // multi-line draft. Leaving chat saves it (setActivityView), and a read from
 // another view keeps that copy — the hidden composer cannot be edited.
 function saveDraft() {
-  if (!selection.key || ui.activeView !== 'chat') return;
+  const s = ownerSid();
+  if (!s || ui.activeView !== 'chat') return;
   const draft = getMsgValue(document.getElementById('msg-input'));
-  if (draft) perSession.drafts[selection.key] = draft;
-  else delete perSession.drafts[selection.key];
+  if (draft) perSession.drafts[s] = draft;
+  else delete perSession.drafts[s];
 }
 
 // stashComposer saves the selected session's draft and moves its attachments
@@ -542,11 +547,11 @@ function stashComposer() {
   saveDraft();
   const files = composer.pendingFiles;
   composer.pendingFiles = [];
-  if (!selection.key) {
+  const s = ownerSid();
+  if (!s) {
     files.forEach(f => { if (f.blobUrl) URL.revokeObjectURL(f.blobUrl); });
     return;
   }
-  const s = sid(selection.key, selection.node);
   if (files.length) perSession.files[s] = files;
   else delete perSession.files[s];
 }
@@ -555,12 +560,36 @@ function stashComposer() {
 // into the composer renderMainShell just built.
 function restoreComposer() {
   const s = sid(selection.key, selection.node);
+  composer.owner = { key: selection.key, node: selection.node };
   composer.pendingFiles = perSession.files[s] || [];
   delete perSession.files[s];
   const inp = document.getElementById('msg-input');
-  if (inp && perSession.drafts[selection.key]) setMsgValue(inp, perSession.drafts[selection.key]);
+  if (inp && perSession.drafts[s]) {
+    setMsgValue(inp, perSession.drafts[s]);
+    if (!composer.sending && takeMaybe('chat', s, perSession.drafts[s])) showToast(MAYBE_SENT, 'warning', 8000);
+  }
   renderFilePreviews();
 }
+
+for (const [s, text] of registerDrafts('chat', {
+  texts() {
+    saveDraft();
+    return Object.entries(perSession.drafts);
+  },
+  holds: () => composer.sending || !!composer.pendingFiles.length || !!Object.keys(perSession.files).length,
+  adopt(s, text) {
+    if (s === ownerSid()) return false;
+    if (text) perSession.drafts[s] = text;
+    else delete perSession.drafts[s];
+    return true;
+  },
+  forget(key, node) {
+    const s = sid(key, node);
+    delete perSession.drafts[s];
+    // Still on screen, its text is no longer anyone's draft.
+    if (ownerSid() === s) composer.owner = null;
+  },
+})) perSession.drafts[s] = text;
 
 // dropSentFiles removes the attachments a send took, from the composer and
 // from key's stash: the user may have switched sessions while it was out.

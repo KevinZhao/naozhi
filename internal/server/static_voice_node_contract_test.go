@@ -418,7 +418,7 @@ func TestDashboardJS_ErrorFrameNodeDisconnect(t *testing.T) {
 	// deselectNodeSession lives in system_view.js, which reads dashboard state
 	// from the state.js objects and imports its helpers.
 	for _, want := range []string{
-		"if (draft) perSession.drafts[selection.key] = draft;", // keep the operator's text
+		"if (draft) perSession.drafts[sid(selection.key, nodeID)] = draft;", // keep the operator's text
 		"selection.key = null;",
 		"main.innerHTML = mainEmptyHtml();",
 		"wireQuickAskInput();",

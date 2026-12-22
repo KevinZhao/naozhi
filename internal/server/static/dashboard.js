@@ -96,6 +96,7 @@ import { collectWorkspaceSessionIDs, fetchSessions, onSessionsApplied, originBad
 import { findDiscovered, isDiscoveredKey, matchProject, parseDiscoveredPid, sid } from './session_ident.js';
 import { ICONS } from './icons.js';
 import { initLightbox } from './lightbox.js';
+import './resume_state.js';
 import { initMemPopover } from './mem_popover.js';
 import { askAside, closeScratchDrawer, initAsideDrawer, promoteScratch } from './aside_drawer.js';
 import { onSessionsRefreshed, onWorkflowSessionSwitched, renderWorkflowPanel, workflowActions } from './workflow_view.js';

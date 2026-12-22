@@ -154,6 +154,8 @@ function linkFromHash() {
 }
 
 let hashLink = linkFromHash();
+// linkPending: the page was opened by a link not followed yet.
+export const linkPending = () => !!hashLink;
 onSessionsApplied(() => {
   if (!hashLink) return;
   follow(hashLink);

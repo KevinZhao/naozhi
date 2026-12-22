@@ -13,6 +13,7 @@ import { EVENT_DIVIDER_GAP_MS, getMsgValue, lastDividerTime, persistPending, rem
 import { discoveredKey, dropDiscovered, sid } from './session_ident.js';
 import { eventHtml } from './event_render.js';
 import { awaitPendingOrients, dropSentFiles, filesBlockSend, renderFilePreviews } from './composer_files.js';
+import { noteMaybe, saveDrafts, takeMaybe } from './draft_store.js';
 import { navSync } from './msg_nav.js';
 import { shell } from './shell.js';
 
@@ -187,6 +188,8 @@ async function sendMessage() {
   } finally {
     composer.sending = false;
     if (btn) btn.classList.remove('sending');
+    // A copy stored as the page was last hidden goes with what was sent.
+    saveDrafts();
   }
 }
 
@@ -308,7 +311,8 @@ function trySendViaWS(text, fileIDs, input) {
   // for the CLI to echo it back as a "user" event.
   renderOptimisticUserMsg(text, id);
   if (input) clearMsg(input);
-  delete perSession.drafts[selection.key];
+  delete perSession.drafts[sid(selection.key, selection.node)];
+  takeMaybe('chat', sid(selection.key, selection.node));
   clearPendingFiles();
   if (text) perSession.lastSent[sid(selection.key, selection.node)] = text;
   // Confirmed send: workspace/node/backend were consumed above, so rewrite
@@ -410,7 +414,7 @@ async function finishHttpSend(r, sentSid, text, target, sentFiles, sendId) {
   // the composer for another session.
   const onScreen = isSelected(target);
   if (onScreen) clearMsg(document.getElementById('msg-input'));
-  delete perSession.drafts[target.key];
+  delete perSession.drafts[sentSid];
   dropSentFiles(sentFiles, target.key, target.node);
   // Confirmed send: the pending maps were consumed in buildSendPayload;
   // rewrite the durable blob without this key, same as the WS path.
@@ -495,7 +499,9 @@ async function sendComposerTurn(targetKey, targetNode) {
     // image-only alike): a send_error for this turn can arrive over the WS
     // any time after the server has the request.
     perSession.httpSendPending.add(sentSid);
+    noteMaybe('chat', sentSid, text);
     const r = await fetch(NZ_CONTRACT.API.sessions_send, {method:'POST', headers, body: JSON.stringify(payload), signal: ctrl.signal});
+    takeMaybe('chat', sentSid);
     if (!r.ok) {
       restoreSpawnFields(targetKey, sendId);
       await handleSendRejected(r, sentSid, text, target, sentFiles);
@@ -528,7 +534,8 @@ function refillComposer(target, text) {
     if (input && !getMsgValue(input)) setMsgValue(input, text);
     return;
   }
-  if (!perSession.drafts[target.key]) perSession.drafts[target.key] = text;
+  const s = sid(target.key, target.node);
+  if (!perSession.drafts[s]) perSession.drafts[s] = text;
 }
 
 // refillUnsent puts the text of WS send id back into the composer when the

@@ -303,6 +303,11 @@ jobs:
       - name: Test the cron list merge
         run: node --test scripts/cron-state.test.mjs
 
+      # draft_store.js is a leaf too: what a page keeps for the next one, and
+      # two tabs over one store, run against a localStorage stub.
+      - name: Test the draft store
+        run: node --test scripts/draft-store.test.mjs
+
       # workflow_state.js is a leaf too: the workflow frames, HTTP answers and
       # Summary fallback of docs/rfc/workflow-dashboard.md §6.1, frame by frame.
       - name: Test the workflow store

@@ -368,7 +368,7 @@ function renderSystemView() {
 function deselectNodeSession(nodeID) {
   const inp = document.getElementById('msg-input');
   const draft = inp ? getMsgValue(inp) : '';
-  if (draft) perSession.drafts[selection.key] = draft;
+  if (draft) perSession.drafts[sid(selection.key, nodeID)] = draft;
   selection.key = null;
   const main = document.getElementById('main');
   if (main) {
