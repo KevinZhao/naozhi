@@ -1770,12 +1770,9 @@ wsm.connect();
     if (timers.discoveredPoll) { clearInterval(timers.discoveredPoll); timers.discoveredPoll = null; }
     if (timers.events) { clearInterval(timers.events); timers.events = null; }
     stopSidebarTimeTick();
-    // Also pause the WS keep-alive ping while the tab is hidden. The
-    // 30s app-level ping wakes the mobile radio every 30s for nothing —
-    // connection liveness is independently maintained by the server's
-    // protocol-level Ping/Pong (writePump, wsPingPeriod≈54s), so dropping the
-    // app ping loses no liveness detection. Re-armed in startPollers on resume.
-    if (wsm.pingTimer) wsm.cleanup();
+    // The server's protocol-level Ping/Pong keeps the hidden tab's socket;
+    // startPollers checks it on return.
+    wsm.rest();
   };
   const startPollers = () => {
     if (!timers.sessionPoll) {
@@ -1812,17 +1809,16 @@ wsm.connect();
       fetchEvents(false);
       timers.events = setInterval(() => fetchEvents(false), 1000);
     }
-    // Re-arm the WS ping we paused in stopPollers, but only when the
-    // socket is actually live — a dropped/offline socket has no ping to keep
-    // and will re-arm via auth_ok on reconnect.
-    if (!wsm.pingTimer && wsm.conn && wsm.conn.readyState === WebSocket.OPEN) {
-      wsm.startPing();
-    }
+    // The network may have changed meanwhile: check the socket, or redial now.
+    wsm.wake();
   };
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) stopPollers();
     else startPollers();
   });
+  window.addEventListener('online', () => { if (!document.hidden) wsm.wake(); });
+  // Back from the back/forward cache, whose pages lose their sockets.
+  window.addEventListener('pageshow', (e) => { if (e.persisted) wsm.wake(); });
 })();
 
 /*

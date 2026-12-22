@@ -258,13 +258,17 @@ export function markSendUnknown(id) {
   btn.type = 'button';
   btn.className = 'msg-retry-btn';
   btn.textContent = '重试';
-  btn.addEventListener('click', () => retryUnknownSend(id));
+  btn.addEventListener('click', () => {
+    btn.disabled = true;
+    retryUnknownSend(id).finally(() => { btn.disabled = false; });
+  });
   chip.appendChild(btn);
 }
 
 // retryUnknownSend sends id's frame again. The node answers a send_id it has
 // taken with that first answer, so the retry cannot start a second turn.
-function retryUnknownSend(id) {
+async function retryUnknownSend(id) {
+  await wsm.settled();
   const frame = sentRemoteFrames.get(id);
   if (!frame) { settleSend(id); return; }
   if (!wsm.isConnected() || !wsm.send(frame)) {
@@ -438,6 +442,10 @@ function armFallbackEventPoll() {
   }, 15000);
 }
 
+// SEND_TIMEOUT_MS bounds the POST: on a dead network it would otherwise hold
+// the composer's send gate for as long as the browser keeps the request.
+const SEND_TIMEOUT_MS = 30000;
+
 // sendComposerTurn is the gated half of sendMessage: the caller holds the
 // `composer.sending` gate for its whole duration. targetKey/targetNode are the session
 // the operator hit send on; a switch during the orient wait aborts the send
@@ -448,6 +456,9 @@ async function sendComposerTurn(targetKey, targetNode) {
   // ORIENT_MAX_WAIT_MS) so the rotated bytes land before we consume
   // file_ids. Silent by design — the user already clicked send.
   await awaitPendingOrients();
+  // The page just came back and its socket may be dead: a frame written into
+  // it would show as sent and never arrive.
+  await wsm.settled();
   if (!selection.key || selection.key !== targetKey || selection.node !== targetNode) return;
   // The composer stayed editable during the wait: re-read text/files so an
   // id-less upload dropped mid-wait doesn't silently vanish from fileIDs.
@@ -477,9 +488,11 @@ async function sendComposerTurn(targetKey, targetNode) {
   // session switch while the POST is out, so everything after the await acts
   // on the target, never on the live selection.
   const target = { key: targetKey, node: targetNode };
+  const sendId = newSendID();
+  const ctrl = new AbortController();
+  const deadline = setTimeout(() => ctrl.abort(), SEND_TIMEOUT_MS);
   try {
     const headers = { 'Content-Type': 'application/json' };
-    const sendId = newSendID();
     const payload = buildSendPayload(text, fileIDs, sendId);
 
     // Mark this tab as the originator BEFORE the request leaves (text or
@@ -487,7 +500,7 @@ async function sendComposerTurn(targetKey, targetNode) {
     // any time after the server has the request.
     perSession.httpSendPending.add(sentSid);
     noteMaybe('chat', sentSid, text);
-    const r = await fetch(NZ_CONTRACT.API.sessions_send, {method:'POST', headers, body: JSON.stringify(payload)});
+    const r = await fetch(NZ_CONTRACT.API.sessions_send, {method:'POST', headers, body: JSON.stringify(payload), signal: ctrl.signal});
     takeMaybe('chat', sentSid);
     if (!r.ok) {
       restoreSpawnFields(targetKey, sendId);
@@ -497,9 +510,13 @@ async function sendComposerTurn(targetKey, targetNode) {
     await finishHttpSend(r, sentSid, text, target, sentFiles, sendId);
   } catch (e) {
     perSession.httpSendPending.delete(sentSid);
+    restoreSpawnFields(targetKey, sendId);
     refillComposer(target, text);
     rollbackOptimisticRunning(targetKey, targetNode);
-    showNetworkError('发送消息', e);
+    if (ctrl.signal.aborted) showToast('没有等到回应，消息可能已经发出，请先看对话再发', 'warning', 8000);
+    else showNetworkError('发送消息', e);
+  } finally {
+    clearTimeout(deadline);
   }
 }
 
