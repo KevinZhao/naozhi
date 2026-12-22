@@ -266,7 +266,7 @@
 .session-runs-panel .srr-sub{font-size:var(--nz-fs-xs);color:var(--nz-text-mute);margin-top:3px;padding-left:18px;display:flex;gap:var(--nz-space-1);align-items:center;flex-wrap:wrap}
 .session-runs-panel .srr-sub .srr-sep{opacity:.5}
 .session-runs-panel .srp-empty{font-size:var(--nz-fs-sm);color:var(--nz-text-mute);padding:var(--nz-space-3) var(--nz-space-1);line-height:1.6}
-@media(max-width:768px){
+@media(max-width:768px),(max-width:1000px) and (max-height:500px) and (orientation:landscape) and (pointer:coarse){
   .session-runs-panel .srp-body{max-height:32vh}
   .session-runs-panel .srp-summary{min-height:44px}
   .session-runs-panel .srr-main{font-size:var(--nz-fs-sm);gap:var(--nz-space-2)}
@@ -316,7 +316,7 @@
 .ctr-detail .ctr-final-body.md p code,.ctr-detail .ctr-final-body.md li code{background:var(--nz-bg-1);border:1px solid var(--nz-border);border-radius:var(--nz-radius-xs);padding:0 4px}
 
 /* 移动端：屏小，detail 高度收紧到 50vh 防止占满整屏 */
-@media(max-width:768px){
+@media(max-width:768px),(max-width:1000px) and (max-height:500px) and (orientation:landscape) and (pointer:coarse){
   .ctr-detail{max-height:50vh;padding:10px 12px}
 }
 
@@ -601,7 +601,7 @@
 }
 
 /* Mobile polish for Cron cards + modal */
-@media(max-width:768px){
+@media(max-width:768px),(max-width:1000px) and (max-height:500px) and (orientation:landscape) and (pointer:coarse){
   .cron-detail-body{padding:12px}
   .cron-new-btn{min-height:40px}
   /* Bottom-sheet modal: cap height so textarea/lists stay scrollable above keyboard.

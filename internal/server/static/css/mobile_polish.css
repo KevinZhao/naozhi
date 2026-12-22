@@ -54,25 +54,10 @@
 
 /* ---- Track B: font-size floors to prevent iOS Safari auto-zoom on focus ---- */
 /* Any editable control needs >=16px computed font-size or Safari zooms in. */
-@media(max-width:768px){
+@media(max-width:768px),(max-width:1000px) and (max-height:500px) and (orientation:landscape) and (pointer:coarse){
   .freq-num,.freq-time,.freq-select{font-size:var(--nz-fs-md)}
   /* Todo chips / task metadata shouldn't overpower the message body on narrow screens. */
   .md-task-chip,.todo-chip{font-size:var(--nz-fs-sm);line-height:1.35}
-}
-
-/* ---- Track C: responsive breakpoints for landscape phones & small tablets ---- */
-/* iPhone landscape (844x390) and similar touch devices with limited vertical space
-   should use the same drawer UX as portrait phones. Adds to existing 768px rule,
-   does not override it. */
-@media (max-width: 950px) and (orientation: landscape) and (pointer: coarse){
-  .container{display:block;height:100%;overflow:hidden}
-  .sidebar{position:fixed;inset:0;width:100%!important;min-width:0;max-width:none;z-index:10;background:var(--nz-bg-0);transform:translateX(0);transition:transform .25s ease;border-right:none;overflow:hidden}
-  body.mobile-chat-view .sidebar{transform:translateX(-100%)}
-  body.mobile-list-view .sidebar{transform:translateX(0)}
-  .resizer{display:none}
-  .main{position:fixed;top:var(--vv-top,0);left:0;right:0;height:var(--vv-height,100dvh);width:100%;display:flex;flex-direction:column;z-index:5;overflow:hidden;padding-bottom:var(--nz-tabbar-h)}
-  .sidebar{top:var(--vv-top,0);height:var(--vv-height,100%);bottom:auto}
-  .btn-mobile-back{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:40px;height:40px;background:none;border:none;color:var(--nz-text-mute);font-size:var(--nz-fs-lg);cursor:pointer;padding:0;border-radius:var(--nz-radius-ms);-webkit-tap-highlight-color:transparent}
 }
 
 /* ---- Track D: badge colour tokens ---- */
@@ -191,7 +176,7 @@
 /* Phone breakpoint: match .fv-drawer's full-width treatment and apply the
    same safe-area handling the main .input-area uses so the composer doesn't
    disappear behind the notch / home indicator. */
-@media (max-width: 768px){
+@media(max-width:768px),(max-width:1000px) and (max-height:500px) and (orientation:landscape) and (pointer:coarse){
   /* top/height follow --vv-* like .main so the soft keyboard shrinks the
      drawer instead of covering .ad-input-area. */
   .aside-drawer{width:100%;max-width:100vw;border-left:none;top:var(--vv-top,0);height:var(--vv-height,100%);bottom:auto}
@@ -203,13 +188,6 @@
      under ≤768 and to min 44×44 under pointer:coarse. Mirror here so the
      send key on phones is the same size as the main composer's. */
   .aside-drawer .ad-send{width:40px;height:40px}
-}
-/* Landscape phones (769–950px, coarse pointer) are above the ≤768 breakpoint
-   but still get the soft keyboard; mirror the .main/.sidebar landscape block
-   so both drawers follow --vv-* there too. Sits after both drawers'
-   base rules so it wins the same-specificity cascade. */
-@media (max-width: 950px) and (orientation: landscape) and (pointer: coarse){
-  .fv-drawer,.aside-drawer{top:var(--vv-top,0);height:var(--vv-height,100%);bottom:auto}
 }
 @media (pointer: coarse){
   .aside-drawer .ad-send,.aside-drawer .ad-close,.aside-drawer .ad-save-btn{min-width:44px;min-height:44px}
@@ -269,7 +247,7 @@
    2) 提交按钮全宽（手机上拇指难以精准命中右下角小按钮）
    3) degraded 卡同样收紧，避免左侧 border + 内边距双重缩水可读区
    4) 防止长 label / 选项文本撑破 .ask-card 触发横向滚动 */
-@media(max-width:768px){
+@media(max-width:768px),(max-width:1000px) and (max-height:500px) and (orientation:landscape) and (pointer:coarse){
   .event.ask_question .ask-card{padding:10px 12px}
   .ask-q-group + .ask-q-group{margin-top:12px;padding-top:10px}
   .ask-submit-row{justify-content:stretch}

@@ -2,7 +2,7 @@
 // Layering: never import dashboard.js back; dashboard's module body runs
 // initSplitWidth().
 import { lsGet, lsRemove, lsSet } from './platform.js';
-import { stickEventsBottom } from './utilities.js';
+import { isMobile, stickEventsBottom } from './utilities.js';
 
 /* ===== Split-view docking (desktop only) =====
    The preview (#fv-drawer) and 追问 (#aside-drawer) panes used to overlay the
@@ -11,9 +11,9 @@ import { stickEventsBottom } from './utilities.js';
    transcript compresses into the remaining width and stays fully visible
    beside the pane. splitDock.enter/exit are called from the drawer
    open/close paths (openFilePreview / closeFilePreview / scratch showDrawer /
-   hideDrawer). Phone (≤768px) keeps the original full-width overlay — every
-   path here bails on a mobile viewport, and the CSS overrides are gated behind
-   the ≥769px breakpoint, so the two layouts never fight.
+   hideDrawer). Phone keeps the original full-width overlay — every
+   path here bails on a phone, and the CSS overrides are gated behind the
+   opposite condition, so the two layouts never fight.
 
    The "keep the transcript's latest progress visible" requirement is handled
    by capturing whether the events pane was bottom-anchored BEFORE the width
@@ -33,9 +33,6 @@ const MIN_MAIN = 420;
 // initSplitWidth(), which dashboard's module body runs.
 const dock = { hasCustomW: false };
 
-function isMobileVp() {
-  return window.matchMedia && window.matchMedia('(max-width: 768px)').matches;
-}
 // The pane defaults to HALF the dashboard width on PC. clampW still caps it
 // so the transcript keeps MIN_MAIN beside what sits left of it — on a narrow
 // desktop the "half" yields to that floor.
@@ -92,7 +89,7 @@ function preserveBottom(wasBottom) {
 }
 
 function enter() {
-  if (isMobileVp()) return;  // phone keeps the full-width overlay
+  if (isMobile()) return;  // phone keeps the full-width overlay
   if (document.body.classList.contains('nz-split-open')) return;
   const wasBottom = eventsAtBottom();
   // Refresh to half-width on open unless the user set a custom width — the
