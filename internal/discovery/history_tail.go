@@ -139,7 +139,8 @@ const tailBufPoolMax = 1024 * 1024
 // parseTailOpts does the reverse chunked read + parse, accumulating lines from
 // newest to oldest until `limit` entries are collected or the file head is
 // reached; with beforeMS > 0, entries at Time >= beforeMS are skipped without
-// counting. The result is reversed so callers see chronology.
+// counting and the read starts at tailStart instead of EOF. The result is
+// reversed so callers see chronology.
 //
 // One buffer holds the bytes still to parse at buf[start:stop]: each older
 // chunk is read in front of them at buf[start-chunk:start], so a line
@@ -147,7 +148,7 @@ const tailBufPoolMax = 1024 * 1024
 // (copying only the unparsed carry) when a long line uses up the room.
 // parseHistoryLine copies what it keeps out of the line, so the buffer is
 // reused.
-func parseTailOpts(ctx context.Context, f *os.File, size int64, beforeMS int64, limit int, opts tailOpts) ([]clievent.EventEntry, error) {
+func parseTailOpts(ctx context.Context, f io.ReaderAt, size int64, beforeMS int64, limit int, opts tailOpts) ([]clievent.EventEntry, error) {
 	// Over-collect slightly: assistant lines may contribute 0 text blocks
 	// (tool_use / thinking filtered out), so a small cushion avoids a
 	// second pass when the newest lines are tool-heavy.
@@ -164,17 +165,20 @@ func parseTailOpts(ctx context.Context, f *os.File, size int64, beforeMS int64, 
 	}()
 	buf := *bp
 
+	offset, queued := tailStart(ctx, f, size, beforeMS)
 	var (
 		entries = make([]clievent.EventEntry, 0, target)
-		offset  = size
 		// buf[start:stop] is the carry: the unterminated head fragment of a
 		// line whose start lives in an older chunk.
 		start, stop = len(buf), len(buf)
 	)
+	for i := len(queued) - 1; i >= 0; i-- {
+		entries = append(entries, queued[i])
+	}
 	// scanBudget bounds the bytes touched when stat.Size() lies (FUSE / /proc)
 	// or every line is rejected; normal paths stop via len(entries) >= target
 	// long before an unbounded loop could spin ~4M iterations.
-	scanBudget := size
+	scanBudget := offset
 	if scanBudget > maxTailReadBytes {
 		scanBudget = maxTailReadBytes
 	}
@@ -189,7 +193,9 @@ func parseTailOpts(ctx context.Context, f *os.File, size int64, beforeMS int64, 
 			return nil, err
 		}
 
-		chunkSize := int64(tailChunkSize)
+		// Chunk edges sit at whole chunks from EOF wherever the read starts:
+		// which lines just over maxCarryBytes are dropped depends on them.
+		chunkSize := tailChunkSize - (size-offset)%tailChunkSize
 		if offset < chunkSize {
 			chunkSize = offset
 		}
@@ -377,27 +383,44 @@ func peerHistoryEntry(line []byte, hl claudefs.Line, ts int64) (clievent.EventEn
 // tool_result screenshots, which a whole-file read would otherwise thumbnail
 // without bound.
 func parseHistoryLine(line []byte, beforeMS int64, toolImages bool) ([]clievent.EventEntry, bool) {
-	// Fast-negative byte gate; see userTypeGate.
-	isPeer := bytes.Contains(line, peerOriginGate) || bytes.Contains(line, peerOriginSpaced)
-	if !isPeer && !bytes.Contains(line, userTypeGate) && !bytes.Contains(line, userTypeGateSpaced) &&
-		!bytes.Contains(line, asstTypeGate) && !bytes.Contains(line, asstTypeGateSpaced) {
+	hl, ts, ok := decodeHistoryLine(line)
+	if !ok || (beforeMS > 0 && ts >= beforeMS) {
 		return nil, false
+	}
+	return historyLineEntries(line, hl, ts, toolImages)
+}
+
+// isPeerLine is the byte gate for lines that may carry a cross-session message.
+func isPeerLine(line []byte) bool {
+	return bytes.Contains(line, peerOriginGate) || bytes.Contains(line, peerOriginSpaced)
+}
+
+// decodeHistoryLine decodes a transcript line that can hold history entries
+// and its timestamp in unix ms. ok is false for any other line, a malformed
+// one and one without a usable timestamp.
+func decodeHistoryLine(line []byte) (hl claudefs.Line, ts int64, ok bool) {
+	// Fast-negative byte gate; see userTypeGate.
+	if !isPeerLine(line) && !bytes.Contains(line, userTypeGate) && !bytes.Contains(line, userTypeGateSpaced) &&
+		!bytes.Contains(line, asstTypeGate) && !bytes.Contains(line, asstTypeGateSpaced) {
+		return claudefs.Line{}, 0, false
 	}
 
-	var hl claudefs.Line
 	if err := json.Unmarshal(line, &hl); err != nil {
 		slog.Debug("skip malformed tail history line", "err", err)
-		return nil, false
+		return claudefs.Line{}, 0, false
 	}
-	ts := claudefs.TimestampMillis(hl.Timestamp)
+	ts = claudefs.TimestampMillis(hl.Timestamp)
 	// Drop records with a missing/unparseable timestamp: a Time=0 entry
 	// survives the strict-< pagination filter and pins the LoadBefore cursor
 	// at before=0, which degrades to a newest-tail read repeating seen
 	// entries. codexjsonl/kirojsonl drop ts<=0 for the same reason.
-	if ts <= 0 || (beforeMS > 0 && ts >= beforeMS) {
-		return nil, false
-	}
-	if isPeer {
+	return hl, ts, ts > 0
+}
+
+// historyLineEntries builds the entries of a line decodeHistoryLine accepted;
+// see parseHistoryLine for toolImages and ok.
+func historyLineEntries(line []byte, hl claudefs.Line, ts int64, toolImages bool) ([]clievent.EventEntry, bool) {
+	if isPeerLine(line) {
 		if e, ok := peerHistoryEntry(line, hl, ts); ok {
 			return []clievent.EventEntry{e}, true
 		}
