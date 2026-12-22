@@ -150,3 +150,19 @@ func TestConcurrentAppend(t *testing.T) {
 		t.Fatalf("read %d entries, want %d", len(got), writers*each)
 	}
 }
+
+// An entry of a Shanghai month's first hours, written while the process ran in
+// UTC, is in the file of the month before.
+func TestRead_AfterTimezoneChange(t *testing.T) {
+	j := openUTC(t)
+	shanghai := time.FixedZone("CST", 8*3600)
+	at := time.Date(2027, 1, 1, 3, 0, 0, 0, shanghai)
+	if err := j.Append(Entry{TS: at, Kind: KindNotify}); err != nil {
+		t.Fatal(err)
+	}
+	j.loc = shanghai
+	got, err := j.Read(time.Date(2027, 1, 1, 0, 0, 0, 0, shanghai), at.Add(time.Hour))
+	if err != nil || len(got) != 1 {
+		t.Fatalf("Read = %d entries, %v; want the one written before the change", len(got), err)
+	}
+}

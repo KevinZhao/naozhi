@@ -348,3 +348,11 @@ func backendsHaveHealthySibling(wrappers map[string]*cli.Wrapper, defaultID stri
 	}
 	return false
 }
+
+// useConfiguredTimezone makes cron.timezone the process's local time. The
+// push quiet hours, the daily caps, the morning brief, the scout and the
+// patrol all read local time, and a server's own zone is usually UTC. Call it
+// before the first goroutine starts: time.Local is not synchronised.
+func useConfiguredTimezone(cfg *config.Config) {
+	time.Local = cfg.ParseCronTimezone()
+}

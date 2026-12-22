@@ -258,7 +258,9 @@ cron:
   # next tick just makes that tick skip. Only stops a wedged CLI from holding
   # a slot forever.
   execution_timeout: "8h"
-  # IANA timezone for cron expressions; empty / "Local" = system local ($TZ).
+  # IANA timezone for cron expressions and every other local time: the push
+  # quiet hours (22:30-08:00), the morning brief, log timestamps. Empty /
+  # "Local" = system local ($TZ).
   timezone: "Asia/Shanghai"
   # Fallback IM target for jobs that turn on completion notifications without
   # a per-job target. Both fields required; leave empty to disable.
@@ -369,7 +371,7 @@ platforms:
 #     daily_usd: 100              # the whole machine
 #     warn_ratio: 0.8             # warn once a day per scope at this share
 #     action: block               # block | warn (warn never refuses)
-#     timezone: "Asia/Shanghai"   # the day starts at midnight here; default cron.timezone
+#     timezone: "Asia/Shanghai"   # the day starts at midnight here; default (and "Local") cron.timezone
 
 log:
   level: "info"

@@ -9,7 +9,8 @@ type CronConfig struct {
 	StorePath        string `yaml:"store_path"`
 	MaxJobs          int    `yaml:"max_jobs"`
 	ExecutionTimeout string `yaml:"execution_timeout"`
-	// Timezone is the IANA name (e.g. "Asia/Shanghai") for cron expressions.
+	// Timezone is the IANA name (e.g. "Asia/Shanghai") for cron expressions
+	// and, at startup, for the process's local time.
 	// Empty or "Local" uses local time (respects $TZ); "UTC" forces UTC.
 	Timezone string `yaml:"timezone"`
 	// NotifyDefault is the fallback IM target for jobs with Notify=true but no
