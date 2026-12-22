@@ -37,7 +37,7 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['pho
       const input = page.locator('#msg-input');
       await input.click();
       await input.pressSequentially('iso remote hello');
-      await page.keyboard.press('Enter');
+      await page.click('#btn-send');
 
       const conn = mock.wsConnections[mock.wsConnections.length - 1];
       await expect.poll(() => sendFrames(conn).length).toBe(1);
@@ -141,7 +141,7 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['pho
       const input = page.locator('#msg-input');
       await input.click();
       await input.pressSequentially('iso first');
-      await page.keyboard.press('Enter');
+      await page.click('#btn-send');
       const conn = mock.wsConnections[mock.wsConnections.length - 1];
       await expect.poll(() => sendFrames(conn).length).toBe(1);
       const first = sendFrames(conn)[0];
@@ -152,7 +152,7 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['pho
       await expect(page.locator(`#events-scroll .optimistic-msg[data-send-id="${first.id}"] .msg-unknown-chip`)).toBeVisible();
       await input.click();
       await input.pressSequentially('iso second');
-      await page.keyboard.press('Enter');
+      await page.click('#btn-send');
       await expect.poll(() => sendFrames(conn).length).toBe(2);
       const second = sendFrames(conn)[1];
       expect(second.send_id).not.toBe(first.send_id);

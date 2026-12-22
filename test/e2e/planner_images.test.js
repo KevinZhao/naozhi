@@ -78,7 +78,7 @@ for (const [name, viewport] of [['desktop', { width: 1440, height: 900 }], ['pho
       await page.fill('#pl-input', 'iso 看这张图');
       await expect(page.locator('#pl-input')).toBeInViewport();
       await page.screenshot({ path: test.info().outputPath('planner-images-composer-' + name + '.png') });
-      await page.press('#pl-input', 'Enter');
+      await page.click('#pl-send');
       await expect.poll(() => mock.plannerSendCalls).toEqual([{ text: 'iso 看这张图', file_ids: ['up-1'] }]);
       await expect(thumbs).toHaveCount(0);
 

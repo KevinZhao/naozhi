@@ -30,7 +30,7 @@ function mainEmptyHtml() {
     '<div class="nz-empty-title">问点什么？</div>' +
     '<form class="quick-ask-form" id="quick-ask-form">' +
       '<textarea id="quick-ask-input" class="quick-ask-input" rows="1" ' +
-        'placeholder="Enter 发送 · Shift+Enter 换行" autocomplete="off" spellcheck="false" ' +
+        'placeholder="Enter 发送 · Shift+Enter 换行" enterkeyhint="enter" autocomplete="off" spellcheck="false" ' +
         'aria-label="快速提问输入框"></textarea>' +
       '<button type="submit" class="quick-ask-send" aria-label="发送">' +
         '<svg viewBox="0 0 24 24" aria-hidden="true">' +
@@ -1139,7 +1139,17 @@ export function setActiveSessionCard(key, node) {
   return next;
 }
 
-export function getMsgValue(el) { return (el ? el.innerText : '').trim(); }
+// getMsgValue is the text of the chat's contenteditable box. Voice mode hides
+// it, and innerText of an unrendered box is its textContent, without the line
+// breaks: it is shown for the read.
+export function getMsgValue(el) {
+  if (!el) return '';
+  const hidden = !el.getClientRects().length;
+  if (hidden) el.style.display = 'block';
+  const text = el.innerText;
+  if (hidden) el.style.display = '';
+  return text.trim();
+}
 export function setMsgValue(el, v) { if (el) el.innerText = v; }
 
 // stickEventsBottom puts the events pane at its last bubble and has it follow
