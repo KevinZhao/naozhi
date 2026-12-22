@@ -101,6 +101,9 @@ type gzipResponseWriter struct {
 	useGzip     bool
 }
 
+// Unwrap lets http.ResponseController reach the connection's deadlines.
+func (g *gzipResponseWriter) Unwrap() http.ResponseWriter { return g.ResponseWriter }
+
 func (g *gzipResponseWriter) decide() {
 	if g.wroteHeader {
 		return

@@ -25,17 +25,17 @@ func TestTurnEndRefreshesLastActive(t *testing.T) {
 	}{
 		{"a turn the CLI started itself", func(t *testing.T, s *ManagedSession, proc *TestProcess) time.Time {
 			at := time.Now()
-			(&Router{}).resultFor(s)(clievent.SendResult{Text: "后台任务跑完了"})
+			(&Router{ss: newSessionTable()}).resultFor(s)(clievent.SendResult{Text: "后台任务跑完了"})
 			return at
 		}},
 		{"one that ended in an API error", func(t *testing.T, s *ManagedSession, proc *TestProcess) time.Time {
 			at := time.Now()
-			(&Router{}).resultFor(s)(clievent.SendResult{IsError: true})
+			(&Router{ss: newSessionTable()}).resultFor(s)(clievent.SendResult{IsError: true})
 			return at
 		}},
 		{"an aborted one", func(t *testing.T, s *ManagedSession, proc *TestProcess) time.Time {
 			at := time.Now()
-			(&Router{}).resultFor(s)(clievent.SendResult{Aborted: true})
+			(&Router{ss: newSessionTable()}).resultFor(s)(clievent.SendResult{Aborted: true})
 			return at
 		}},
 		{"a send's turn that failed", func(t *testing.T, s *ManagedSession, proc *TestProcess) time.Time {

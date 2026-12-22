@@ -5,22 +5,24 @@ package server
 import (
 	"log/slog"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/naozhi/naozhi/internal/cli/clievent"
 	"github.com/naozhi/naozhi/internal/session"
 	"github.com/naozhi/naozhi/internal/session/agentlink"
 	"github.com/naozhi/naozhi/internal/subagent"
-	"github.com/naozhi/naozhi/internal/wsproto"
 )
 
 // tailerRegistry is per-Hub and owns all active agentTailers. Installed via
 // Hub.InitAgentTailers() once the Hub is constructed (called from server.go).
 type tailerRegistry struct {
-	mu         sync.RWMutex
-	byTask     map[tailerKey]*agentTailer
+	mu     sync.RWMutex
+	byTask map[tailerKey]*agentTailer
+	// draining holds the closed tailers whose subscribers have not all got
+	// their last events yet; count covers them too.
+	draining   []*agentTailer
 	count      atomic.Int32
 	clientSubs map[*wsClient]map[tailerKey]struct{} // reverse index for client teardown
 	// allowedRoot, when set, confines the JSONL files a tailer may read; the
@@ -34,8 +36,10 @@ type tailerRegistry struct {
 	linkersMu sync.Mutex
 	linkers   map[agentlink.AgentLinker]struct{}
 
-	// One registry-level ticker drives every tailer's pollOnce. pollWG lets
-	// Shutdown block until the final iteration has released every t.reader.
+	// One registry-level goroutine drives every tailer's pollOnce and delivery.
+	// pollWG lets Shutdown block until its final iteration is over; pollWake
+	// asks it for a delivery pass now.
+	pollWake     chan struct{}
 	pollStop     chan struct{}
 	pollStopOnce sync.Once
 	pollOnce     sync.Once
@@ -54,6 +58,7 @@ func newTailerRegistry(allowedRoot string) *tailerRegistry {
 		clientSubs:  make(map[*wsClient]map[tailerKey]struct{}),
 		allowedRoot: allowedRoot,
 		linkers:     make(map[agentlink.AgentLinker]struct{}),
+		pollWake:    make(chan struct{}, 1),
 		pollStop:    make(chan struct{}),
 	}
 }
@@ -91,14 +96,17 @@ func (r *tailerRegistry) startCentralPoller() {
 	})
 }
 
-// pollLoop is the single timer goroutine that drives every active tailer's
-// pollOnce step. Iteration is serial — pollOnce is bounded and 50 per
-// 200 ms tick fits in budget; it also gives idle reaping one execution point.
+// pollLoop is the single goroutine that polls every live tailer each 200 ms
+// tick and delivers what they read, with extra delivery passes while a
+// subscriber is behind. Iteration is serial: pollOnce and deliverAll are
+// bounded and never wait for a client, and 50 tailers per tick fit in budget.
 func (r *tailerRegistry) pollLoop() {
 	defer r.pollWG.Done()
 	ticker := time.NewTicker(agentTailerPollInterval)
 	defer ticker.Stop()
-	// Scratch slice reused across ticks so the snapshot is alloc-free.
+	drain := time.NewTimer(agentTailerDrainInterval)
+	defer drain.Stop()
+	// Scratch slice reused across passes so the snapshot is alloc-free.
 	scratch := make([]*agentTailer, 0, agentTailerMax)
 	for {
 		select {
@@ -107,15 +115,42 @@ func (r *tailerRegistry) pollLoop() {
 		case <-ticker.C:
 			scratch = r.snapshotTailers(scratch[:0])
 			for _, t := range scratch {
-				if !t.pollOnce() {
-					// Idle reap or already closed; closeTask already removed t from byTask.
-				}
+				// False is an idle reap or an already closed tailer; closeTask
+				// has removed it from byTask.
+				t.pollOnce()
 			}
-			// Drop references between ticks so a closed tailer is GC-eligible
-			// immediately instead of pinned by scratch.
-			clear(scratch)
+		case <-r.pollWake:
+		case <-drain.C:
+		}
+		if scratch = r.snapshotDeliveries(scratch[:0]); r.deliverAll(scratch) {
+			drain.Reset(agentTailerDrainInterval)
+		}
+		// Drop references between passes so a closed tailer is GC-eligible
+		// immediately instead of pinned by scratch.
+		clear(scratch[:cap(scratch)])
+	}
+}
+
+// wake asks pollLoop for a delivery pass now instead of at its next tick.
+func (r *tailerRegistry) wake() {
+	select {
+	case r.pollWake <- struct{}{}:
+	default:
+	}
+}
+
+// deliverAll runs one delivery pass over tailers and reports whether another
+// should follow soon. Only pollLoop calls it.
+func (r *tailerRegistry) deliverAll(tailers []*agentTailer) (pending bool) {
+	budget := agentTailerPassBytes
+	for _, t := range tailers {
+		more, finished := t.deliver(&budget)
+		pending = pending || more
+		if finished {
+			r.release(t)
 		}
 	}
+	return pending
 }
 
 // snapshotTailers copies the current set of live tailers into dst (truncated
@@ -125,6 +160,20 @@ func (r *tailerRegistry) snapshotTailers(dst []*agentTailer) []*agentTailer {
 	defer r.mu.RUnlock()
 	for _, t := range r.byTask {
 		dst = append(dst, t)
+	}
+	return dst
+}
+
+// snapshotDeliveries is snapshotTailers for a delivery pass: the draining
+// tailers, which are on their way out, then the live ones someone watches.
+func (r *tailerRegistry) snapshotDeliveries(dst []*agentTailer) []*agentTailer {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	dst = append(dst, r.draining...)
+	for _, t := range r.byTask {
+		if t.refCount.Load() > 0 {
+			dst = append(dst, t)
+		}
 	}
 	return dst
 }
@@ -241,8 +290,7 @@ func (r *tailerRegistry) ensureTailer(key, taskID, toolUseID, jsonlPath string, 
 		reader:     reader,
 		done:       done,
 		reg:        r,
-		stopCh:     make(chan struct{}),
-		subs:       make(map[*wsClient]struct{}),
+		subs:       make(map[*wsClient]*tailSub),
 		lastActive: time.Now(),
 	}
 	r.byTask[tk] = t
@@ -251,9 +299,10 @@ func (r *tailerRegistry) ensureTailer(key, taskID, toolUseID, jsonlPath string, 
 	return t, true
 }
 
-// attach adds a client to the tailer and flushes buffered events to them.
-// Called by agent_subscribe handler after ensureTailer returns a live tailer.
-// Returns false when the tailer has already closed (stale subscribe).
+// attach subscribes a client to the tailer from the transcript's start; the
+// poll goroutine delivers. Called by agent_subscribe handler after ensureTailer
+// returns a live tailer. Returns false when the tailer has already closed
+// (stale subscribe).
 func (r *tailerRegistry) attach(tk tailerKey, c *wsClient) bool {
 	r.mu.Lock()
 	t, ok := r.byTask[tk]
@@ -265,68 +314,54 @@ func (r *tailerRegistry) attach(tk tailerKey, c *wsClient) bool {
 		}
 		subs[tk] = struct{}{}
 	}
+	stale := r.drainingLocked(tk)
 	r.mu.Unlock()
 	if !ok {
 		return false
 	}
-
-	t.mu.Lock()
-	if t.closed {
-		t.mu.Unlock()
-		return false
+	// The task's earlier tailer may still be draining to c: its events and
+	// agent_done must not mix with this subscription's.
+	r.unsubscribe(c, stale)
+	if t.subscribe(c) {
+		r.wake()
+		return true
 	}
-	// attach/detachClient race guard: writePump may have already run the
-	// one-and-only detachClient; re-inserting the dead client would pin it in
-	// t.subs forever (refCount stuck at 1). c.done is observed under t.mu, so
-	// if it is closed we bail and roll back the clientSubs entry (#2259).
-	select {
-	case <-c.done:
-		t.mu.Unlock()
-		r.mu.Lock()
-		if subs, found := r.clientSubs[c]; found {
-			delete(subs, tk)
-			if len(subs) == 0 {
-				delete(r.clientSubs, c)
-			}
+	r.mu.Lock()
+	r.forgetLocked(tk, c)
+	r.mu.Unlock()
+	return false
+}
+
+// forgetLocked drops (tk, c) from the client index. Caller must hold r.mu.
+func (r *tailerRegistry) forgetLocked(tk tailerKey, c *wsClient) {
+	if subs, ok := r.clientSubs[c]; ok {
+		delete(subs, tk)
+		if len(subs) == 0 {
+			delete(r.clientSubs, c)
 		}
-		r.mu.Unlock()
-		return false
-	default:
 	}
-	if _, exists := t.subs[c]; !exists {
-		t.subs[c] = struct{}{}
-		t.refCount.Add(1)
-	}
-	// Snapshot the ring so the replay below runs lock-free; meta is
-	// snapshotted too so the late-meta nudge stays correct.
-	var buffered []clievent.EventEntry
-	if len(t.buffered) > 0 {
-		buffered = append(make([]clievent.EventEntry, 0, len(t.buffered)), t.buffered...)
-	}
-	meta := t.meta
-	t.mu.Unlock()
+}
 
-	// Replay outside the lock so a slow client cannot stall other
-	// subscribers.
-	for i := range buffered {
-		e := buffered[i]
-		c.SendJSON(wsproto.NewAgentEvent(wsproto.AgentEvent{
-
-			Key:    t.key,
-			TaskID: t.taskID,
-			Event:  &e,
-		}))
+// drainingLocked returns tk's closed tailers that still drain. Caller must
+// hold r.mu.
+func (r *tailerRegistry) drainingLocked(tk tailerKey) []*agentTailer {
+	var out []*agentTailer
+	for _, t := range r.draining {
+		if t.key == tk.key && t.taskID == tk.taskID {
+			out = append(out, t)
+		}
 	}
-	if meta.ToolUses > 0 || meta.DurationMS > 0 || meta.LastTool != "" {
-		m := meta
-		c.SendJSON(wsproto.NewAgentMeta(wsproto.AgentMeta{
+	return out
+}
 
-			Key:       t.key,
-			TaskID:    t.taskID,
-			AgentMeta: &m,
-		}))
+// unsubscribe removes c from tailers, releasing the closed ones it leaves
+// with nobody to drain. Called without r.mu.
+func (r *tailerRegistry) unsubscribe(c *wsClient, tailers []*agentTailer) {
+	for _, t := range tailers {
+		if t.unsubscribe(c) {
+			r.release(t)
+		}
 	}
-	return true
 }
 
 // detach removes a client from a specific tailer. A refCount drop to zero
@@ -334,23 +369,13 @@ func (r *tailerRegistry) attach(tk tailerKey, c *wsClient) bool {
 // task_done can still fire agent_done to any rejoining subscribers.
 func (r *tailerRegistry) detach(tk tailerKey, c *wsClient) {
 	r.mu.Lock()
-	t := r.byTask[tk]
-	if subs, ok := r.clientSubs[c]; ok {
-		delete(subs, tk)
-		if len(subs) == 0 {
-			delete(r.clientSubs, c)
-		}
+	targets := r.drainingLocked(tk)
+	if t := r.byTask[tk]; t != nil {
+		targets = append(targets, t)
 	}
+	r.forgetLocked(tk, c)
 	r.mu.Unlock()
-	if t == nil {
-		return
-	}
-	t.mu.Lock()
-	if _, ok := t.subs[c]; ok {
-		delete(t.subs, c)
-		t.refCount.Add(-1)
-	}
-	t.mu.Unlock()
+	r.unsubscribe(c, targets)
 }
 
 // detachClient removes `c` from every tailer it subscribed to. Called from
@@ -363,47 +388,61 @@ func (r *tailerRegistry) detachClient(c *wsClient) {
 		return
 	}
 	delete(r.clientSubs, c)
-	targets := make([]*agentTailer, 0, len(subs))
+	targets := slices.Clone(r.draining)
 	for k := range subs {
 		if t, ok := r.byTask[k]; ok {
 			targets = append(targets, t)
 		}
 	}
 	r.mu.Unlock()
-	for _, t := range targets {
-		t.mu.Lock()
-		if _, ok := t.subs[c]; ok {
-			delete(t.subs, c)
-			t.refCount.Add(-1)
-		}
-		t.mu.Unlock()
-	}
+	r.unsubscribe(c, targets)
 }
 
-// closeTask stops the tailer for (key, taskID) and fires agent_done to any
-// remaining subscribers. Called by the Linker's task_done forwarder or by
-// the idle sweep path. Status: "completed"|"error".
+// closeTask ends the tailer for (key, taskID): no one can attach to it any
+// more, and each remaining subscriber gets agent_done after its last event.
+// Called by the Linker's task_done forwarder, by a settled workflow agent or
+// by the idle sweep path. Status: "completed"|"error"|"stopped".
 func (r *tailerRegistry) closeTask(key, taskID, status string) {
 	tk := tailerKey{key, taskID}
 	r.mu.Lock()
 	t, ok := r.byTask[tk]
 	if ok {
 		delete(r.byTask, tk)
-		r.count.Add(-1)
+		r.draining = append(r.draining, t)
 	}
 	r.mu.Unlock()
 	if !ok {
 		return
 	}
-	t.finalize(status)
+	if t.finalize(status) {
+		r.release(t)
+		return
+	}
+	r.wake()
 }
 
-// Shutdown stops every tailer the registry owns. Called by Hub.Shutdown.
-// Blocks until the central pollLoop goroutine has returned so Hub teardown
-// cannot race the final pollOnce iteration.
-func (r *tailerRegistry) Shutdown() {
+// release ends a closed tailer and gives its slot back; a second call is a
+// no-op.
+func (r *tailerRegistry) release(t *agentTailer) {
 	r.mu.Lock()
-	tailers := make([]*agentTailer, 0, len(r.byTask))
+	if i := slices.Index(r.draining, t); i >= 0 {
+		r.draining = slices.Delete(r.draining, i, i+1)
+		r.count.Add(-1)
+	}
+	r.mu.Unlock()
+	t.release()
+}
+
+// Shutdown stops every tailer the registry owns, dropping whatever its
+// subscribers had left to read. Called by Hub.Shutdown, which has closed their
+// connections. Blocks until pollLoop has returned so Hub teardown cannot race
+// its final iteration.
+func (r *tailerRegistry) Shutdown() {
+	r.stopCentralPoller()
+	r.pollWG.Wait()
+	r.mu.Lock()
+	tailers := r.draining
+	r.draining = nil
 	for _, t := range r.byTask {
 		tailers = append(tailers, t)
 	}
@@ -412,10 +451,8 @@ func (r *tailerRegistry) Shutdown() {
 	r.count.Store(0)
 	r.mu.Unlock()
 	for _, t := range tailers {
-		t.finalize("shutdown")
+		t.release()
 	}
-	r.stopCentralPoller()
-	r.pollWG.Wait()
 }
 
 // stopCentralPoller signals the central pollLoop goroutine to exit. Safe to

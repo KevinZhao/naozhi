@@ -63,6 +63,10 @@ type scanned struct {
 	idx  map[string]int
 	// mtime stands in for the time of a line that carries none.
 	mtime time.Time
+	// cwd is the last line's cwd recorded, cwdRaw the bytes a line carrying
+	// it again has.
+	cwd    string
+	cwdRaw []byte
 }
 
 func newScanned() *scanned { return &scanned{idx: map[string]int{}} }
@@ -119,23 +123,24 @@ func (s *scanned) scan(path string) bool {
 		return true
 	}
 	br := bufio.NewReaderSize(f, 64<<10)
+	var buf []byte
 	for {
-		line, n, complete := readLine(br, maxTranscriptLine)
+		line, n, complete := readLine(br, buf[:0], maxTranscriptLine)
 		if !complete {
 			return true
 		}
 		s.off += n
 		if line != nil {
-			s.line(line)
+			s.line(line) // keeps none of line's bytes
+			buf = line
 		}
 	}
 }
 
-// readLine reads one line ending in '\n': n is its length, line nil when it
-// is longer than limit; complete is false at the end of the file before a
-// '\n' (a line still being written, or none).
-func readLine(br *bufio.Reader, limit int) (line []byte, n int64, complete bool) {
-	var buf []byte
+// readLine reads one line ending in '\n' into buf, grown as needed: n is its
+// length, line nil when it is longer than limit; complete is false at the
+// end of the file before a '\n' (a line still being written, or none).
+func readLine(br *bufio.Reader, buf []byte, limit int) (line []byte, n int64, complete bool) {
 	over := false
 	for {
 		frag, err := br.ReadSlice('\n')
@@ -165,11 +170,15 @@ var (
 	toolUseKey = []byte(`"tool_use"`)
 )
 
+// line records the directories of one line. Most lines of a transcript only
+// repeat the last cwd: those are told by their bytes and not decoded.
 func (s *scanned) line(line []byte) {
-	hasCwd := bytes.Contains(line, cwdKey)
 	hasTool := bytes.Contains(line, toolUseKey)
-	if !hasCwd && !hasTool {
-		return
+	if !hasTool {
+		n := bytes.Count(line, cwdKey)
+		if n == 0 || n == 1 && s.cwd != "" && bytes.Contains(line, s.cwdRaw) {
+			return
+		}
 	}
 	var v struct {
 		Cwd       string `json:"cwd"`
@@ -183,6 +192,11 @@ func (s *scanned) line(line []byte) {
 	}
 	if filepath.IsAbs(v.Cwd) {
 		s.add(dirSeen{dir: v.Cwd, cwd: true})
+		if v.Cwd != s.cwd {
+			// Encoded, so that only a line whose cwd decodes to it matches.
+			raw, _ := json.Marshal(v.Cwd)
+			s.cwd, s.cwdRaw = v.Cwd, append(slices.Clone(cwdKey), raw...)
+		}
 	}
 	if !hasTool || len(v.Message.Content) == 0 || v.Message.Content[0] != '[' {
 		return

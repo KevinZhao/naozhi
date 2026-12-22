@@ -2,7 +2,6 @@ package feishu
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -38,7 +37,7 @@ func TestRemoveReaction_RetainsCacheOnFailure(t *testing.T) {
 			setup: func(t *testing.T, f *Feishu) *httptest.Server {
 				// Trip the token circuit breaker so getAccessToken returns the
 				// cached error without any network call.
-				f.tokenLastFailed = errors.New("app_secret revoked")
+				f.tokenLastFailed = &APIError{Code: 10014, Msg: "app secret invalid", Op: "token"}
 				f.tokenLastFailAt = time.Now()
 				return nil
 			},

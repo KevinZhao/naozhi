@@ -35,6 +35,49 @@ not json "cwd":
 	}
 }
 
+// Lines that only repeat the last cwd cost no decode and no buffer of their
+// own: reading a transcript allocates by the directories in it, not by its
+// lines.
+func TestTranscriptRepeatedCwdAllocs(t *testing.T) {
+	const lines = 2000
+	p := filepath.Join(t.TempDir(), "s.jsonl")
+	line := `{"type":"user","cwd":"/r","message":{"content":"` + strings.Repeat("x", 500) + `"}}` + "\n"
+	if err := os.WriteFile(p, []byte(strings.Repeat(line, lines)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var c *TranscriptDirs
+	var got []dirSeen
+	if n := testing.AllocsPerRun(5, func() { got = c.read(p) }); n > lines/10 {
+		t.Errorf("%v allocations reading %d lines of one cwd", n, lines)
+	}
+	if !slices.Equal(dirsOf(got), []string{"/r"}) {
+		t.Fatalf("read = %v", got)
+	}
+}
+
+// A line is passed over only when its one cwd is the last recorded: another
+// directory below or above it, the line's own next to a nested repeat, one
+// JSON escapes and a Bash command in a line of the same cwd are all seen.
+func TestTranscriptRepeatedCwdKeepsNew(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "s.jsonl")
+	body := `{"cwd":"/r"}
+{"cwd":"/r/sub"}
+{"cwd":"/r"}
+{"toolUseResult":{"cwd":"/r"},"cwd":"/own"}
+{"cwd":"/q\"x"}
+{"cwd":"/q\"x"}
+{"cwd":"/q\"y"}
+{"cwd":"/r"}
+` + bashLine("/r", "cd /w/cmd && ls")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"/r", "/r/sub", "/own", `/q"x`, `/q"y`, "/w/cmd"}
+	if got := dirsOf(NewTranscriptDirs().read(p)); !slices.Equal(got, want) {
+		t.Fatalf("read = %v, want %v", got, want)
+	}
+}
+
 func dirsOf(ds []dirSeen) []string {
 	var out []string
 	for _, d := range ds {

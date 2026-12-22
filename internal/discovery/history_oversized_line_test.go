@@ -139,9 +139,9 @@ func TestExtractFirstPrompt_OversizedFirstLine(t *testing.T) {
 	}
 	_, jsonlPath := makeSessionJSONL(t, claudeDir, "-home-user-proj2", "33333333-3333-3333-3333-333333333333", lines)
 
-	got := extractFirstPrompt(jsonlPath)
-	if !strings.Contains(got, "the real first prompt") {
-		t.Errorf("extractFirstPrompt should skip oversized line and find the next prompt; got %q", got)
+	got, err := extractFirstPrompt(jsonlPath)
+	if err != nil || !strings.Contains(got, "the real first prompt") {
+		t.Errorf("extractFirstPrompt should skip oversized line and find the next prompt; got %q, %v", got, err)
 	}
 }
 
@@ -225,7 +225,7 @@ func TestExtractFirstPrompt_BudgetExhausted(t *testing.T) {
 	lines = append(lines, userJSONLLine("user", "prompt beyond the budget"))
 	_, jsonlPath := makeSessionJSONL(t, claudeDir, "-budget", "55555555-5555-5555-5555-555555555555", lines)
 
-	if got := extractFirstPrompt(jsonlPath); got != "" {
-		t.Errorf("expected empty prompt once scan budget is exhausted, got %q", got)
+	if got, err := extractFirstPrompt(jsonlPath); got != "" || err != nil {
+		t.Errorf("expected empty prompt once scan budget is exhausted, got %q, %v", got, err)
 	}
 }

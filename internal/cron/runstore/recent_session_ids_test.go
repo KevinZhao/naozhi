@@ -1,30 +1,32 @@
 package runstore
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
 
 // TestRunStore_RecentSessionIDs_WarmCache covers the cache-warm fast path
-// added by R20260527-PERF-6 (#1285). After Append populates the head ring
-// every SessionID seeded into a CronRun must surface in the returned slice
-// in newest-first order, and rows with empty SessionID must be omitted.
+// (#1285): once List has warmed the ring from disk, every non-empty SessionID
+// comes back newest first and runs without one are omitted.
 func TestRunStore_RecentSessionIDs_WarmCache(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, 200, 30*24*time.Hour)
 	jobID := mustGenerateID()
 
 	now := time.Now()
-	r1 := makeRun(jobID, now.Add(-3*time.Second))
-	r1.SessionID = "sess-oldest"
-	s.Append(r1)
-	r2 := makeRun(jobID, now.Add(-2*time.Second))
-	r2.SessionID = "" // intentionally empty — must be filtered
-	s.Append(r2)
-	r3 := makeRun(jobID, now.Add(-1*time.Second))
-	r3.SessionID = "sess-newest"
-	s.Append(r3)
+	for i, sid := range []string{"sess-oldest", "", "sess-newest"} {
+		r := makeRun(jobID, now.Add(time.Duration(i-3)*time.Second))
+		r.SessionID = sid
+		s.Append(r)
+		// The disk scan orders by mtime and breaks ties by the random run ID;
+		// appends this close together can share one mtime tick.
+		path := filepath.Join(s.Dir(), jobID, r.RunID+".json")
+		if err := os.Chtimes(path, r.EndedAt, r.EndedAt); err != nil {
+			t.Fatalf("Chtimes: %v", err)
+		}
+	}
 
 	// Prime the cache via List so the entry is warm before RecentSessionIDs
 	// hits the fast path.
@@ -34,7 +36,6 @@ func TestRunStore_RecentSessionIDs_WarmCache(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("RecentSessionIDs len=%d want 2: %v", len(got), got)
 	}
-	// Newest-first ordering: cacheHeadPush prepends so r3 is at index 0.
 	if got[0] != "sess-newest" || got[1] != "sess-oldest" {
 		t.Fatalf("RecentSessionIDs order = %v want [sess-newest sess-oldest]", got)
 	}

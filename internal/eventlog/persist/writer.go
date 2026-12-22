@@ -158,6 +158,7 @@ type perKeyWriter struct {
 
 	nextSeq              uint64
 	bytes                int64
+	rotateAt             int64             // size below which the next rotate check is skipped
 	pendingIdx           []schema.IdxEntry // buffered until fsync time
 	idxScratch           []schema.IdxEntry // selectForIdx scratch, reused across flushes
 	entriesSinceIdxWrite int

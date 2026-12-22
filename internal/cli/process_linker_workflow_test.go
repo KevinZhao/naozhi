@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -75,7 +76,7 @@ func TestLinkerSkipsTaskType(t *testing.T) {
 	}
 }
 
-func TestInjectHistory_WorkflowTasksNotResolved(t *testing.T) {
+func TestInjectHistory_TasksWithoutTranscriptNotResolved(t *testing.T) {
 	t.Parallel()
 	p := linkerTestProcess(t)
 	entries := []clievent.EventEntry{
@@ -93,8 +94,10 @@ func TestInjectHistory_WorkflowTasksNotResolved(t *testing.T) {
 		{Type: clievent.KindTaskStart, TaskID: "a1b2c3d4e", ToolUseID: "toolu_a", TaskType: "local_agent", Time: 6},
 		// Orphan agent progress still resolves.
 		{Type: clievent.KindTaskProgress, TaskID: "a9z8y7x6w", Time: 7},
-		// local_bash task_start keeps today's behaviour (resolves, tombstones).
+		// A Bash task has no transcript either: neither its task_start nor
+		// the untyped progress row after it resolves.
 		{Type: clievent.KindTaskStart, TaskID: "b00000001", ToolUseID: "toolu_b", TaskType: "local_bash", Time: 8},
+		{Type: clievent.KindTaskProgress, TaskID: "b00000001", ToolUseID: "toolu_b", Time: 9},
 	}
 	// Legacy history: > 500 orphan progress rows of a workflow whose task_start
 	// left the persisted window, no TaskType on any of them.
@@ -105,7 +108,7 @@ func TestInjectHistory_WorkflowTasksNotResolved(t *testing.T) {
 
 	for id, want := range map[string]bool{
 		"w113pvmto": false, "tagged-wf": false, "wq7r3t9k2": false,
-		"wabcdefgh": true, "a1b2c3d4e": true, "a9z8y7x6w": true, "b00000001": true,
+		"wabcdefgh": true, "a1b2c3d4e": true, "a9z8y7x6w": true, "b00000001": false,
 	} {
 		if got := resolveKicked(p, id); got != want {
 			t.Errorf("task %s: Resolve dispatched = %v, want %v", id, got, want)
@@ -113,6 +116,37 @@ func TestInjectHistory_WorkflowTasksNotResolved(t *testing.T) {
 	}
 	if _, ok := p.linker.Query("wq7r3t9k2"); ok {
 		t.Error("legacy workflow orphan left a linker entry (tombstone)")
+	}
+}
+
+// A reattached session's window can hold dozens of finished Bash tasks. None
+// takes a resolve slot, so an agent that starts live right after the replay
+// has the pool to itself.
+func TestInjectHistory_BashTasksLeaveTheResolvePoolFree(t *testing.T) {
+	t.Parallel()
+	p := linkerTestProcess(t)
+	var ids []string
+	var entries []clievent.EventEntry
+	for i := range 53 {
+		id := fmt.Sprintf("b%08d", i)
+		ids = append(ids, id)
+		entries = append(entries, clievent.EventEntry{Type: clievent.KindTaskStart, TaskID: id,
+			ToolUseID: "toolu_" + id, TaskType: "local_bash", Summary: "npm test", Time: int64(i + 1)})
+	}
+	p.InjectHistory(entries)
+	p.notifyLinker(decodeOne(t, agentTaskStartedLine), time.Now().UnixMilli(), false)
+
+	var dispatched int
+	for _, id := range ids {
+		if resolveKicked(p, id) {
+			dispatched++
+		}
+	}
+	if dispatched != 0 {
+		t.Errorf("%d of %d finished Bash tasks dispatched a Resolve, want 0", dispatched, len(ids))
+	}
+	if !resolveKicked(p, "a7k2m9p4q") {
+		t.Error("the live local_agent task_started did not dispatch a Resolve")
 	}
 }
 

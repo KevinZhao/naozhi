@@ -45,7 +45,7 @@ func TestFeishu_MaybeInvalidateOnTokenError(t *testing.T) {
 	}{
 		// Wrapped in fmt.Errorf("%w") to prove errors.As walks the chain.
 		{"token expired", fmt.Errorf("reply: %w", &APIError{Code: 99991671, Op: "send"}), true},
-		{"permanent (app disabled)", &APIError{Code: 99991664, Op: "send"}, false},
+		{"permanent (scope not granted)", &APIError{Code: 99991672, Op: "send"}, false},
 		{"nil", nil, false},
 		{"non-API error", fmt.Errorf("network: connection refused"), false},
 	}

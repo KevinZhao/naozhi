@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"sort"
 
 	"github.com/naozhi/naozhi/internal/eventlog/schema"
 	"github.com/naozhi/naozhi/internal/osutil"
@@ -22,8 +23,14 @@ const DefaultKeepRecords = 1000
 // production.
 var rotateAfterCloseHook func() error
 
-// rotate performs the O(1) tail-cut: pick the oldest idx ByteOff that keeps
-// at least DefaultKeepRecords entries, splice header + tail into tmp.log
+// rotateSlack is the least a rotate must free, and how far a log must grow
+// after one rotate check before the next: without it a log whose newest
+// DefaultKeepRecords records alone exceed MaxFileBytes would be rewritten on
+// every batch.
+func (p *Persister) rotateSlack() int64 { return p.opts.MaxFileBytes / 4 }
+
+// rotate performs the O(1) tail-cut: pick the newest idx ByteOff that keeps
+// at least DefaultKeepRecords records, splice header + tail into tmp.log
 // and rebased idx entries into tmp.idx, fsync both, rename over the live
 // pair (POSIX atomic), SyncDir, then reopen the new pair as w's fds.
 //
@@ -42,8 +49,11 @@ func (p *Persister) rotate(key, stem string, w *perKeyWriter) error {
 		return nil
 	}
 
-	cutIdx := chooseCutIndex(idxEntries, DefaultKeepRecords, p.opts.IdxStride)
+	cutIdx := chooseCutIndex(idxEntries, DefaultKeepRecords)
 	if cutIdx <= 0 {
+		return nil
+	}
+	if freed := idxEntries[cutIdx].ByteOff - int64(idxEntries[0].Len); freed < p.rotateSlack() {
 		return nil
 	}
 
@@ -153,26 +163,22 @@ func (p *Persister) rotate(key, stem string, w *perKeyWriter) error {
 
 // chooseCutIndex returns the INDEX in idxEntries (not a seq) where the
 // rewritten body starts; 0 means nothing to cut. The header (index 0) is
-// never the cut point. With stride S each idx slot covers ~S records, so
-// keeping `keep` records means backing off ceil(keep/S) slots from the
-// end; because idx is sparse, rotate may keep up to S-1 more than `keep`
-// but never fewer.
-func chooseCutIndex(idxEntries []schema.IdxEntry, keep int, stride int) int {
+// never the cut point. An idx slot covers anywhere from 1 to stride records
+// (every flush also indexes its last one), so the cut is chosen by Seq, which
+// is contiguous within a log: the last slot that still leaves `keep` records
+// from it to the end. That keeps up to stride-1 more than `keep`, never fewer.
+func chooseCutIndex(idxEntries []schema.IdxEntry, keep int) int {
 	if len(idxEntries) <= 1 {
 		return 0
 	}
-	if stride < 1 {
-		stride = 1
-	}
-	slotsNeeded := (keep + stride - 1) / stride
-	if slotsNeeded >= len(idxEntries)-1 {
+	lastSeq := idxEntries[len(idxEntries)-1].Seq
+	if lastSeq < uint64(keep) {
 		return 0
 	}
-	cutIdx := len(idxEntries) - slotsNeeded
-	if cutIdx < 1 {
-		return 0
-	}
-	return cutIdx
+	maxCutSeq := lastSeq - uint64(keep) + 1
+	return sort.Search(len(idxEntries), func(i int) bool {
+		return idxEntries[i].Seq > maxCutSeq
+	}) - 1
 }
 
 // spliceLog copies <header bytes> + <tail from cutOff..end> from src to

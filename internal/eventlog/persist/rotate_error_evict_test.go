@@ -80,6 +80,8 @@ func buildPopulatedWriter(t *testing.T, n int) (*Persister, *perKeyWriter, strin
 		pendingIdx: make([]schema.IdxEntry, 0, 16),
 	}
 	p.writers[key] = w
+	// Low enough that cutting n-DefaultKeepRecords records frees rotateSlack.
+	p.opts.MaxFileBytes = 1024
 	return p, w, key
 }
 

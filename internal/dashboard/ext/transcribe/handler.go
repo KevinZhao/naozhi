@@ -24,6 +24,10 @@ const TranscribeSemCap = 3
 // a TranscribeSemCap slot until the client disconnects (#499).
 const transcribeWallClockCap = 10 * time.Minute
 
+// uploadBodyWindow is how long the audio body may take to arrive: 10 MB at
+// ~0.7 Mbps. The body is received while holding a TranscribeSemCap slot.
+const uploadBodyWindow = 2 * time.Minute
+
 // Handler handles the audio transcription API endpoint.
 type Handler struct {
 	transcriber       transcribepkg.Service
@@ -54,6 +58,8 @@ func (h *Handler) HandleTranscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The reply comes only after the transcription, so it gets that long too.
+	httputil.AllowSlowUpload(w, uploadBodyWindow, transcribeWallClockCap+httputil.UploadReplyGrace)
 	const maxAudioSize = 10 << 20 // 10 MB
 	r.Body = http.MaxBytesReader(w, r.Body, maxAudioSize+4096)
 	parseErr := r.ParseMultipartForm(maxAudioSize)

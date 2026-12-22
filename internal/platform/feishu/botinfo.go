@@ -49,7 +49,7 @@ func (f *Feishu) fetchBotInfo(ctx context.Context) error {
 		return fmt.Errorf("decode response: %w", err)
 	}
 	if result.Code != 0 {
-		return &APIError{Code: result.Code, Msg: result.Msg, Op: "bot_info"}
+		return f.maybeInvalidateOnTokenError(&APIError{Code: result.Code, Msg: result.Msg, Op: "bot_info"})
 	}
 	if result.Bot.OpenID == "" {
 		return fmt.Errorf("bot_info: empty open_id in response")

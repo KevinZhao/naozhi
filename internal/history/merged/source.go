@@ -39,6 +39,13 @@ type Source struct {
 
 var _ history.Source = (*Source)(nil)
 
+// windowSource is a fallback that can save itself the entries LoadBefore's
+// caller has no use for: LoadWindow may leave out those with Time < floorMS
+// and otherwise returns what LoadBefore does. floorMS <= 0 is no floor.
+type windowSource interface {
+	LoadWindow(ctx context.Context, floorMS, beforeMS int64, limit int) ([]clievent.EventEntry, error)
+}
+
 // LoadBefore fans out to both sources, merges, dedups, and returns the newest
 // `limit` entries with Time < beforeMS (beforeMS <= 0: no upper bound). An
 // error from one source does not short-circuit: it is logged and the other
@@ -54,7 +61,13 @@ func (s *Source) LoadBefore(ctx context.Context, beforeMS int64, limit int) ([]c
 	if s.Local != nil {
 		local, localErr = s.Local.LoadBefore(ctx, beforeMS, limit)
 	}
-	if s.Fallback != nil {
+	var floorMS int64
+	if localErr == nil {
+		floorMS = pageFloor(local, beforeMS, limit)
+	}
+	if ws, ok := s.Fallback.(windowSource); ok && floorMS > 0 {
+		fallback, fallbackErr = ws.LoadWindow(ctx, floorMS, beforeMS, limit)
+	} else if s.Fallback != nil {
 		fallback, fallbackErr = s.Fallback.LoadBefore(ctx, beforeMS, limit)
 	}
 
@@ -72,6 +85,27 @@ func (s *Source) LoadBefore(ctx context.Context, beforeMS int64, limit int) ([]c
 		merged = merged[len(merged)-limit:]
 	}
 	return merged, nil
+}
+
+// pageFloor returns the Time below which a fallback entry cannot change the
+// page: with `limit` visible local entries, whatever is older than the oldest
+// of them is trimmed, and pairs with none once it is past the skew bounds.
+// 0 when local alone does not fill the page.
+func pageFloor(local []clievent.EventEntry, beforeMS int64, limit int) int64 {
+	visible, oldest := 0, int64(0)
+	for _, e := range local {
+		if beforeMS > 0 && e.Time >= beforeMS {
+			continue
+		}
+		if visible == 0 || e.Time < oldest {
+			oldest = e.Time
+		}
+		visible++
+	}
+	if visible < limit {
+		return 0
+	}
+	return max(0, oldest-contentSkewLeadMS)
 }
 
 // entryCmp is the canonical (Time, UUID) ordering of merged output.

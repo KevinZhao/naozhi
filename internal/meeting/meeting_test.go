@@ -549,6 +549,114 @@ func TestSummaryFailureThenRetry(t *testing.T) {
 	}
 }
 
+// idle is a manager whose processing loop does not run, with one meeting in state: what it was
+// asked to process stays in its queue.
+func idle(t *testing.T, state string, helper Helper) (*Manager, string) {
+	t.Helper()
+	m := New(Config{Root: t.TempDir(), Helper: helper, Now: time.Now})
+	mt, err := m.store.Create(Meeting{Title: "周会", Started: time.Now(), State: state, Segments: 3, Error: "model down"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	audio := filepath.Join(m.store.Dir(mt.ID), "audio")
+	if err := os.MkdirAll(audio, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, track := range []string{"mic", "remote"} {
+		if err := os.WriteFile(filepath.Join(audio, track+".m4a"), []byte("aac"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return m, mt.ID
+}
+
+// Retries of one failed meeting at once (a double click, a second tab) process it once.
+func TestRetryTwiceQueuesOnce(t *testing.T) {
+	m, id := idle(t, StateFailed, &fakeHelper{t: t})
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := m.Retry(id); err != nil {
+				t.Errorf("Retry = %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := len(m.queue); n != 1 {
+		t.Fatalf("queued %d times, want 1", n)
+	}
+}
+
+// decoding is a helper that runs during once, inside its first Encode.
+type decoding struct {
+	*fakeHelper
+	once   sync.Once
+	during func()
+}
+
+func (d *decoding) Encode(ctx context.Context, in, out string) error {
+	d.once.Do(d.during)
+	return d.fakeHelper.Encode(ctx, in, out)
+}
+
+// A meeting queued by another call while its audio is decoded is not queued again, and what
+// that run is working from is left alone.
+func TestRetranscribeWhileDecoding(t *testing.T) {
+	h := &decoding{fakeHelper: &fakeHelper{t: t}}
+	m, id := idle(t, StateFailed, h)
+	transcript := filepath.Join(m.store.Dir(id), "transcript.json")
+	h.during = func() {
+		if err := m.Retry(id); err != nil {
+			t.Errorf("Retry = %v", err)
+		}
+		if err := os.WriteFile(transcript, []byte("{}"), 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := m.Retranscribe(context.Background(), id, "English"); err == nil {
+		t.Error("a meeting being processed was accepted")
+	}
+	if n := len(m.queue); n != 1 {
+		t.Errorf("queued %d times, want 1", n)
+	}
+	if mt, _ := m.store.Get(id); mt.State != StateProcessing || mt.Language != "" {
+		t.Errorf("meeting = %+v, want the retry's", mt)
+	}
+	if _, err := os.Stat(transcript); err != nil {
+		t.Errorf("transcript of the run in progress: %v", err)
+	}
+}
+
+// With the queue full the call says so and the meeting can be retried, rather than showing as
+// processing until the next start.
+func TestQueueFullLeavesMeetingRetryable(t *testing.T) {
+	for name, call := range map[string]func(*Manager, string) error{
+		"retry":        (*Manager).Retry,
+		"retranscribe": func(m *Manager, id string) error { return m.Retranscribe(context.Background(), id, "English") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, id := idle(t, StateFailed, &fakeHelper{t: t})
+			for range cap(m.queue) {
+				m.queue <- "other"
+			}
+			if err := call(m, id); err == nil {
+				t.Error("no error with the queue full")
+			}
+			if mt, _ := m.store.Get(id); mt.State != StateFailed || mt.Error == "" {
+				t.Errorf("state = %q (%q), want failed with the reason", mt.State, mt.Error)
+			}
+			for range cap(m.queue) {
+				<-m.queue
+			}
+			if err := m.Retry(id); err != nil || len(m.queue) != 1 {
+				t.Errorf("retry once there is room: %v, queued %d", err, len(m.queue))
+			}
+		})
+	}
+}
+
 func TestConcatPadsMissingSegment(t *testing.T) {
 	dir := t.TempDir()
 	a, b := filepath.Join(dir, "a.wav"), filepath.Join(dir, "b.wav")
