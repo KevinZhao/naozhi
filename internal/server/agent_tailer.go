@@ -9,15 +9,15 @@ import (
 	"github.com/naozhi/naozhi/internal/cli/clievent"
 	"github.com/naozhi/naozhi/internal/node"
 	"github.com/naozhi/naozhi/internal/subagent"
-	"github.com/naozhi/naozhi/internal/wsproto"
 )
 
 // Agent tailer layer — streams each team agent's on-disk transcript to the
 // dashboard via WebSocket. Lives here because it fans out to wsClient
 // connections; parsing (subagent.TranscriptReader) stays backend-agnostic.
 //
-// Lifecycle: ensureTailer (silent, buffers events) → attach (replay +
-// live push) → closeTask (agent_done). detach to refCount==0 keeps the
+// Lifecycle: ensureTailer (silent, keeps meta) → attach (a cursor at the
+// transcript's start; agent_tailer_deliver.go drains it) → closeTask (each
+// subscriber gets agent_done once drained). detach to refCount==0 keeps the
 // tailer silent until task_done or idle grace.
 
 const (
@@ -53,16 +53,17 @@ type agentTailer struct {
 	overSince time.Time
 	reg       *tailerRegistry
 
-	stopCh   chan struct{}
-	doneOnce sync.Once
+	// drained is set once a poll after the close found nothing new, so the
+	// transcript's end is known. Only the poll goroutine touches it.
+	drained bool
 
 	mu         sync.Mutex
-	subs       map[*wsClient]struct{}
+	subs       map[*wsClient]*tailSub
 	refCount   atomic.Int32 // mirrors len(subs)
-	buffered   []clievent.EventEntry
 	meta       node.AgentMetaPatch
 	lastActive time.Time
 	closed     bool
+	doneStatus string // agent_done's status, set with closed
 }
 
 // MetaSnapshot returns a copy of the tailer's meta without mutating state.
@@ -73,11 +74,10 @@ func (t *agentTailer) MetaSnapshot() node.AgentMetaPatch {
 	return t.meta
 }
 
-// pollOnce reads the next slice of transcript events. Returns false when the
-// tailer has self-terminated (idle grace expired) or has already been closed.
-// Invoked by the registry's central pollLoop; the t.closed check covers
-// finalize() running between the snapshot and this call.
-func (t *agentTailer) pollOnce() bool {
+// readNew advances the reader past what the transcript gained and folds it
+// into meta. It reports whether there were new events; subscribers read them
+// back through their own cursors.
+func (t *agentTailer) readNew(now time.Time) bool {
 	events, err := t.reader.Tail()
 	if err != nil {
 		slog.Debug("agent_tailer: tail error", "key", t.key, "task", t.taskID, "err", err)
@@ -88,130 +88,41 @@ func (t *agentTailer) pollOnce() bool {
 	// grows with each record, so its duration still moves; a rotated file
 	// starts its own span.
 	firstMS, lastMS := t.reader.Span()
-	// Wall clock captured outside the lock to keep the critical section short (#1407).
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.meta.DurationMS = lastMS - firstMS
+	if len(events) == 0 {
+		return false
+	}
+	t.lastActive = now
+	for _, e := range events {
+		t.updateMetaFromEventLocked(e)
+	}
+	return true
+}
+
+// pollOnce reads the next slice of transcript events. Returns false when the
+// tailer has self-terminated (idle grace expired) or has already been closed.
+// Invoked by the registry's central pollLoop, whose deliverAll then sends
+// what was read.
+func (t *agentTailer) pollOnce() bool {
 	now := time.Now()
-	if status, settled := t.doneSettled(len(events) > 0, now); settled {
+	gotEvents := t.readNew(now)
+	if status, settled := t.doneSettled(gotEvents, now); settled {
 		t.reg.closeTask(t.key, t.taskID, status)
 		return false
 	}
 
+	// idle and refCount are read in one critical section, or an attach
+	// between them could make us close a tailer that just gained a subscriber.
 	t.mu.Lock()
-	if t.closed {
-		t.mu.Unlock()
+	closed := t.closed
+	idle := now.Sub(t.lastActive) > agentTailerIdleGrace && t.refCount.Load() == 0
+	t.mu.Unlock()
+	if closed {
 		return false
 	}
-	t.meta.DurationMS = lastMS - firstMS
-	if len(events) > 0 {
-		t.lastActive = now
-		// Buffer for late subscribers, bounded at 500; oldest dropped first.
-		for _, e := range events {
-			t.buffered = append(t.buffered, e)
-			t.updateMetaFromEventLocked(e)
-		}
-		if over := len(t.buffered) - 500; over > 0 {
-			// In-place copy reuses the backing array (zero alloc in steady
-			// state); the vacated suffix is zeroed before truncation so dropped
-			// EventEntry pointers become GC-eligible immediately.
-			n := copy(t.buffered, t.buffered[over:])
-			for i := n; i < len(t.buffered); i++ {
-				t.buffered[i] = clievent.EventEntry{}
-			}
-			t.buffered = t.buffered[:n]
-		}
-	}
-	t.mu.Unlock()
-
-	// Second short lock window: subs/meta snapshot + idle/refCount read.
-	// idle and refCount MUST be read in the same critical section as the
-	// subs snapshot, or an attach between the two locks could make us close a
-	// tailer that just gained a subscriber. subs is only snapshotted when
-	// there are events and someone is subscribed.
-	var subs []*wsClient
-	var meta node.AgentMetaPatch
-	t.mu.Lock()
-	if len(events) > 0 && len(t.subs) > 0 {
-		subs = make([]*wsClient, 0, len(t.subs))
-		for c := range t.subs {
-			subs = append(subs, c)
-		}
-		meta = t.meta
-	}
-	idle := now.Sub(t.lastActive) > agentTailerIdleGrace
-	refCount := t.refCount.Load()
-	t.mu.Unlock()
-
-	// Broadcast: with >1 subscriber marshal each frame once and SendRaw;
-	// the single-subscriber path keeps the SendJSON shortcut.
-	for i := range events {
-		e := events[i]
-		if len(subs) == 1 {
-			subs[0].SendJSON(wsproto.NewAgentEvent(wsproto.AgentEvent{
-
-				Key:    t.key,
-				TaskID: t.taskID,
-				Event:  &e,
-			}))
-			continue
-		}
-		data, err := marshalPooled(wsproto.NewAgentEvent(wsproto.AgentEvent{
-
-			Key:    t.key,
-			TaskID: t.taskID,
-			Event:  &e,
-		}))
-		if err != nil {
-			// Marshal cannot fail in practice; fall back to per-subscriber
-			// SendJSON rather than silently dropping the frame.
-			for _, c := range subs {
-				c.SendJSON(wsproto.NewAgentEvent(wsproto.AgentEvent{
-
-					Key:    t.key,
-					TaskID: t.taskID,
-					Event:  &e,
-				}))
-			}
-			continue
-		}
-		for _, c := range subs {
-			c.SendRaw(data)
-		}
-	}
-	if len(events) > 0 && len(subs) > 0 {
-		m := meta
-		if len(subs) == 1 {
-			subs[0].SendJSON(wsproto.NewAgentMeta(wsproto.AgentMeta{
-
-				Key:       t.key,
-				TaskID:    t.taskID,
-				AgentMeta: &m,
-			}))
-		} else {
-			data, err := marshalPooled(wsproto.NewAgentMeta(wsproto.AgentMeta{
-
-				Key:       t.key,
-				TaskID:    t.taskID,
-				AgentMeta: &m,
-			}))
-			if err != nil {
-				for _, c := range subs {
-					c.SendJSON(wsproto.NewAgentMeta(wsproto.AgentMeta{
-
-						Key:       t.key,
-						TaskID:    t.taskID,
-						AgentMeta: &m,
-					}))
-				}
-			} else {
-				for _, c := range subs {
-					c.SendRaw(data)
-				}
-			}
-		}
-	}
-
-	// Idle reap — only when truly silent. idle/refCount/subs were read in one
-	// critical section, so this is not a TOCTOU.
-	if idle && refCount == 0 {
+	if idle {
 		t.reg.closeTask(t.key, t.taskID, "")
 		return false
 	}
@@ -264,66 +175,28 @@ func (t *agentTailer) updateMetaFromEventLocked(e clievent.EventEntry) {
 	}
 }
 
-// finalize stops the tailer, fires agent_done to all subscribers, and nudges
-// a final agent_meta so the banner row's final "N calls · 2.1s" stays
-// accurate even after the user's view has unsubscribed.
-func (t *agentTailer) finalize(status string) {
-	t.doneOnce.Do(func() {
-		close(t.stopCh)
-		t.mu.Lock()
-		t.closed = true
-		subs := make([]*wsClient, 0, len(t.subs))
-		for c := range t.subs {
-			subs = append(subs, c)
-		}
-		meta := t.meta
-		t.subs = nil
-		t.refCount.Store(0)
-		t.mu.Unlock()
+// finalize marks the tailer over with status and reports whether nobody is
+// subscribed. Otherwise its subscribers keep draining and each gets the final
+// agent_meta and agent_done after its last event (deliverTo).
+func (t *agentTailer) finalize(status string) (unwatched bool) {
+	if status == "" {
+		status = "completed"
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.closed {
+		t.closed, t.doneStatus = true, status
+	}
+	return len(t.subs) == 0
+}
 
-		// Release the transcript fd eagerly (#1807). A poller that took its
-		// snapshot before the byTask removal may still Tail; a closed reader
-		// reads nothing rather than reopening, and Close() is idempotent.
-		if t.reader != nil {
-			_ = t.reader.Close()
-		}
-
-		if status == "" {
-			status = "completed"
-		}
-		m := meta
-		metaMsg := wsproto.NewAgentMeta(wsproto.AgentMeta{
-
-			Key:       t.key,
-			TaskID:    t.taskID,
-			AgentMeta: &m,
-		})
-		doneMsg := wsproto.NewAgentDone(wsproto.AgentDone{
-
-			Key:    t.key,
-			TaskID: t.taskID,
-			Status: status,
-		})
-		// Mirror pollOnce: marshal once + SendRaw for multi-tab fan-out;
-		// single subscriber keeps SendJSON; marshal error falls back per-sub.
-		if len(subs) == 1 {
-			subs[0].SendJSON(metaMsg)
-			subs[0].SendJSON(doneMsg)
-			return
-		}
-		metaData, metaErr := marshalPooled(metaMsg)
-		doneData, doneErr := marshalPooled(doneMsg)
-		for _, c := range subs {
-			if metaErr != nil {
-				c.SendJSON(metaMsg)
-			} else {
-				c.SendRaw(metaData)
-			}
-			if doneErr != nil {
-				c.SendJSON(doneMsg)
-			} else {
-				c.SendRaw(doneData)
-			}
-		}
-	})
+// release drops any subscriber left and closes the transcript fd (#1807). A
+// poll that still holds the tailer reads nothing from a closed reader.
+func (t *agentTailer) release() {
+	t.mu.Lock()
+	t.closed = true
+	t.subs = nil
+	t.refCount.Store(0)
+	t.mu.Unlock()
+	_ = t.reader.Close()
 }

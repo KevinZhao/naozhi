@@ -42,8 +42,8 @@ func (h *Hub) admitSend(owner string) bool {
 // sess's linker exactly once per AgentLinker, and registers a task_done
 // hook on the event log so tailers close promptly when the parent stream
 // signals completion. The handler kicks off a silent agentTailer on
-// successful resolution so parallel-stream events start buffering
-// immediately, even before any client subscribes.
+// successful resolution so the agent's live meta (tool count, duration) is
+// tracked before any client subscribes.
 //
 // The linker is consumed via agentlink.AgentLinker so server stays decoupled
 // from the *subagent.Linker concrete type.

@@ -20,7 +20,7 @@ const (
 	runLimit   = 20
 	issueLimit = 100
 	// maxHeadLookups caps the branches a round asks a repository about one
-	// by one; the rest wait for the next round.
+	// by one; the rest wait for the next round, their items kept.
 	maxHeadLookups = 10
 	titleRunes     = 200
 )
@@ -72,7 +72,7 @@ func (p *Patrol) github(ctx context.Context, rd *round, ws, owner, name, dir str
 		name string
 		hits []hit
 	}{{checkPR, r.pulls}, {checkCI, r.ci}, {checkIssues, r.stale}} {
-		p.reconcile(rd, ws, c.hits, func(it front.Item) bool {
+		p.reconcile(rd, ws, c.hits, nil, func(it front.Item) bool {
 			g, repo := groupOf(it.Source)
 			return it.From == front.FromPatrol && g == c.name && repo == key
 		})
@@ -327,11 +327,14 @@ func failing(r *repoReport, runs []workflowRun, loc *time.Location) []hit {
 	return []hit{{Source: link, Text: lead + strings.Join(names, "、"), Line: lead + strings.Join(lines, "、")}}
 }
 
+// branchKey is what hasPR and asked know branch (as origin names it) by.
+func (r *repoReport) branchKey(branch string) string { return r.key + "\x00" + branch }
+
 // hasPull reports whether branch (as origin names it) has, or had, a pull
 // request in r; known is false when this round's lookups are spent. A
 // branch found to have one is remembered: that does not change.
 func (p *Patrol) hasPull(ctx context.Context, r *repoReport, dir, branch string) (has, known bool, err error) {
-	key := r.key + "\x00" + branch
+	key := r.branchKey(branch)
 	if r.heads[branch] || p.hasPR[key] {
 		return true, true, nil
 	}
@@ -339,6 +342,8 @@ func (p *Patrol) hasPull(ctx context.Context, r *repoReport, dir, branch string)
 		return false, false, nil
 	}
 	r.lookups++
+	p.asks++
+	p.asked[key] = p.asks
 	// A fork's pull requests are opened in the repository it was forked
 	// from: `gh pr list -R` lists those into the repository named.
 	repos := []string{r.Owner + "/" + r.Name}

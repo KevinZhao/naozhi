@@ -44,6 +44,15 @@ func (f *Feishu) maybeInvalidateOnTokenError(err error) error {
 	return err
 }
 
+// tokenCooldown is how long a refresh that failed with err stays cached.
+func tokenCooldown(err error) time.Duration {
+	var api *APIError
+	if errors.As(err, &api) && api.Code != 0 {
+		return tokenFailCooldown
+	}
+	return tokenBlipCooldown
+}
+
 // getAccessToken returns a valid tenant access token, refreshing if needed.
 // The caller's ctx is intentionally ignored: singleflight merges concurrent
 // refreshes into one HTTP call, and one caller's cancellation would fail all
@@ -57,7 +66,7 @@ func (f *Feishu) getAccessToken(_ context.Context) (string, error) {
 		f.tokenMu.RUnlock()
 		return token, nil
 	}
-	if f.tokenLastFailed != nil && time.Since(f.tokenLastFailAt) < tokenFailCooldown {
+	if f.tokenLastFailed != nil && time.Since(f.tokenLastFailAt) < tokenCooldown(f.tokenLastFailed) {
 		err := f.tokenLastFailed
 		f.tokenMu.RUnlock()
 		return "", err
@@ -100,6 +109,11 @@ func (f *Feishu) getAccessToken(_ context.Context) (string, error) {
 			return nil, fmt.Errorf("request token: %w", err)
 		}
 		defer resp.Body.Close()
+		// Checked before the body: a 5xx may carry a JSON error code, which
+		// would read as Feishu refusing the credentials.
+		if resp.StatusCode >= http.StatusInternalServerError {
+			return nil, fmt.Errorf("request token: status %d", resp.StatusCode)
+		}
 
 		var result struct {
 			Code              int    `json:"code"`
@@ -124,7 +138,9 @@ func (f *Feishu) getAccessToken(_ context.Context) (string, error) {
 
 		f.tokenMu.Lock()
 		f.accessToken = result.TenantAccessToken
-		f.tokenExpiry = time.Now().Add(ttl)
+		// Round(0) drops the monotonic reading, so the expiry is compared on the
+		// wall clock: the monotonic one stops while the machine is suspended.
+		f.tokenExpiry = time.Now().Round(0).Add(ttl)
 		// Clear the circuit breaker on success.
 		f.tokenLastFailed = nil
 		f.tokenLastFailAt = time.Time{}
@@ -133,7 +149,7 @@ func (f *Feishu) getAccessToken(_ context.Context) (string, error) {
 		return result.TenantAccessToken, nil
 	})
 	if err != nil {
-		// Arm the circuit breaker for tokenFailCooldown.
+		// Arm the circuit breaker for tokenCooldown(err).
 		f.tokenMu.Lock()
 		f.tokenLastFailed = err
 		f.tokenLastFailAt = time.Now()

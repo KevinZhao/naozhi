@@ -110,6 +110,15 @@ func (f *Feishu) downloadResource(ctx context.Context, messageID, fileKey, resTy
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		// The error body is the JSON envelope the other endpoints use.
+		var result struct {
+			Code int    `json:"code"`
+			Msg  string `json:"msg"`
+		}
+		if json.Unmarshal(body, &result) == nil && result.Code != 0 {
+			return nil, "", fmt.Errorf("download %s: status %d: %w", resType, resp.StatusCode,
+				f.maybeInvalidateOnTokenError(&APIError{Code: result.Code, Msg: result.Msg, Op: "download"}))
+		}
 		// %q: upstream body reaches slog attrs; escape bidi/C1/newline.
 		return nil, "", fmt.Errorf("download %s: status %d, body: %q", resType, resp.StatusCode, body)
 	}

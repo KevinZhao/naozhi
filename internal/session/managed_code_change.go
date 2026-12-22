@@ -64,7 +64,8 @@ func bookCodeChanges(s *ManagedSession, proc processIface, changed func()) {
 	})
 }
 
-// markChanged is the transaction a recorded PR runs so the next save writes it.
+// markChanged is the transaction a change to a session's stored state (a
+// recorded PR, a turn's end) runs so the next save writes it.
 func markChanged(tx sessTx) { tx.MarkChanged() }
 
 // restoredCodeChanges filters a sessions.json list the way the CLI frame is

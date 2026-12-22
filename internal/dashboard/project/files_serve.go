@@ -168,7 +168,7 @@ func serveStream(w http.ResponseWriter, r *http.Request, of openedFile, mode str
 	if !prepareStream(w, r, mode, of.resolved, mime, of.info.Size()) {
 		return
 	}
-	http.ServeContent(w, r, filepath.Base(of.resolved), of.info.ModTime(), of.f)
+	http.ServeContent(httputil.DownloadWriter(w), r, filepath.Base(of.resolved), of.info.ModTime(), of.f)
 }
 
 // prepareStream applies the size and type gates of a raw, render or download

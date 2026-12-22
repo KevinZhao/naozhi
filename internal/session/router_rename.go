@@ -55,6 +55,7 @@ func (r *Router) RenameSession(oldKey, newKey string) bool {
 				r.ss.Update(func(tx sessTx) {
 					r.kid.Track(id)
 					tx.SetID(id, newKey)
+					tx.MarkChanged() // a save skips a session that has no ID yet
 				})
 			},
 		}

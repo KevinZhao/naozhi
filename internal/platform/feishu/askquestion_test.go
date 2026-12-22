@@ -3,6 +3,8 @@ package feishu
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -44,7 +46,7 @@ func TestBuildQuestionCardJSON_Shape(t *testing.T) {
 		t.Error("value.tool_use_id not embedded in card")
 	}
 	if !strings.Contains(s, `"tag":"button"`) {
-		t.Error("single-question card missing action buttons")
+		t.Error("single-question card missing option buttons")
 	}
 	if !strings.Contains(s, `"kind":"ask_answer"`) {
 		t.Error("value.kind not embedded in card")
@@ -55,6 +57,60 @@ func TestBuildQuestionCardJSON_Shape(t *testing.T) {
 	// Description should be joined to the label with em dash in the button text.
 	if !strings.Contains(s, "Return an error — idiomatic Go") {
 		t.Errorf("option description not joined: %s", s)
+	}
+}
+
+// TestBuildQuestionCardJSON_SchemaV2Buttons: the option buttons are direct
+// body elements in the card JSON 2.0 button form, each with one callback
+// behavior carrying its answer. Schema 2.0 refuses the whole card over an
+// "action" container or any property it does not know, so the button's keys
+// are pinned exactly.
+func TestBuildQuestionCardJSON_SchemaV2Buttons(t *testing.T) {
+	t.Parallel()
+	data, err := buildQuestionCardJSON(platform.QuestionCard{
+		ToolUseID: "toolu_abc",
+		Items: []platform.QuestionItem{{
+			Question: "Deploy?",
+			Options:  []platform.QuestionOption{{Label: "Yes"}, {Label: "No"}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var card struct {
+		Body struct {
+			Elements []map[string]json.RawMessage `json:"elements"`
+		} `json:"body"`
+	}
+	if err := json.Unmarshal(data, &card); err != nil {
+		t.Fatal(err)
+	}
+	var labels []string
+	for _, el := range card.Body.Elements {
+		switch tag := string(el["tag"]); tag {
+		case `"markdown"`:
+		case `"button"`:
+			if keys := slices.Sorted(maps.Keys(el)); !slices.Equal(keys, []string{"behaviors", "tag", "text", "type"}) {
+				t.Errorf("button keys = %v", keys)
+			}
+			var behaviors []struct {
+				Type  string                    `json:"type"`
+				Value platform.AskAnswerPayload `json:"value"`
+			}
+			if err := json.Unmarshal(el["behaviors"], &behaviors); err != nil || len(behaviors) != 1 {
+				t.Fatalf("behaviors = %s, %v; want one", el["behaviors"], err)
+			}
+			b := behaviors[0]
+			if b.Type != "callback" || b.Value.Kind != platform.AskAnswerKind || b.Value.ToolUseID != "toolu_abc" {
+				t.Errorf("behavior = %+v, want a callback carrying the answer", b)
+			}
+			labels = append(labels, b.Value.Label)
+		default:
+			t.Errorf("body element with tag %s, want only markdown and button", tag)
+		}
+	}
+	if !slices.Equal(labels, []string{"Yes", "No"}) {
+		t.Errorf("button answers = %v, want one per option in order", labels)
 	}
 }
 
@@ -93,7 +149,7 @@ func TestBuildMultiQuestionMarkdownCardJSON(t *testing.T) {
 	body := got["body"].(map[string]any)
 	elems := body["elements"].([]any)
 	if len(elems) != 1 {
-		t.Fatalf("expected 1 element (markdown only — no action module), got %d", len(elems))
+		t.Fatalf("expected 1 element (markdown only — no buttons), got %d", len(elems))
 	}
 	md := elems[0].(map[string]any)
 	if md["tag"] != "markdown" {
@@ -130,7 +186,7 @@ func TestBuildQuestionCardJSON_LongLabelTrimmed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("err=%v", err)
 	}
-	// Decode and walk to find every "content" inside action.text — which is
+	// Decode and walk to find every button's text.content — which is
 	// the display string we clip. 100 is the cap; allow a couple chars of
 	// slack for the "L — " prefix.
 	var parsed map[string]any

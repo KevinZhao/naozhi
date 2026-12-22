@@ -1,10 +1,14 @@
 package session
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/naozhi/naozhi/internal/cli"
+	"github.com/naozhi/naozhi/internal/cli/clievent"
 )
 
 // TestSaveIfDirty_PersistsAndClearsFlag pins the R20260531070014-PERF-9 (#1535)
@@ -174,5 +178,113 @@ func TestCleanup_KnownIDsSaveFailure_ResetsThrottle(t *testing.T) {
 
 	if !savedAt.IsZero() {
 		t.Errorf("R20260603-CODE-4 Cleanup path: knownIDsSavedAt must be reset to zero on save failure; got %v", savedAt)
+	}
+}
+
+// spawnUnidentifiedT spawns key on a router with a store and runs the save
+// tick that lands before the CLI has reported its session ID.
+func spawnUnidentifiedT(t *testing.T, key string) (*Router, *ManagedSession, *TestProcess) {
+	t.Helper()
+	r := NewRouter(RouterConfig{
+		StorePath: filepath.Join(t.TempDir(), "sessions.json"),
+		Wrapper:   cli.NewWrapperLazy("/nonexistent/cli", &cli.ClaudeProtocol{}, "claude"),
+	})
+	t.Cleanup(r.Shutdown)
+	proc := NewTestProcess()
+	r.spawn.hook = func(context.Context, cli.SpawnOptions) (processIface, error) { return proc, nil }
+	s, _, err := r.GetOrCreate(context.Background(), key, AgentOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.saveIfDirty()
+	if e := loadStore(r.storePath)[key]; e != nil {
+		t.Fatalf("a session with no ID was stored: %+v", e)
+	}
+	return r, s, proc
+}
+
+// identified is a TestProcess whose CLI has reported its session ID.
+type identified struct {
+	*TestProcess
+	sid string
+}
+
+func (p identified) SessionID() string { return p.sid }
+
+// The CLI reports its ID (system/init) after a save tick and its first turn
+// is still running: the next tick stores the session.
+func TestSaveIfDirty_IDReportedMidFirstTurnIsStored(t *testing.T) {
+	const key, sid = "feishu:direct:probe:general", "11111111-2222-4333-8444-555555555555"
+	r, s, proc := spawnUnidentifiedT(t, key)
+	s.storeProcess(identified{proc, sid})
+	r.saveIfDirty()
+	if e := loadStore(r.storePath)[key]; e == nil || e.SessionID != sid {
+		t.Fatalf("stored entry = %+v, want one with session ID %s", e, sid)
+	}
+	var dirty bool
+	r.ss.View(func(v sessView) { dirty = v.Dirty() })
+	if dirty {
+		t.Error("the store stays dirty once every live session is stored")
+	}
+}
+
+// A session whose ID arrives after a save tick is in the store at the next
+// one. The process here never runs the result hook, so the captured ID alone
+// has to mark the store.
+func TestSaveIfDirty_CapturedSessionIDIsStored(t *testing.T) {
+	const key, sid = "feishu:direct:probe:general", "11111111-2222-4333-8444-555555555555"
+	for _, renamed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "spawned", true: "renamed"}[renamed], func(t *testing.T) {
+			r, s, proc := spawnUnidentifiedT(t, key)
+			want := key
+			if renamed {
+				want = "feishu:direct:probe:renamed"
+				if !r.RenameSession(key, want) {
+					t.Fatal("rename refused")
+				}
+				s = r.ss.Load(want)
+				r.saveIfDirty()
+			}
+			proc.SendFunc = func(context.Context, string, []clievent.Attachment, clievent.EventCallback) (*clievent.SendResult, error) {
+				return &clievent.SendResult{Text: "ok", SessionID: sid}, nil
+			}
+			if _, err := s.Send(context.Background(), "hi", nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			r.saveIfDirty()
+			if e := loadStore(r.storePath)[want]; e == nil || e.SessionID != sid {
+				t.Errorf("stored entry = %+v, want one with session ID %s", e, sid)
+			}
+		})
+	}
+}
+
+// Every turn's end reaches the store at the next save tick, long after the
+// session's ID was captured.
+func TestSaveIfDirty_TurnEndIsStored(t *testing.T) {
+	const key = "feishu:direct:probe:general"
+	r, s, _ := spawnUnidentifiedT(t, key)
+	s.setSessionID("11111111-2222-4333-8444-555555555555")
+	r.ss.Update(markChanged)
+	r.saveIfDirty()
+	for _, res := range []clievent.SendResult{{Text: "ok"}, {IsError: true}, {Aborted: true}} {
+		s.lastActive.Store(time.Now().Add(-time.Hour).UnixNano())
+		r.EndTurnForTest(s, res)
+		r.saveIfDirty()
+		e := loadStore(r.storePath)[key]
+		if e == nil {
+			t.Fatalf("after %+v: no stored entry", res)
+		}
+		if want := s.lastActive.Load(); e.LastActive != want {
+			t.Errorf("after %+v: stored last_active = %d, want %d", res, e.LastActive, want)
+		}
+	}
+	// With no turn since, the tick leaves the store alone.
+	if err := os.Remove(r.storePath); err != nil {
+		t.Fatal(err)
+	}
+	r.saveIfDirty()
+	if _, err := os.Stat(r.storePath); !os.IsNotExist(err) {
+		t.Errorf("an idle save tick rewrote the store (stat err = %v)", err)
 	}
 }

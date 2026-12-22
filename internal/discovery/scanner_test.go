@@ -233,6 +233,25 @@ func TestExtractLastPromptUncached_Basic(t *testing.T) {
 	}
 }
 
+// TestExtractLastPromptUncached_AfterOversizedLine: a line too long to parse
+// costs only itself; the prompts after it, a final unterminated one included,
+// are still found.
+func TestExtractLastPromptUncached_AfterOversizedLine(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	body := userJSONLLine("user", "OLD prompt") + "\n" +
+		oversizedUserLine(300*1024) + "\n" +
+		userJSONLLine("user", "NEW prompt")
+	for _, end := range []string{"\n", ""} {
+		if err := os.WriteFile(path, []byte(body+end), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := extractLastPromptUncached(path, int64(len(body+end))); got != "NEW prompt" {
+			t.Errorf("trailing %q: last prompt = %q, want NEW prompt", end, got)
+		}
+	}
+}
+
 func TestExtractLastPromptUncached_LargeTailFallback(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

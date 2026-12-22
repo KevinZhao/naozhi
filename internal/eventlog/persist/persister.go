@@ -18,6 +18,7 @@ type Options struct {
 	Dir string
 
 	// MaxFileBytes triggers rotate when a log grows past it. 0 → DefaultMaxFileBytes.
+	// A log whose newest DefaultKeepRecords records are larger stays above it.
 	MaxFileBytes int64
 
 	// IdxStride is the record interval between idx entries. 0 →

@@ -872,19 +872,38 @@ func (m *Manager) finishRecording(r *recording, errMsg string) {
 	m.changed()
 }
 
-func (m *Manager) enqueue(id string) {
+// enqueue hands a meeting to processLoop, which runs process once for each time it is queued;
+// false when the queue is full.
+func (m *Manager) enqueue(id string) bool {
 	select {
 	case m.queue <- id:
+		return true
 	default:
 		slog.Warn("meeting: processing queue full", "meeting", id)
+		return false
 	}
 }
 
-// Retry processes a failed meeting again.
+// requeue enqueues a meeting the caller moved to StateProcessing; with the queue full the
+// meeting is failed, so that it can be retried.
+func (m *Manager) requeue(id string) error {
+	if m.enqueue(id) {
+		return nil
+	}
+	full := errors.New("等待处理的会议太多，请稍后重试")
+	if _, err := m.store.Update(id, func(mt *Meeting) { mt.State, mt.Error = StateFailed, full.Error() }); err != nil {
+		return errors.Join(full, err)
+	}
+	return full
+}
+
+// Retry processes a failed meeting again. One already being processed is left to that run.
 func (m *Manager) Retry(id string) error {
+	retried := false
 	mt, err := m.store.Update(id, func(mt *Meeting) {
 		if mt.State == StateFailed && !mt.AudioDeleted && mt.Segments > 0 {
 			mt.State, mt.Error = StateProcessing, ""
+			retried = true
 		}
 	})
 	if err != nil {
@@ -893,8 +912,10 @@ func (m *Manager) Retry(id string) error {
 	if mt.State != StateProcessing {
 		return errors.New("只有失败且音频还在的会议可以重试")
 	}
-	m.enqueue(id)
-	return nil
+	if !retried {
+		return nil
+	}
+	return m.requeue(id)
 }
 
 // Retranscribe recognises a finished meeting again in language (one of Languages) and writes a
@@ -913,13 +934,19 @@ func (m *Manager) Retranscribe(ctx context.Context, id, language string) error {
 	// clears m.processing. The queue is serial, so a retranscribe enqueued in
 	// that tail runs after it.
 	m.mu.Lock()
-	busy := m.rec != nil && m.rec.m.ID == id
+	recording := m.rec != nil && m.rec.m.ID == id
 	m.mu.Unlock()
-	if busy || mt.State == StateRecording || mt.State == StateProcessing {
-		return errors.New("会议正在录音或处理中")
+	refuse := func(mt Meeting) error {
+		if recording || mt.State == StateRecording || mt.State == StateProcessing {
+			return errors.New("会议正在录音或处理中")
+		}
+		if mt.AudioDeleted {
+			return errors.New("音频已删除")
+		}
+		return nil
 	}
-	if mt.AudioDeleted {
-		return errors.New("音频已删除")
+	if err := refuse(mt); err != nil {
+		return err
 	}
 	adir := filepath.Join(m.store.Dir(id), "audio")
 	for _, track := range []string{"mic", "remote"} {
@@ -934,16 +961,24 @@ func (m *Manager) Retranscribe(ctx context.Context, id, language string) error {
 			return err
 		}
 	}
-	os.Remove(filepath.Join(m.store.Dir(id), "transcript.json"))
+	// Decoding takes a while: another call may have queued the meeting meanwhile.
+	var refused error
 	if _, err := m.store.Update(id, func(x *Meeting) {
+		if refused = refuse(*x); refused != nil {
+			return
+		}
+		os.Remove(filepath.Join(m.store.Dir(id), "transcript.json"))
 		x.Language, x.State, x.Stage, x.Error = language, StateProcessing, "", ""
 	}); err != nil {
 		return err
 	}
+	if refused != nil {
+		return refused
+	}
 	m.journal(map[string]any{"meeting": id, "step": "retranscribe", "summary": "重新识别：" + mt.Title, "language": language})
-	m.enqueue(id)
+	err = m.requeue(id)
 	m.changed()
-	return nil
+	return err
 }
 
 // housekeeping processes orphans nobody resumed and deletes expired audio.

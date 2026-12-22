@@ -44,8 +44,10 @@ type TranscriptReader struct {
 	readBuf []byte
 	// f is the persistent fd (nil before first read / after Close); statSig
 	// identifies its inode so a rotation triggers a reopen via os.SameFile.
-	f         *os.File
-	statSig   os.FileInfo
+	f       *os.File
+	statSig os.FileInfo
+	// gen counts the files read behind path; a rotation starts the next one.
+	gen       int
 	closeOnce sync.Once
 	// closed is set by Close: a Read/Tail racing it (the tailer's poller
 	// against a task_done finalize) must not reopen an fd no one will
@@ -200,6 +202,7 @@ func (r *TranscriptReader) readLocked(afterMS int64, limit int) ([]clievent.Even
 			return nil, perr
 		}
 		if rotated {
+			r.gen++
 			r.offset = 0
 			r.tail = nil
 			r.pastFirst = false
@@ -293,6 +296,10 @@ func (r *TranscriptReader) widenSpan(ts int64) {
 	}
 }
 
+// readBufRetainCap is the largest readBuf kept across reads, so a one-off
+// oversized read does not pin memory.
+const readBufRetainCap = 256 * 1024
+
 // readFresh seeks f to r.offset and reads everything available into the
 // reused r.readBuf. r.offset points past the bytes already buffered in
 // r.tail (the OS has handed them out), so they are never read twice. Caller
@@ -304,9 +311,6 @@ func (r *TranscriptReader) readFresh(f *os.File) ([]byte, error) {
 	// Bound one read so a huge transcript (or symlink swap) cannot pin tens
 	// of MB on the polling path; typical files are a few hundred KB.
 	const maxTranscriptReadBytes = 16 * 1024 * 1024
-	// Retain readBuf capacity across polls unless a one-off oversized poll
-	// would pin memory.
-	const readBufRetainCap = 256 * 1024
 	r.readBuf = r.readBuf[:0]
 	freshBytes, err := readAllInto(io.LimitReader(f, maxTranscriptReadBytes), r.readBuf)
 	if err != nil {

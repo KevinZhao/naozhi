@@ -150,12 +150,14 @@ func (p *Persister) handleBatch(job batchJob, now time.Time) {
 
 	// Rotate after the whole batch so its records are never split across
 	// old/new files.
-	if w.bytes >= p.opts.MaxFileBytes {
+	if w.bytes >= max(p.opts.MaxFileBytes, w.rotateAt) {
 		if err := w.flush(p); err != nil {
 			p.settleFlush(job.Key, w, "pre-rotate flush", err)
 		} else if err := p.rotate(job.Key, job.Stem, w); err != nil {
 			slog.Warn("event log persist: rotate failed",
 				"key", job.Key, "err", err)
+		} else {
+			w.rotateAt = w.bytes + p.rotateSlack()
 		}
 	}
 }

@@ -36,9 +36,15 @@ const (
 	// short expiry, keeping singleflight effective against refresh storms.
 	minTokenCacheDuration = 30 * time.Second
 
-	// tokenFailCooldown bounds how long a failed token refresh is cached: 5s
-	// balances operator-visible recovery with upstream rate protection.
+	// tokenFailCooldown bounds how long a token refresh Feishu refused with an
+	// error code (bad app_id or app_secret) is cached: 5s balances
+	// operator-visible recovery with upstream rate protection.
 	tokenFailCooldown = 5 * time.Second
+
+	// tokenBlipCooldown is the same bound for a refresh that got no answer from
+	// Feishu (transport error, 5xx, unreadable body). It stays below
+	// ReplyWithRetry's shortest backoff (375ms), so every retry refreshes again.
+	tokenBlipCooldown = 300 * time.Millisecond
 
 	// maxEventIDLen caps inbound event_id before it lands in the dedup map.
 	maxEventIDLen = 256
@@ -96,23 +102,26 @@ func (e *APIError) Error() string {
 }
 
 // IsPermanent reports whether retrying the same request can never succeed
-// (open.feishu.cn server-error-codes): 99991663 invalid app_secret, 99991664
-// app disabled, 99991668 not authorized, 1061045 bot not in chat, 230001
-// invalid receive_id. Token-expired codes are NOT permanent (IsTokenExpired).
+// (open.feishu.cn generic-error-code): 99991668 user_access_token rejected or
+// not supported, 99991672 API scope not granted to the app, 1061045 bot not in
+// chat, 230001 invalid receive_id. A bad app_secret fails at the token
+// endpoint; rejected-token codes are NOT permanent (IsTokenExpired).
 func (e *APIError) IsPermanent() bool {
 	switch e.Code {
-	case 99991663, 99991664, 99991668, 1061045, 230001:
+	case 99991668, 99991672, 1061045, 230001:
 		return true
 	}
 	return false
 }
 
 // IsTokenExpired reports whether Feishu rejected the presented access token
-// (99991671 tenant / 99991672 app / 99991673 user). The cached token MUST then
-// be invalidated, or ReplyWithRetry's attempts all resend the same stale token.
+// (99991663 tenant token expired or invalid, 99991664 invalid app token,
+// 99991671 malformed token) or the app's standing in the tenant (99991673).
+// The cached token MUST then be invalidated, or ReplyWithRetry's attempts all
+// resend the same stale token.
 func (e *APIError) IsTokenExpired() bool {
 	switch e.Code {
-	case 99991671, 99991672, 99991673:
+	case 99991663, 99991664, 99991671, 99991673:
 		return true
 	}
 	return false
@@ -157,8 +166,8 @@ type Feishu struct {
 	botInfoSF singleflight.Group
 
 	// Token refresh circuit breaker: a failed refresh is cached for
-	// tokenFailCooldown so every reply path does not re-hit open.feishu.cn
-	// (singleflight alone does not cache errors).
+	// tokenCooldown(tokenLastFailed) so every reply path does not re-hit
+	// open.feishu.cn (singleflight alone does not cache errors).
 	tokenLastFailAt time.Time
 	tokenLastFailed error
 

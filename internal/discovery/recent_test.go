@@ -2,7 +2,6 @@ package discovery
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -153,10 +152,10 @@ func TestResolveWorkspaceUnder_Unresolvable(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// cachedJSONLFileInfo
+// listJSONLFiles
 // ---------------------------------------------------------------------------
 
-func TestCachedJSONLFileInfo_Basic(t *testing.T) {
+func TestListJSONLFiles_Basic(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	sid1 := "aaaaaaaa-0001-0001-0001-000000000001"
@@ -177,10 +176,7 @@ func TestCachedJSONLFileInfo_Basic(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	dirFilesCache.Delete(dir)
-	t.Cleanup(func() { dirFilesCache.Delete(dir) })
-
-	files := cachedJSONLFileInfo(dir)
+	files := listJSONLFiles(dir)
 	if len(files) != 2 {
 		t.Fatalf("expected 2 files (non-empty .jsonl only), got %d", len(files))
 	}
@@ -194,56 +190,9 @@ func TestCachedJSONLFileInfo_Basic(t *testing.T) {
 	}
 }
 
-// TestCachedJSONLByID_ReusedAcrossCalls pins R247-PERF-19: the sessionID→mtime
-// map is built once at cache fill time and reused on subsequent calls (same
-// directory mtime). Identity equality (==) on the map header is the cleanest
-// way to confirm the second call did not allocate a fresh map.
-func TestCachedJSONLByID_ReusedAcrossCalls(t *testing.T) {
+func TestListJSONLFiles_NonexistentDir(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	sid := "aaaaaaaa-0002-0002-0002-000000000001"
-	if err := os.WriteFile(filepath.Join(dir, sid+".jsonl"), []byte("data"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	dirFilesCache.Delete(dir)
-	t.Cleanup(func() { dirFilesCache.Delete(dir) })
-
-	m1 := cachedJSONLByID(dir)
-	m2 := cachedJSONLByID(dir)
-
-	if m1 == nil || m2 == nil {
-		t.Fatalf("expected non-nil maps, got m1=%v m2=%v", m1, m2)
-	}
-	if _, ok := m1[sid]; !ok {
-		t.Errorf("byID missing session %q: %v", sid, m1)
-	}
-	// Same map header — confirms no per-call rebuild.
-	// (reflect.ValueOf().Pointer() returns the underlying hashmap pointer.)
-	if fmt.Sprintf("%p", m1) != fmt.Sprintf("%p", m2) {
-		t.Errorf("cachedJSONLByID rebuilt map per call: %p vs %p", m1, m2)
-	}
-}
-
-// TestCachedJSONLByID_EmptyDirReturnsNilMap documents the empty-dir contract:
-// no .jsonl entries means no map allocation at all (saves a 0-cap map on
-// every cache-miss for fresh project dirs).
-func TestCachedJSONLByID_EmptyDirReturnsNilMap(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	dirFilesCache.Delete(dir)
-	t.Cleanup(func() { dirFilesCache.Delete(dir) })
-
-	if got := cachedJSONLByID(dir); got != nil {
-		t.Errorf("cachedJSONLByID(empty dir) = %v, want nil", got)
-	}
-}
-
-func TestCachedJSONLFileInfo_NonexistentDir(t *testing.T) {
-	t.Parallel()
-	dirFilesCache.Delete("/nonexistent/dir")
-	t.Cleanup(func() { dirFilesCache.Delete("/nonexistent/dir") })
-
-	files := cachedJSONLFileInfo("/nonexistent/dir")
+	files := listJSONLFiles("/nonexistent/dir")
 	if len(files) != 0 {
 		t.Errorf("expected empty for nonexistent dir, got %d files", len(files))
 	}
@@ -254,7 +203,7 @@ func TestCachedJSONLFileInfo_NonexistentDir(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 // TestExtractFirstPrompt: the first user line's text, skipping what comes
-// before it; nothing for a missing file.
+// before it; an error for a missing file.
 func TestExtractFirstPrompt(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "multi.jsonl")
@@ -263,11 +212,11 @@ func TestExtractFirstPrompt(t *testing.T) {
 		userJSONLLine("user", "first"),
 		userJSONLLine("user", "second"),
 	})
-	if got := extractFirstPrompt(path); got != "first" {
-		t.Errorf("extractFirstPrompt = %q, want first", got)
+	if got, err := extractFirstPrompt(path); got != "first" || err != nil {
+		t.Errorf("extractFirstPrompt = %q, %v, want first", got, err)
 	}
-	if got := extractFirstPrompt("/nonexistent/session.jsonl"); got != "" {
-		t.Errorf("expected empty for nonexistent file, got %q", got)
+	if got, err := extractFirstPrompt("/nonexistent/session.jsonl"); got != "" || err == nil {
+		t.Errorf("nonexistent file: got %q, %v, want an error", got, err)
 	}
 }
 
@@ -275,8 +224,7 @@ func TestExtractFirstPrompt(t *testing.T) {
 // recentFromJSONLFiles / recentFromParsedIndex
 // ---------------------------------------------------------------------------
 
-// writeJSONLs writes a non-empty <sid>.jsonl per id into dir and drops dir's
-// listing from the cache.
+// writeJSONLs writes a non-empty <sid>.jsonl per id into dir.
 func writeJSONLs(t *testing.T, dir string, sids ...string) {
 	t.Helper()
 	for _, sid := range sids {
@@ -284,8 +232,6 @@ func writeJSONLs(t *testing.T, dir string, sids ...string) {
 			t.Fatal(err)
 		}
 	}
-	dirFilesCache.Delete(dir)
-	t.Cleanup(func() { dirFilesCache.Delete(dir) })
 }
 
 // sessionIDs lists the results' session IDs in order.
@@ -306,7 +252,7 @@ func TestRecentFromJSONLFiles(t *testing.T) {
 	keep, excluded := "cccccccc-0001-0001-0001-000000000001", "cccccccc-0001-0001-0001-000000000002"
 	writeJSONLs(t, dir, "not-a-uuid", keep, excluded)
 
-	results := recentFromJSONLFiles(dir, workspace, map[string]bool{excluded: true})
+	results := recentFromJSONLFiles(listJSONLFiles(dir), workspace, map[string]bool{excluded: true})
 	if len(results) != 1 || results[0].SessionID != keep || results[0].Workspace != workspace {
 		t.Fatalf("results = %+v, want only %s in %s (invalid UUID and excluded skipped)", results, keep, workspace)
 	}
@@ -331,7 +277,7 @@ func TestRecentFromParsedIndex(t *testing.T) {
 		{SessionID: noJSONL, Summary: "ghost session"},
 		{SessionID: excluded, Summary: "excluded"},
 	}}
-	results := recentFromParsedIndex(idx, dir, workspace, map[string]bool{excluded: true})
+	results := recentFromParsedIndex(idx, listJSONLFiles(dir), workspace, map[string]bool{excluded: true})
 	got := map[string]RecentSession{}
 	for _, r := range results {
 		got[r.SessionID] = r
@@ -409,9 +355,6 @@ func TestRecentSessions_FallbackFromJSONL(t *testing.T) {
 	jsonlPath := filepath.Join(projDir, sid+".jsonl")
 	line := userJSONLLine("user", "test prompt")
 	writeJSONLFile(t, jsonlPath, []string{line})
-
-	dirFilesCache.Delete(projDir)
-	t.Cleanup(func() { dirFilesCache.Delete(projDir) })
 
 	got := recentSessionsUnder(context.Background(), root, claudeDir, 10, 365*24*time.Hour, nil, nil)
 	if len(got) == 0 {
@@ -557,7 +500,6 @@ func TestRecentSessions_IndexedProject(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(projDir, older+".jsonl"), old, old); err != nil {
 		t.Fatal(err)
 	}
-	dirFilesCache.Delete(projDir)
 	if ids := sessionIDs(recentSessionsUnder(context.Background(), root, claudeDir, 10, time.Minute, nil, nil)); !slices.Equal(ids, []string{newer}) {
 		t.Errorf("maxAge: sessions %v, want only %s", ids, newer)
 	}
@@ -599,8 +541,6 @@ func TestRecentSessionsCtx_CancelledDuringExtractionKeepsSessions(t *testing.T) 
 	for _, sid := range sids {
 		writeJSONLFile(t, filepath.Join(projDir, sid+".jsonl"), []string{line})
 	}
-	dirFilesCache.Delete(projDir)
-	t.Cleanup(func() { dirFilesCache.Delete(projDir) })
 
 	// One nil for the walk's single project directory; the deadline then
 	// lands on the first extraction check.
@@ -612,6 +552,11 @@ func TestRecentSessionsCtx_CancelledDuringExtractionKeepsSessions(t *testing.T) 
 	for _, s := range got {
 		if s.LastPrompt != "" {
 			t.Errorf("session %s: LastPrompt = %q, want empty once extraction is cancelled", s.SessionID, s.LastPrompt)
+		}
+	}
+	for _, s := range recentSessionsUnder(context.Background(), root, claudeDir, 10, 365*24*time.Hour, nil, nil) {
+		if s.LastPrompt != "a prompt that needs a read" {
+			t.Errorf("session %s: LastPrompt = %q after a complete scan; the cancelled one must not be remembered", s.SessionID, s.LastPrompt)
 		}
 	}
 }
@@ -642,10 +587,7 @@ func TestRecentSessions_StaleDirNotResolved(t *testing.T) {
 		if err := os.Chtimes(p, mtime, mtime); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() {
-			dirFilesCache.Delete(projDir)
-			dfsPathCache.Delete(dfsCacheKey(root, enc))
-		})
+		t.Cleanup(func() { dfsPathCache.Delete(dfsCacheKey(root, enc)) })
 		return enc
 	}
 	staleSID := "eeeeeeee-0001-0001-0001-000000000001"
@@ -664,15 +606,14 @@ func TestRecentSessions_StaleDirNotResolved(t *testing.T) {
 		t.Error("fresh project dir should have been resolved")
 	}
 
-	files := cachedJSONLFileInfo(filepath.Join(claudeDir, "projects", staleEnc))
+	files := listJSONLFiles(filepath.Join(claudeDir, "projects", staleEnc))
 	if len(files) != 1 {
-		t.Fatalf("want 1 cached jsonl, got %d", len(files))
+		t.Fatalf("want 1 jsonl, got %d", len(files))
 	}
-	projDir := filepath.Join(claudeDir, "projects", staleEnc)
-	if !hasJSONLSince(projDir, files[0].mtime) {
+	if !hasJSONLSince(files, files[0].mtime) {
 		t.Error("a jsonl exactly at the cutoff must count as recent")
 	}
-	if hasJSONLSince(projDir, files[0].mtime+1) {
+	if hasJSONLSince(files, files[0].mtime+1) {
 		t.Error("a jsonl older than the cutoff must not count")
 	}
 }

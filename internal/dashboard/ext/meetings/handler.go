@@ -140,7 +140,7 @@ func (h *Handler) HandleAudio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
-	http.ServeFile(w, r, p)
+	http.ServeFile(httputil.DownloadWriter(w), r, p)
 }
 
 // HandleStart serves POST /api/meetings/start: with no body the detected meeting (the 录音

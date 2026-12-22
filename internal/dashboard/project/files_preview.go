@@ -352,7 +352,7 @@ func (h *Handlers) HandlePreviewAsset(w http.ResponseWriter, r *http.Request) {
 	// origin. No cookie is involved and the token in the URL is the only
 	// credential, so a wildcard grants nothing a holder of the URL lacks.
 	hd.Set("Access-Control-Allow-Origin", "*")
-	http.ServeContent(w, r, "", of.info.ModTime(), of.f)
+	http.ServeContent(httputil.DownloadWriter(w), r, "", of.info.ModTime(), of.f)
 }
 
 func isHTMLType(mime string) bool {
