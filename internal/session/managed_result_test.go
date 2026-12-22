@@ -104,7 +104,7 @@ func TestResultForRecordsEveryTurnEnd(t *testing.T) {
 		{"aborted by the CLI", clievent.SendResult{TerminalReason: "aborted_tools"}, activity.TurnAborted},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := &Router{}
+			r := &Router{ss: newSessionTable()}
 			sink := &turnSink{}
 			r.SetActivitySink(sink)
 			var replies []string
@@ -131,7 +131,7 @@ func TestResultForRecordsEveryTurnEnd(t *testing.T) {
 		})
 	}
 	// No sink yet: the result still reaches the result sink.
-	r := &Router{}
+	r := &Router{ss: newSessionTable()}
 	var n int
 	r.SetResultSink(func(string, string) { n++ })
 	r.resultFor(&ManagedSession{key: key})(clievent.SendResult{Text: "x"})

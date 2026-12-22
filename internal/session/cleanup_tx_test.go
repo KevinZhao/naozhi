@@ -120,7 +120,7 @@ func TestCleanup_PruneRechecksEachCandidate(t *testing.T) {
 func TestSaveDirty_ClearsOnlyWhatDidNotChangeDuringTheWrite(t *testing.T) {
 	r := newTestRouter(4)
 	r.storePath = filepath.Join(t.TempDir(), "sessions.json")
-	injectSession(r, "feishu:direct:save:general", newIdleProc())
+	injectSession(r, "feishu:direct:save:general", newIdleProc()).setSessionID("sess-save")
 	dirtyBoth := func() {
 		r.ss.Update(func(tx sessTx) { tx.MarkChanged() })
 		r.SetWorkspace("feishu:direct:save", t.TempDir())

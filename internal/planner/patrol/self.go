@@ -53,7 +53,7 @@ func (p *Patrol) own(rd *round) {
 			}
 			hits = append(hits, hit{Source: sourcePrefix + checkRoutine + ":" + r.ID, Text: text, Line: line, Workspace: r.Workspace})
 		}
-		p.reconcile(rd, "", hits, func(it front.Item) bool {
+		p.reconcile(rd, "", hits, nil, func(it front.Item) bool {
 			g, _ := groupOf(it.Source)
 			return it.From == front.FromPatrol && g == checkRoutine
 		})

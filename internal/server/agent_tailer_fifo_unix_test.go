@@ -11,6 +11,7 @@ import (
 
 	"github.com/naozhi/naozhi/internal/node"
 	"github.com/naozhi/naozhi/internal/osutil"
+	"github.com/naozhi/naozhi/internal/subagent"
 )
 
 // TestTailer_FIFOSwapLeavesOthersRunning is §11.2's drill-in row on the
@@ -98,10 +99,8 @@ func TestTailer_WorkflowOpenerFirstOpen(t *testing.T) {
 		t.Fatal("ensureTailer failed")
 	}
 	tl.pollOnce()
-	tl.mu.Lock()
-	got := tl.buffered
-	tl.mu.Unlock()
-	if opens != 1 || len(got) != 1 || got[0].Summary != "via the opener" {
-		t.Errorf("%d opens, buffered %+v; want one open, the opener's line", opens, got)
+	page, err := tl.reader.Page(subagent.TranscriptPos{}, 10, 1<<20)
+	if got := page.Events; err != nil || opens != 1 || len(got) != 1 || got[0].Entry.Summary != "via the opener" {
+		t.Errorf("%d opens, read %+v (%v); want one open, the opener's line", opens, got, err)
 	}
 }

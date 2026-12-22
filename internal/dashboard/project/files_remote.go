@@ -202,7 +202,8 @@ func streamRemote(w http.ResponseWriter, r *http.Request, fb node.FileBrowser, n
 	}
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	w.WriteHeader(http.StatusOK)
-	if _, err := w.Write(first.Data); err != nil {
+	dw := httputil.DownloadWriter(w)
+	if _, err := dw.Write(first.Data); err != nil {
 		return
 	}
 	for off := int64(len(first.Data)); off < size; {
@@ -215,7 +216,7 @@ func streamRemote(w http.ResponseWriter, r *http.Request, fb node.FileBrowser, n
 			slog.Warn("remote file stream cut short", "node", nodeID, "offset", off, "size", size, "err", err)
 			return
 		}
-		if _, err := w.Write(seg.Data); err != nil {
+		if _, err := dw.Write(seg.Data); err != nil {
 			return
 		}
 		off += int64(len(seg.Data))

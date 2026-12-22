@@ -839,6 +839,7 @@ func (r *Router) installFreshSession(tx sessTx,
 			r.ss.Update(func(tx sessTx) {
 				r.kid.Track(id)
 				tx.SetID(id, key)
+				tx.MarkChanged() // a save skips a session that has no ID yet
 			})
 		},
 	}

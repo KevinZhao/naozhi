@@ -29,8 +29,8 @@ func (p *Process) InjectHistory(entries []clievent.EventEntry) {
 	// entries with task_start by ToolUseID and Resolve once per task_id.
 	seen := make(map[string]struct{})
 	taskStartByToolUse := make(map[string]clievent.EventEntry, len(entries))
-	// task_id → whether a task_start in this batch marks it a workflow.
-	startedWorkflow := make(map[string]bool)
+	// task_id → whether a task_start in this batch has a type the linker skips.
+	startedSkipped := make(map[string]bool)
 	for _, e := range entries {
 		if e.Type != clievent.KindTaskStart {
 			continue
@@ -39,7 +39,7 @@ func (p *Process) InjectHistory(entries []clievent.EventEntry) {
 			taskStartByToolUse[e.ToolUseID] = e
 		}
 		if e.TaskID != "" {
-			startedWorkflow[e.TaskID] = startedWorkflow[e.TaskID] || e.TaskType == TaskTypeWorkflow
+			startedSkipped[e.TaskID] = startedSkipped[e.TaskID] || LinkerSkipsTaskType(e.TaskType)
 		}
 	}
 	kick := func(taskID, toolUseID, name, desc string, wallclock int64) {
@@ -84,7 +84,7 @@ func (p *Process) InjectHistory(entries []clievent.EventEntry) {
 			// Orphan task: the agent entry was evicted from the ring before the replay
 			// window; without this Linker.Query stays ok=false forever (HTTP 202).
 			// Resolve by task_id works because Claude names the jsonl after it.
-			if e.TaskID == "" || e.InternalAgentID != "" || isWorkflowHistoryTask(e, startedWorkflow) {
+			if e.TaskID == "" || e.InternalAgentID != "" || linkerSkipsHistoryTask(e, startedSkipped) {
 				continue
 			}
 			kick(e.TaskID, e.ToolUseID, e.Subagent, e.Summary, e.Time)
@@ -104,16 +104,16 @@ func LinkerSkipsTaskType(taskType string) bool {
 	return taskType == "local_bash" || taskType == TaskTypeWorkflow
 }
 
-// isWorkflowHistoryTask reports whether a persisted task entry belongs to a
-// workflow. A row without TaskType takes the verdict of its task_start in the
-// same batch; an orphan whose task_start left the persisted history window
-// falls back to CC's workflow task-id shape.
-func isWorkflowHistoryTask(e clievent.EventEntry, startedWorkflow map[string]bool) bool {
-	if e.TaskType == TaskTypeWorkflow {
+// linkerSkipsHistoryTask reports whether a persisted task entry belongs to a
+// task LinkerSkipsTaskType names. A row without TaskType takes the verdict of
+// its task_start in the same batch; an orphan whose task_start left the
+// persisted history window falls back to CC's workflow task-id shape.
+func linkerSkipsHistoryTask(e clievent.EventEntry, startedSkipped map[string]bool) bool {
+	if LinkerSkipsTaskType(e.TaskType) {
 		return true
 	}
-	if wf, ok := startedWorkflow[e.TaskID]; ok {
-		return wf
+	if skip, ok := startedSkipped[e.TaskID]; ok {
+		return skip
 	}
 	return isWorkflowTaskIDShape(e.TaskID)
 }

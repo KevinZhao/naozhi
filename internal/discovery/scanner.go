@@ -21,6 +21,7 @@ import (
 
 	"github.com/naozhi/naozhi/internal/claudefs"
 	"github.com/naozhi/naozhi/internal/cli/backend"
+	"github.com/naozhi/naozhi/internal/history"
 	"github.com/naozhi/naozhi/internal/osutil"
 	"github.com/naozhi/naozhi/internal/textutil"
 )
@@ -171,16 +172,17 @@ var (
 	defaultScannerInst *Scanner
 )
 
-// scanUserPromptBufPool recycles the 16 KiB bufio.Scanner buffers used by
-// scanUserPrompt, which runs for up to 4 candidates concurrently per Scan.
-var scanUserPromptBufPool = sync.Pool{
-	New: func() any {
-		b := make([]byte, 0, 16*1024)
-		return &b
-	},
+// scanUserPromptReaderPool recycles the 16 KiB readers used by scanUserPrompt,
+// which runs for up to 4 candidates concurrently per Scan.
+var scanUserPromptReaderPool = sync.Pool{
+	New: func() any { return bufio.NewReaderSize(nil, 16*1024) },
 }
 
-// userTypeMarker is scanUserPrompt's quick-filter substring, hoisted so the
+// scanUserPromptMaxLine caps the lines scanUserPrompt parses. A longer one is
+// almost always a tool_result or an inline image, and is skipped.
+const scanUserPromptMaxLine = 256 * 1024
+
+// userTypeMarker is userPromptText's quick-filter substring, hoisted so the
 // []byte literal does not allocate on every line of the hot scan loop.
 var userTypeMarker = []byte(`"type":"user"`)
 
@@ -530,42 +532,48 @@ func extractLastPromptUncached(path string, fileSize int64) string {
 
 // scanUserPrompt scans lines from the current file position and returns
 // the last user message that contains actual text (not tool_result, and
-// not one of Claude Code's system-injected XML frames).
+// not one of Claude Code's system-injected XML frames). A line over
+// scanUserPromptMaxLine is skipped; the lines after it are still scanned.
 func scanUserPrompt(r io.Reader) string {
-	var lastPrompt string
-	scanner := bufio.NewScanner(r)
-	bufPtr := scanUserPromptBufPool.Get().(*[]byte)
-	// bufio.Scanner may grow the slice; reset length on return (capacity never
-	// shrinks below the initial 16 KiB).
+	br := scanUserPromptReaderPool.Get().(*bufio.Reader)
+	br.Reset(r)
 	defer func() {
-		buf := (*bufPtr)[:0]
-		*bufPtr = buf
-		scanUserPromptBufPool.Put(bufPtr)
+		br.Reset(nil) // do not keep the file reachable from the pool
+		scanUserPromptReaderPool.Put(br)
 	}()
-	scanner.Buffer(*bufPtr, 256*1024)
 
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(line) == 0 {
-			continue
+	var lastPrompt string
+	for {
+		// At EOF the final unterminated line comes together with the error. An
+		// oversized line comes as nil, which has no user text.
+		line, _, err := history.ReadJSONLLine(br, scanUserPromptMaxLine)
+		if text := userPromptText(line); text != "" {
+			lastPrompt = text
 		}
-		if !bytes.Contains(line, userTypeMarker) {
-			continue
+		if err != nil {
+			return SanitizePromptForTransport(lastPrompt)
 		}
-		var hl struct {
-			Type    string          `json:"type"`
-			Message json.RawMessage `json:"message"`
-		}
-		if json.Unmarshal(line, &hl) != nil || hl.Type != "user" {
-			continue
-		}
-		text := extractUserText(hl.Message)
-		if text == "" || IsClaudeSystemInjectedText(text) {
-			continue
-		}
-		lastPrompt = text
 	}
-	return SanitizePromptForTransport(lastPrompt)
+}
+
+// userPromptText returns the text of a JSONL line that is a user's own prompt,
+// "" for any other line.
+func userPromptText(line []byte) string {
+	if !bytes.Contains(line, userTypeMarker) {
+		return ""
+	}
+	var hl struct {
+		Type    string          `json:"type"`
+		Message json.RawMessage `json:"message"`
+	}
+	if json.Unmarshal(line, &hl) != nil || hl.Type != "user" {
+		return ""
+	}
+	text := extractUserText(hl.Message)
+	if IsClaudeSystemInjectedText(text) {
+		return ""
+	}
+	return text
 }
 
 // SanitizePromptForTransport strips bytes that corrupt structured log output,

@@ -66,3 +66,13 @@ func (s *Source) LoadBefore(ctx context.Context, beforeMS int64, limit int) ([]c
 	// flattens oldest-chain-first; no post-filter needed here.
 	return discovery.LoadHistoryChainBeforeCtx(ctx, s.claudeDir, ids, s.cwd, beforeMS, limit), nil
 }
+
+// LoadWindow is LoadBefore for a caller with no use for entries older than
+// floorMS (<= 0: no floor): it may leave those out, and stops reading back
+// once only they are left.
+func (s *Source) LoadWindow(ctx context.Context, floorMS, beforeMS int64, limit int) ([]clievent.EventEntry, error) {
+	if s == nil || s.claudeDir == "" || s.chainIDs == nil {
+		return nil, nil
+	}
+	return discovery.LoadHistoryChainWindowCtx(ctx, s.claudeDir, s.chainIDs(), s.cwd, floorMS, beforeMS, limit), nil
+}

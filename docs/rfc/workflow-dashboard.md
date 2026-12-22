@@ -2550,7 +2550,7 @@ workflow agent 的映射只存在 board 里，不进 linker 的 `byTaskID/byName
   `task_notification` 保留为 `KindTaskDone`，Summary 用 `ev.TaskSummary`（修 "task_notification" 字面量）、
   TaskType=local_workflow。（PR-14：字面量 PR-5 已修，非 workflow 的通知仍是 description 优先；workflow 的通知改为 `TaskSummary` 优先，
   没有才落回 description。workflow 的 progress 条目不再存在，`workflowTaskType` 只剩 task_done 一个用处；
-  旧版本持久化的带 TaskType 的 progress 行照旧由 `isWorkflowHistoryTask` 挡在 Resolve 之外。）
+  旧版本持久化的带 TaskType 的 progress 行照旧由 `linkerSkipsHistoryTask` 挡在 Resolve 之外。）
 - 非 workflow 的 `task_updated` 也修：不再写 Summary=`task_updated`，`Status` 取 `patch.status`。
 - 前提：保活已改看 `board.LastObservedAt`（§5.8），否则 ring 不再刷新 `LastEventAt`
   （`eventlog_append.go:136,316`）会让 Cleanup 提前过期。

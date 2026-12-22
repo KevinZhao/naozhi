@@ -35,14 +35,9 @@ const maxUploadMultipartFields = 32
 // parts stream to a temp file the handler RemoveAll's on return.
 const uploadMemThreshold = 8 << 20
 
-// uploadReadDeadline overrides the short global http.Server.ReadTimeout for an
-// upload body: 10 minutes lets a 256 MiB file land at ~3.4 Mbps while still
-// bounding a slow-loris body. The deadline is absolute, not per-read.
-const uploadReadDeadline = 10 * time.Minute
-
-// timeNow is the clock used for the per-request read deadline; a package var so
-// tests can pin it. Defaults to time.Now.
-var timeNow = time.Now
+// uploadBodyWindow is how long an upload body may take to arrive: 10 minutes
+// lets a 256 MiB file land at ~3.6 Mbps while still bounding a slow-loris body.
+const uploadBodyWindow = 10 * time.Minute
 
 // writeOnlySensitiveNames are basenames the read/preview deny-list omits
 // (previewing a .bashrc is harmless) but that must never be CREATED or
@@ -151,11 +146,7 @@ func (h *Handlers) HandleFilesUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	overwrite := r.URL.Query().Get("overwrite") == "1"
 
-	// The global http.Server.ReadTimeout (15s) is far too short for a
-	// multi-hundred-MB upload, so extend the read deadline for THIS request to
-	// a bounded window (absolute, so slow-loris stays bounded). ErrNotSupported
-	// from test recorders is ignored; the global timeout remains a safe floor.
-	_ = http.NewResponseController(w).SetReadDeadline(timeNow().Add(uploadReadDeadline))
+	httputil.AllowSlowUpload(w, uploadBodyWindow, httputil.UploadReplyGrace)
 
 	// Body cap BEFORE parse so an oversize body yields a clean 413 instead of
 	// ParseMultipartForm's opaque "bad multipart form".

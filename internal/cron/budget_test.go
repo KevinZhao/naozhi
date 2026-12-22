@@ -92,7 +92,9 @@ func TestBudget_BlockedRunSkipsWithoutSpawning(t *testing.T) {
 		t.Errorf("job after 4 budget skips: paused=%v streak=%d class=%q, want active, 0, budget_exceeded",
 			j.Paused, j.ConsecutiveFailures, j.LastErrorClass)
 	}
-	if runs := f.s.RecentRuns(f.jobID, 10); len(runs) != 2 || runs[0].ErrorClass != ErrClassBudgetExceeded {
+	// Both rows can share one mtime tick, which leaves their order to the random run ID.
+	runs := f.s.RecentRuns(f.jobID, 10)
+	if len(runs) != 2 || (runs[0].ErrorClass == ErrClassBudgetExceeded) == (runs[1].ErrorClass == ErrClassBudgetExceeded) {
 		t.Errorf("history rows = %+v, want the ok run and the first skip", runs)
 	}
 	if j.RunCounters.Skipped != 1 {

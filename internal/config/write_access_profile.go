@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -126,8 +127,37 @@ func RemoveAccessProfile(configPath, id string) error {
 	})
 }
 
+// accessProfilesNode returns root's access_profiles mapping. An absent key is
+// appended, and an empty value (`access_profiles:` with nothing under it, or
+// `~`) becomes an empty mapping in place; any other value is an error.
+func accessProfilesNode(root *yaml.Node) (*yaml.Node, error) {
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value != "access_profiles" {
+			continue
+		}
+		v := root.Content[i+1]
+		if v.Kind == yaml.ScalarNode && v.Tag == "!!null" {
+			v.Kind, v.Tag, v.Value = yaml.MappingNode, "", ""
+			// yaml.v3 does not write a block mapping's line comment in place.
+			if c := v.LineComment; c != "" {
+				key := root.Content[i]
+				key.HeadComment = strings.TrimPrefix(key.HeadComment+"\n"+c, "\n")
+				v.LineComment = ""
+			}
+		}
+		if v.Kind != yaml.MappingNode {
+			return nil, fmt.Errorf("access_profiles in config is not a mapping")
+		}
+		return v, nil
+	}
+	v := &yaml.Node{Kind: yaml.MappingNode}
+	root.Content = append(root.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Value: "access_profiles"}, v)
+	return v, nil
+}
+
 // editAccessProfiles runs edit on the access_profiles mapping of config.yaml
-// (created when absent) through yaml.Node surgery, so comments, ordering and
+// (created when absent or empty) through yaml.Node surgery, so comments, ordering and
 // keys this package does not know survive. The produced bytes must load the
 // access-profile section cleanly before anything is written; the old file is
 // then copied to <path>.bak-<time> and the new one written atomically with
@@ -148,12 +178,9 @@ func editAccessProfiles(configPath string, edit func(profiles *yaml.Node) error)
 	if root.Kind != yaml.MappingNode {
 		return fmt.Errorf("config root is not a mapping")
 	}
-	profiles := yamlChildMap(root, "access_profiles")
-	if profiles == nil {
-		profiles = &yaml.Node{Kind: yaml.MappingNode}
-		root.Content = append(root.Content,
-			&yaml.Node{Kind: yaml.ScalarNode, Value: "access_profiles"},
-			profiles)
+	profiles, err := accessProfilesNode(root)
+	if err != nil {
+		return err
 	}
 	if err := edit(profiles); err != nil {
 		return err

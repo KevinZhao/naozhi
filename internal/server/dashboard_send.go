@@ -5,10 +5,12 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/naozhi/naozhi/internal/cli/clievent"
 	"github.com/naozhi/naozhi/internal/ctxutil"
 	"github.com/naozhi/naozhi/internal/dashboard/auth"
+	"github.com/naozhi/naozhi/internal/dashboard/httputil"
 	"github.com/naozhi/naozhi/internal/limits"
 	"github.com/naozhi/naozhi/internal/node"
 	"github.com/naozhi/naozhi/internal/osutil"
@@ -25,6 +27,11 @@ const (
 	// uploadBodyBytes bounds the multipart envelope for /api/sessions/upload:
 	// maxPDFBytes + ~2 MB multipart overhead.
 	uploadBodyBytes = maxPDFBytes + (2 << 20)
+
+	// attachmentUploadWindow is how long an attachment-bearing body may take
+	// to arrive: a full uploadBodyBytes at ~1 Mbps, since a composer's several
+	// uploads share one mobile uplink.
+	attachmentUploadWindow = 5 * time.Minute
 
 	// maxMultipartFields caps non-file form fields per multipart request:
 	// net/http allows ~1000 Value entries, so a padded body could inflate the
@@ -84,6 +91,7 @@ func (h *SendHandler) handleSend(w http.ResponseWriter, r *http.Request) {
 
 	ct := r.Header.Get("Content-Type")
 	if strings.HasPrefix(ct, "multipart/form-data") {
+		httputil.AllowSlowUpload(w, attachmentUploadWindow, httputil.UploadReplyGrace)
 		// Shrink body cap to 22 MB (2× max inline file 10 MB + form overhead)
 		// and drop inline fan-out from 5→2 so authenticated users uploading
 		// many attachments per turn must route through /api/sessions/upload
