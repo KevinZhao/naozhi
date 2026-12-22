@@ -79,10 +79,12 @@ func TestVAPID_Authorization(t *testing.T) {
 	if !found || len(parts) != 3 {
 		t.Fatalf("header %q", h)
 	}
-	x, y := elliptic.Unmarshal(elliptic.P256(), unb64(t, k)) //nolint:staticcheck // a verifier of its own
+	pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), unb64(t, k))
+	if err != nil {
+		t.Fatal(err)
+	}
 	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
 	sig := unb64(t, parts[2])
-	pub := &ecdsa.PublicKey{Curve: elliptic.P256(), X: x, Y: y}
 	if len(sig) != 64 || !ecdsa.Verify(pub, sum[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])) {
 		t.Error("the signature does not verify")
 	}
