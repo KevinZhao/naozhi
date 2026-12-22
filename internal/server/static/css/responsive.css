@@ -12,40 +12,41 @@
 .btn-mobile-back{display:none}
 @media(max-width:768px),(max-width:1000px) and (max-height:500px) and (orientation:landscape) and (pointer:coarse){
   .sb-filter-chip{min-height:36px;padding:4px 14px}
-  /* Bottom tab bar (activity-bar) height: .ab-nav 46 + 4 top + bottom safe
+  /* Bottom tab bar (activity-bar) height: .ab-nav 48 + 4 top + bottom safe
      area. Every panel the fixed tab bar overlays reserves this at the bottom
      so chat input / asset list are never covered (the original遮挡 bug). */
-  :root{--nz-tabbar-h:calc(50px + max(4px,env(safe-area-inset-bottom)))}
+  :root{--nz-tabbar-h:calc(52px + max(4px,env(safe-area-inset-bottom)))}
   /* Container: block so each panel stacks */
   .container{display:block;height:100%;overflow:hidden}
   /* Activity Bar -> fixed bottom tab bar; rail rows become horizontal nav.
-     .ab-top/.ab-bottom collapse via display:contents so all 5 .ab-nav buttons
+     .ab-top/.ab-bottom collapse via display:contents so its .ab-nav buttons
      become direct flex children of the horizontal bar (margin-top:auto is a
      no-op once the wrapper is display:contents). */
   .activity-bar{position:fixed;left:0;right:0;bottom:0;top:auto;width:100%;height:auto;flex-direction:row;border-right:none;border-top:1px solid var(--nz-border);padding:4px 0 max(4px,env(safe-area-inset-bottom));z-index:var(--nz-z-rail);justify-content:space-around}
-  /* 6 tabs over-crowd a 390px bar. 系统 is the
-     lowest-frequency, read-only view — its entry moves into 设置 (the
-     .settings-syslink row + mirrored attention badge on the 设置 tab). */
-  #abnav-system{display:none}
-  .settings-syslink{display:block}
+  /* Four tabs: 文件, 资产 and 系统 are rows of the 更多 page (设置's), whose
+     tab mirrors 系统's attention badge. */
+  #abnav-assets,#abnav-files,#abnav-system{display:none}
   /* :not([hidden]) keeps the JS-driven hidden attribute authoritative —
      a bare display:block would override the UA's [hidden]{display:none}. */
   #abnav-settings-badge:not([hidden]){display:block}
   .ab-top,.ab-bottom{display:contents}
-  /* An open conversation keeps the bottom tab bar, so another view is one
-     tap away; it gives way to the on-screen keyboard. */
+  /* An open conversation takes the tab bar's room; its ← has 等你's number.
+     Only with a session's header in #main: without one the bar is the way
+     out. --nz-tabbar-h, the room .main keeps, is then the safe area alone. */
+  body.mobile-chat-view:not([class*="nz-view-"]):has(#main>.main-header){--nz-tabbar-h:env(safe-area-inset-bottom)}
+  body.mobile-chat-view:not([class*="nz-view-"]):has(#main>.main-header) .activity-bar{display:none}
+  body.mobile-chat-view:not([class*="nz-view-"]):has(#main>.main-header) .undo-toast{bottom:auto;top:calc(env(safe-area-inset-top) + 56px)}
+  body.mobile-chat-view:not([class*="nz-view-"]):has(#main>.main-header) .rec-pill{top:calc(env(safe-area-inset-top) + 54px)}
+  /* It gives way to the on-screen keyboard. */
   body.kbd-open .activity-bar{display:none}
   body.kbd-open .main{padding-bottom:0}
   /* The ▲▼ jump pill sits over the latest messages on a phone. */
   .nav-pill{display:none!important}
-  /* The header's branch chip: the name and the state take the width. */
-  .main-header .detail-git{display:none}
   /* A group of one session shows no header: the card names the group. */
   .section-header.sh-single{display:none}
   .session-card .sc-group{display:inline;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--nz-fs-xs);color:var(--nz-text-faint)}
-  .ab-nav{width:auto;flex:1;max-width:120px;height:46px}
-  /* "自动化" is 3 chars — keep the label on one line in a 4-tab bar. */
-  .ab-nav-label{white-space:nowrap}
+  .ab-nav{width:auto;flex:1;max-width:120px;height:48px;gap:3px}
+  .ab-nav-label{white-space:nowrap;font-size:var(--nz-fs-xs)}
   .ab-nav.active::before{left:50%;top:auto;bottom:-4px;transform:translateX(-50%);width:24px;height:3px;border-radius:2px 2px 0 0}
   /* Asset panels: full-screen drawers like the chat sidebar/main. The reader
      (asset-main) slides over the list on open (body.asset-reading); back
@@ -146,9 +147,6 @@
   .pl-cards{margin:4px 16px 12px}
   /* A session card drops its time: the name and the state take the width. */
   .pl-scard-time{display:none}
-  /* One backend names every session the same: the model and the branch
-     take the width. */
-  .main-header .detail-left #header-cli{display:none}
   .ab-count{right:calc(50% - 26px)}
   /* 全会话健康: fold the workspace under the name so the state column stays
      on screen. */
@@ -173,12 +171,70 @@
   /* Back button: hidden on desktop, shown on mobile */
   .btn-mobile-back{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:36px;height:36px;background:none;border:none;color:var(--nz-text-mute);font-size:var(--nz-fs-lg);cursor:pointer;padding:0;border-radius:var(--nz-radius-ms);-webkit-tap-highlight-color:transparent}
   .btn-mobile-back:active{color:var(--nz-text)}
-  /* Main header: single-line flex, safe area top+sides */
-  .main-header{gap:0;padding:max(8px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 8px max(12px,env(safe-area-inset-left));overflow:hidden}
-  .main-header-content{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;overflow:hidden}
+  /* Session header: 48px of ← 等你 N, the name over the state and the model,
+     工作台, ⋯. The other controls stay in it, painted but not shown: the ⋯
+     menu lists them (session_menu.js). A warning still shows here. */
+  .main-header{gap:0;box-sizing:content-box;height:48px;padding:env(safe-area-inset-top) max(4px,env(safe-area-inset-right)) 0 max(4px,env(safe-area-inset-left));overflow:hidden}
+  .main-header-content{padding:0 6px;gap:1px;justify-content:center;align-self:stretch;overflow:hidden;cursor:pointer}
+  .main-header h2{line-height:22px}
+  .main-header .detail{justify-content:flex-start;gap:4px;line-height:17px;font-size:var(--nz-fs-sm)}
+  .main-header .detail>*{margin:0}
+  .main-header h2 .btn-rename,
+  .main-header .detail>.sc-origin,
+  .main-header .detail :is(#header-cli,#header-access-profile),
+  .main-header .detail>:is(.detail-task,.detail-git,.detail-pr,.detail-effort,.detail-turn-timer,.detail-runstats),
+  .main-header .watch-chip,
+  .main-header .custody-chip:not(.custody-stopped,.custody-paused){display:none}
+  .detail-status{align-items:center;gap:5px;flex-shrink:0;white-space:nowrap}
+  .main-header .model-label{margin:0;pointer-events:none}
+  .main-header .custody-chip{min-height:0;padding:0 6px;pointer-events:none}
+  .main-header .btn-mobile-back{width:auto;min-width:44px;height:44px;gap:0;padding:0 4px;color:var(--nz-text)}
+  .hdr-wait{min-width:20px;height:20px;padding:0 5px;box-sizing:border-box;border-radius:10px;background:var(--nz-red);color:#fff;font-size:var(--nz-fs-sm);font-weight:600;line-height:20px;text-align:center}
+  .hdr-wait[hidden]{display:none}
+  .main-header .btn-workbench,.btn-session-menu{display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:44px;height:44px;padding:0;border:0;background:none;color:var(--nz-text);cursor:pointer;-webkit-tap-highlight-color:transparent}
+  .main-header .wb-btn-n{margin-left:3px}
+  .nz-ph-icon{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  /* 运行记录 opens from the menu and is gone once folded. */
+  .session-runs-panel:not([open]){display:none}
+  /* The bottom sheet (phone_sheet.js), above the page's drawers. */
+  .phone-sheet{position:fixed;left:0;right:0;top:var(--vv-top,0);height:var(--vv-height,100%);z-index:var(--nz-z-modal);display:flex;align-items:flex-end;background:rgba(0,0,0,.5)}
+  .phone-sheet>*{box-sizing:border-box;width:100%;max-height:85%;overflow-y:auto;overscroll-behavior:contain;padding:0 env(safe-area-inset-right) max(12px,env(safe-area-inset-bottom)) env(safe-area-inset-left);border-top:1px solid var(--nz-border);border-radius:16px 16px 0 0;background:var(--nz-bg-1);outline:none;animation:sheet-in .2s ease}
+  body.kbd-open .phone-sheet>*{padding-bottom:12px}
+  .phone-sheet>*::before{content:'';display:block;width:36px;height:4px;margin:8px auto 6px;border-radius:2px;background:var(--nz-text-faint)}
+  .sm-row{display:flex;align-items:center;gap:10px;box-sizing:border-box;width:100%;min-height:50px;padding:7px 18px;border:0;background:none;color:var(--nz-text);font-family:inherit;font-size:var(--nz-fs-md);text-align:left;text-decoration:none;-webkit-tap-highlight-color:transparent}
+  :is(button,a).sm-row{cursor:pointer}
+  :is(button,a).sm-row:active{background:var(--nz-bg-2)}
+  .sm-main{flex:1 0 auto;max-width:100%;min-width:0;display:flex;flex-direction:column;gap:2px}
+  .sm-main:has(.sm-note){flex:1 1 0}
+  .sm-note{font-size:var(--nz-fs-sm);line-height:1.45;color:var(--nz-text-mute);white-space:pre-line;overflow-wrap:anywhere}
+  .sm-value{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--nz-fs-base);color:var(--nz-text-mute)}
+  .sm-row .nz-ph-icon{width:16px;height:16px;color:var(--nz-text-faint)}
+  .sm-warn .sm-label{color:var(--nz-badge-warn)}
+  .sm-danger{color:var(--nz-red)}
+  .sm-switch{position:relative;flex:none;width:46px;height:28px;border-radius:14px;background:var(--nz-text-faint);transition:background var(--nz-dur) var(--nz-ease)}
+  .sm-switch::after{content:'';position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:transform var(--nz-dur) var(--nz-ease)}
+  [aria-checked="true"]>.sm-switch{background:var(--nz-green)}
+  [aria-checked="true"]>.sm-switch::after{transform:translateX(18px)}
+  /* A picker in the sheet: finger-sized rows, no zoom on its field. */
+  .tuning-sheet .nz-list-head{padding:6px 18px 10px;font-size:var(--nz-fs-base);font-weight:600;color:var(--nz-text-strong)}
+  .tuning-sheet .nz-tuning-opt{display:flex;align-items:center;gap:6px;min-height:46px;box-sizing:border-box;padding:4px 18px;font-size:15px;overflow-wrap:anywhere}
+  .tuning-sheet :is(.nz-list-row,.nz-list-foot,.nz-list-empty){padding:8px 18px;font-size:var(--nz-fs-sm)}
+  .tuning-sheet :is(.nz-tuning-input,.nz-picker-select){min-height:44px;font-size:var(--nz-fs-md)}
+  .tuning-sheet .ap-actions button{min-height:44px;padding:0 24px;font-size:15px}
   /* Input area: safe area at the sides only. At the bottom .main keeps the
-     tab bar's room, home indicator included, and the keyboard covers both. */
-  .input-area{flex-shrink:0;padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right));padding-bottom:12px}
+     home indicator's room, and the keyboard covers it. */
+  .input-area{flex-shrink:0;padding:8px max(10px,env(safe-area-inset-right)) 8px max(10px,env(safe-area-inset-left))}
+  /* 附件 · the box with the mic in its right end · 发送 / 停止. */
+  .input-row{gap:6px}
+  .input-row .btn-icon{border-radius:22px;order:3}
+  .input-row [data-action="file-picker"]{order:0}
+  .input-row :is(#msg-input,.btn-hold-talk){order:1;box-sizing:border-box;min-height:44px;border-radius:22px}
+  .input-row #msg-input{padding:10px 16px}
+  .input-row:has(.btn-mic) :is(#msg-input,.btn-hold-talk){padding-right:46px}
+  .input-row .btn-mic{order:2;margin-left:-50px;background:none;border-color:transparent;z-index:1}
+  .input-row .btn-mic.recording{background:var(--nz-red)}
+  .input-row [data-action="file-picker"]:not(.feat-disabled){background:none;border-color:transparent;color:var(--nz-text)}
+  .input-row .btn-handoff{order:2}
   /* Dismiss button always visible on touch screens */
   .session-card .btn-dismiss{opacity:1}
   /* Modal never wider than screen */
@@ -197,7 +253,7 @@
   .input-hints{display:none}
   .cmd-palette-footer{display:none}
   /* Voice mode: larger hold button on mobile */
-  .btn-hold-talk{font-size:var(--nz-fs-md);min-height:42px}
+  .btn-hold-talk{font-size:var(--nz-fs-md)}
   .vo-card{padding:24px 32px}
   .vo-timer{font-size:var(--nz-fs-display)}
   /* Reserve the fixed bottom tab bar's height so the last session card is not
@@ -258,18 +314,6 @@
 
 /* ===== Small phones (≤480px) ===== */
 @media(max-width:480px){
-  .main-header h2{font-size:15px}
-  .main-header .detail{font-size:var(--nz-fs-xs)}
-  /* cli + model + git chip already fill a phone-width row; the run-history
-     overview stays reachable in the collapsed 运行记录 panel below. */
-  .main-header .detail-runstats,.main-header .detail-turn-timer{display:none}
-  .main-header .detail-custody :is(.custody-chip,.watch-chip){padding:2px 8px}
-  /* The custody chips keep their width, so the model and the access profile
-     share what is left: each shrinks to an ellipsis of its own (the chip as a
-     block, so its text ends in … inside its border rather than being cut at
-     the group's edge), the chip keeping room for its first letters. */
-  .main-header .detail-left>*{margin-left:0}
-  .main-header .header-access-profile{display:inline-block;flex-shrink:1;min-width:3.5em;max-width:80px}
   .session-card .btn-dismiss{top:6px;right:8px;min-width:32px;min-height:32px;font-size:var(--nz-fs-lg);display:flex;align-items:center;justify-content:center;opacity:1}
   .btn-icon{width:40px;height:40px}
   .input-row #msg-input{font-size:var(--nz-fs-md)} /* prevents iOS zoom on focus */

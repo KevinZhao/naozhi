@@ -4,7 +4,7 @@
 import { NZ_CONTRACT } from './contract.js';
 import { composer, selection, sessionList } from './state.js';
 import { showToast } from './nz_util.js';
-import { ICONS } from './icons.js';
+import { iconFor } from './icons.js';
 import { sid } from './session_ident.js';
 import { getMsgValue, setMsgValue } from './utilities.js';
 import { updateSendButton } from './running_banner.js';
@@ -79,7 +79,7 @@ function toggleInputMode() {
   if (ia) ia.classList.toggle('voice-mode', composer.voiceInputMode);
   const btn = document.getElementById('btn-mic');
   if (btn) {
-    btn.innerHTML = composer.voiceInputMode ? ICONS.keyboard : ICONS.mic;
+    btn.innerHTML = iconFor(composer.voiceInputMode ? 'keyboard' : 'mic');
     btn.title = composer.voiceInputMode ? '\u5207\u6362\u952e\u76d8' : '\u5207\u6362\u8bed\u97f3';
   }
   if (composer.voiceInputMode) {

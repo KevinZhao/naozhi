@@ -152,7 +152,7 @@ test.describe('session view UX review', () => {
   });
 
   for (const theme of ['light', 'dark']) {
-    test(`a phone header keeps 托管 / 观察 readable (${theme})`, async ({ browser }) => {
+    test(`a phone's ⋯ menu keeps 托管 / 观察 readable (${theme})`, async ({ browser }) => {
       const ctx = await browser.newContext({ ...PHONE, colorScheme: theme });
       const page = await ctx.newPage();
       const sessions = defaultSessions();
@@ -168,35 +168,24 @@ test.describe('session view UX review', () => {
         await waitForWs(page);
         await openSession(page, mock, A, [{ type: 'text', detail: 'iso 跑着', time: now - 20000, uuid: 't1' }]);
         await expect(page.locator('#header-custody > button')).toHaveText(['托管开', '观察开']);
-        await expect(page.locator('#header-access-profile')).toBeVisible();
-        await expect(page.locator('#header-effort .effort-tag')).toHaveText('xhigh');
-        const m = await page.evaluate(() => {
-          const r = (el) => { const b = el.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; };
-          const chips = [...document.querySelectorAll('#header-custody > button')];
-          return {
-            fit: chips.map((c) => c.scrollWidth <= c.clientWidth),
-            chips: chips.map(r),
-            effort: r(document.querySelector('#header-effort .effort-tag')),
-            rowRight: document.querySelector('.main-header .detail').getBoundingClientRect().right,
-            left: r(document.querySelector('.main-header .detail-left')),
-            model: r(document.getElementById('header-model')),
-            profile: r(document.getElementById('header-access-profile')),
-            profileStyle: (() => { const cs = getComputedStyle(document.getElementById('header-access-profile')); return cs.display + ' ' + cs.textOverflow; })(),
-          };
-        });
-        // Each chip's text fits its box, and nothing sits on another.
-        expect(m.fit).toEqual([true, true]);
-        expect(rectsOverlap(m.chips[0], m.chips[1])).toBe(false);
-        expect(rectsOverlap(m.chips[1], m.effort)).toBe(false);
-        expect(m.effort.x + m.effort.width).toBeLessThanOrEqual(m.rowRight + 1);
-        // The model and the access profile shrink to ellipses of their own:
-        // both keep some width, and the chip ends inside the group, its
-        // border whole, rather than being cut at the group's edge.
-        expect(m.model.width).toBeGreaterThan(20);
-        expect(m.profile.width).toBeGreaterThan(30);
-        expect(m.profile.x + m.profile.width).toBeLessThanOrEqual(m.left.x + m.left.width + 1);
-        expect(m.profileStyle).toBe('block ellipsis'); // a flex item's inline-block is blockified
-        await page.locator('.main-header').screenshot({ path: test.info().outputPath('header-390-' + theme + '.png') });
+        await page.locator('.btn-session-menu').click();
+        const row = (id) => page.locator('.sm-row[data-row="' + id + '"]');
+        await expect(row('custody').locator('.sm-label')).toHaveText('托管');
+        await expect(row('custody')).toHaveAttribute('aria-checked', 'true');
+        await expect(row('watch').locator('.sm-label')).toHaveText('观察');
+        await expect(row('effort').locator('.sm-value')).toHaveText('xhigh');
+        await expect(row('profile').locator('.sm-value')).toHaveText('Isengard · 123456789012');
+        // Each row's label and value are whole and apart.
+        for (const id of ['model', 'effort', 'profile', 'custody', 'watch']) {
+          const m = await row(id).evaluate((el) => {
+            const parts = [...el.querySelectorAll('.sm-label,.sm-value,.sm-switch')];
+            const r = (p) => { const b = p.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; };
+            return { cut: parts.some((p) => p.scrollWidth > p.clientWidth + 1 && getComputedStyle(p).display !== 'inline'), rects: parts.map(r) };
+          });
+          expect(m.cut, id).toBe(false);
+          expect(rectsOverlap(m.rects[0], m.rects[1]), id).toBe(false);
+        }
+        await page.screenshot({ path: test.info().outputPath('menu-390-' + theme + '.png') });
       } finally {
         await ctx.close();
         mock.server.close();

@@ -5,14 +5,15 @@
 // dashboard's renderMainHeader.
 import { NZ_CONTRACT } from './contract.js';
 import { perSession, selection, serverInfo, sessionList } from './state.js';
-import { esc, escAttr, fetchJSON, isComposingKey, isCronSessionKey, sessionTitleText, showToast } from './nz_util.js';
+import { esc, escAttr, fetchJSON, isComposingKey, isCronSessionKey, nzBus, sessionTitleText, showToast } from './nz_util.js';
 import { sessionStream } from './session_stream.js';
-import { dropSidebarRow, mainEmptyHtml, promptDialog, removePendingSession, repaintSidebar, restoreSidebarRow, setPendingLabel, showAPIError, showNetworkError, stopPreviewPolling } from './utilities.js';
+import { dropSidebarRow, isMobile, mainEmptyHtml, promptDialog, removePendingSession, repaintSidebar, restoreSidebarRow, setPendingLabel, showAPIError, showNetworkError, stopPreviewPolling } from './utilities.js';
 import { dropDiscovered, findDiscovered, isDiscoveredKey, parseDiscoveredPid, sameDiscovered, sid } from './session_ident.js';
 import { gitChipHtml, gitStateCache, setHeaderGitChip } from './session_header.js';
 import { wireQuickAskInput } from './auth_modal.js';
 import { forgetDrafts } from './draft_store.js';
 import { shell } from './shell.js';
+import { closeSheet, openSheet, sheetBox, sheetHolds } from './phone_sheet.js';
 import { pendingBackendID } from './features.js';
 import { fetchAccessProfiles } from './backend_catalog.js';
 
@@ -34,7 +35,8 @@ let tuningPopoverKeyHandler = null;
 
 function dismissTuningPopover() {
   const el = document.getElementById('tuning-popover');
-  if (el) el.remove();
+  if (sheetHolds(el)) closeSheet();
+  else if (el) el.remove();
   if (tuningPopoverCloseHandler) {
     document.removeEventListener('click', tuningPopoverCloseHandler);
     tuningPopoverCloseHandler = null;
@@ -43,6 +45,30 @@ function dismissTuningPopover() {
     window.removeEventListener('keydown', tuningPopoverKeyHandler, true);
     tuningPopoverKeyHandler = null;
   }
+}
+
+nzBus.addEventListener('session:select', dismissTuningPopover);
+
+// showTuningPopover puts pop under its header chip, or on a phone, whose
+// header hides the chips, in the bottom sheet.
+function showTuningPopover(pop, anchor, { title, minWidth, maxWidth, maxHeight }) {
+  pop.id = 'tuning-popover';
+  if (isMobile()) {
+    pop.classList.add('tuning-sheet');
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-modal', 'true');
+    pop.setAttribute('aria-label', title);
+    openSheet(pop);
+    return;
+  }
+  pop.style.cssText = 'position:fixed;min-width:' + minWidth + 'px;max-width:' + maxWidth + 'px;max-height:' + maxHeight + 'px;' +
+    'overflow-y:auto;background:var(--nz-overlay-pill-bg);backdrop-filter:blur(8px);' +
+    'border:1px solid var(--nz-border);border-radius:10px;padding:6px 0;z-index:120;' +
+    'font-size:13px;scrollbar-width:thin';
+  const rect = anchor.getBoundingClientRect();
+  pop.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - maxWidth - 20)) + 'px';
+  pop.style.top = (rect.bottom + 6) + 'px';
+  document.body.appendChild(pop);
 }
 
 // wireTuningPopover closes pop on a click outside it or on Esc (focus back
@@ -56,6 +82,8 @@ function wireTuningPopover(pop, anchor) {
     e.target.click();
   });
   (pop.querySelector('.nz-tuning-opt.is-active') || pop.querySelector('.nz-tuning-opt[tabindex]'))?.focus();
+  // The sheet closes itself on both.
+  if (sheetHolds(pop)) return;
   // Esc is taken on window in the capture phase, ahead of the panes' own
   // (workbench, Planner drawer, a sub-agent drill-in): the popover sits above
   // them, so one Esc closes it and nothing else.
@@ -115,6 +143,8 @@ function tuningModelsForSession(s) {
 function openTuningPopover(kind) {
   dismissTuningPopover();
   if (!selection.key) return;
+  // The session it opened for, whatever is selected by the time of the pick.
+  const { key, node } = selection;
   // NG4: override API is local-only in this slice; remote sessions get an
   // explanation instead of a dead control (mirrors git chip's local-only).
   if ((selection.node || 'local') !== 'local') {
@@ -154,14 +184,6 @@ function openTuningPopover(kind) {
   const anchor = document.getElementById(kind === 'model' ? 'header-model' : 'header-effort');
   if (!anchor) return;
   const pop = document.createElement('div');
-  pop.id = 'tuning-popover';
-  pop.style.cssText = 'position:fixed;min-width:220px;max-width:320px;max-height:340px;' +
-    'overflow-y:auto;background:var(--nz-overlay-pill-bg);backdrop-filter:blur(8px);' +
-    'border:1px solid var(--nz-border);border-radius:10px;padding:6px 0;z-index:120;' +
-    'font-size:13px;scrollbar-width:thin';
-  const rect = anchor.getBoundingClientRect();
-  pop.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 340)) + 'px';
-  pop.style.top = (rect.bottom + 6) + 'px';
 
   const hint = kind === 'effort'
     ? 'ⓘ 将重启 CLI 进程并恢复上下文' + (running ? '（会中断当前回合）' : '')
@@ -188,7 +210,7 @@ function openTuningPopover(kind) {
   }
   html += '<div class="nz-list-foot">' + esc(hint) + '</div>';
   pop.innerHTML = html;
-  document.body.appendChild(pop);
+  showTuningPopover(pop, anchor, { title: kind === 'model' ? '切换模型' : '切换 effort 档位', minWidth: 220, maxWidth: 320, maxHeight: 340 });
 
   pop.querySelectorAll('.tuning-opt').forEach(item => {
     item.onmouseenter = () => item.style.background = 'var(--nz-hover-bg)';
@@ -203,7 +225,7 @@ function openTuningPopover(kind) {
           !confirm('会话正在运行：切换档位将中断当前回合并重启 CLI 进程（上下文保留）。继续？')) {
         return;
       }
-      postTuningOverride(kind, v);
+      postTuningOverride(kind, v, key, node);
     });
   });
   const manual = pop.querySelector('#tuning-manual-input');
@@ -213,7 +235,7 @@ function openTuningPopover(kind) {
       if (e.key === 'Enter' && !isComposingKey(e)) {
         const v = manual.value.trim();
         dismissTuningPopover();
-        if (v) postTuningOverride('model', v);
+        if (v) postTuningOverride('model', v, key, node);
       }
     };
   }
@@ -224,9 +246,8 @@ function openTuningPopover(kind) {
 // visual: the source chip dims until the next sessions poll repaints it
 // with the server-confirmed value (no optimistic promotion — §4.1 三态;
 // a rollback is visible because the poll simply keeps the old value).
-async function postTuningOverride(kind, value) {
-  const key = selection.key;
-  const chip = document.getElementById(kind === 'model' ? 'header-model' : 'header-effort');
+async function postTuningOverride(kind, value, key, node) {
+  const chip = selection.key === key ? document.getElementById(kind === 'model' ? 'header-model' : 'header-effort') : null;
   if (chip) chip.style.opacity = '0.45';
   const restore = () => { if (chip) chip.style.opacity = ''; };
   try {
@@ -248,12 +269,13 @@ async function postTuningOverride(kind, value) {
     const label = kind === 'model' ? '模型' : '档位';
     // No server row for this key = the session has not spawned yet; the pick
     // was parked server-side. Mirror it so the chips show it until promotion.
-    const isPending = !sessionList.sessionsData[sid(key, selection.node)];
+    const isPending = !sessionList.sessionsData[sid(key, node)];
     if (isPending) {
       const prev = perSession.pendingTuning[key] || {};
       const next = Object.assign({}, prev);
       next[kind] = value;
       perSession.pendingTuning[key] = next;
+      sessionList.lastVersion = 0; // the list has no change to repaint the header by
       tuningToast(label + (value ? '已记录，发送首条消息时生效' : '已恢复默认'), false);
     } else if (via === 'rpc') {
       tuningToast(label + '已切换（对下一轮生效）', false);
@@ -297,9 +319,10 @@ async function openAccessProfilePopover() {
     tuningToast('会话正在运行：等这一轮结束再切换访问档', false);
     return;
   }
+  const from = sheetBox();
   const data = await fetchAccessProfiles();
   if (!data || !Array.isArray(data.profiles) || data.profiles.length === 0) return;
-  if (selection.key !== key) return;
+  if (selection.key !== key || from !== sheetBox()) return;
   const anchor = document.getElementById('header-access-profile');
   if (!anchor) return;
 
@@ -326,17 +349,9 @@ async function openAccessProfilePopover() {
   html += '<div class="nz-list-foot">ⓘ 会关闭当前 CLI 进程；下一条消息用新访问档恢复同一段对话</div>';
 
   const pop = document.createElement('div');
-  pop.id = 'tuning-popover';
   pop.className = 'ap-popover';
-  pop.style.cssText = 'position:fixed;min-width:260px;max-width:360px;max-height:420px;' +
-    'overflow-y:auto;background:var(--nz-overlay-pill-bg);backdrop-filter:blur(8px);' +
-    'border:1px solid var(--nz-border);border-radius:10px;padding:6px 0;z-index:120;' +
-    'font-size:13px;scrollbar-width:thin';
-  const rect = anchor.getBoundingClientRect();
-  pop.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 380)) + 'px';
-  pop.style.top = (rect.bottom + 6) + 'px';
   pop.innerHTML = html;
-  document.body.appendChild(pop);
+  showTuningPopover(pop, anchor, { title: '切换访问档', minWidth: 260, maxWidth: 360, maxHeight: 420 });
 
   const sel = pop.querySelector('#ap-model-select');
   const input = pop.querySelector('#ap-model-input');

@@ -385,7 +385,7 @@ for (const [name, vp] of [['desktop', DESKTOP], ['phone', PHONE]]) {
   });
 }
 
-test('a phone\'s session view keeps the bottom bar and drops the ▲▼ pill and the branch chip', async ({ browser }) => {
+test('a phone\'s session view drops the bottom bar, the ▲▼ pill and the branch chip', async ({ browser }) => {
   const ctx = await browser.newContext(PHONE);
   const page = await ctx.newPage();
   const mock = await startMockServer({ ws: true });
@@ -394,10 +394,9 @@ test('a phone\'s session view keeps the bottom bar and drops the ▲▼ pill and
     await waitForWs(page, 'CONNECTED');
     await page.locator('.session-card[data-key="' + A + '"]').tap();
     await expect(page.locator('body')).toHaveClass(/mobile-chat-view/);
-    await expect(page.locator('.activity-bar')).toBeVisible();
-    await expect(page.locator('#abnav-planner')).toBeInViewport();
-    const [bar, input] = await Promise.all([page.locator('.activity-bar').boundingBox(), page.locator('#msg-input').boundingBox()]);
-    expect(input.y + input.height).toBeLessThanOrEqual(bar.y + 1);
+    await expect(page.locator('.activity-bar')).toBeHidden();
+    const input = await page.locator('#msg-input').boundingBox();
+    expect(input.y + input.height).toBeLessThanOrEqual(page.viewportSize().height);
     await expect(page.locator('.nav-pill')).toBeHidden();
     await expect(page.locator('.main-header .detail-git')).toBeHidden();
     await expect(page.locator('.sidebar')).not.toBeInViewport();

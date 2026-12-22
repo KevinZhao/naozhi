@@ -123,14 +123,13 @@ test('phone: a whole swipe-back still leaves the session', async ({ browser }) =
   });
 });
 
-test('phone: the composer keeps 12px under it, over the tab bar and over the keyboard', async ({ browser }) => {
+test('phone: the composer ends 8px over the home indicator, and over the keyboard', async ({ browser }) => {
   await phone(browser, async (page) => {
     await openChat(page);
     const bottom = (sel) => page.locator(sel).evaluate((el) => el.getBoundingClientRect().bottom);
-    const barTop = await page.locator('.activity-bar').evaluate((el) => el.getBoundingClientRect().top);
-    expect(Math.abs(barTop - await bottom('#input-area .input-row') - 12)).toBeLessThanOrEqual(1);
+    expect(Math.abs(page.viewportSize().height - await bottom('#input-area .input-row') - HOME_INDICATOR - 8)).toBeLessThanOrEqual(1);
     await keyboard(page);
-    await expect.poll(async () => Math.round(KBD_VIEW - await bottom('#input-area .input-row'))).toBe(12);
+    await expect.poll(async () => Math.round(KBD_VIEW - await bottom('#input-area .input-row'))).toBe(8);
   });
 });
 

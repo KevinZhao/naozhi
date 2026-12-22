@@ -347,6 +347,11 @@ for (const [name, vp] of VIEWPORTS) {
       await expect(slot.locator('.tk-badge')).toHaveText('等你');
       await expect(slot.locator('.tk-badge')).toHaveClass(/tk-b-warn/);
       await expect(slot.locator('.tk-reveal')).toHaveText('在 Planner 中查看');
+      const inMenu = page.locator('.sm-row[data-row="task"]');
+      if (name === 'phone') {
+        await page.locator('.btn-session-menu').click();
+        await expect(inMenu.locator('.sm-value')).toHaveText('等你');
+      }
       // A model not known yet reads 选模型, still the switch.
       await expect(page.locator('.main-header')).not.toContainText('模型未配置');
       await expect(page.locator('#header-model')).toHaveText('· 选模型');
@@ -354,7 +359,7 @@ for (const [name, vp] of VIEWPORTS) {
 
       // The link opens the Planner page on the card, lit; on a phone the
       // left block it is in unfolds.
-      await slot.locator('.tk-reveal').click();
+      await (name === 'phone' ? inMenu : slot.locator('.tk-reveal')).click();
       await expect(page.locator('body')).toHaveClass(/nz-view-planner/);
       const tcard = page.locator('#pl-task .tk-card[data-id="' + taskKey(1) + '"]');
       await expect(tcard).toBeInViewport();

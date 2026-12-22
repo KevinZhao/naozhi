@@ -87,7 +87,7 @@ test('phone: the system back closes the workbench over a session, then leaves th
 });
 
 for (const theme of ['light', 'dark']) {
-  test(`phone ${theme}: a long session name leaves the header its rename and export buttons`, async ({ browser }) => {
+  test(`phone ${theme}: a long session name is cut; ⋯ has its rename and export`, async ({ browser }) => {
     const ctx = await browser.newContext(Object.assign({ colorScheme: theme }, PHONE));
     const page = await ctx.newPage();
     const s = defaultSessions();
@@ -100,20 +100,23 @@ for (const theme of ['light', 'dark']) {
       await expect(page.locator('.sidebar')).not.toBeInViewport(); // slid away
       const h2 = page.locator('.main-header h2');
       await expect(h2).toContainText('iso 帮我');
-      for (const sel of ['.btn-rename:not(.btn-download)', '.btn-download']) {
-        const btn = h2.locator(sel);
-        await expect(btn).toBeInViewport();
-        // Nothing covers or clips it: its centre is the button.
-        // Polled: the chat view slides in.
-        await expect.poll(() => btn.evaluate((el) => {
+      // The name is what is cut.
+      expect(await h2.locator('.hdr-title-t').evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+      await shot(page, `session-header-${theme}`);
+      await page.locator('.btn-session-menu').click();
+      for (const id of ['rename', 'export']) {
+        const row = page.locator('.sm-row[data-row="' + id + '"]');
+        await row.scrollIntoViewIfNeeded();
+        // Nothing covers it: its centre is the row.
+        await expect.poll(() => row.evaluate((el) => {
           const r = el.getBoundingClientRect();
           const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
           return el.contains(at) || (at && at.outerHTML.slice(0, 80));
         })).toBe(true);
       }
-      // The name is what is cut.
-      expect(await h2.locator('.hdr-title-t').evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
-      await shot(page, `session-header-${theme}`);
+      const saved = page.waitForEvent('download');
+      await page.locator('.sm-row[data-row="export"]').click();
+      expect((await saved).suggestedFilename()).toMatch(/\.md$/);
     } finally {
       await ctx.close();
       mock.server.close();
@@ -176,7 +179,7 @@ for (const theme of ['light', 'dark']) {
         const theme = document.getElementById('settings-theme-group');
         return !!(el.compareDocumentPosition(theme) & Node.DOCUMENT_POSITION_FOLLOWING);
       })).toBe(true);
-      expect(await row.evaluate((el) => getComputedStyle(el, '::after').backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+      expect(await row.locator('span').first().evaluate((el) => getComputedStyle(el, '::after').backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
       await shot(page, `sysbadge-settings-${theme}`);
       await row.click();
       await expect(page.locator('#system-main')).toBeVisible();

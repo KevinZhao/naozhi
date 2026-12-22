@@ -168,17 +168,25 @@ for (const [name, opts] of VIEWPORTS) {
       const watch = page.locator('#header-custody .watch-chip');
       await expect(watch).toHaveAttribute('aria-pressed', 'true');
       await expect(watch).toHaveAttribute('title', /网关看着它、写摘要、列进 Planner 页（它所属的那件事，没有就在「其他 · 会话」）；不发任何消息/);
-      // Beside the custody chip, on one row.
-      const [c1, c2] = await Promise.all([chips.nth(0).boundingBox(), watch.boundingBox()]);
-      expect(Math.abs(c1.y - c2.y)).toBeLessThan(4);
-      expect(c2.x).toBeGreaterThan(c1.x);
-      if (name === 'mobile') await expect(page.locator('body')).toHaveClass(/mobile-chat-view/);
-      await expect(watch).toBeInViewport();
+      const inMenu = page.locator('.sm-row[data-row="watch"]');
+      if (name === 'mobile') {
+        // A phone's is a switch in the ⋯ menu, saying what it does.
+        await page.locator('.btn-session-menu').click();
+        await expect(inMenu).toHaveAttribute('aria-checked', 'true');
+        await expect(inMenu.locator('.sm-note')).toContainText('网关看着它、写摘要');
+        await expect(inMenu).toBeInViewport();
+      } else {
+        // Beside the custody chip, on one row.
+        const [c1, c2] = await Promise.all([chips.nth(0).boundingBox(), watch.boundingBox()]);
+        expect(Math.abs(c1.y - c2.y)).toBeLessThan(4);
+        expect(c2.x).toBeGreaterThan(c1.x);
+        await expect(watch).toBeInViewport();
+      }
       await shot(page, 'watch-chip-' + name);
 
       // One click turns it off, custody untouched; the toast says what that
       // means.
-      await watch.click();
+      await (name === 'mobile' ? inMenu : watch).click();
       await expect.poll(() => mock.custodyCalls).toEqual([{ key: A, watch: false }]);
       await expect(page.locator('#toast')).toHaveText('观察已关：不列进 Planner 页、不写摘要（托管不受影响）');
       await expect(watch).toHaveText('观察关');
@@ -196,6 +204,7 @@ for (const [name, opts] of VIEWPORTS) {
       await expect(page.locator('#header-custody .watch-chip')).toHaveCount(0);
 
       // The session turned off is out of 你开的.
+      if (name === 'mobile') await page.click('[data-action="mobile-back"]');
       await page.click('#abnav-planner');
       if (name === 'mobile') await page.click('#pl-left-toggle');
       await openOther(page, 'sess');

@@ -50,6 +50,13 @@
 /* Conditional visibility that JS used to write as style="display:…". The
    element ships with .nz-hidden and JS toggles the class instead. */
 .nz-cron-ws-custom{padding:8px 0 0}
+/* Text or an icon the two layouts say differently: .nz-only-wide on a wide
+   screen, .nz-only-phone on a phone. */
+.nz-only-phone{display:none}
+@media(max-width:768px),(max-width:1000px) and (max-height:500px) and (orientation:landscape) and (pointer:coarse){
+  .nz-only-phone{display:inline-flex}
+  .nz-only-wide{display:none}
+}
 /* Static markup helpers used by dashboard.html. */
 .nz-empty-body{color:var(--nz-text);font-size:var(--nz-fs-md)}
 .nz-empty-hint{font-size:var(--nz-fs-sm);color:var(--nz-text-dim)}
