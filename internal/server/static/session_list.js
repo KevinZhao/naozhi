@@ -365,6 +365,15 @@ export function renderSidebar(data) {
   const html = rows ? chips + rows
     : only ? chips + '<div class="no-sessions">没有符合筛选的会话</div>'
       : '<div class="no-sessions">还没有会话<br><button type="button" class="no-sessions-cta" data-action="session-new">+ 开启你的第一个会话</button></div>';
+  // On a phone a card names its backend and its access profile only when the
+  // sessions differ in it (responsive.css), whichever of them are filtered in.
+  // A profile is its node's own, and an unsent session's is not known yet.
+  const managed = items.filter((s) => s.source !== 'terminal');
+  const count = (rows, f) => new Set(rows.map(f)).size;
+  const node = (s) => s.node || 'local';
+  const profiled = managed.filter((s) => s.state !== 'new' || s.access_profile);
+  list.classList.toggle('sl-mixed-backend', count(managed, (s) => s.cli_name || '') > 1);
+  list.classList.toggle('sl-mixed-profile', count(profiled, (s) => node(s) + ' ' + (s.access_profile || '')) > count(profiled, node));
   // Keyed reconcile: only rows whose markup changed are replaced, so a poll
   // with nothing new touches no DOM, in-place patches (state dot, unread chip,
   // a removed card) compare as they stand, and kept nodes keep the scroll
@@ -728,7 +737,7 @@ function sessionCardHtml(s, group) {
   // were removed. If the filter ever leaked, the row would still render
   // as a normal card — the dismissSession isCron guard then prevents the
   // × button from accidentally invoking cron-job deletion.
-  const cls = 'session-card' + (isActive ? ' active' : '') + (isNew ? ' new-card' : '');
+  const cls = 'session-card' + (isActive ? ' active' : '') + (isNew ? ' new-card' : '') + (s.source === 'terminal' ? ' sc-external' : '');
 
   // Line 1: prompt. user_label (operator-set via rename) wins over any
   // auto-derived title so the rename is visible immediately across refreshes.
@@ -815,7 +824,8 @@ function sessionCardHtml(s, group) {
         (ago ? '<span class="sc-time"' + (absTime ? ' title="' + escAttr(absTime) + '"' : '') + ' data-ts="' + s.last_active + '">' + ago + '</span>' : '') +
       '</div>' +
       responseHtml +
-      '<div class="sc-meta">' + metaHtml + groupTag + '</div>' +
+      '<div class="sc-meta">' + metaHtml + '</div>' +
+      groupTag +
     '</div>' +
   '</div>';
 }

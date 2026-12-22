@@ -365,8 +365,8 @@ func snippetAround(rs []rune, i, n int) string {
 		lead, trail = from > start, to < end
 		start, end = from, to
 	}
-	// StripMarkdown keeps "**" whose closer touches a CJK rune ("**结论**是");
-	// a bold marker is never the text searched for.
+	// The window may cut a pair apart, which StripMarkdown can leave as it is; a
+	// bold marker is never the text searched for.
 	s := strings.ReplaceAll(textutil.StripMarkdown(string(rs[start:end])), "**", "")
 	if lead {
 		s = "…" + s
