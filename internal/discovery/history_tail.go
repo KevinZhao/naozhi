@@ -120,11 +120,13 @@ func resolveJSONLPath(claudeDir, sessionID, cwd string) (string, error) {
 }
 
 // tailOpts narrows parseTailOpts for a caller that needs less than the display:
-// toolImages keeps the tool_result screenshot entries (thumbnailed), and
-// maxUsers > 0 stops the read once that many user entries are collected.
+// toolImages keeps the tool_result screenshot entries (thumbnailed),
+// maxUsers > 0 stops the read once that many user entries are collected, and
+// floorMS > 0 once all that is left is older than it.
 type tailOpts struct {
 	toolImages bool
 	maxUsers   int
+	floorMS    int64
 }
 
 // tailBufPool holds parseTailOpts's buffers; one grown past tailBufPoolMax by
@@ -183,9 +185,9 @@ func parseTailOpts(ctx context.Context, f io.ReaderAt, size int64, beforeMS int6
 		scanBudget = maxTailReadBytes
 	}
 
-	users := 0
+	users, belowFloor := 0, false
 	done := func() bool {
-		return len(entries) >= target || (opts.maxUsers > 0 && users >= opts.maxUsers)
+		return belowFloor || len(entries) >= target || (opts.maxUsers > 0 && users >= opts.maxUsers)
 	}
 
 	for offset > 0 && !done() && scanBudget > 0 {
@@ -266,7 +268,15 @@ func parseTailOpts(ctx context.Context, f io.ReaderAt, size int64, beforeMS int6
 			if len(bytes.TrimSpace(line)) == 0 {
 				continue
 			}
-			lineEntries, ok := parseHistoryLine(line, beforeMS, opts.toolImages)
+			hl, ts, ok := decodeHistoryLine(line)
+			if !ok || (beforeMS > 0 && ts >= beforeMS) {
+				continue
+			}
+			if datesTranscript(hl) && ts < opts.floorMS-tailSlackMS {
+				belowFloor = true
+				break
+			}
+			lineEntries, ok := historyLineEntries(line, hl, ts, opts.toolImages)
 			if !ok {
 				continue
 			}
@@ -564,6 +574,24 @@ func LoadHistoryChainBeforeCtx(ctx context.Context, claudeDir string, ids []stri
 	if beforeMS <= 0 {
 		return LoadHistoryChainTailCtx(ctx, claudeDir, ids, cwd, limit)
 	}
+	return LoadHistoryChainWindowCtx(ctx, claudeDir, ids, cwd, 0, beforeMS, limit)
+}
+
+// LoadHistoryChainWindowCtx is LoadHistoryChainBeforeCtx for a caller with no
+// use for entries older than floorMS: it may leave those out, and returns
+// everything else LoadHistoryChainBeforeCtx does. floorMS <= 0 leaves out
+// nothing.
+func LoadHistoryChainWindowCtx(ctx context.Context, claudeDir string, ids []string, cwd string, floorMS, beforeMS int64, limit int) []clievent.EventEntry {
+	if limit <= 0 || len(ids) == 0 || claudeDir == "" {
+		return nil
+	}
+	// The files older than ids[first] hold nothing from floorMS on. Only the
+	// read of ids[first] stops at the floor: stopping in a newer one would let
+	// the next file add entries the limit keeps out.
+	first := 0
+	if floorMS > 0 {
+		first = chainEndedBefore(claudeDir, ids, cwd, floorMS)
+	}
 
 	type bucket struct {
 		id      string
@@ -572,7 +600,7 @@ func LoadHistoryChainBeforeCtx(ctx context.Context, claudeDir string, ids []stri
 	var buckets []bucket
 	remaining := limit
 
-	for i := len(ids) - 1; i >= 0 && remaining > 0; i-- {
+	for i := len(ids) - 1; i >= first && remaining > 0; i-- {
 		if err := ctx.Err(); err != nil {
 			break
 		}
@@ -583,7 +611,11 @@ func LoadHistoryChainBeforeCtx(ctx context.Context, claudeDir string, ids []stri
 		if !claudefs.IsValidSessionID(id) {
 			continue
 		}
-		entries, err := LoadHistoryTailBeforeCtx(ctx, claudeDir, id, cwd, beforeMS, remaining)
+		opts := tailOpts{toolImages: true}
+		if i == first {
+			opts.floorMS = floorMS
+		}
+		entries, err := loadTail(ctx, claudeDir, id, cwd, beforeMS, remaining, opts)
 		if err != nil {
 			slog.Debug("chain tail before load failed", "id", id, "err", err)
 			continue
@@ -608,4 +640,24 @@ func LoadHistoryChainBeforeCtx(ctx context.Context, claudeDir string, ids []stri
 		out = append(out, buckets[i].entries...)
 	}
 	return out
+}
+
+// chainEndedBefore counts the ids, from the oldest on, whose transcript is
+// gone or was last written before ms, up to the first that is not. A line's timestamp is
+// never later than its write, up to the file system's clock granularity, which
+// tailSlackMS covers.
+func chainEndedBefore(claudeDir string, ids []string, cwd string, ms int64) int {
+	for i, id := range ids {
+		path, err := resolveJSONLPath(claudeDir, id, cwd)
+		if err == nil && path == "" {
+			continue
+		}
+		if err != nil {
+			return i
+		}
+		if st, err := os.Stat(path); err != nil || st.ModTime().UnixMilli()+tailSlackMS >= ms {
+			return i
+		}
+	}
+	return len(ids)
 }

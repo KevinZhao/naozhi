@@ -297,3 +297,102 @@ func TestTailBefore_LongUndatedRunFallsBack(t *testing.T) {
 		t.Fatalf("got %+v, %v; want first, second", got, err)
 	}
 }
+
+// TestTailWindow_StopsAtTheFloor: in a tool-heavy transcript, whose few texts
+// would take the read back to its head, the floor bounds the bytes read.
+func TestTailWindow_StopsAtTheFloor(t *testing.T) {
+	t.Parallel()
+	const lines, base = 4000, 1767225600000
+	pad := strings.Repeat("x", 4096)
+	var b strings.Builder
+	for i := 0; i < lines; i++ {
+		block := fmt.Sprintf(`{"type":"tool_use","id":"t","name":"Bash","input":{"command":"%s"}}`, pad)
+		if i%100 == 0 {
+			block = fmt.Sprintf(`{"type":"text","text":"say %d"}`, i)
+		}
+		fmt.Fprintf(&b, `{"type":"assistant","timestamp":%q,"uuid":"u%d","message":{"id":"m%d","role":"assistant","content":[%s]}}`+"\n",
+			time.UnixMilli(base+int64(i)*1000).UTC().Format(time.RFC3339), i, i, block)
+	}
+	size := int64(b.Len())
+	r := &countingReaderAt{ReaderAt: strings.NewReader(b.String())}
+	got, err := parseTailOpts(context.Background(), r, size, base+3000_000, 100, tailOpts{floorMS: base + 2800_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) < 2 || got[len(got)-1].Summary != "say 2900" || got[len(got)-2].Summary != "say 2800" {
+		t.Fatalf("entries = %+v, want say 2800 and say 2900 last", got)
+	}
+	t.Logf("read %d KB of %d KB", r.n>>10, size>>10)
+	if r.n > 3<<20 {
+		t.Errorf("read %d bytes of %d, want at most 3 MiB", r.n, size)
+	}
+}
+
+// TestTailWindow_ReadsPastALineSteppedBack: a line below the floor does not
+// end the read while the ones written before it may still be above.
+func TestTailWindow_ReadsPastALineSteppedBack(t *testing.T) {
+	t.Parallel()
+	const base = 1767225600
+	text := userJSONLLineAt("above", base+100) + "\n" + userJSONLLineAt("below", base+70) + "\n"
+	got, err := parseTailOpts(context.Background(), strings.NewReader(text), int64(len(text)), 0, 10, tailOpts{floorMS: (base + 90) * 1000})
+	if err != nil || len(got) == 0 || got[0].Summary != "above" {
+		t.Fatalf("got %+v, %v; want the entry above the floor", got, err)
+	}
+}
+
+// TestLoadHistoryChainWindow_OnlyLeavesOutBelowTheFloor: against the read
+// without a floor, a chain loses only entries older than it, also where a
+// resumed transcript repeats and overlaps the one it came from.
+func TestLoadHistoryChainWindow_OnlyLeavesOutBelowTheFloor(t *testing.T) {
+	t.Parallel()
+	claudeDir := makeClaudeDir(t)
+	cwd := "/tmp/tail-window"
+	s := newSynthTranscript(7, 36)
+	n := len(s.lines)
+	files := [][]string{s.lines[:n/3], s.lines[n/4 : n*2/3], append(append([]string(nil), s.lines[n/3:n/2]...), s.lines[n*2/3:]...)}
+	ids := make([]string, len(files))
+	for i, lines := range files {
+		ids[i] = fmt.Sprintf("00000000-0000-0000-0000-00000000500%d", i)
+		_, path := makeSessionJSONL(t, claudeDir, claudefs.ProjectSlug(cwd), ids[i], nil)
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var hl claudefs.Line
+		for k := len(lines) - 1; hl.Timestamp == ""; k-- {
+			_ = json.Unmarshal([]byte(lines[k]), &hl)
+		}
+		written := time.UnixMilli(claudefs.TimestampMillis(hl.Timestamp) + 30_000)
+		if err := os.Chtimes(path, written, written); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids = append([]string{"00000000-0000-0000-0000-00000000dead"}, ids...)
+	ctx := context.Background()
+	shorter := 0
+	for i := 0; i < 24; i++ {
+		before := s.times[s.rnd.Intn(len(s.times))]
+		floor := before - int64(s.rnd.Intn(4*3600_000))
+		limit := 1 + s.rnd.Intn(60)
+		all := LoadHistoryChainBeforeCtx(ctx, claudeDir, ids, cwd, before, limit)
+		got := LoadHistoryChainWindowCtx(ctx, claudeDir, ids, cwd, floor, before, limit)
+		if len(got) < len(all) {
+			shorter++
+		}
+		if a, b := fromFloor(all, floor), fromFloor(got, floor); !reflect.DeepEqual(a, b) {
+			t.Fatalf("before=%d floor=%d limit=%d: %d entries from the floor on, want %d", before, floor, limit, len(b), len(a))
+		}
+	}
+	if shorter == 0 {
+		t.Fatal("the floor never left anything out")
+	}
+}
+
+func fromFloor(entries []clievent.EventEntry, floor int64) []clievent.EventEntry {
+	var out []clievent.EventEntry
+	for _, e := range entries {
+		if e.Time >= floor {
+			out = append(out, e)
+		}
+	}
+	return out
+}
