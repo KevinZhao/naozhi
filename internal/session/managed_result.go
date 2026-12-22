@@ -93,12 +93,14 @@ func (r *Router) bookResults(s *ManagedSession, proc processIface) {
 // or not, refreshes s's last activity: this is the one hook every result
 // reaches, the turn a shim held across a restart and one the CLI started
 // itself included, and it runs before the turn's end pushes the session list.
+// It also marks the store for the next periodic save.
 // Every end is journaled through the activity sink, once per result frame,
 // so a turn too short for a health reconcile to see is still counted; only a
 // reply goes to the result sink.
 func (r *Router) resultFor(s *ManagedSession) func(clievent.SendResult) {
 	return func(res clievent.SendResult) {
 		s.touchLastActive()
+		r.ss.Update(markChanged)
 		outcome := turnOutcome(res)
 		if outcome == activity.TurnFailed {
 			msg := textutil.TruncateRunes(res.Text, maxTurnErrRunes)
