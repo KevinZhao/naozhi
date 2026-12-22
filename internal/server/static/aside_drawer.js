@@ -6,7 +6,7 @@
 // initAsideDrawer().
 import { NZ_CONTRACT } from './contract.js';
 import { selection, sessionList } from './state.js';
-import { isComposingKey, showToast } from './nz_util.js';
+import { fitInput, sendsOnEnter, showToast } from './nz_util.js';
 import { eventHtml } from './event_render.js';
 import { collapseSidebarForDrawer, mobileLayer, restoreSidebarAfterDrawer } from './mobile_nav.js';
 import { splitDock } from './split_view.js';
@@ -77,6 +77,14 @@ function stopPolling() {
   if (ad.pollTimer) { clearTimeout(ad.pollTimer); ad.pollTimer = null; }
 }
 
+// setInput puts text in the box and fits the box to it. INPUT_MAX_PX is the
+// max-height .ad-input has.
+const INPUT_MAX_PX = 120;
+function setInput(text) {
+  ad.elInput.value = text;
+  fitInput(ad.elInput, INPUT_MAX_PX);
+}
+
 async function closeScratch(silent) {
   stopPolling();
   hideDrawer();
@@ -85,7 +93,7 @@ async function closeScratch(silent) {
   setScratch(null);
   ad.elSave.classList.remove('visible');
   clearMessages();
-  ad.elInput.value = '';
+  setInput('');
   if (ad.drawer.classList.contains('ad-opening')) setOpening(false);
   if (id) await deleteScratch(id);
 }
@@ -434,7 +442,7 @@ async function openScratch(quote, agentId, sourceKey, sourceMsgTime) {
 function failOpen() {
   const typed = ad.elInput.value;
   closeScratch(true); // no scratch id yet: it clears synchronously
-  ad.elInput.value = typed;
+  setInput(typed);
 }
 
 function paintAgentLabel() {
@@ -477,7 +485,7 @@ async function sendInScratch() {
   // last reply's tail not polled yet) must still come. The subsequent
   // server replay will be consumed by matchesPendingEcho.
   renderNewEvents([{type: 'user', detail: text, time: Date.now()}], true);
-  ad.elInput.value = '';
+  setInput('');
   try {
     const r = await fetch(NZ_CONTRACT.API.sessions_send, {
       method: 'POST',
@@ -533,7 +541,7 @@ export async function promoteScratch() {
     hideDrawer();
     clearMessages();
     ad.elSave.classList.remove('visible');
-    ad.elInput.value = '';
+    setInput('');
     showToast('已保存为正式会话');
     if (!data.key) return;
     // The scratch ran in its source session's workspace, and the server's
@@ -606,9 +614,9 @@ export function initAsideDrawer() {
   // Wire drawer buttons.
   ad.elClose.addEventListener('click', () => { closeScratch(true); });
   ad.elSend.addEventListener('click', sendInScratch);
+  ad.elInput.addEventListener('input', () => fitInput(ad.elInput, INPUT_MAX_PX));
   ad.elInput.addEventListener('keydown', (e) => {
-    // Enter sends; Shift+Enter inserts newline.
-    if (e.key === 'Enter' && !e.shiftKey && !isComposingKey(e)) {
+    if (sendsOnEnter(e)) {
       e.preventDefault();
       sendInScratch();
     }

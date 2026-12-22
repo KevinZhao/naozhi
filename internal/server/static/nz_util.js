@@ -80,6 +80,26 @@ export function isComposingKey(e) {
   return !!e.isComposing || e.keyCode === 229;
 }
 
+// touchTyping reports a phone, upright or on its side, whose keyboard is the
+// on-screen one: it has no Shift+Enter to break a line with.
+export function touchTyping() {
+  return window.matchMedia('(pointer:coarse) and (max-width:768px), (pointer:coarse) and (max-height:500px)').matches;
+}
+
+// sendsOnEnter reports whether a keydown in a multi-line message box sends it.
+// On a phone Enter breaks the line and the send button sends; a keyboard
+// attached to one sends with Cmd/Ctrl+Enter.
+export function sendsOnEnter(e) {
+  if (e.key !== 'Enter' || e.shiftKey || isComposingKey(e)) return false;
+  return e.metaKey || e.ctrlKey || !touchTyping();
+}
+
+// fitInput grows a one-row textarea with its text, up to max px.
+export function fitInput(el, max) {
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, max) + 'px';
+}
+
 // typingOutside reports whether a key event comes from an input, textarea
 // or editable element outside panel: a non-modal panel's Esc leaves such a
 // key to that element (the chat input's Esc arms an interrupt).

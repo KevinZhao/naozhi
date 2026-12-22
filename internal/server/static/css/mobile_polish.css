@@ -198,6 +198,7 @@
   .aside-drawer .ad-header{padding:max(10px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) 10px max(14px,env(safe-area-inset-left))}
   .aside-drawer .ad-messages .event{padding:6px 20px}
   .aside-drawer .ad-input-area{padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right));padding-bottom:max(10px,env(safe-area-inset-bottom))}
+  body.kbd-open .aside-drawer .ad-input-area{padding-bottom:10px}
   /* Follow the main window's touch-target scaling: .btn-icon grows to 40×40
      under ≤768 and to min 44×44 under pointer:coarse. Mirror here so the
      send key on phones is the same size as the main composer's. */

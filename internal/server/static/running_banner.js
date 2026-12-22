@@ -403,15 +403,22 @@ function interruptSession() {
       delete perSession.lastSent[sid(selection.key, selection.node)];
     }
   }
+  sendInterrupt(selection.key, targetNode);
+}
+
+// sendInterrupt sends the interrupt over the socket, else over HTTP. It waits
+// out a check of the socket: one written into a dead socket stops nothing.
+async function sendInterrupt(key, targetNode) {
+  await wsm.settled();
   if (wsm.isConnected()) {
-    const req = { type: 'interrupt', key: selection.key, id: 'int' + Date.now() };
+    const req = { type: 'interrupt', key, id: 'int' + Date.now() };
     if (targetNode) req.node = targetNode;
     wsm.send(req);
     showToast('已发送中断', 'warning');
   } else {
     // HTTP fallback when WebSocket is disconnected
     const headers = {'Content-Type': 'application/json'};
-    const body = { key: selection.key };
+    const body = { key };
     if (targetNode) body.node = targetNode;
     fetch(NZ_CONTRACT.API.sessions_interrupt, {
       method: 'POST',

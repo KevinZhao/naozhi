@@ -5,7 +5,7 @@
 // dashboard's renderMainShell.
 import { NZ_CONTRACT } from './contract.js';
 import { perSession, selection, serverInfo, sessionList, transcript } from './state.js';
-import { esc, escAttr, isComposingKey, nzBus, showToast, trapFocus } from './nz_util.js';
+import { esc, escAttr, isComposingKey, nzBus, sendsOnEnter, showToast, touchTyping, trapFocus } from './nz_util.js';
 import { sessionStream } from './session_stream.js';
 import { wsm } from './ws_manager.js';
 import { accessProfileChipInfo, fetchAccessProfiles, fetchCLIBackends, renderAccessProfilePicker, renderBackendPicker } from './backend_catalog.js';
@@ -1229,9 +1229,9 @@ function wireQuickAskInput(autofocus) {
   const ta = document.getElementById('quick-ask-input');
   if (!ta || ta.dataset.wired === '1') return;
   ta.dataset.wired = '1';
+  if (touchTyping()) ta.placeholder = '输入问题或任务';
   ta.addEventListener('keydown', function(e) {
-    // Enter (without modifiers) sends; Shift+Enter keeps native newline.
-    if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !isComposingKey(e)) {
+    if (sendsOnEnter(e) && !e.altKey) {
       e.preventDefault();
       submitQuickAsk(e);
     }

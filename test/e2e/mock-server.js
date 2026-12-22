@@ -1866,6 +1866,7 @@ function startMockServer(overrides = {}) {
       );
       const conn = {
         messages: [],
+        mute: false,
         send(obj) {
           const payload = Buffer.from(JSON.stringify(obj));
           // RFC 6455 §5.2: a 7-bit length, or 126 + 16-bit, or 127 + 64-bit
@@ -1918,6 +1919,8 @@ function startMockServer(overrides = {}) {
           if (msg.type === NZ_CONTRACT.WS.auth && !overrides.wsHoldAuth) {
             conn.send({ type: NZ_CONTRACT.WS.auth_ok });
           }
+          // conn.mute = true makes a dead path of an open socket.
+          if (msg.type === NZ_CONTRACT.WS.ping && !conn.mute) conn.send({ type: NZ_CONTRACT.WS.pong });
         }
       });
       socket.on('error', () => {});

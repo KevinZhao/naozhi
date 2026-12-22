@@ -1470,7 +1470,7 @@ function renderMainShell() {
       '<div class="input-row">' +
         '<button type="button" class="btn-icon" data-action="file-picker" title="上传图片或 PDF" aria-label="上传图片或 PDF">' + ICONS.attach + '</button>' +
         '<button type="button" class="btn-icon btn-mic" id="btn-mic" data-action="input-mode-toggle" title="' + (composer.voiceInputMode ? '\u5207\u6362\u952e\u76d8' : '\u5207\u6362\u8bed\u97f3') + '" aria-label="' + (composer.voiceInputMode ? '\u5207\u6362\u5230\u952e\u76d8\u8f93\u5165' : '\u5207\u6362\u5230\u8bed\u97f3\u8f93\u5165') + '">' + (composer.voiceInputMode ? ICONS.keyboard : ICONS.mic) + '</button>' +
-        '<div id="msg-input" contenteditable="true" role="textbox" aria-label="消息输入框" aria-multiline="true" data-placeholder="发消息…" data-action-keydown="msg-input-key" data-action-compositionend="msg-input-compend"></div>' +
+        '<div id="msg-input" contenteditable="true" enterkeyhint="enter" role="textbox" aria-label="消息输入框" aria-multiline="true" data-placeholder="发消息…" data-action-keydown="msg-input-key" data-action-compositionend="msg-input-compend"></div>' +
         '<button type="button" class="btn-hold-talk" id="btn-hold-talk" title="\u6309\u4f4f\u8bf4\u8bdd\u6539\u5f55\u97f3" aria-label="\u6309\u4f4f\u8bf4\u8bdd\u5f00\u59cb\u5f55\u97f3">\u6309\u4f4f\u8bf4\u8bdd</button>' +
         '<button type="button" class="btn-handoff" id="btn-handoff" data-action="planner-handoff" aria-label="交给 Planner" hidden>交给<span class="btn-handoff-to"> Planner</span></button>' +
         '<button type="button" class="btn-icon btn-send" id="btn-send" data-action="msg-send" title="发送" aria-label="发送消息">' + ICONS.send + '</button>' +
@@ -1770,12 +1770,9 @@ wsm.connect();
     if (timers.discoveredPoll) { clearInterval(timers.discoveredPoll); timers.discoveredPoll = null; }
     if (timers.events) { clearInterval(timers.events); timers.events = null; }
     stopSidebarTimeTick();
-    // Also pause the WS keep-alive ping while the tab is hidden. The
-    // 30s app-level ping wakes the mobile radio every 30s for nothing —
-    // connection liveness is independently maintained by the server's
-    // protocol-level Ping/Pong (writePump, wsPingPeriod≈54s), so dropping the
-    // app ping loses no liveness detection. Re-armed in startPollers on resume.
-    if (wsm.pingTimer) wsm.cleanup();
+    // The server's protocol-level Ping/Pong keeps the hidden tab's socket;
+    // startPollers checks it on return.
+    wsm.rest();
   };
   const startPollers = () => {
     if (!timers.sessionPoll) {
@@ -1812,17 +1809,16 @@ wsm.connect();
       fetchEvents(false);
       timers.events = setInterval(() => fetchEvents(false), 1000);
     }
-    // Re-arm the WS ping we paused in stopPollers, but only when the
-    // socket is actually live — a dropped/offline socket has no ping to keep
-    // and will re-arm via auth_ok on reconnect.
-    if (!wsm.pingTimer && wsm.conn && wsm.conn.readyState === WebSocket.OPEN) {
-      wsm.startPing();
-    }
+    // The network may have changed meanwhile: check the socket, or redial now.
+    wsm.wake();
   };
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) stopPollers();
     else startPollers();
   });
+  window.addEventListener('online', () => { if (!document.hidden) wsm.wake(); });
+  // Back from the back/forward cache, whose pages lose their sockets.
+  window.addEventListener('pageshow', (e) => { if (e.persisted) wsm.wake(); });
 })();
 
 /*
