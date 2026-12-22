@@ -49,7 +49,7 @@ func TestAPICrossOriginRejected(t *testing.T) {
 		DashboardToken: token,
 	})
 	t.Cleanup(srv.appCancel)
-	cookie := &http.Cookie{Name: auth.AuthCookieName, Value: srv.auth.CookieMAC()}
+	cookie := &http.Cookie{Name: auth.AuthCookieName, Value: signIn(t, srv.auth)}
 
 	var checked int
 	for _, rt := range routes {
@@ -117,7 +117,7 @@ func TestAPISameOriginAllowed(t *testing.T) {
 	req.Host = "naozhi.example"
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", "http://naozhi.example")
-	req.AddCookie(&http.Cookie{Name: auth.AuthCookieName, Value: srv.auth.CookieMAC()})
+	req.AddCookie(&http.Cookie{Name: auth.AuthCookieName, Value: signIn(t, srv.auth)})
 
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)

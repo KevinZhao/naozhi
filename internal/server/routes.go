@@ -90,6 +90,7 @@ func (s *Server) registerDashboard(hs *handlerSet) {
 	// Server-owned routes: the dashboard shell, static assets and the WS
 	// upgrade. These stay here because they are not a feature's API surface —
 	// no dashboard sub-package owns /dashboard or /static/*.
+	s.mountRoutes(s.auth.Routes())
 	auth := s.apiChain()
 	// Unauthenticated routes (login, static assets, WebSocket with own auth)
 	s.mux.HandleFunc("POST /api/auth/login", s.auth.HandleLogin)

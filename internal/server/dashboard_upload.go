@@ -2,7 +2,6 @@ package server
 
 import (
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"log/slog"
@@ -18,14 +17,11 @@ import (
 // be derived (every credential absent AND mintAnonCookie failed); callers
 // MUST respond 503 rather than fall back to an IP-derived bucket (#501).
 func uploadOwner(w http.ResponseWriter, r *http.Request, ah *auth.Handlers, trustedProxy bool) (string, bool) {
-	// Honour the auth cookie only when it matches the current cookieMAC
-	// (constant-time): a Bearer caller with a forged nz_auth cookie must not
-	// bucket-shift onto another owner key. nil auth or empty MAC (no-token
-	// mode) skips the branch — fail closed (#1399).
-	if c, err := r.Cookie(auth.AuthCookieName); err == nil && c.Value != "" && ah != nil {
-		if mac := ah.CookieMAC(); mac != "" &&
-			subtle.ConstantTimeCompare([]byte(c.Value), []byte(mac)) == 1 {
-			return ownerKeyFromCookie(c.Value), true
+	// A cookie counts only as a live login session: a Bearer caller with a
+	// forged one must not move onto another owner key (#1399).
+	if ah != nil {
+		if s, ok := ah.Session(r); ok {
+			return s.Owner, true
 		}
 	}
 	if bearer := r.Header.Get("Authorization"); strings.HasPrefix(bearer, "Bearer ") {

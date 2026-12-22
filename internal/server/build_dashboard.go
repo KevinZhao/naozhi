@@ -24,6 +24,7 @@ func (s *Server) buildDashboard(hs *handlerSet) {
 	s.uploadStore = newUploadStore()
 
 	s.hub = s.buildWSStack(hs.wiring)
+	s.auth.Devices.OnGone(func(_, owner string) { s.hub.CloseOwner(owner) })
 
 	hs.sendH = &SendHandler{
 		nodeAccess:   s.nodes,
@@ -106,11 +107,8 @@ func (s *Server) buildWSStack(w *wiring) *Hub {
 		PlannerTurnsPath: datadir.FromRoot(w.stateDir).PlannerTurnsPath(),
 	})
 	return NewHub(HubOptions{
-		Router:    w.router,
-		DashToken: s.dashboardToken,
-		// Live getter, not a snapshot: RotateCookieGen must invalidate WS
-		// upgrades on the next handshake (#1398).
-		CookieMACFn:      s.auth.CookieMAC,
+		Router:           w.router,
+		DashToken:        s.dashboardToken,
 		Nodes:            s.nodes,
 		Resolver:         w.resolver,
 		Scheduler:        w.scheduler,

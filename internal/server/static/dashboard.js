@@ -51,6 +51,7 @@ import { closeFilePreview, startFileRefObserver } from './file_refs.js';
 import { workbenchButtonHtml } from './workbench_panes.js';
 import { startSessionNotes } from './session_notes.js';
 import { mountAuthSettings } from './settings_auth.js';
+import './settings_devices.js';
 import { mountMemoryView, showMemoryView } from './memory_view.js';
 import {
   applyFeatureGates,
@@ -1590,6 +1591,7 @@ function renderSettingsView() {
       '<div class="settings-theme" id="settings-theme-group" role="group" aria-label="主题">' + themeBtns + '</div>' +
     '</section>';
   document.getElementById('settings-rest').innerHTML =
+    '<section class="settings-sec" id="settings-devices" hidden></section>' +
     '<section class="settings-sec" id="settings-auth"></section>' +
     '<section class="settings-sec" id="settings-meeting" hidden></section>' +
     aboutHtml;
@@ -1603,7 +1605,7 @@ function renderSettingsView() {
   });
   const sysBtn = document.getElementById('settings-open-system');
   if (sysBtn) sysBtn.addEventListener('click', function () { setActivityView('system'); });
-  // meetings.js fills #settings-meeting.
+  // meetings.js fills #settings-meeting, settings_devices.js #settings-devices.
   nzBus.dispatchEvent(new CustomEvent('settings:rendered'));
 }
 

@@ -17,6 +17,7 @@ RFC 是落地前的设计取舍与实测记录，**不是最终规范**——架
 | [cron-sysession-merge.md](cron-sysession-merge.md) | Implemented v5 | cron + sysession 调度层合并 |
 | [dashboard-model-effort-control.md](dashboard-model-effort-control.md) | 已实装 | 会话级 model / effort 切换 |
 | [dashboard-update-notice.md](dashboard-update-notice.md) | 已实装 | 新版本发现与一键生效 |
+| [device-login.md](device-login.md) | 已实装 | 每台设备一个可单独登出的登录会话，30 天内免登录，升级不掉线 |
 | [event-log-persistence.md](event-log-persistence.md) | v3 GA | EventLog 磁盘持久化 |
 | [memory-link-rendering.md](memory-link-rendering.md) | 已实装（#261） | memory 链接渲染 |
 | [meeting-notes.md](meeting-notes.md) | Draft v2（MR8 定做常开录音，未实施） | 会议录音、转写与纪要：Mac 线上会议自动录（进程音频捕获 + 麦克风两条音轨）、现场会议与手机 dashboard 录音、本机 Qwen3-ASR 识别、纪要进成品库、待办进任务；常开录音可行性实测（§12），决策 MR1–MR8 |
@@ -34,6 +35,7 @@ RFC 是落地前的设计取舍与实测记录，**不是最终规范**——架
 | [selfupdate-signing.md](selfupdate-signing.md) | 部分实装：签名工具、release 流水线与 `.sig` 校验已合；`trustedSigKeys` 仍为空，客户端实际不验签；推迟到 P5 执行型主动落到 naozhi 仓库时再做（#1738，planner.md D111、§16.1） | 自更新二进制签名 |
 | [sysession-telemetry-and-hardfail.md](sysession-telemetry-and-hardfail.md) | 部分实装：Phase 1（telemetry）已合；Phase 2 未做，`OnHardFail` 默认仍是 `os.Exit` | sysession 接 runtelemetry Broadcaster |
 | [system-session.md](system-session.md) | 部分实装：Phase 1 已上线；Phase 2 只加了 attachment-gc daemon | System Session 统一抽象 |
+| [web-push.md](web-push.md) | v3，待实施 | “等你”推送到手机（Web Push）与图标角标 |
 | [workflow-dashboard.md](workflow-dashboard.md) | 已实现 v5 | Workflow 运行进度看板 |
 | [wsproto.md](wsproto.md) | Phase 1 已实装（含 `contract.js`） | WS type 常量与 per-type frame |
 

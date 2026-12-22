@@ -527,6 +527,8 @@ function startMockServer(overrides = {}) {
   // DELETE /api/sessions bodies, in order.
   const deleteCalls = [];
   let loginCalls = [];
+  let devices = overrides.devices || [];
+  const deviceCalls = [];
   let favoriteCalls = [];
   let authedCookies = new Set();
   // listSession lists key as a ready dashboard session, as a send or a
@@ -889,6 +891,21 @@ function startMockServer(overrides = {}) {
           res.end('bad json');
         }
       });
+      return;
+    }
+
+    // Login sessions: overrides.devices is the list; deviceCalls what was signed out.
+    if (pathname.startsWith(NZ_CONTRACT.API.auth_devices)) {
+      if (req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ enabled: !!overrides.devices, devices }));
+        return;
+      }
+      const id = pathname.split('/').pop();
+      deviceCalls.push(req.method + ' ' + id);
+      devices = id === 'revoke-others' ? devices.filter((d) => d.current) : devices.filter((d) => d.id !== id);
+      res.writeHead(overrides.deviceStatus || 200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(overrides.deviceStatus ? { error: 'iso 没能写入磁盘' } : { ok: true }));
       return;
     }
 
@@ -1938,6 +1955,7 @@ function startMockServer(overrides = {}) {
         get bindCalls() { return bindCalls; },
         get deleteCalls() { return deleteCalls; },
         get loginCalls() { return loginCalls; },
+        get deviceCalls() { return deviceCalls; },
         get favoriteCalls() { return favoriteCalls; },
         get wsConnections() { return wsConnections; },
         get workflowCalls() { return workflowCalls; },

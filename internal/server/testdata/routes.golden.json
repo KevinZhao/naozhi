@@ -20,6 +20,21 @@
     "handler_type": "*accessprofile.Handler"
   },
   {
+    "method": "GET",
+    "path": "/api/auth/devices",
+    "handler_type": "*auth.Handlers"
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/devices/revoke-others",
+    "handler_type": "*auth.Handlers"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/auth/devices/{id}",
+    "handler_type": "*auth.Handlers"
+  },
+  {
     "method": "POST",
     "path": "/api/auth/login",
     "handler_type": "*auth.Handlers"

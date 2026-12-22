@@ -11,6 +11,7 @@ import (
 
 	"github.com/naozhi/naozhi/internal/claudefs"
 	"github.com/naozhi/naozhi/internal/dashboard/auth"
+	"github.com/naozhi/naozhi/internal/dashboard/auth/devices"
 	"github.com/naozhi/naozhi/internal/dashboard/ext/accessprofile"
 	"github.com/naozhi/naozhi/internal/dashboard/ext/agentevents"
 	"github.com/naozhi/naozhi/internal/dashboard/ext/cli"
@@ -84,12 +85,11 @@ func buildServerWithHandlers(opts ServerOptions) (*Server, *handlerSet) {
 
 	warnUnsetAllowedRoot(opts)
 
-	cookieSecret := loadOrCreateCookieSecret(opts.StateDir)
-	// cookieGen is mixed into the auth-cookie HMAC so every restart yields a
-	// fresh MAC even on a shared stateDir. CSPRNG-seeded: a time-based seed is
-	// reconstructible from /health uptime, letting an attacker holding
-	// token+secret forge a cookie valid across restarts (#595, #437).
-	cookieGen := auth.RandomCookieGen()
+	devicesStore := devices.Open(devices.Config{
+		Path:   datadir.FromRoot(opts.StateDir).DevicesPath(),
+		Secret: loadOrCreateCookieSecret(opts.StateDir),
+		Token:  opts.DashboardToken,
+	})
 
 	// One KeyResolver shared by dispatcher, hub and ProjectHandlers. The
 	// fallback has no cron access-profile lookup; NewDataSource returns
@@ -164,7 +164,7 @@ func buildServerWithHandlers(opts ServerOptions) (*Server, *handlerSet) {
 
 		// auth stays on Server: ccassets wraps through it at runtime.
 		// Handler-group literals live in build_handlers.go (limiter rationale there).
-		auth: buildAuthHandlers(opts, cookieSecret, cookieGen),
+		auth: auth.New(opts.DashboardToken, devicesStore, opts.TrustedProxy),
 	}
 
 	// hs carries the mount-only handlers from here to route registration and

@@ -28,7 +28,7 @@ async function saveToken() {
     const r = await fetch(NZ_CONTRACT.API.auth_login, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({token: t})
+      body: JSON.stringify({token: t, remember: !!document.getElementById('token-remember')?.checked})
     });
     if (r.ok) {
       authModalCooldown.until = 0; // fresh session — drop any dismiss cooldown

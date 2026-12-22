@@ -160,11 +160,10 @@ func TestHandleUpgrade_RejectsCrossOriginHandshake(t *testing.T) {
 	conn.Close()
 }
 
-// TestDeriveUploadOwner_EmptyCookieMACAuthenticatesNothing: in token mode
-// with no cookie MAC available, an auth cookie (even an empty one) must not
-// pre-authenticate the connection.
-func TestDeriveUploadOwner_EmptyCookieMACAuthenticatesNothing(t *testing.T) {
-	a := newConnAdmission(HubOptions{DashToken: "secret"})
+// TestDeriveUploadOwner_EmptyCookieAuthenticatesNothing: in token mode an
+// empty auth cookie must not pre-authenticate the connection.
+func TestDeriveUploadOwner_EmptyCookieAuthenticatesNothing(t *testing.T) {
+	a := newConnAdmission(HubOptions{DashToken: "secret", Auth: testAuth("secret")})
 	r := httptest.NewRequest(http.MethodGet, "/ws", nil)
 	r.Header.Set("Cookie", auth.AuthCookieName+"=")
 	if _, err := r.Cookie(auth.AuthCookieName); err != nil {
@@ -172,7 +171,7 @@ func TestDeriveUploadOwner_EmptyCookieMACAuthenticatesNothing(t *testing.T) {
 	}
 	owner, authed, ok := a.deriveUploadOwner(httptest.NewRecorder(), r, "10.0.0.1")
 	if !ok || authed || owner != "" {
-		t.Errorf("empty MAC + empty cookie: owner=%q authed=%v ok=%v, want unauthenticated", owner, authed, ok)
+		t.Errorf("empty cookie: owner=%q authed=%v ok=%v, want unauthenticated", owner, authed, ok)
 	}
 }
 

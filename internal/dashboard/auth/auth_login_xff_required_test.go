@@ -62,7 +62,7 @@ func TestHandleLogin_TrustedProxyRequiresXFF(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			a := &Handlers{
 				DashboardToken: "secret",
-				cookieSecret:   []byte("cookie"),
+				Devices:        memStore(),
 				loginLimiter:   NewLoginLimiter(),
 				TrustedProxy:   c.TrustedProxy,
 			}

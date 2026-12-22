@@ -1,21 +1,18 @@
 package auth
 
 import (
-	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
+	"github.com/naozhi/naozhi/internal/dashboard/auth/devices"
 	"github.com/naozhi/naozhi/internal/dashboard/httputil"
 	"github.com/naozhi/naozhi/internal/netutil"
 	"github.com/naozhi/naozhi/internal/osutil"
@@ -26,14 +23,8 @@ import (
 // Handlers provides authentication middleware and the login endpoints.
 type Handlers struct {
 	DashboardToken string
-	cookieSecret   []byte
-	// cookieGen is a per-construction generation marker mixed into the
-	// CookieMAC HMAC input so a shared cookieSecret still yields a distinct
-	// MAC per process.
-	cookieGen string
-	// cookieGenSeq is an atomic counter mixed into CookieMAC; bumping it
-	// (RotateCookieGen) invalidates every outstanding auth cookie (#826).
-	cookieGenSeq atomic.Uint64
+	// Devices holds the login sessions; nil signs nobody in by cookie.
+	Devices *devices.Store
 	// loginLimiter is an O(1) LRU-backed per-IP limiter.
 	loginLimiter *ratelimit.Limiter
 	// wsUpgradeLimiter is a separate, looser bucket for WS upgrade attempts so
@@ -47,24 +38,12 @@ type Handlers struct {
 
 const maxLoginLimiters = 10000
 
-// authCookieMaxAgeSeconds is the nz_auth cookie lifetime. The MAC carries no
-// per-session identity, so MaxAge is the only server-side bound on a stolen
-// cookie; 1h keeps the replay window short while sliding renewal spares
-// active tabs (#2074).
-const authCookieMaxAgeSeconds = 3600 // 1 hour
-
 // New constructs a Handlers with default limiters; the *Allow methods
 // tolerate nil limiters for hand-rolled fixtures.
-func New(dashboardToken string, cookieSecret []byte, cookieGen string, trustedProxy bool) *Handlers {
-	// An empty gen would make the MAC fully determined by (token, secret), so a
-	// captured cookie would authenticate against any future instance (#470).
-	if cookieGen == "" {
-		cookieGen = RandomCookieGen()
-	}
+func New(dashboardToken string, store *devices.Store, trustedProxy bool) *Handlers {
 	return &Handlers{
 		DashboardToken:    dashboardToken,
-		cookieSecret:      cookieSecret,
-		cookieGen:         cookieGen,
+		Devices:           store,
 		loginLimiter:      NewLoginLimiter(),
 		wsUpgradeLimiter:  NewWSUpgradeLimiter(),
 		unauthDashLimiter: NewWSUpgradeLimiter(),
@@ -138,31 +117,17 @@ func (a *Handlers) UnauthDashAllow(ip string) bool {
 	return a.unauthDashLimiter.Allow(ip)
 }
 
-// CookieMAC returns the HMAC-derived auth cookie value so the raw dashboard
-// token never appears in cookies. Returns "" when DashboardToken is empty so
-// no caller can accept a cookie that "matches" the empty MAC. Input is framed
-// as `token || \x00 || cookieGen || \x00 || seq` so a malicious split cannot
-// collide with a legitimate one; seq lets RotateCookieGen invalidate all
-// outstanding cookies (#826).
-func (a *Handlers) CookieMAC() string {
+// Session returns the login session the request's cookie stands for, and
+// counts it as used. Without a dashboard token there are no sessions.
+func (a *Handlers) Session(r *http.Request) (devices.Session, bool) {
 	if a.DashboardToken == "" {
-		return ""
+		return devices.Session{}, false
 	}
-	mac := hmac.New(sha256.New, a.cookieSecret)
-	mac.Write([]byte(a.DashboardToken))
-	mac.Write([]byte{0}) // domain separator: token || \x00 || cookieGen
-	mac.Write([]byte(a.cookieGen))
-	mac.Write([]byte{0}) // domain separator: cookieGen || \x00 || seq
-	var seqBuf [20]byte
-	mac.Write(strconv.AppendUint(seqBuf[:0], a.cookieGenSeq.Load(), 10))
-	return hex.EncodeToString(mac.Sum(nil))
-}
-
-// RotateCookieGen invalidates every outstanding auth cookie by bumping
-// cookieGenSeq (atomic, goroutine-safe). Hot-reload handlers must call it
-// whenever the dashboard token or another auth secret changes (#826).
-func (a *Handlers) RotateCookieGen() {
-	a.cookieGenSeq.Add(1)
+	c, err := r.Cookie(AuthCookieName)
+	if err != nil {
+		return devices.Session{}, false
+	}
+	return a.Devices.Check(c.Value)
 }
 
 // IsAuthenticated checks auth without writing an error response. Used by
@@ -184,16 +149,8 @@ func (a *Handlers) IsAuthenticated(r *http.Request) bool {
 			return true
 		}
 	}
-	// Cookie fallback — HMAC-derived, not the raw token. Bail when expected
-	// is empty (token="" path) so a forged "" cookie is never accepted.
-	if c, err := r.Cookie(AuthCookieName); err == nil {
-		expected := a.CookieMAC()
-		if expected == "" {
-			return false
-		}
-		return subtle.ConstantTimeCompare([]byte(c.Value), []byte(expected)) == 1
-	}
-	return false
+	_, ok := a.Session(r)
+	return ok
 }
 
 // RequireAuth is an HTTP middleware that rejects unauthenticated requests.
@@ -212,31 +169,22 @@ func (a *Handlers) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		// Sliding renewal: re-issue the cookie only when the request carried a
-		// valid nz_auth cookie — Bearer / no-token callers must not be handed
-		// a session cookie.
-		if a.cookieRequestAuthenticated(r) {
-			a.writeAuthCookie(w, r)
-		}
+		a.renew(w, r)
 		next(w, r)
 	}
 }
 
-// cookieRequestAuthenticated reports whether the request is authenticated via
-// a valid nz_auth cookie (not Bearer or no-token mode); scopes sliding renewal.
-func (a *Handlers) cookieRequestAuthenticated(r *http.Request) bool {
-	if a.DashboardToken == "" {
-		return false
+// renew sends a cookie session its cookie again once it is due, so a device in
+// use stays signed in. Bearer and no-token callers get no cookie.
+func (a *Handlers) renew(w http.ResponseWriter, r *http.Request) {
+	s, ok := a.Session(r)
+	if !ok {
+		return
 	}
-	c, err := r.Cookie(AuthCookieName)
-	if err != nil {
-		return false
+	if maxAge, due := a.Devices.Renew(s.ID); due {
+		c, _ := r.Cookie(AuthCookieName)
+		a.writeAuthCookie(w, c.Value, maxAge, s.Secure || a.IsSecure(r))
 	}
-	expected := a.CookieMAC()
-	if expected == "" {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(c.Value), []byte(expected)) == 1
 }
 
 func (a *Handlers) ServeLoginPage(w http.ResponseWriter, r *http.Request) {
@@ -416,7 +364,8 @@ func (a *Handlers) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<10)
 	var req struct {
-		Token string `json:"token"`
+		Token    string `json:"token"`
+		Remember bool   `json:"remember"`
 	}
 	if err := httputil.DecodeJSONBody(r, &req); err != nil {
 		httputil.WriteJSONStatus(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
@@ -440,21 +389,34 @@ func (a *Handlers) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	a.writeAuthCookie(w, r)
+	// The browser names its scheme in Origin, which SameOriginOK has checked;
+	// a CDN's plain-http hop to us can leave X-Forwarded-Proto at http.
+	secure := a.IsSecure(r) || strings.HasPrefix(strings.ToLower(r.Header.Get("Origin")), "https://")
+	old, _ := a.Session(r)
+	cookie, maxAge, err := a.Devices.Issue(devices.Name(r.UserAgent()), req.Remember, secure, old.ID)
+	if err != nil {
+		slog.Error("login: no session issued", "err", err)
+		httputil.WriteJSONStatus(w, http.StatusInternalServerError, map[string]string{"error": "login failed"})
+		return
+	}
+	a.writeAuthCookie(w, cookie, maxAge, secure)
 	httputil.WriteOK(w)
 }
 
-// writeAuthCookie issues (or re-issues) the nz_auth cookie with a fresh
-// MaxAge window (login + sliding renewal on authenticated requests).
-func (a *Handlers) writeAuthCookie(w http.ResponseWriter, r *http.Request) {
+// writeAuthCookie sends the auth cookie; a zero maxAge removes it.
+func (a *Handlers) writeAuthCookie(w http.ResponseWriter, value string, maxAge time.Duration, secure bool) {
+	age := int(maxAge / time.Second)
+	if age <= 0 {
+		age = -1
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     AuthCookieName,
-		Value:    a.CookieMAC(), // HMAC-derived, not raw token
+		Value:    value,
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
-		Secure:   a.IsSecure(r),
-		MaxAge:   authCookieMaxAgeSeconds,
+		Secure:   secure,
+		MaxAge:   age,
 	})
 }
 
@@ -470,6 +432,8 @@ body{background:#0a0a0a;color:#e0e0e0;font-family:-apple-system,BlinkMacSystemFo
 .login p{color:#666;font-size:.85rem;margin-bottom:1.5rem}
 input[type="text"]{position:absolute;left:-9999px;width:1px;height:1px}
 label[for=token]{position:absolute;left:-9999px}
+.keep{display:flex;align-items:center;justify-content:center;gap:.5rem;margin-bottom:1rem;color:#999;font-size:.85rem;cursor:pointer}
+.keep input{width:1rem;height:1rem}
 input[type="password"]{width:100%;padding:.75rem 1rem;background:#0a0a0a;border:1px solid #333;border-radius:8px;color:#e0e0e0;font-size:.95rem;outline:none;margin-bottom:1rem;transition:border-color .2s}
 input[type="password"]:focus{border-color:#4a9eff}
 button{width:100%;padding:.75rem;background:#4a9eff;color:#fff;border:none;border-radius:8px;font-size:.95rem;cursor:pointer;font-weight:500;transition:background .2s}
@@ -494,6 +458,7 @@ button:hover{background:#3a8eef}button:active{background:#2a7edf}
 <input type="text" name="username" autocomplete="username" value="naozhi" tabindex="-1" aria-hidden="true">
 <label for="token">dashboard token</label>
 <input type="password" name="token" id="token" autocomplete="current-password" placeholder="dashboard token" aria-label="dashboard token" autofocus>
+<label class="keep"><input type="checkbox" id="remember" checked> 在这台设备上保持登录</label>
 <button type="submit" aria-label="Sign in">login</button>
 </form>
 <div class="error" id="err"></div>
@@ -505,8 +470,8 @@ document.getElementById('login-form').addEventListener('submit', async function(
   if(!t)return;
   document.getElementById('err').textContent='';
   try{
-    var res=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t})});
-    if(res.ok){window.location.href='/dashboard'}
+    var res=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t,remember:document.getElementById('remember').checked})});
+    if(res.ok){if(location.pathname==='/dashboard')location.reload();else location.href='/dashboard'+location.hash}
     else if(res.status===400){var m='';try{m=String((await res.json()).error||'')}catch(_){}document.getElementById('err').textContent=(m||'invalid token').slice(0,300)}
     else{document.getElementById('err').textContent=res.status===429?'尝试过多，请稍后再试':'invalid token'}
   }catch(e){document.getElementById('err').textContent='network error'}

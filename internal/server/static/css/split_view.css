@@ -214,6 +214,8 @@
    dashboard isn't a dead-end for someone with the URL but no prior context.
    Inline <code> spans use the same pill treatment as .md-code for visual
    parity with the rest of the UI's inline code. */
+.modal .auth-keep{display:flex;align-items:center;gap:8px;margin:10px 0 0;font-size:var(--nz-fs-sm);color:var(--nz-text-mute);cursor:pointer}
+.modal .auth-keep input{width:16px;height:16px;margin:0;padding:0}
 .modal .auth-hint{font-size:var(--nz-fs-sm);color:var(--nz-text-mute);margin:-4px 0 10px 0;line-height:1.5}
 .modal .auth-hint code{background:var(--nz-bg-2);border:1px solid var(--nz-border);border-radius:var(--nz-radius-sm);padding:0 5px;font-size:var(--nz-fs-xs);color:var(--nz-text);font-family:'SF Mono',ui-monospace,monospace}
 .modal .auth-wrong{color:var(--nz-red);margin:6px 0 10px}

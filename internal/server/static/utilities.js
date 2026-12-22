@@ -960,6 +960,7 @@ function showAuthModal(opts) {
       // config.yaml.
       '<div class="auth-hint">token 配置于 <code>config.yaml</code> 的 <code>dashboard_token</code> 字段</div>' +
       '<input id="token-input" type="password" placeholder="请输入 dashboard token…" data-action-keydown="token-input-key">' +
+      '<label class="auth-keep"><input id="token-remember" type="checkbox" checked> 在这台设备上保持登录</label>' +
       '<div class="modal-btns">' +
         '<button type="button" data-action="auth-dismiss">取消</button>' +
         '<button type="button" class="primary" data-action="token-save">保存</button>' +

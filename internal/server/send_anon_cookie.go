@@ -23,13 +23,10 @@ const anonCookieName = "nz_anon"
 // attacker-supplied bytes never land in uploadOwner buckets unaltered (#485).
 const anonCookieHexLen = 32
 
-// anonCookieMaxAgeSeconds bounds the nz_anon label lifetime. It MUST equal
-// the nz_auth session lifetime (authCookieMaxAgeSeconds in
-// internal/dashboard/auth): a label outliving the auth session lets a second
-// user on a shared device inherit the first user's owner bucket and TakeAll
-// their pending uploads (#2297). Kept a literal; the
-// anonCookieMaxAgeMatchesAuth test pins the two values together.
-const anonCookieMaxAgeSeconds = 3600 // 1 hour, aligned to nz_auth session
+// anonCookieMaxAgeSeconds bounds the nz_anon label lifetime. Short, whatever
+// the login session lasts: a second user on a shared device must not inherit
+// the first one's owner bucket and TakeAll their pending uploads (#2297).
+const anonCookieMaxAgeSeconds = 3600
 
 // isValidAnonCookieValue reports whether v looks like a freshly-minted
 // nz_anon value: exactly anonCookieHexLen bytes, all lowercase hex.
@@ -83,7 +80,7 @@ func setAnonCookie(w http.ResponseWriter, r *http.Request, ah *auth.Handlers, va
 }
 
 // renewAnonCookie re-issues the SAME nz_anon value with a fresh MaxAge
-// (sliding renewal, mirroring nz_auth). Without it a long-lived WS keeps the
+// (sliding renewal). Without it a long-lived WS keeps the
 // owner derived from an expired label while the next upload mints a new one,
 // and every file-bearing send fails TakeAll with "file not found or expired".
 func renewAnonCookie(w http.ResponseWriter, r *http.Request, ah *auth.Handlers, val string) {
@@ -100,8 +97,9 @@ func renewedOwnerFromCookie(w http.ResponseWriter, r *http.Request, ah *auth.Han
 	return ownerKeyFromCookie(val)
 }
 
-// ownerKeyFromCookie returns a stable owner key derived from an HMAC
-// auth-cookie value. Hashing keeps raw MAC material out of the owner key;
+// ownerKeyFromCookie returns a stable owner key derived from an nz_anon value,
+// as devices.Session.Owner is from an auth cookie's. Hashing keeps the value
+// out of the owner key;
 // sha256[:16] (128-bit) so a chosen-cookie collision cannot steer the
 // per-owner upload bucket onto another tenant's quota. The key is opaque —
 // only equality-tested against ownerCounts/ownerBytes.

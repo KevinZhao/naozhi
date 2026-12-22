@@ -98,6 +98,19 @@ func (r *subscriberRegistry) add(c *wsClient) {
 	}
 }
 
+// ownedBy returns the connected clients of an upload owner.
+func (r *subscriberRegistry) ownedBy(owner string) []*wsClient {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var out []*wsClient
+	for c := range r.clients {
+		if c.uploadOwnerKey() == owner {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // markAuthenticated adds c to the authenticated set; the caller stores
 // c.authenticated=true first, so a broadcast that finds c also sees the flag.
 // A client already removed stays out: a delayed auth racing the teardown must
