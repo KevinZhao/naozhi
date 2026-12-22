@@ -131,6 +131,9 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['mob
         await page.goto(mock.url + '/dashboard');
         await page.click('#abnav-settings');
         const sec = page.locator('#settings-meeting');
+        // Its buttons read as links, not as the browser's own buttons.
+        await expect(sec.locator('#mtg-open-list')).toHaveCSS('border-top-width', '0px');
+        await expect(sec.locator('#mtg-open-list')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         await expect(sec).toBeVisible();
         await expect(sec).toContainText('麦克风已授权');
         await expect(sec).toContainText('屏幕与系统录音未授权');

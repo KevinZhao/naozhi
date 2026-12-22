@@ -82,6 +82,7 @@ for (const [name, vp] of [['phone', PHONE], ['tablet', { viewport: { width: 768,
         const p = await pill.boundingBox();
         for (const s of [sel, '#activity-bar']) {
           const b = await page.locator(s).boundingBox();
+          if (!b) continue; // an open session has no tab bar
           expect(overlaps(p, b), s).toBe(false);
         }
       };
@@ -90,6 +91,7 @@ for (const [name, vp] of [['phone', PHONE], ['tablet', { viewport: { width: 768,
       await expect(page.locator('#msg-input')).toBeVisible();
       await clear('#input-area .input-row');
       await shot(page, 'conn-down-chat-' + name);
+      await page.click('[data-action="mobile-back"]');
       await page.click('#abnav-planner');
       await expect(page.locator('#pl-input')).toBeVisible();
       await expect(pill).toBeVisible();

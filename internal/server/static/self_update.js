@@ -340,7 +340,7 @@ document.addEventListener('DOMContentLoaded', initUpdateChip);
 const SKEW_IDLE_MS = 60000;
 // SKEW_BUSY matches every surface a reload would close under the operator.
 const SKEW_BUSY = '.modal-overlay, .cmd-palette-overlay, .lightbox-overlay.active, .voice-overlay.show, ' +
-  '#fv-drawer.fv-open, #aside-drawer.visible, #cron-detail-pane.is-open';
+  '.phone-sheet, #fv-drawer.fv-open, #aside-drawer.visible, #cron-detail-pane.is-open';
 const skew = { server: '', lastInputAt: 0 };
 
 function skewIdle() {

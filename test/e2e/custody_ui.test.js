@@ -147,12 +147,20 @@ for (const [name, vp] of [['desktop', { viewport: { width: 1440, height: 900 } }
 
       // One click switches it as yours, and another back on; a toast says
       // what each click did (Q3: a phone has no title to hover).
-      await chip.click();
+      // A phone's switch is in the ⋯ menu.
+      const flip = async () => {
+        if (name === 'desktop') return chip.click();
+        await page.locator('.btn-session-menu').click();
+        await page.locator('.sm-row[data-row="custody"]').click();
+        await page.keyboard.press('Escape');
+        await expect(page.locator('.phone-sheet')).toHaveCount(0);
+      };
+      await flip();
       await expect.poll(() => mock.custodyCalls.at(-1)).toEqual({ key: TASK, on: false });
       await expect(chip).toHaveClass(/custody-off/);
       await expect(chip).toHaveAttribute('aria-pressed', 'false');
       await expect(page.locator('#toast')).toHaveText(/^托管已关/);
-      await chip.click();
+      await flip();
       await expect.poll(() => mock.custodyCalls.at(-1)).toEqual({ key: TASK, on: true });
       await expect(chip).toHaveClass(/custody-on/);
       await expect(page.locator('#toast')).toHaveText(/^托管已打开：.*再点一下关掉$/);

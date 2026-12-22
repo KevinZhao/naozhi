@@ -1115,7 +1115,8 @@ function startMockServer(overrides = {}) {
           if ('access_profile' in b) s.access_profile = b.access_profile;
           if (typeof b.model === 'string') s.model = b.model;
         }
-        if (sessionsData.stats && typeof sessionsData.stats.version === 'number') sessionsData.stats.version++;
+        // A pick parked for a session not listed yet leaves the list as it was.
+        if (s && sessionsData.stats && typeof sessionsData.stats.version === 'number') sessionsData.stats.version++;
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ applied_via: s ? 'respawn' : 'deferred' }));
       });

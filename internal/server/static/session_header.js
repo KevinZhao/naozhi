@@ -3,7 +3,8 @@
 // spawn-diag chips. Layering: never import dashboard.js back.
 import { NZ_CONTRACT } from './contract.js';
 import { perSession, selection, sessionList } from './state.js';
-import { esc, escAttr, formatCostUSD, formatDurationShort, formatRunDuration, runStateDot, runStateLabel } from './nz_util.js';
+import { esc, escAttr, formatCostUSD, formatDurationShort, formatRunDuration, nzBus, runStateDot, runStateLabel, sessionDot } from './nz_util.js';
+import { PHONE_ICONS } from './icons.js';
 import { sid } from './session_ident.js';
 import { costBudgetChipHtml, fetchCostBudget, formatAbsTime } from './utilities.js';
 
@@ -81,6 +82,48 @@ function sessionRunRowHtml(r) {
       '</div>' +
       subRow +
     '</div>';
+}
+
+// ---- The phone's header: back with 等你 N, and the state line ----
+
+// waitN is what waits on you (inbox:count's badge, the number 会话's list and
+// the Planner tab show), kept for the header's next repaint.
+let waitN = 0;
+const waitText = () => (waitN > 99 ? '99+' : String(waitN));
+const backLabel = () => '返回会话列表' + (waitN ? '，等你处理 ' + waitN + ' 条' : '');
+
+// headerBackHtml is the ← of a session's header or a preview's.
+export function headerBackHtml() {
+  return '<button type="button" class="btn-mobile-back" data-action="mobile-back" title="返回会话列表" aria-label="' + escAttr(backLabel()) + '">' +
+    PHONE_ICONS.back + '<span class="hdr-wait" aria-hidden="true"' + (waitN ? '' : ' hidden') + '>' + waitText() + '</span></button>';
+}
+
+nzBus.addEventListener('inbox:count', (e) => {
+  waitN = e.detail.badge;
+  const back = document.querySelector('#main > .main-header .btn-mobile-back');
+  if (!back) return;
+  back.setAttribute('aria-label', backLabel());
+  const n = back.querySelector('.hdr-wait');
+  n.textContent = waitText();
+  n.hidden = !waitN;
+});
+
+// headerStatusHtml is the open session's state in a word: the state applied
+// to the main pane (the stop button's) before the list's, which an
+// optimistic send runs ahead of.
+export function headerStatusHtml() {
+  const key = sid(selection.key, selection.node);
+  const row = sessionList.sessionsData[key] || { state: 'new' };
+  const applied = selection.lastAppliedMainState;
+  const dot = sessionDot(applied && applied.key === key && applied.state ? Object.assign({}, row, { state: applied.state }) : row);
+  return '<span class="sc-dot ' + dot.cls + '" aria-hidden="true"></span>' + esc(dot.title.split('：')[0]);
+}
+
+export function paintHeaderStatus() {
+  const el = document.getElementById('header-status');
+  if (!el) return;
+  const html = headerStatusHtml();
+  if (el.innerHTML !== html) el.innerHTML = html;
 }
 
 // setHeaderRunStats writes (or clears) the header's run-stats node, which

@@ -8,6 +8,7 @@ import { ICONS } from './icons.js';
 import { lsGet, lsSet } from './platform.js';
 import { shell } from './shell.js';
 import { splitDock } from './split_view.js';
+import { dropSheet } from './phone_sheet.js';
 import { dismissSession, renameSession } from './tuning.js';
 import { copyText, isMobile, mobileQuery, poppedView, pushView } from './utilities.js';
 
@@ -53,6 +54,7 @@ function mobileBack() {
 window.addEventListener('popstate', () => {
   const left = poppedView();
   if (left && left !== 'chat') return;
+  if (history.state?.view === 'sheet') return; // phone_sheet.js steps back off it
   if (isMobile() && document.body.classList.contains('mobile-chat-view')) {
     leaveChat();
   }
@@ -81,6 +83,15 @@ function initMobile() {
   document.body.classList.toggle('mobile-chat-view', hasSession);
   document.body.classList.toggle('mobile-list-view', !hasSession);
 }
+
+// A phone's chat view with no session in it has no way out: no ←, and the tab
+// bar's 会话 is the view already shown. Whatever empties #main (another view,
+// a removed session, a node gone), the list is shown then.
+new MutationObserver(() => {
+  if (document.querySelector('#main > .main-header')) return;
+  dropSheet();
+  if (isMobile() && document.body.classList.contains('mobile-chat-view')) mobileShowList();
+}).observe(document.getElementById('main'), { childList: true });
 
 /* Track iOS visual viewport so the main-header stays visible when the keyboard opens.
    Without this, position:fixed elements get scrolled above the viewport when the

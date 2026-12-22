@@ -202,7 +202,12 @@ test.describe('assets', () => {
       const page = await ctx.newPage();
       await routeAssets(page);
       await page.goto(mock.url + '/dashboard');
-      await page.click('#abnav-assets');
+      if (name === 'phone') {
+        await page.click('#abnav-settings');
+        await page.click('#settings-open-assets');
+      } else {
+        await page.click('#abnav-assets');
+      }
       await page.locator('.asset-row', { hasText: 'skill-0' }).click();
       if (name === 'phone') await page.click('#asset-back');
       await page.locator('.asset-row', { hasText: 'skill-1' }).click();

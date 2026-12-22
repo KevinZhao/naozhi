@@ -8,6 +8,7 @@ import { escAttr, nzViews, showToast } from './nz_util.js';
 import { wsm } from './ws_manager.js';
 import { ICONS } from './icons.js';
 import { sid } from './session_ident.js';
+import { paintHeaderStatus } from './session_header.js';
 import { announce, getMsgValue, setMsgValue, showNetworkError } from './utilities.js';
 import { shell } from './shell.js';
 import { paneFollows, placedPane } from './scroll_follow.js';
@@ -512,6 +513,7 @@ function announceTurnEnd(prev, state) {
 function updateSendButton(state, opts) {
   const prev = selection.lastAppliedMainState;
   if (selection.key) selection.lastAppliedMainState = { key: sid(selection.key, selection.node), state: state };
+  paintHeaderStatus();
   const banner = document.getElementById('running-banner');
   const sendBtn = document.getElementById('btn-send');
   const stopBtn = document.getElementById('btn-stop');

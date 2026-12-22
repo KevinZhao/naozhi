@@ -55,12 +55,16 @@ body.nz-view-system .system-main{display:flex;flex-direction:column;flex:1;min-w
 .settings-sec h2{font-size:var(--nz-fs-sm);color:var(--nz-text-mute);font-weight:600;text-transform:none;letter-spacing:.3px;margin-bottom:10px}
 .settings-about-line{display:flex;gap:var(--nz-space-2);font-size:var(--nz-fs-sm2);color:var(--nz-text);line-height:1.9}
 .settings-about-key{color:var(--nz-text-mute);min-width:110px;flex-shrink:0}
-/* 系统任务 entry row — mobile replacement for the dropped rail tab; desktop
-   keeps the rail tab so hide it there. */
-.settings-syslink{display:none}
 .settings-syslink-btn{background:none;border:none;padding:0;color:var(--nz-accent);font-family:inherit;font-size:var(--nz-fs-sm2);cursor:pointer}
-/* The 设置 tab's red dot, mirrored from 系统's (system_view.js), on the row it leads to. */
-body:has(#abnav-settings-badge:not([hidden])) .settings-syslink-btn::after{content:'';display:inline-block;width:8px;height:8px;margin-left:6px;border-radius:var(--nz-radius-sm);background:var(--nz-red);vertical-align:middle}
+/* The phone's 更多 page: the views its tabs leave out. */
+.settings-more{flex-direction:column;width:100%;margin-bottom:20px;border:1px solid var(--nz-border);border-radius:var(--nz-radius-md);background:var(--nz-bg-1);overflow:hidden}
+.settings-more-btn{display:flex;align-items:center;gap:12px;width:100%;min-height:50px;padding:0 16px;border:0;background:none;color:var(--nz-text);font-family:inherit;font-size:var(--nz-fs-md);text-align:left;cursor:pointer}
+.settings-more-btn+.settings-more-btn{border-top:1px solid var(--nz-border)}
+.settings-more-btn>span{flex:1}
+.settings-more-btn svg{width:22px;height:22px;flex:none;fill:none;stroke:var(--nz-text-mute);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.settings-more-btn svg:last-child{width:16px;height:16px;stroke:var(--nz-text-faint)}
+/* The tab's red dot, mirrored from 系统's (system_view.js), on the row it leads to. */
+body:has(#abnav-settings-badge:not([hidden])) #settings-open-system>span::after{content:'';display:inline-block;width:8px;height:8px;margin-left:6px;border-radius:var(--nz-radius-sm);background:var(--nz-red);vertical-align:middle}
 /* Custom arrow for appearance:none selects (picker-select-wrap wraps every
    <select> using .nz-picker-select-only — see css/utilities.css). */
 .picker-select-wrap{position:relative;display:block}

@@ -7,7 +7,9 @@ import { composer, perSession, selection, serverInfo, sessionList, timers, trans
 import { esc, escAttr, fetchJSON, isComposingKey, showToast, trapFocus, nzBus, nzViews, registerActions, sessionExitChipHtml, sessionTitleText } from './nz_util.js';
 import { onAskOptionToggle, onAskSubmit } from './ask_card.js';
 import { eventIdentityKey, fetchEvents, hasMoreHeader, loadEarlierEvents, memoryOnlyHeader, renderEvents } from './event_stream.js';
-import { fetchSessionRuns, setHeaderEffortChip, setHeaderOverlayDriftChip, setHeaderPRChip, setHeaderSpawnDiagChip } from './session_header.js';
+import { dropSheet } from './phone_sheet.js';
+import './session_menu.js';
+import { fetchSessionRuns, headerBackHtml, headerStatusHtml, paintHeaderStatus, setHeaderEffortChip, setHeaderOverlayDriftChip, setHeaderPRChip, setHeaderSpawnDiagChip } from './session_header.js';
 import { paintCustodyChip } from './custody.js';
 import { paintTaskHeader } from './tasks.js';
 import {
@@ -96,7 +98,7 @@ import { pendingBackendID } from './features.js';
 import { handleKey, paintLost, sendMessage } from './send_message.js';
 import { collectWorkspaceSessionIDs, fetchSessions, onSessionsApplied, originBadgeHtml, refreshHeaderExitChip, renderSidebar, restorePending, toggleOnlyDispatched, toggleOnlyNeedsYou, updateCardUnreadChip, updateMainState } from './session_list.js';
 import { findDiscovered, isDiscoveredKey, matchProject, parseDiscoveredPid, sid } from './session_ident.js';
-import { ICONS } from './icons.js';
+import { ICONS, PHONE_ICONS, iconFor } from './icons.js';
 import { initLightbox } from './lightbox.js';
 import './resume_state.js';
 import { initMemPopover } from './mem_popover.js';
@@ -257,9 +259,11 @@ document.addEventListener('DOMContentLoaded', function () {
 // setActivityView('cron') when not already in cron view. We set activeView
 // BEFORE dispatching, so openCronPanel's own `activeView !== 'cron'` guard is
 // already false on the re-entry and the loop terminates after one hop.
+const MORE_VIEWS = new Set(['files', 'assets', 'system']);
 const ACTIVITY_VIEWS = ['planner', 'chat', 'assets', 'files', 'cron', 'system', 'settings'];
 function setActivityView(view) {
   if (ACTIVITY_VIEWS.indexOf(view) === -1) view = 'chat';
+  dropSheet();
   if (view === ui.activeView) return;
   const prev = ui.activeView;
   // Read the draft while the composer is still rendered (saveDraft).
@@ -271,8 +275,8 @@ function setActivityView(view) {
   [['abnav-planner', 'planner'], ['abnav-chat', 'chat'], ['abnav-assets', 'assets'], ['abnav-files', 'files'], ['abnav-cron', 'cron'], ['abnav-system', 'system'], ['abnav-settings', 'settings']]
     .forEach(function (pair) {
       const el = document.getElementById(pair[0]);
-      // A phone has no 系统 tab: 系统 is entered from 设置, whose tab stays lit.
-      const on = pair[1] === view || (pair[1] === 'settings' && view === 'system' && isMobile());
+      // A phone enters these three from 更多 (设置), whose tab stays lit.
+      const on = pair[1] === view || (pair[1] === 'settings' && MORE_VIEWS.has(view) && isMobile());
       if (el) { el.classList.toggle('active', on); el.setAttribute('aria-pressed', String(on)); }
     });
   // Mutually-exclusive view classes. 'chat' clears all of them.
@@ -955,6 +959,8 @@ document.addEventListener('keydown', function(e) {
 });
 
 function selectSession(key, node) {
+  // Even for the session already open: a link to it has something to show.
+  dropSheet();
   node = node || 'local';
   resetTurnState();
   // Close any open agent drill-in view before the selectedKey flips. Its pane
@@ -1299,6 +1305,26 @@ function headerAccessProfileHtml(s) {
     '" title="' + escAttr(info.tooltip + ' — 点击切换访问档') + '">' + esc(info.label) + '</button>';
 }
 
+// headerModelHtml is the header's model switch: SessionView.model (claude:
+// from system/init, so empty only before the first turn; kiro:
+// cli.backends[].model, "" = kiro's auto), or a pending session's tuning
+// pick. Bedrock ids are compacted ("global.anthropic.claude-opus-4-7[1m]" →
+// "claude-opus-4.7 1m", a phone leaving out "claude-"); the title keeps the
+// raw value. No model yet reads 选模型 and stays the switch: it is the only
+// way to pick one before the first message, and for a kiro session on auto.
+function headerModelHtml(s) {
+  const rawModel = s.model ||
+    (!sessionList.sessionsData[sid(selection.key, selection.node)] && perSession.pendingTuning[selection.key]
+      ? (perSession.pendingTuning[selection.key].model || '') : '');
+  if (!rawModel) return '<button type="button" class="model-label model-label-unset" id="header-model" data-action="tuning-model" title="点击指定模型">· 选模型</button>';
+  const compactModel = rawModel
+    .replace(/^(global|us|eu|apac)\.anthropic\./, '') // strip Bedrock inference-profile prefix
+    .replace(/-(\d+)-(\d+)/, '-$1.$2')          // 4-7 → 4.7 (matches kiro list)
+    .replace(/\[(\d+m)\]$/i, ' $1');            // [1m] → " 1m"
+  return '<button type="button" class="model-label" id="header-model" data-action="tuning-model" title="' + escAttr(rawModel + ' — 点击切换模型') + '">· ' +
+    esc(compactModel).replace(/^claude-/, '<span class="nz-only-wide">claude-</span>') + '</button>';
+}
+
 // mainHeaderHtml builds the .main-header block (title, rename/export buttons,
 // detail line with the empty #header-git / #header-effort / #header-runstats
 // mounts) for session snapshot `s`. Shared by renderMainShell (full shell) and
@@ -1320,24 +1346,7 @@ function mainHeaderHtml(s) {
   // The version is debug info: it lives in the hover title (and the settings
   // 关于 section); the text is just the backend name.
   const cliLabel = headerCLILabelHtml(effCLIName, effCLIVersion);
-  // The model: SessionView.model (claude: from system/init, so empty only
-  // before the first turn; kiro: cli.backends[].model, "" = kiro's auto), or a
-  // pending session's tuning pick. Bedrock ids are compacted for display
-  // ("global.anthropic.claude-opus-4-7[1m]" → "claude-opus-4.7 1m"); the
-  // title keeps the raw value. No model yet reads 选模型, not "not
-  // configured" (UX review 10: that hint means nothing to the user), and stays
-  // the switch: it is the only way to pick one before the first message, and
-  // for a kiro session on its auto model.
-  const rawModel = s.model ||
-    (!sessionList.sessionsData[sid(selection.key, selection.node)] && perSession.pendingTuning[selection.key]
-      ? (perSession.pendingTuning[selection.key].model || '') : '');
-  const compactModel = rawModel
-    .replace(/^(global|us|eu|apac)\.anthropic\./, '') // strip Bedrock inference-profile prefix
-    .replace(/-(\d+)-(\d+)/, '-$1.$2')          // 4-7 → 4.7 (matches kiro list)
-    .replace(/\[(\d+m)\]$/i, ' $1');            // [1m] → " 1m"
-  const modelLabel = rawModel
-    ? '<button type="button" class="model-label" id="header-model" data-action="tuning-model" title="' + escAttr(rawModel + ' — 点击切换模型') + '">· ' + esc(compactModel) + '</button>'
-    : '<button type="button" class="model-label model-label-unset" id="header-model" data-action="tuning-model" title="点击指定模型">· 选模型</button>';
+  const modelLabel = headerModelHtml(s);
   const accessProfileLabel = headerAccessProfileHtml(s);
   const headerOriginBadge = originBadgeHtml(selection.key);
   // Last turn's duration; hidden when 0 or absent (claude does not report it).
@@ -1368,11 +1377,16 @@ function mainHeaderHtml(s) {
   const workbenchBtn = selection.key && !isDiscoveredKey(selection.key)
     ? '<button type="button" class="fv-btn btn-workbench" data-action="workbench-toggle" title="工作台：预览 · 产出 · 文件 · 详情" aria-label="打开或关闭工作台">' + workbenchButtonHtml() + '</button>'
     : '';
+  // A phone hides the controls above behind it (session_menu.js).
+  const menuBtn = selection.key
+    ? '<button type="button" class="btn-session-menu nz-only-phone" data-action="session-menu" title="会话菜单" aria-label="会话菜单" aria-haspopup="dialog">' + PHONE_ICONS.menu + '</button>'
+    : '';
   return '<div class="main-header">' +
-      '<button type="button" class="btn-mobile-back" data-action="mobile-back" title="\u8fd4\u56de\u4f1a\u8bdd\u5217\u8868" aria-label="\u8fd4\u56de\u4f1a\u8bdd\u5217\u8868">' + ICONS.back + '</button>' +
-      '<div class="main-header-content">' +
+      headerBackHtml() +
+      '<div class="main-header-content" data-action="session-menu">' +
       '<h2><span class="hdr-title-t">' + esc(displayName) + '</span>' + renameBtn + downloadBtn + '</h2>' +
       '<div class="detail">' +
+        '<span class="detail-status nz-only-phone" id="header-status">' + headerStatusHtml() + '</span>' +
         '<span class="detail-left">' + cliLabel + modelLabel + accessProfileLabel + '</span>' +
         headerOriginBadge +
         '<span class="detail-exit" id="header-exit">' + sessionExitChipHtml(s) + '</span>' +
@@ -1408,7 +1422,7 @@ function mainHeaderHtml(s) {
         '<span class="detail-runstats" id="header-runstats"></span>' +
       '</div>' +
       '</div>' +
-      workbenchBtn +
+      workbenchBtn + menuBtn +
     '</div>';
 }
 
@@ -1471,8 +1485,8 @@ function renderMainShell() {
     '<div class="input-area' + (composer.voiceInputMode ? ' voice-mode' : '') + '" id="input-area">' +
       '<div class="file-preview" id="file-preview"></div>' +
       '<div class="input-row">' +
-        '<button type="button" class="btn-icon" data-action="file-picker" title="上传图片或 PDF" aria-label="上传图片或 PDF">' + ICONS.attach + '</button>' +
-        '<button type="button" class="btn-icon btn-mic" id="btn-mic" data-action="input-mode-toggle" title="' + (composer.voiceInputMode ? '\u5207\u6362\u952e\u76d8' : '\u5207\u6362\u8bed\u97f3') + '" aria-label="' + (composer.voiceInputMode ? '\u5207\u6362\u5230\u952e\u76d8\u8f93\u5165' : '\u5207\u6362\u5230\u8bed\u97f3\u8f93\u5165') + '">' + (composer.voiceInputMode ? ICONS.keyboard : ICONS.mic) + '</button>' +
+        '<button type="button" class="btn-icon" data-action="file-picker" title="上传图片或 PDF" aria-label="上传图片或 PDF">' + iconFor('attach') + '</button>' +
+        '<button type="button" class="btn-icon btn-mic" id="btn-mic" data-action="input-mode-toggle" title="' + (composer.voiceInputMode ? '\u5207\u6362\u952e\u76d8' : '\u5207\u6362\u8bed\u97f3') + '" aria-label="' + (composer.voiceInputMode ? '\u5207\u6362\u5230\u952e\u76d8\u8f93\u5165' : '\u5207\u6362\u5230\u8bed\u97f3\u8f93\u5165') + '">' + iconFor(composer.voiceInputMode ? 'keyboard' : 'mic') + '</button>' +
         '<div id="msg-input" contenteditable="true" enterkeyhint="enter" role="textbox" aria-label="消息输入框" aria-multiline="true" data-placeholder="发消息…" data-action-keydown="msg-input-key" data-action-compositionend="msg-input-compend"></div>' +
         '<button type="button" class="btn-hold-talk" id="btn-hold-talk" title="\u6309\u4f4f\u8bf4\u8bdd\u6539\u5f55\u97f3" aria-label="\u6309\u4f4f\u8bf4\u8bdd\u5f00\u59cb\u5f55\u97f3">\u6309\u4f4f\u8bf4\u8bdd</button>' +
         '<button type="button" class="btn-handoff" id="btn-handoff" data-action="planner-handoff" aria-label="交给 Planner" hidden>交给<span class="btn-handoff-to"> Planner</span></button>' +
@@ -1548,7 +1562,7 @@ function renderSettingsView() {
   if (!root) return;
   if (!document.getElementById('settings-top')) {
     root.innerHTML =
-      '<div class="settings-head"><h1>设置</h1></div>' +
+      '<div class="settings-head"><h1><span class="nz-only-wide">设置</span><span class="nz-only-phone">更多</span></h1></div>' +
       '<div class="settings-body">' +
         '<div id="settings-top"></div>' +
         '<section class="settings-sec" id="settings-memory" aria-label="懂你"></section>' +
@@ -1579,14 +1593,14 @@ function renderSettingsView() {
         return '<div class="settings-about-line"><span class="settings-about-key">' + esc(r[0]) + '</span><span>' + esc(r[1]) + '</span></div>';
       }).join('') +
     '</section>';
-  // 系统 entry: the mobile tab bar has no 系统 tab, so this row is its
-  // entry point, first on the page: the 设置 tab's red dot is its (the row
-  // has it too, css). Hidden on desktop via CSS (.settings-syslink) where the
-  // rail tab remains.
-  const sysLinkHtml =
-    '<section class="settings-sec settings-syslink">' +
-      '<button type="button" class="settings-syslink-btn" id="settings-open-system">系统 · 全会话健康 ›</button>' +
-    '</section>';
+  // The views the phone's four tabs leave out, first on its 更多 page; a wide
+  // screen has them in the rail. The tab's red dot is 系统's: its row has it
+  // too (css).
+  const sysLinkHtml = '<nav class="settings-more nz-only-phone" aria-label="更多视图">' +
+    [['files', '文件'], ['assets', '资产'], ['system', '系统 · 全会话健康']].map(([view, label]) =>
+      '<button type="button" class="settings-more-btn" id="settings-open-' + view + '" data-view="' + view + '">' +
+        document.querySelector('#abnav-' + view + ' svg').outerHTML + '<span>' + label + '</span>' + PHONE_ICONS.chevron + '</button>').join('') +
+  '</nav>';
   document.getElementById('settings-top').innerHTML = sysLinkHtml +
     '<section class="settings-sec"><h2>主题</h2>' +
       '<div class="settings-theme" id="settings-theme-group" role="group" aria-label="主题">' + themeBtns + '</div>' +
@@ -1605,8 +1619,7 @@ function renderSettingsView() {
     applyTheme(b.dataset.theme, true); // persist=true: user-initiated → save to server
     renderSettingsView(); // refresh active state
   });
-  const sysBtn = document.getElementById('settings-open-system');
-  if (sysBtn) sysBtn.addEventListener('click', function () { setActivityView('system'); });
+  document.querySelectorAll('.settings-more-btn').forEach((b) => b.addEventListener('click', () => setActivityView(b.dataset.view)));
   // meetings.js fills #settings-meeting, settings_devices.js #settings-devices,
   // push.js #settings-push.
   nzBus.dispatchEvent(new CustomEvent('settings:rendered'));
@@ -1653,6 +1666,8 @@ wsm.on(NZ_CONTRACT.WS.run_ended, daemonRun, sysRun);
 function updateHeaderCLI() {
   const s = sessionList.sessionsData[sid(selection.key, selection.node)] || {};
   updateHeaderAccessProfile(s);
+  updateHeaderModel(s);
+  paintHeaderStatus();
   // Only touch the #header-cli span painted by headerCLILabelHtml.
   // Never rewrite the whole left container — #header-model lives next door.
   const el = document.getElementById('header-cli');
@@ -1669,6 +1684,16 @@ function updateHeaderCLI() {
   if (title !== (el.getAttribute('title') || '')) {
     if (title) el.setAttribute('title', title); else el.removeAttribute('title');
   }
+}
+
+// updateHeaderModel shows the model a switch brought once the poll has it.
+function updateHeaderModel(s) {
+  const cur = document.getElementById('header-model');
+  if (!cur) return;
+  const tpl = document.createElement('template');
+  tpl.innerHTML = headerModelHtml(s);
+  const next = tpl.content.firstElementChild;
+  if (cur.textContent !== next.textContent || cur.title !== next.title) cur.replaceWith(next);
 }
 
 // updateHeaderAccessProfile keeps the header's access-profile chip in step

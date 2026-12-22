@@ -12,6 +12,7 @@
 import { NZ_CONTRACT } from './contract.js';
 import { selection, sessionList, ui } from './state.js';
 import { HEALTH_STATES, esc, escAttr, fetchJSON, nzBus, registerActions, showToast } from './nz_util.js';
+import { PHONE_ICONS } from './icons.js';
 import { REMOTE_FILES_UNSUPPORTED, isDiscoveredKey, nodeServesFiles, sid } from './session_ident.js';
 import { notePreviewEvent, openFilePreview, resolveProjectForAbsPath } from './file_refs.js';
 import { crumbsHtml, fileRowsHtml, isPreviewableOutput, mimeForPath, outputRowsHtml } from './file_rows.js';
@@ -80,7 +81,8 @@ function scheduleRefresh() {
 // it; paintOutputs repaints every button in place.
 export function workbenchButtonHtml() {
   const n = st.outputs.length;
-  return '工作台' + (n ? '<span class="wb-btn-n">产出 ' + n + '</span>' : '');
+  return '<span class="nz-only-wide">工作台</span>' + PHONE_ICONS.workbench +
+    (n ? '<span class="wb-btn-n"><span class="nz-only-wide">产出 </span>' + n + '</span>' : '');
 }
 
 function paintOutputs() {
@@ -88,7 +90,7 @@ function paintOutputs() {
   const count = document.getElementById('wb-outputs-count');
   if (count) count.textContent = n ? String(n) : '';
   const label = workbenchButtonHtml();
-  document.querySelectorAll('[data-action="workbench-toggle"]').forEach((b) => { if (b.innerHTML !== label) b.innerHTML = label; });
+  document.querySelectorAll('[data-action="workbench-toggle"]').forEach((b) => { if (b._html !== label) { b._html = label; b.innerHTML = label; } });
   const box = document.getElementById('wb-outputs');
   if (!box) return;
   const s = subject();

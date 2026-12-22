@@ -847,7 +847,7 @@ for (const vp of [{ name: 'desktop', width: 1440, height: 900 }, { name: 'phone'
 
       // A modified click is the browser's: the link opens beside the page.
       const [tab] = await Promise.all([ctx.waitForEvent('page'), links.nth(1).click({ modifiers: ['Shift'] })]);
-      expect(tab.url()).toContain('#planner&thing=cost');
+      await expect.poll(() => tab.url()).toContain('#planner&thing=cost');
       await tab.close();
 
       // A session on no line opens as a session does.
@@ -857,6 +857,7 @@ for (const vp of [{ name: 'desktop', width: 1440, height: 900 }, { name: 'phone'
 
       // The line a result is of: its conversation, in place of the
       // Planner's own.
+      if (vp.isMobile) await page.click('[data-action="mobile-back"]');
       await page.click('#abnav-planner');
       await links.nth(1).click();
       await expect(page.locator('#pl-thing-name')).toHaveText('费用跟踪');
