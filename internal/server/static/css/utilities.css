@@ -11,7 +11,7 @@
 .nz-chip-row{padding:8px 12px 0;display:flex;gap:12px;flex-wrap:wrap}
 .nz-accent{color:var(--nz-accent)}
 .nz-mute{color:var(--nz-text-mute)}
-.nz-hint-faint{color:var(--nz-text-faint);font-weight:normal;font-size:11px}
+.nz-hint-faint{color:var(--nz-text-faint);font-weight:normal;font-size:var(--nz-fs-xs)}
 .nz-tighten-top{margin-top:-4px}
 .nz-hint{font-size:12px;color:var(--nz-text-mute)}
 .nz-dim{color:var(--nz-text-dim)}
@@ -20,11 +20,11 @@
 .nz-field-tight{margin:-6px 0 12px}
 .nz-link-btn{background:none;border:none;color:var(--nz-accent);font-size:12px;cursor:pointer;padding:0}
 .nz-note-box{font-size:12px;color:var(--nz-text-mute);margin-bottom:12px;padding:8px;background:var(--nz-bg-0);border-radius:4px}
-.nz-hint-sm{font-size:11px;color:var(--nz-text-mute);margin-top:4px}
+.nz-hint-sm{font-size:var(--nz-fs-xs);color:var(--nz-text-mute);margin-top:4px}
 .nz-list-head{padding:6px 12px;color:var(--nz-text-mute);font-size:12px;border-bottom:1px solid var(--nz-bg-2)}
 .nz-list-empty{padding:6px 12px;color:var(--nz-text-faint);font-size:12px}
 .nz-list-row{padding:6px 12px}
-.nz-list-foot{padding:6px 12px;color:var(--nz-text-faint);font-size:11px;border-top:1px solid var(--nz-bg-2)}
+.nz-list-foot{padding:6px 12px;color:var(--nz-text-faint);font-size:var(--nz-fs-xs);border-top:1px solid var(--nz-bg-2)}
 .nz-stack{flex-direction:column;gap:14px}
 .nz-empty-glyph{font-size:40px;opacity:.35}
 .nz-empty-title{color:var(--nz-text);font-size:17px}

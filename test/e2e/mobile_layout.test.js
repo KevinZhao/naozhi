@@ -604,3 +604,44 @@ test('a desktop\'s conversation keeps its avatars', async ({ browser }) => {
     await shot(page, 'talk-desktop');
   }, { ctx: { viewport: { width: 1440, height: 900 }, isMobile: false, hasTouch: false } });
 });
+
+// One bubble with each of the sizes a reply is read in, a question under it.
+const READ = [
+  { type: 'text', time: now - 80000, uuid: 'rd-t1', detail: '# 一级\n## 二级\n### 三级\n正文 `code` 正文\n\n' + Array.from({ length: 12 }, (_, i) => (i + 1) + '. 第几项').join('\n') + '\n\n| 列 |\n|---|\n| 值 |\n\n```css\n.a{color:red}\n```' },
+  { type: 'ask_question', time: now - 70000, uuid: 'rd-q1', summary: 'iso 先改哪个？', ask_question: { tool_use_id: 'rd-q', items: [{ header: '顺序', question: 'iso 先改哪个？', options: [{ label: '按钮', description: '改动小' }, { label: '标题', description: '改动大' }] }] } },
+];
+const RELAY = { type: 'user', source: 'relay', time: now - 60000, uuid: 'rd-r1', detail: '<naozhi-relay at="11/7 21:28">\n用户 11/7 21:28 在 Planner 对话里说：「iso 合并」\n</naozhi-relay>\niso 用 `main` 合并' };
+const sizes = async (page, mock) => {
+  send(mock, { type: 'subscribed', key: A, state: 'ready' });
+  send(mock, { type: 'history', key: A, initial: true, events: [...READ, RELAY, { type: 'text', time: now - 50000, uuid: 'rd-m1', detail: 'iso 见 [[feedback_iso_note]]' }] });
+  await expect(page.locator('.event[data-uuid="rd-q1"]')).toBeVisible();
+  return page.evaluate(() => {
+    const px = (sel) => parseFloat(getComputedStyle(document.querySelector(sel)).fontSize);
+    const t = '.event[data-uuid="rd-t1"] ';
+    return { body: px(t + '.event-content'), h: [px(t + '.md-h1'), px(t + '.md-h2'), px(t + '.md-h3')], code: px(t + '.md-code'), pre: px(t + '.md-pre'), th: px(t + '.md-table th'), td: px(t + '.md-table td'), ask: px('.ask-q-text'), opt: px('.ask-opt-label'), desc: px('.ask-opt-desc'), input: px('#msg-input'), relay: px('.event.user.relay-msg .event-content') };
+  });
+};
+
+test('a phone reads at 17px: headings over the body, code, tables and a question under it, nothing below 12', async ({ browser }) => {
+  await phone(browser, async (page, mock) => {
+    await expect(page.locator('.session-card .sc-prompt').first()).toHaveCSS('font-size', '17px');
+    await open(page);
+    const m = await sizes(page, mock);
+    expect(m).toEqual({ body: 17, h: [21, 19, 17], code: 14.96, pre: 14, th: 15, td: 15, ask: 16, opt: 16, desc: 14, input: 17, relay: 17 });
+    await expect(page.locator('#main .md-memlink')).toBeVisible();
+    const small = await page.locator('#main :visible').evaluateAll((els) => els.filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) && parseFloat(getComputedStyle(e).fontSize) < 12).map((e) => e.className + ' ' + e.textContent.trim().slice(0, 20)));
+    expect(small).toEqual([]);
+    // The composer is as tall as its button, and "12." is inside the screen.
+    expect((await page.locator('#msg-input').boundingBox()).height).toBe(44);
+    expect(await page.locator('.event-content .md-ol').evaluate((el) => el.getBoundingClientRect().left)).toBeGreaterThanOrEqual(38);
+    await shot(page, 'read');
+  });
+});
+
+test('a desktop\'s reading sizes are as they were', async ({ browser }) => {
+  await phone(browser, async (page, mock) => {
+    await page.locator('.session-card[data-key="' + A + '"]').click();
+    await expect(page.locator('#msg-input')).toBeVisible();
+    expect(await sizes(page, mock)).toEqual({ body: 15, h: [16, 15, 14], code: 13, pre: 13, th: 13, td: 14, ask: 14, opt: 14, desc: 12, input: 16, relay: 13 });
+  }, { ctx: { viewport: { width: 1440, height: 900 }, isMobile: false, hasTouch: false } });
+});

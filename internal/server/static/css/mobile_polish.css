@@ -251,14 +251,33 @@
   .event.ask_question .ask-card{padding:10px 12px}
   .ask-q-group + .ask-q-group{margin-top:12px;padding-top:10px}
   .ask-submit-row{justify-content:stretch}
-  .ask-submit{width:100%;padding:10px 16px;font-size:var(--nz-fs-base)}
+  .ask-submit{width:100%;padding:10px 16px;font-size:var(--nz-fs-md)}
   .ask-degraded .ask-degraded-q{padding:6px 8px}
 }
-@media(max-width:480px){
-  .event.ask_question .ask-card{padding:8px 10px}
-  .ask-q-text{font-size:var(--nz-fs-sm2);line-height:1.45}
-  .ask-opt-label{font-size:var(--nz-fs-sm2)}
-  .ask-opt-desc{font-size:var(--nz-fs-xs)}
+
+/* ---- A phone's reading sizes (docs/rfc/mobile-layout.md): iOS's own 17px
+   body, headings above it, code and tables under it, nothing below 12px. ---- */
+@media(max-width:768px),(max-width:1000px) and (max-height:500px) and (orientation:landscape) and (pointer:coarse){
+  :root{--nz-fs-2xs:12px;--nz-fs-xs:12px}
+  html{-webkit-text-size-adjust:100%} /* a phone on its side keeps these sizes */
+  .event-content,.event.user.relay-msg .event-content{font-size:17px}
+  .event-content .md-h1{font-size:21px;line-height:1.35}
+  .event-content .md-h2{font-size:19px;line-height:1.4}
+  .event-content :is(.md-h3,.md-h4){font-size:17px;line-height:1.45}
+  .event-content .md-ol{margin-left:26px} /* room for "10." */
+  .event-content .md-code{font-size:.88em}
+  .event-content :is(.md-pre,.md-pathline){font-size:14px}
+  .event-content :is(.md-table,.md-table th){font-size:15px}
+  .event-content .todo-item,.pl-act,.pl-act-h b{font-size:15px}
+  .pl-act-opt{font-size:14px}
+  .event-content .md-memlink-label{font-size:13px}
+  .event-content .md-memlink-icon{font-size:12px}
+  .event:is(.system,.init,.peer_hold,.permission_denied,.model_refusal,.model_fallback) .event-content{font-size:13px}
+  .input-row #msg-input,#pl-input,.aside-drawer .ad-input{font-size:17px}
+  .ask-q-text,.ask-opt-label{font-size:var(--nz-fs-md)}
+  .ask-opt-desc{font-size:14px}
+  .event.ask_question .ask-title,.ask-q-header,.ask-q-hint,.ask-status{font-size:13px}
+  .event.ask_question .ask-title,.ask-q-header,.ask-q-hint,.ask-opt-desc,.ask-status{color:var(--nz-text-mute)}
 }
 
 /* Memory wiki-link [[slug]] inline marker + hover/click popover.

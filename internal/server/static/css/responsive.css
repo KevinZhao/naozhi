@@ -125,7 +125,6 @@
   .pl-dyn-h{white-space:normal}
   .pl-news-tool{display:flex}
   .pl-composer{padding:6px 12px 10px}
-  #pl-input{font-size:var(--nz-fs-md)} /* prevents iOS zoom on focus */
   .pl-sess-status{margin:8px 12px 0;flex-wrap:wrap}
   /* A line of work: its panel is the "⋯" menu's, and opens over the page. */
   .pl-panel-b{display:none}
@@ -228,7 +227,7 @@
   .input-row .btn-icon{border-radius:22px;order:3}
   .input-row [data-action="file-picker"]{order:0}
   .input-row :is(#msg-input,.btn-hold-talk){order:1;box-sizing:border-box;min-height:44px;border-radius:22px}
-  .input-row #msg-input{padding:10px 16px}
+  .input-row #msg-input{padding:9px 16px}
   .input-row:has(.btn-mic) :is(#msg-input,.btn-hold-talk){padding-right:46px}
   .input-row .btn-mic{order:2;margin-left:-50px;background:none;border-color:transparent;z-index:1}
   .input-row .btn-mic.recording{background:var(--nz-red)}
@@ -265,15 +264,15 @@
   .sc-body{position:relative;display:grid;grid-template-columns:fit-content(66%) minmax(44px,1fr) fit-content(20%);grid-template-rows:22px minmax(18px,auto);row-gap:2px;align-items:center;padding-left:16px}
   .sc-body:not(:has(>.sc-response)){grid-template-columns:minmax(0,1fr) 0 fit-content(35%)}
   .session-card .sc-header{grid-column:1/-1;min-width:0}
-  .session-card .sc-prompt{font-size:15px;line-height:22px}
-  .session-card .sc-meta{grid-area:2/1;gap:0;margin:0;font-size:var(--nz-fs-xs)}
+  .session-card .sc-prompt{font-size:17px;line-height:22px}
+  .session-card .sc-meta{grid-area:2/1;gap:0;margin:0;font-size:var(--nz-fs-xs);line-height:16px}
   .sc-meta>*{margin-right:5px}
   .sc-meta>:is(.sc-node,.sc-origin,.sc-access-profile-chip){display:block;flex:0 1 auto;min-width:26px;overflow:hidden;text-overflow:ellipsis}
   .sc-meta>.sc-dot{position:absolute;left:0;top:7px;margin:0}
   .session-list:not(.sl-mixed-backend) .sc-cli-icon,
   .session-list:not(.sl-mixed-profile) .sc-access-profile-chip{display:none}
-  .session-card .sc-response{grid-area:2/2;margin:0;font-size:13px;line-height:18px}
-  .session-card .sc-group{grid-area:2/3;display:block;min-width:0;margin-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--nz-fs-sm);color:var(--nz-text-faint)}
+  .session-card .sc-response{grid-area:2/2;margin:0;font-size:14px;line-height:18px}
+  .session-card .sc-group{grid-area:2/3;display:block;min-width:0;margin-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--nz-fs-sm);color:var(--nz-text-mute)}
   /* A session is removed by the swipe, the long press or its own ⋯ menu; a
      terminal's process has no ⋯, so its row keeps the ×. */
   .session-card:not(.sc-external) .btn-dismiss{display:none}
@@ -340,7 +339,6 @@
 @media(max-width:480px){
   .session-card .btn-dismiss{top:6px;right:8px;min-width:32px;min-height:32px;font-size:var(--nz-fs-lg);display:flex;align-items:center;justify-content:center;opacity:1}
   .btn-icon{width:40px;height:40px}
-  .input-row #msg-input{font-size:var(--nz-fs-md)} /* prevents iOS zoom on focus */
   /* 480px override sets width/height, but the pointer:coarse rule uses
      min-width/min-height (44). On touch phones the min-* wins so the
      button ends up 44; on small desktop windows (mouse) this keeps the
