@@ -121,7 +121,7 @@ export default [
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'script',
-      globals: ro(['self', 'caches', 'fetch', 'console', 'URL']),
+      globals: ro(['self', 'caches', 'fetch', 'console', 'URL', 'MessageChannel', 'setTimeout', 'clearTimeout']),
     },
     rules: {
       'no-undef': 'error',

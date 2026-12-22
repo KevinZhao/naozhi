@@ -25,6 +25,7 @@ func TestLayoutSiblings(t *testing.T) {
 		{"naozhi_settings", lay.NaozhiSettingsPath(), "/data/naozhi/naozhi-settings.json"},
 		{"ui_settings", lay.UISettingsPath(), "/data/naozhi/ui-settings.json"},
 		{"devices", lay.DevicesPath(), "/data/naozhi/devices.json"},
+		{"webpush", lay.WebPushRoot(), "/data/naozhi/webpush"},
 		{"projects_index", lay.ProjectsIndexPath(), "/data/naozhi/projects-index.json"},
 		{"update_schedule", lay.UpdateSchedulePath(), "/data/naozhi/update-check.json"},
 		{"planner", lay.PlannerRoot(), "/data/naozhi/planner"},

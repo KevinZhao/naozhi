@@ -54,6 +54,7 @@ import (
 
 	// Side-effect import: history-source factory registration lives in wireup
 	// so internal/session stays backend-agnostic.
+	"github.com/naozhi/naozhi/internal/webpush"
 	"github.com/naozhi/naozhi/internal/wireup"
 )
 
@@ -527,6 +528,8 @@ func main() {
 		Start:   notify.Start{Version: version, Shims: shimSessions, Reattached: reattached},
 		Midway:  wireup.MidwayExpiry,
 	})
+	pushes := webpush.New(sessionLayout.WebPushRoot())
+	notifier.SetWebPush(pushes.Push)
 	// Side notes in the session view (§15.3 ③), read back from the journal
 	// and pushed as the health machine and the inbox write it.
 	notes := wireup.SessionNotes(plannerState.Journal, notifier, sidecars, router, plannerAgent.Tell, unitNames)
@@ -807,6 +810,7 @@ func main() {
 		Workspaces:       plannerState.Workspaces,
 		UnitName:         unitNames,
 		Notify:           notifier,
+		WebPush:          pushes,
 		Tasks:            tasks,
 		Reopen:           reaper.Reopen,
 		Meetings:         meetings,
@@ -1123,6 +1127,14 @@ func main() {
 					webhooks.Close(ctx)
 				}},
 				{name: "http-drain", run: func() { <-srv.ShutdownComplete() }},
+				// After http-drain: a handler may be sending a test push.
+				// Short: the session save after it has to fit the service
+				// manager's stop timeout.
+				{name: "webpush", run: func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+					defer cancel()
+					pushes.Stop(ctx)
+				}},
 				{name: "router", run: router.Shutdown},
 			})
 			slog.Info("shutdown complete", "reason", reason, "total_ms", time.Since(shutdownT0).Milliseconds())
@@ -1167,6 +1179,9 @@ func main() {
 	// one ticker, three passes. Everything else that trims does so as a side
 	// effect of writing, and stays where it is.
 	go newDataDirSweeper(cfg, sessionLayout, shimMgr, sysWorkDir).Run(ctx)
+
+	// The server has bound the login sessions by now.
+	pushes.Start()
 
 	startWatchdogLoop(ctx, router.HealthCheck)
 

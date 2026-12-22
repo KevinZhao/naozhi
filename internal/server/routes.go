@@ -71,6 +71,7 @@ func (s *Server) registerDashboard(hs *handlerSet) {
 	s.mountRoutes(hs.ccAssetsH.Routes())
 	s.mountRoutes(hs.plannerH.Routes())
 	s.mountRoutes(hs.inboxH.Routes())
+	s.mountRoutes(hs.pushH.Routes())
 	s.mountRoutes(hs.meetingsH.Routes())
 	s.mountRoutes(hs.tasksH.Routes())
 	s.mountRoutes(hs.custodyH.Routes())

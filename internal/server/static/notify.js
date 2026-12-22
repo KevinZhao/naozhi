@@ -24,12 +24,13 @@
 // opens the Planner on its item, or does nothing without one.
 import { NZ_CONTRACT } from './contract.js';
 import { wsm } from './ws_manager.js';
-import { nzBus } from './nz_util.js';
+import { fetchJSON, nzBus } from './nz_util.js';
 import { shell } from './shell.js';
 import { sessionList } from './state.js';
 import { onSessionsApplied } from './session_list.js';
 import { sid } from './session_ident.js';
 import { hostRemote } from './planner_host.js';
+import { pushOn, setBadge, showFrame } from './push.js';
 
 // focus: the item id a notification or link asked to bring into view.
 export const inbox = { open: null, badge: null, focus: '' };
@@ -74,19 +75,6 @@ export function revealFocus(root) {
 // browsers and older iOS Safari tabs not added to the home screen).
 export function notifySupported() {
   return typeof window.Notification === 'function';
-}
-
-// requestNotifyPermission asks for permission; it must run from a user
-// gesture (the Planner page's "允许浏览器通知" button). Resolves to the
-// resulting permission ('granted' | 'denied' | 'default' | 'unsupported').
-export async function requestNotifyPermission() {
-  if (!notifySupported()) return 'unsupported';
-  if (Notification.permission !== 'default') return Notification.permission;
-  try {
-    return await Notification.requestPermission();
-  } catch {
-    return Notification.permission;
-  }
 }
 
 function openSession(key, node) {
@@ -143,20 +131,28 @@ export function followItem(key, node, id, ref) {
   else openPlanner(ref || id);
 }
 
-// linkFromHash reads and clears a #session= or #planner link; null for any
-// other hash.
-function linkFromHash() {
-  const params = new URLSearchParams(location.hash.slice(1));
+// parseLink reads a #session= or #planner link; null for any other hash.
+function parseLink(hash) {
+  const params = new URLSearchParams(hash.slice(1));
   const key = params.get('session') || '';
   if (!key && !params.has('planner')) return null;
-  history.replaceState(history.state, '', location.pathname + location.search);
   return { key, node: params.get('node') || 'local', item: params.get('item') || '', thing: params.get('thing') || '', at: params.get('at') || '' };
 }
 
+// linkFromHash takes the link in the address off it.
+function linkFromHash() {
+  const link = parseLink(location.hash);
+  if (link) history.replaceState(history.state, '', location.pathname + location.search);
+  return link;
+}
+
 let hashLink = linkFromHash();
+// listed: a sessions list has been shown, so a link's session can be found.
+let listed = false;
 // linkPending: the page was opened by a link not followed yet.
 export const linkPending = () => !!hashLink;
 onSessionsApplied(() => {
+  listed = true;
   if (!hashLink) return;
   follow(hashLink);
   hashLink = null;
@@ -165,9 +161,32 @@ window.addEventListener('hashchange', () => {
   const link = linkFromHash();
   if (link) follow(link);
 });
+// A clicked push (sw.js): answer at once, it waits half a second before it
+// opens a window instead.
+if (navigator.serviceWorker) {
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (!e.data || e.data.type !== 'nz-open') return;
+    if (e.ports[0]) e.ports[0].postMessage(true);
+    const link = parseLink(String(e.data.hash || ''));
+    if (!link) return;
+    if (listed) follow(link);
+    else hashLink = link;
+  });
+}
 
 export function onNotify(msg) {
   if (!document.hidden || !notifySupported() || Notification.permission !== 'granted') return;
+  // This node's items also reach a subscribed browser as Web Push; another
+  // node's Planner sends none.
+  if (!pushOn() || !msg.id || (msg.node || 'local') !== 'local') { showNote(msg); return; }
+  showFrame({
+    title: msg.title || '通知', body: msg.body || '', id: msg.id,
+    url: '/dashboard#' + (msg.key ? 'session=' + encodeURIComponent(msg.key) : 'planner') + '&item=' + encodeURIComponent(msg.id),
+  }).then((shown) => { if (!shown) showNote(msg); });
+}
+
+// showNote is the page's own notification of a notify frame.
+function showNote(msg) {
   let n;
   try {
     // tag: a second frame for the same item (another tab's socket) replaces
@@ -194,6 +213,7 @@ export function onInboxCount(msg, farCounts) {
   if (msg) {
     local.open = num(msg.open);
     local.badge = num(msg.badge);
+    setBadge(local.badge);
   }
   if (farCounts !== undefined) {
     far.open = num(farCounts && farCounts.open);
@@ -204,6 +224,21 @@ export function onInboxCount(msg, farCounts) {
   inbox.badge = shown.badge;
   nzBus.dispatchEvent(new CustomEvent('inbox:count', { detail: { open: inbox.open, badge: inbox.badge } }));
 }
+
+// The first count of a page showing another node's Planner, which reads only
+// that node's inbox: the icon's number is this node's.
+function readLocalCounts() {
+  if (!hostRemote()) return;
+  fetchJSON(NZ_CONTRACT.API.inbox).then((r) => {
+    if (!r || !r.counts) return;
+    // Not onInboxCount: the other node's counts, still unread, would go out as 0.
+    local.open = num(r.counts.open);
+    local.badge = num(r.counts.badge);
+    setBadge(local.badge);
+  }, () => { /* the next frame has it */ });
+}
+wsm.onReady(readLocalCounts);
+nzBus.addEventListener('planner:node', readLocalCounts);
 
 wsm.on(NZ_CONTRACT.WS.notify, (msg) => onNotify(msg));
 wsm.on(NZ_CONTRACT.WS.inbox_count, (msg) => onInboxCount(msg));

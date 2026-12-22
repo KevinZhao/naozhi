@@ -313,6 +313,11 @@ jobs:
       - name: Test the unacked sends
         run: node --test scripts/unacked-sends.test.mjs
 
+      # sw.js runs with no page to look at it: what a push shows, and which
+      # window a clicked notification brings up, against a stub of its scope.
+      - name: Test the service worker
+        run: node --test scripts/sw.test.mjs
+
       # workflow_state.js is a leaf too: the workflow frames, HTTP answers and
       # Summary fallback of docs/rfc/workflow-dashboard.md §6.1, frame by frame.
       - name: Test the workflow store
