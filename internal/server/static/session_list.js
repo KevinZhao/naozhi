@@ -1217,9 +1217,7 @@ wsm.on(NZ_CONTRACT.WS.error, (msg) => {
     // reconcileSelectedNode snaps to, so deselect it (the backend's
     // "deselect stale sessions" contract) before selectedNode moves.
     // Ownership comes from the session store, NOT from selectedNode:
-    // that global is the dispatch target and wireNodePicker rewrites
-    // it the moment the new-session picker changes node, so a local
-    // session with the picker on n1 must survive n1 going away.
+    // that global is a dispatch target, which can name another node.
     // Pending (never-sent) sessions are only a draft target — they stay
     // selected and are neither cleared nor deleted here.
     if (selection.key && perSession.workspaces[selection.key] === undefined &&
