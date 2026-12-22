@@ -328,7 +328,7 @@ func (h *Handler) HandleToolResult(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
-	if _, err := io.Copy(w, f); err != nil {
+	if _, err := io.Copy(httputil.DownloadWriter(w), f); err != nil {
 		slog.Debug("tool_result: copy truncated", "err", err)
 	}
 }
