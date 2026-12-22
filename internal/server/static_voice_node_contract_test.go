@@ -287,11 +287,11 @@ async function fetchJSON() {
 	// and only repaint via refreshBackendPicker on a node switch; both must
 	// route a null remote manifest through refreshBackendPicker on open too.
 	palette := extractJSFunction(t, js, "openProjectPalette")
-	if !strings.Contains(palette, "if (!backendsData && (selection.node || 'local') !== 'local') refreshBackendPicker('cp-backend-slot');") {
+	if !strings.Contains(palette, "if (!backendsData && getSelectedNode() !== 'local') refreshBackendPicker('cp-backend-slot');") {
 		t.Error("openProjectPalette must call refreshBackendPicker('cp-backend-slot') when opened with a null manifest on a remote node (#2429 M1)")
 	}
 	create := extractJSFunction(t, js, "createNewSession")
-	if !strings.Contains(create, "if (!backendsData && (selection.node || 'local') !== 'local') refreshBackendPicker('new-backend-slot');") {
+	if !strings.Contains(create, "if (!backendsData && getSelectedNode() !== 'local') refreshBackendPicker('new-backend-slot');") {
 		t.Error("createNewSession no-projects modal must call refreshBackendPicker('new-backend-slot') when opened with a null manifest on a remote node (#2429 M1)")
 	}
 }
@@ -399,14 +399,12 @@ func TestDashboardJS_ErrorFrameNodeDisconnect(t *testing.T) {
 	}
 	// Ownership must come from the session store (sessionsData / perSession.nodes
 	// keyed by the dead node), never from selectedNode: that global is the
-	// dispatch target and wireNodePicker rewrites it on the new-session
-	// picker's change event, so a local session with the picker on n1 would
-	// otherwise be wiped when n1 disconnects. Pending sessions stay alone.
+	// dispatch target, which can name another node. Pending sessions stay alone.
 	if !strings.Contains(branch, "(sessionList.sessionsData[sid(selection.key, msg.node)] || perSession.nodes[selection.key] === msg.node)") {
 		t.Error("node-disconnected branch must resolve the selected session's node from sessionList.sessionsData/perSession.nodes, not selection.node")
 	}
 	if strings.Contains(branch, "selection.node === msg.node") {
-		t.Error("node-disconnected branch must not infer session ownership from selection.node (dispatch target, rewritten by wireNodePicker)")
+		t.Error("node-disconnected branch must not infer session ownership from selection.node (a dispatch target)")
 	}
 	if !strings.Contains(branch, "perSession.workspaces[selection.key] === undefined") {
 		t.Error("node-disconnected branch must skip pending (never-sent) sessions")

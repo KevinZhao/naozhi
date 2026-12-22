@@ -233,11 +233,11 @@ function backendDisplayVersion(backendID) {
 // choice to offer). Choosing which connection a new session lives on happens
 // here, at creation time. Mirrors renderBackendPicker's shape — a single
 // <select id="new-node"> read by getSelectedNode() at submit time — and
-// pre-selects the current selection.node.
+// pre-selects current, the open session's node unless given.
 //
 // 'local' is always pinned first (defensive: even if the server's nodes
 // payload omits it). Remotes follow, ordered by display name.
-function renderNodePicker() {
+function renderNodePicker(current = selection.node || 'local') {
   if (!isMultiNode()) return '';
   const ids = Object.keys(sessionList.nodesData);
   if (ids.indexOf('local') === -1) ids.unshift('local');
@@ -246,7 +246,6 @@ function renderNodePicker() {
     if (b === 'local' && a !== 'local') return 1;
     return getNodeDisplayName(a).localeCompare(getNodeDisplayName(b));
   });
-  const current = selection.node || 'local';
   const options = sorted.map(id => {
     const selected = id === current ? ' selected' : '';
     const status = getNodeStatus(id);
@@ -271,17 +270,16 @@ function getSelectedNode() {
 }
 
 // wireNodePicker attaches a change listener to the modal's #new-node <select>
-// (added imperatively to stay clear of CSP's inline-handler ban). Picking a
-// connection updates the global selection.node + persists it, then runs the
-// caller's onChange so a palette can re-filter its project list to the newly
-// chosen node. No-op when the picker isn't present (single-node setups).
+// (added imperatively to stay clear of CSP's inline-handler ban) and runs the
+// caller's onChange, so a palette can re-filter its project list. The choice
+// stays in the select (getSelectedNode): selection.node is the open session's
+// until one is created, as its next message goes there. No-op without a picker
+// (single-node setups).
 function wireNodePicker(onChange) {
   syncAccessProfilePicker();
   const el = document.getElementById('new-node');
   if (!el) return;
   el.addEventListener('change', function () {
-    selection.node = el.value || 'local';
-    try { localStorage.setItem('nz_selectedNode', selection.node); } catch (_) { /* noop */ }
     syncAccessProfilePicker();
     if (typeof onChange === 'function') onChange();
   });
@@ -426,11 +424,11 @@ function keyTailDisplay(keyParts) {
 // `node` is normalized the same way the rest of the dashboard does it
 // (missing/empty → 'local') so legacy projects without a node field still
 // surface when the local node is selected. Single-node hosts (no remotes
-// connected) are unaffected: selection.node stays 'local' and the filter
+// connected) are unaffected: the node stays 'local' and the filter
 // reduces to the previous local-only behaviour.
 function nodeFilteredProjects() {
   if (!Array.isArray(sessionList.projectsData)) return [];
-  const target = selection.node || 'local';
+  const target = getSelectedNode();
   return sessionList.projectsData.filter(p => (p.node || 'local') === target);
 }
 
@@ -450,10 +448,10 @@ function createNewSession() {
   // Fetch the CURRENTLY-SELECTED node's backends (null on failure or older
   // naozhi: no picker) with the access profiles; a node or profile switch
   // inside the modal repaints the picker via refreshBackendPicker.
-  Promise.all([fetchCLIBackends(selection.node), fetchAccessProfiles()]).then(([backendsData, profilesData]) => {
+  Promise.all([fetchCLIBackends(getSelectedNode()), fetchAccessProfiles()]).then(([backendsData, profilesData]) => {
     // serverInfo.defaultWorkspace 来自 local stats，远程节点没有对应的 client 端字段，
     // 因此选中 remote 时不预填路径，让用户显式输入远程上的工作目录。
-    const isLocal = (selection.node || 'local') === 'local';
+    const isLocal = getSelectedNode() === 'local';
     const ws = isLocal ? (serverInfo.defaultWorkspace || '') : '';
     const backendPicker = renderBackendPicker(backendsData);
     const accessProfilePicker = renderAccessProfilePicker(profilesData);
@@ -485,7 +483,7 @@ function createNewSession() {
       wireNodePicker(function () {
         const wsEl = document.getElementById('new-workspace');
         if (wsEl) {
-          const nowLocal = (selection.node || 'local') === 'local';
+          const nowLocal = getSelectedNode() === 'local';
           const ph = nowLocal ? (serverInfo.defaultWorkspace || '') : '';
           wsEl.placeholder = ph;
           if (!wsEl.value) wsEl.value = ph;
@@ -495,7 +493,7 @@ function createNewSession() {
       wireProfileRelabel('new-backend-slot');
       // First-open path: a failed REMOTE manifest arrives here as null; route
       // through refreshBackendPicker so the retry notice shows on open too.
-      if (!backendsData && (selection.node || 'local') !== 'local') refreshBackendPicker('new-backend-slot');
+      if (!backendsData && getSelectedNode() !== 'local') refreshBackendPicker('new-backend-slot');
       setTimeout(() => document.getElementById('new-workspace').focus(), 100);
       return;
     }
@@ -520,12 +518,12 @@ function refreshBackendPicker(slotId) {
   // node's manifest + default — reopening the very "backend selected for the
   // wrong node" bug this file fixes, just as a race. Mirrors the events path's
   // dispatchNode guard (fetchSessionEvents).
-  const reqNode = selection.node;
+  const reqNode = getSelectedNode();
   fetchCLIBackends(reqNode).then(backendsData => {
     // The modal may have closed while the fetch was in flight.
     if (!document.getElementById(slotId)) return;
     // Drop a stale response whose node no longer matches the selection.
-    if (selection.node !== reqNode) return;
+    if (getSelectedNode() !== reqNode) return;
     if (!backendsData && reqNode && reqNode !== 'local') {
       slot.innerHTML = renderBackendFetchFailed(reqNode);
       const retry = slot.querySelector('.cp-backend-retry');
@@ -581,7 +579,7 @@ function openProjectPalette(backendsData, profilesData) {
   input.addEventListener('input', () => renderPaletteList(state, input.value));
   input.addEventListener('keydown', e => handlePaletteKey(e, state, input));
   // Re-filter the project list when the connection changes — the list is
-  // scoped to selection.node (nodeFilteredProjects), so a node switch must
+  // scoped to the picked node (nodeFilteredProjects), so a node switch must
   // repaint it against the current query. The backend picker also repaints
   // against the newly-selected node's manifest (picker node-aware fix).
   wireNodePicker(function () {
@@ -591,7 +589,7 @@ function openProjectPalette(backendsData, profilesData) {
   wireProfileRelabel('cp-backend-slot');
   // First-open path: see the no-projects modal above — a null remote
   // manifest must surface the retry notice, not an empty slot.
-  if (!backendsData && (selection.node || 'local') !== 'local') refreshBackendPicker('cp-backend-slot');
+  if (!backendsData && getSelectedNode() !== 'local') refreshBackendPicker('cp-backend-slot');
   renderPaletteList(state, '');
   setTimeout(() => input.focus(), 50);
 }
@@ -652,7 +650,7 @@ function renderPaletteList(state, query) {
   if (!list) return;
   const q = query.trim();
   const scored = [];
-  // Palette is scoped to selection.node: switching the node selector retargets
+  // Palette is scoped to the picked node: switching the node selector retargets
   // the palette so remote workspaces can be opened in one click. See
   // nodeFilteredProjects() for the rationale.
   nodeFilteredProjects().forEach(p => {
@@ -807,7 +805,7 @@ function quickRowHint(node) {
 }
 
 function buildQuickRow(idx) {
-  const hint = quickRowHint(selection.node || 'local');
+  const hint = quickRowHint(getSelectedNode());
   const el = document.createElement('div');
   el.className = 'cmd-palette-item';
   el.dataset.idx = String(idx);
@@ -826,7 +824,7 @@ function pickPaletteQuick() {
   // 否则用户切到远程 workspace 后再点「快速新建」会意外回退到 local。
   // serverInfo.defaultWorkspace 仍来自 local 的 stats（接口尚未按节点返回），使用前
   // 兜底为空串，由后端 SessionDispatcher 的远程默认工作目录解析。
-  const node = selection.node || 'local';
+  const node = getSelectedNode();
   const workspace = node === 'local' ? (serverInfo.defaultWorkspace || '') : '';
   const folderName = workspace ? (workspace.replace(/\/+$/, '').split('/').pop() || 'quick') : 'quick';
   // Quick sessions are intentionally one-off (RFC §4.4): always a fresh
@@ -912,15 +910,14 @@ function pickPaletteCustom(initialValue) {
   // Capture the palette's backend choice before we remove the overlay. The
   // Custom Workspace modal re-renders its own copies of the pickers, so we
   // carry the pre-selection forward rather than relying on the palette's DOM
-  // (which is about to be nuked). The connection choice rides on the global
-  // selection.node (wireNodePicker keeps it current), so renderNodePicker below
-  // pre-selects it without an explicit hand-off.
+  // (which is about to be nuked).
   const preselectedBackend = getSelectedBackend();
   const preselectedProfile = getSelectedAccessProfile();
+  const node = getSelectedNode();
   const overlay = document.querySelector('.cmd-palette-overlay');
   if (overlay) overlay.remove();
   // 选中 remote 节点时不用 local 的 serverInfo.defaultWorkspace 占位符，避免误导用户。
-  const isLocal = (selection.node || 'local') === 'local';
+  const isLocal = node === 'local';
   const ws = isLocal ? (serverInfo.defaultWorkspace || '') : '';
   const prefill = initialValue && (initialValue.startsWith('/') || initialValue.startsWith('~')) ? initialValue : '';
   // Re-render the access-profile + backend + connection pickers inside the
@@ -931,11 +928,11 @@ function pickPaletteCustom(initialValue) {
   // per-node fetch resolves; refreshBackendPicker below repaints it against
   // the authoritative manifest and on every node switch.
   const accessProfilePicker = renderAccessProfilePicker(serverInfo.accessProfiles, { selectedId: preselectedProfile });
-  const seedBackends = (selection.node && selection.node !== 'local' && serverInfo.cliBackendsByNode[selection.node])
-    ? serverInfo.cliBackendsByNode[selection.node].data
+  const seedBackends = (!isLocal && serverInfo.cliBackendsByNode[node])
+    ? serverInfo.cliBackendsByNode[node].data
     : serverInfo.cliBackends;
   const picker = renderBackendPicker(seedBackends, { selectedId: preselectedBackend, profileID: preselectedProfile });
-  const nodePicker = renderNodePicker();
+  const nodePicker = renderNodePicker(node);
   const modal = document.createElement('div');
   modal.className = 'modal-overlay';
   modal.innerHTML =
@@ -965,7 +962,7 @@ function pickPaletteCustom(initialValue) {
   wireNodePicker(function () {
     const wsEl = document.getElementById('new-workspace');
     if (wsEl) {
-      const nowLocal = (selection.node || 'local') === 'local';
+      const nowLocal = getSelectedNode() === 'local';
       wsEl.placeholder = nowLocal ? (serverInfo.defaultWorkspace || '') : '';
     }
     refreshBackendPicker('cw-backend-slot');
