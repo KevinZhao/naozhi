@@ -14,13 +14,21 @@ const MAX_RUNES = 2000;
 const COALESCED = '[以下是用户在你处理上一条消息期间追加发送的内容]';
 const SEGMENT = /\n\[\d\d:\d\d\] /;
 
-// sends: send id -> {id, s, text, after, lost, maybe}, oldest first. s is the
-// session's sid; after the server time of the last event the page had by then,
-// never the phone's clock; maybe: the log cannot tell.
+// MAX_ACKED bounds the acked sends kept (a session never looked at again shows
+// no echo), oldest dropped first.
+const MAX_ACKED = 64;
+
+// sends: send id -> {id, s, text, after, lost, maybe, acked}, oldest first. s
+// is the session's sid; after the server time of the last event the page had
+// by then, never the phone's clock, null when it had not seen the history yet;
+// maybe: the log cannot tell. An acked one is kept as the turn can still be
+// refused (no process to spawn): not at risk, so not among heldSends.
 const sends = new Map();
 
+// holdSend holds a send; one sent again keeps its place and its time.
 export function holdSend(id, s, text, after) {
-  sends.set(id, { id, s, text, after: after || 0, lost: false, maybe: false });
+  const was = sends.get(id);
+  sends.set(id, { id, s, text, after: was ? was.after : after, lost: false, maybe: false, acked: false });
 }
 
 // settleHeld forgets send id and returns it, undefined when not held.
@@ -30,14 +38,25 @@ export function settleHeld(id) {
   return d;
 }
 
+// ackHeld notes send id's ack and returns it, undefined when not held.
+export function ackHeld(id) {
+  const d = sends.get(id);
+  if (!d) return d;
+  Object.assign(d, { acked: true, lost: false });
+  const acked = [...sends.values()].filter((o) => o.acked);
+  if (acked.length > MAX_ACKED) sends.delete(acked[0].id);
+  return d;
+}
+
+const heldOf = (s) => [...sends.values()].filter((d) => d.s === s);
 export const forgetHeld = (s) => { for (const d of heldOf(s)) sends.delete(d.id); };
-export const heldOf = (s) => [...sends.values()].filter((d) => d.s === s);
-export const heldSends = () => [...sends.values()];
+export const heldSends = () => [...sends.values()].filter((d) => !d.acked);
 export const lostOf = (s) => heldOf(s).filter((d) => d.lost);
-export function loseHeld() { for (const d of sends.values()) d.lost = true; }
+// loseHeld marks what has no ack as lost, only send id when given.
+export function loseHeld(id) { for (const d of heldSends()) if (!id || d.id === id) d.lost = true; }
 
 const cut = (t) => { const r = Array.from(t); return r.length > MAX_RUNES ? r.slice(0, MAX_RUNES).join('') + '...' : t; };
-const plain = (t) => t.trim().replace(/^\/urgent\s+/i, '');
+const plain = (t) => t.trim().replace(/^\/urgent /i, '').trim();
 
 // logged splits a logged user message into the texts sent; short says the log
 // cut some of them off.
@@ -55,16 +74,21 @@ export const echoes = (detail, text) => logged(detail).texts.includes(cut(plain(
 // confirmHeld takes session s's events and forgets the held sends its logged
 // user messages show, returning those: an echo can come before its ack, and
 // tells as much. One text confirms one send, the oldest: of two alike, the
-// second waits for its own.
+// second waits for its own. A send with no known time only turns to maybe, as
+// the text found may be an older one.
 export function confirmHeld(s, events) {
   const found = [];
   for (const e of events) {
     if (e.type !== 'user') continue;
     const { texts, short } = logged(e.detail);
-    const open = () => heldOf(s).filter((d) => e.time > d.after);
+    const open = () => heldOf(s).filter((d) => d.after !== null && e.time > d.after);
     for (const t of texts) {
-      const d = open().find((o) => cut(plain(o.text)).trim() === t);
-      if (!d) continue;
+      const same = (o) => cut(plain(o.text)).trim() === t;
+      const d = open().find(same);
+      if (!d) {
+        heldOf(s).filter((o) => o.after === null && same(o)).forEach((o) => { o.maybe = true; });
+        continue;
+      }
       sends.delete(d.id);
       found.push(d);
     }

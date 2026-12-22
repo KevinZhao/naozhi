@@ -12,7 +12,7 @@ import { runPendingAsync } from './render_md.js';
 import { processEventsForDisplay } from './file_refs.js';
 import { navRebuild, navSync } from './msg_nav.js';
 import { applyEventToTurnState, endStopping, idleTaskEvent, paintTurnElapsed, refreshBanner, resetTurnState, resetTurnStateForUserEcho, restoreScrollPos, saveScrollPos, turnState, updateSendButton } from './running_banner.js';
-import { markSendUnknown, paintLost, refillUnsent, restoreSpawnFields, rollbackOptimisticRunning, settleSend, takeBubble, takeEchoes } from './send_message.js';
+import { markSendUnknown, refillUnsent, restoreSpawnFields, rollbackOptimisticRunning, settleSend, takeBubble, takeEchoes } from './send_message.js';
 import { EARLIER_PAGE_LIMIT, EVENT_DIVIDER_GAP_MS, MAX_LIVE_DOM_EVENTS, lastDividerTime, stickEventsBottom, timeDividerHtml } from './utilities.js';
 import { notePane, settlePane } from './scroll_follow.js';
 import { isInternalEvent, sid } from './session_ident.js';
@@ -250,6 +250,7 @@ export async function loadEarlierEvents(maxPages) {
 function prependEvents(events) {
   const el = document.getElementById('events-scroll');
   if (!el || !events || events.length === 0) return false;
+  takeEchoes(events);
 
   // Preserve visual stability: capture distance-from-bottom before ANY mutation
   // (the reader clicked the button, so they sit at the top and removing it
@@ -408,7 +409,6 @@ function paintWholePane(el, events, display, hasMore) {
   seedEarlierCursor(events);
   if (showEarlier) ensureEarlierButton();
   takeEchoes(events);
-  paintLost();
   runPendingAsync();
   navRebuild();
   placeRepaint();
@@ -427,7 +427,7 @@ const drilledIn = () => !!nzViews.agent?.activeTaskID();
 // puts a reader who moved up back where they stand; one who was following, or
 // has no position kept, is at the bottom. A hidden pane has no position to keep.
 function keepReader(el) {
-  if (!el.querySelector('.event')) return;
+  if (!el.querySelector('.event:not(.optimistic-msg)')) return;
   if (el.clientHeight) saveScrollPos(selection.key, selection.node);
   else delete perSession.scrollPos[sid(selection.key, selection.node)];
 }
@@ -811,7 +811,7 @@ const sessionFrames = {
       return;
     }
     if (msg.status === 'busy' || msg.status === 'error') refillUnsent(msg.id);
-    settleSend(msg.id);
+    settleSend(msg.id, msg.status === 'accepted' || msg.status === 'queued');
     // "reset" = /clear or /new — the send was consumed by the router to reset
     // the session, not handed to the CLI, so roll back the optimistic running
     // flip. No banner, no turn.

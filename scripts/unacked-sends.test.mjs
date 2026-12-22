@@ -4,18 +4,19 @@
 // turn/coalesce.go).
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { confirmHeld, echoes, forgetHeld, heldOf, heldSends, holdSend, loseHeld, lostOf, settleHeld } from '../internal/server/static/unacked_sends.js';
+import { ackHeld, confirmHeld, echoes, forgetHeld, heldSends, holdSend, loseHeld, lostOf, settleHeld } from '../internal/server/static/unacked_sends.js';
 
 const S = 'k\tlocal';
 const user = (detail, time) => ({ type: 'user', detail, time });
 const merged = (...texts) => '[以下是用户在你处理上一条消息期间追加发送的内容]\n' + texts.map((t) => '\n[09:05] ' + t + '\n').join('');
 const ids = (list) => list.map((d) => d.id);
 
-beforeEach(() => { heldSends().forEach((d) => settleHeld(d.id)); });
+beforeEach(() => { forgetHeld(S); forgetHeld('k\tpc'); });
 
 test('a logged message is its text trimmed, without /urgent, cut to 2000 characters', () => {
   assert.equal(echoes('修一下', '  修一下\n'), true);
   assert.equal(echoes('现在停', '/urgent 现在停'), true);
+  assert.equal(echoes('/urgent\n现在停', '/urgent\n现在停'), true);
   assert.equal(echoes('继续做第二步', '继续'), false);
   assert.equal(echoes('继续', '继续做第二步'), false);
   const long = '字😀'.repeat(1500);
@@ -66,5 +67,36 @@ test('sends are kept per session; an ack before the loss settles one', () => {
   assert.deepEqual(ids(lostOf(S)), ['c']);
   forgetHeld(S);
   assert.deepEqual(ids(heldSends()), ['b']);
-  assert.deepEqual(heldOf(S), []);
+  assert.deepEqual(lostOf(S), []);
+});
+
+test('sent before the history came: an equal text in it may be an older one', () => {
+  holdSend('a', S, '继续', null);
+  loseHeld();
+  assert.deepEqual(confirmHeld(S, [user('继续', 100)]), []);
+  assert.equal(lostOf(S)[0].maybe, true);
+});
+
+test('an acked send is not at risk, takes its own echo, and gives its text back if refused later', () => {
+  holdSend('a', S, '继续', 0);
+  assert.equal(ackHeld('a').id, 'a');
+  holdSend('b', S, '继续', 0);
+  loseHeld();
+  assert.deepEqual(ids(heldSends()), ['b']);
+  assert.deepEqual(ids(confirmHeld(S, [user('继续', 5)])), ['a'], 'b is still lost');
+  assert.deepEqual(ids(lostOf(S)), ['b']);
+  holdSend('c', S, 'x', 0);
+  ackHeld('c');
+  assert.equal(settleHeld('c').text, 'x');
+  assert.equal(ackHeld('gone'), undefined);
+});
+
+test('a retry keeps the time of the first try; only one id can be lost alone', () => {
+  holdSend('a', S, 'x', 10);
+  holdSend('b', S, 'y', 10);
+  loseHeld('a');
+  assert.deepEqual(ids(lostOf(S)), ['a']);
+  holdSend('a', S, 'x', 99);
+  assert.deepEqual(lostOf(S), []);
+  assert.deepEqual(ids(confirmHeld(S, [user('x', 50)])), ['a']);
 });

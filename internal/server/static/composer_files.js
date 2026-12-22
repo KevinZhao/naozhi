@@ -8,7 +8,7 @@ import { featureForCurrent } from './features.js';
 import { ICONS } from './icons.js';
 import { formatFileSize, getMsgValue, setMsgValue, showAuthModal } from './utilities.js';
 import { sid } from './session_ident.js';
-import { forgetHeld, heldSends } from './unacked_sends.js';
+import { forgetHeld, heldSends, settleHeld } from './unacked_sends.js';
 import { MAYBE_SENT, noteMaybe, registerDrafts, takeMaybe } from './draft_store.js';
 
 // --- File handling ---
@@ -586,6 +586,8 @@ for (const [s, text] of registerDrafts('chat', {
   holds: () => composer.sending || !!composer.pendingFiles.length || !!Object.keys(perSession.files).length,
   adopt(s, text) {
     if (s === ownerSid()) return false;
+    // The other tab had the held text in its draft: it is that tab's now.
+    for (const d of heldSends()) if (d.s === s) settleHeld(d.id);
     if (text) perSession.drafts[s] = text;
     else delete perSession.drafts[s];
     return true;
