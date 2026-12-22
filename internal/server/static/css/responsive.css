@@ -292,6 +292,12 @@
   /* Compact "no sessions" on mobile */
   .no-sessions{padding:4px 16px!important;font-size:var(--nz-fs-sm)}
   .event{padding:4px max(12px,env(safe-area-inset-right)) 4px max(12px,env(safe-area-inset-left));max-width:100%}
+  /* No avatars: a bubble's side and frame say who speaks, and the text gets
+     their 38-46px of the line. */
+  .event-icon{display:none}
+  /* A reply of its own (not .nz-grouped) stands off the one before it by more
+     than a blank line inside a reply. */
+  #events-scroll .event.text+.event.text:not(.nz-grouped){margin-top:16px}
   .event.user .event-content{max-width:85%}
   .event.text+.event.user{margin-top:16px}
   /* Cron detail: tight mobile layout — sit flush against the screen edges
