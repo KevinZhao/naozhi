@@ -94,6 +94,7 @@ function initViewportTracking() {
     raf = 0;
     root.style.setProperty('--vv-top', vv.offsetTop + 'px');
     root.style.setProperty('--vv-height', vv.height + 'px');
+    root.style.setProperty('--vv-bottom', Math.max(0, (window.innerHeight || vv.height) - vv.offsetTop - vv.height) + 'px');
     // Soft keyboard detection: visualViewport shrinks by >150px when the
     // on-screen keyboard opens on iOS / Android. Toggle body.kbd-open so
     // CSS can collapse space-hogging elements (running banner / nav pill)
@@ -352,13 +353,27 @@ function initSwipeBack() {
   const main = document.getElementById('main');
   if (!main) return;
   let startX = 0, startY = 0, tracking = false, swiping = false;
+  // settle ends the gesture and slides main back to rest: a swipe let go
+  // short, joined by a second finger, or taken over by the system.
+  const settle = () => {
+    const moved = swiping;
+    tracking = false; swiping = false;
+    if (!moved) return;
+    main.style.transition = 'transform .2s ease, opacity .2s ease';
+    main.style.transform = ''; main.style.opacity = '';
+    setTimeout(() => { main.style.transition = ''; }, 200);
+  };
+  // A touch stays with the element it began on. One repainted away under the
+  // finger tells main nothing of the end, so that element is listened to too.
+  const orphaned = e => { if (!main.contains(e.target)) settle(); };
   main.addEventListener('touchstart', e => {
+    settle();
     if (!isMobile() || e.touches.length !== 1) return;
     startX = e.touches[0].clientX; startY = e.touches[0].clientY;
-    tracking = false; swiping = false;
     // Only trigger from left edge (within 40px)
     if (startX > 40) return;
     tracking = true;
+    for (const t of ['touchend', 'touchcancel']) e.target.addEventListener(t, orphaned, {passive:true});
   }, {passive:true});
   main.addEventListener('touchmove', e => {
     if (!tracking) return;
@@ -377,8 +392,8 @@ function initSwipeBack() {
   main.addEventListener('touchend', e => {
     if (!tracking || !swiping) { tracking = false; swiping = false; return; }
     const dx = e.changedTouches[0].clientX - startX;
-    tracking = false; swiping = false;
     if (dx > window.innerWidth * 0.3) {
+      tracking = false; swiping = false;
       main.style.transition = 'transform .2s ease, opacity .2s ease';
       main.style.transform = 'translateX(100%)';
       main.style.opacity = '0';
@@ -387,11 +402,10 @@ function initSwipeBack() {
         mobileBack();
       }, 200);
     } else {
-      main.style.transition = 'transform .2s ease, opacity .2s ease';
-      main.style.transform = ''; main.style.opacity = '';
-      setTimeout(() => { main.style.transition = ''; }, 200);
+      settle();
     }
   }, {passive:true});
+  main.addEventListener('touchcancel', settle, {passive:true});
 }
 
 

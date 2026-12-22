@@ -38,7 +38,7 @@
 // Layering: never import dashboard.js back; setActivityView is a shell slot.
 import { NZ_CONTRACT } from './contract.js';
 import { composer, perSession, selection, sessionList, ui } from './state.js';
-import { esc, escAttr, fetchJSON, isComposingKey, nzBus, registerActions, showToast } from './nz_util.js';
+import { esc, escAttr, fetchJSON, fitInput, nzBus, registerActions, sendsOnEnter, showToast } from './nz_util.js';
 import { isDiscoveredKey, sid } from './session_ident.js';
 import { eventHtml } from './event_render.js';
 import { hydrateAskAnsweredFromHistory, lockRenderedAskCards } from './ask_card.js';
@@ -89,6 +89,9 @@ const st = {
   noteTimer: 0,
 };
 
+// BOX_MAX_PX is how tall the input box grows with its text.
+const BOX_MAX_PX = 160;
+
 const $ = (id) => document.getElementById(id);
 
 // tray is the input box's attachments; the box carries data-file-tray so
@@ -126,7 +129,7 @@ function stashDraft() {
   else drafts.delete(k);
   tray.files = [];
   input.value = '';
-  fitInput(input);
+  fitInput(input, BOX_MAX_PX);
   renderFilePreviews(tray);
 }
 
@@ -139,7 +142,7 @@ function restoreDraft() {
   drafts.delete(boxOf);
   tray.files = d ? d.files : [];
   input.value = d ? d.text : '';
-  fitInput(input);
+  fitInput(input, BOX_MAX_PX);
   if (d && !st.sending && takeMaybe('planner', boxOf, d.text)) showToast(MAYBE_SENT, 'warning', 8000);
   renderFilePreviews(tray);
 }
@@ -374,15 +377,15 @@ export function mountComposer() {
     '<input type="file" id="pl-file-input" accept="image/*,application/pdf" multiple class="nz-hidden" data-action-change="file-input-change">' +
     '<div class="pl-input-row">' +
       '<button type="button" class="btn-icon" id="pl-attach" data-action="file-picker" title="上传图片或 PDF" aria-label="上传图片或 PDF">' + ICONS.attach + '</button>' +
-      '<textarea id="pl-input" rows="1" aria-label="消息输入框"></textarea>' +
+      '<textarea id="pl-input" rows="1" enterkeyhint="enter" aria-label="消息输入框"></textarea>' +
       '<button type="button" class="btn-icon btn-send" id="pl-send" data-action="planner-composer-send" title="发送" aria-label="发送消息">' + ICONS.send + '</button>' +
     '</div>';
   box.hidden = false;
   const input = $('pl-input');
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !isComposingKey(e)) { e.preventDefault(); sendFromComposer(); }
+    if (sendsOnEnter(e)) { e.preventDefault(); sendFromComposer(); }
   });
-  input.addEventListener('input', () => fitInput(input));
+  input.addEventListener('input', () => fitInput(input, BOX_MAX_PX));
   // Dropped files join the box's attachments, as in the chat view's input.
   box.addEventListener('dragover', (e) => { e.preventDefault(); box.classList.add('pl-drop'); });
   box.addEventListener('dragleave', () => box.classList.remove('pl-drop'));
@@ -396,11 +399,6 @@ export function mountComposer() {
   });
   restoreDraft();
   paintComposer();
-}
-
-function fitInput(el) {
-  el.style.height = 'auto';
-  el.style.height = Math.min(el.scrollHeight, 160) + 'px';
 }
 
 // shortName is a line's name as the input box's placeholder holds it: cut
@@ -488,7 +486,7 @@ async function sendFromComposer() {
   noteMaybe('planner', target, text);
   addPending(box, text);
   input.value = '';
-  fitInput(input);
+  fitInput(input, BOX_MAX_PX);
   try {
     // An auto-orient still running lands before the send takes the upload.
     await awaitPendingOrients(tray);
@@ -527,7 +525,7 @@ async function sendFromComposer() {
     // another one by now.
     if (boxTarget() === target) {
       input.value = [text, input.value].filter(Boolean).join('\n');
-      fitInput(input);
+      fitInput(input, BOX_MAX_PX);
     } else if (text) {
       const d = drafts.get(target);
       if (!d) drafts.set(target, { text, files: [] });
@@ -930,7 +928,7 @@ registerActions({
     const raw = el.dataset.text || '';
     const at = raw.indexOf('…');
     input.value = raw.replace('…', '');
-    fitInput(input);
+    fitInput(input, BOX_MAX_PX);
     input.focus();
     const caret = at < 0 ? input.value.length : at;
     input.setSelectionRange(caret, caret);

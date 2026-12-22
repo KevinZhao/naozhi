@@ -6,7 +6,7 @@
 import { NZ_CONTRACT } from './contract.js';
 import { composer, perSession, selection, sessionList, timers, transcript } from './state.js';
 import { interruptSession, startTurnTimer, turnState, updateSendButton } from './running_banner.js';
-import { fetchJSON, isComposingKey, nzViews, showToast, patchCardHealth } from './nz_util.js';
+import { fetchJSON, nzViews, sendsOnEnter, showToast, patchCardHealth } from './nz_util.js';
 import { WS_STATES, wsm } from './ws_manager.js';
 import { featureForCurrent } from './features.js';
 import { EVENT_DIVIDER_GAP_MS, getMsgValue, lastDividerTime, persistPending, removeSidebarCard, setMsgValue, showAPIError, showAuthModal, showNetworkError, stickEventsBottom, timeDividerHtml } from './utilities.js';
@@ -40,7 +40,7 @@ function handleKey(e) {
     }
     return;
   }
-  if (e.key === 'Enter' && !e.shiftKey && !isComposingKey(e) && Date.now() - composer.lastCompositionEnd > 30) { e.preventDefault(); sendMessage(); }
+  if (sendsOnEnter(e) && Date.now() - composer.lastCompositionEnd > 30) { e.preventDefault(); sendMessage(); }
 }
 
 function clearMsg(el) { if (el) el.textContent = ''; }
