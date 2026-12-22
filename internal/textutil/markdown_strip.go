@@ -3,6 +3,7 @@ package textutil
 import (
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // Inline markdown patterns applied per line (outside fenced blocks).
@@ -20,15 +21,22 @@ var (
 	// Horizontal rules / setext underlines: a line of only -, =, *, _ (3+).
 	mdRuleRe  = regexp.MustCompile(`^(?:-{3,}|={3,}|\*{3,}|_{3,})\s*$`)
 	mdSpaceRe = regexp.MustCompile(`\s+`)
+	mdCodeRe  = regexp.MustCompile("`[^`]+`")
+)
+
+// mdCodeMask stands private-use runes in for the emphasis characters of inline
+// code, which are literal; mdCodeUnmask puts them back.
+var (
+	mdCodeMask   = strings.NewReplacer("*", "\ue000", "_", "\ue001")
+	mdCodeUnmask = strings.NewReplacer("\ue000", "*", "\ue001", "_")
 )
 
 // StripMarkdown removes common Markdown notation from s so the remaining
 // plain text fits a single-line UI slot (sidebar preview, notification
 // snippet). Heuristic, not a CommonMark render: handles ATX headings,
 // blockquotes, list markers, horizontal rules, fence lines (code kept
-// verbatim), inline code, ~~strike~~, paired emphasis (only when the opener
-// follows start/whitespace and the closer precedes end/whitespace/punct, so
-// "5*3", "a/*.go", snake_case and "__init__.py" stay literal), links and
+// verbatim), inline code, ~~strike~~, emphasis (stripEmphasisPairs, which
+// leaves "5*3", "a/*.go", snake_case and "__init__.py" literal), links and
 // images. Lines join with a single space and whitespace collapses. If
 // stripping leaves nothing (e.g. "###"), the collapsed input is returned.
 func StripMarkdown(s string) string {
@@ -123,19 +131,20 @@ func stripInline(line string) string {
 	line = mdImageRe.ReplaceAllString(line, "$1")
 	line = mdLinkRe.ReplaceAllString(line, "$1")
 	line = mdOpenLinkRe.ReplaceAllString(line, "$1")
+	line = mdCodeRe.ReplaceAllStringFunc(line, mdCodeMask.Replace)
 	line = strings.ReplaceAll(line, "`", "")
 	line = strings.ReplaceAll(line, "~~", "")
-	return stripEmphasisPairs(line)
+	return mdCodeUnmask.Replace(stripEmphasisPairs(line))
 }
 
-// stripEmphasisPairs drops matched emphasis delimiters (** __ * _) and keeps
-// every unmatched or literal occurrence. A run of 1–2 identical delimiter
-// characters opens emphasis only when preceded by start-of-line, whitespace
-// or an opening bracket/quote and followed by a non-space; the closer is a
-// run of the same character and length that is preceded by a non-space and
-// followed by end-of-line, whitespace or punctuation (ASCII or CJK).
-// Underscore closers additionally reject a following ".ext" so Python-style
-// "__init__.py" survives.
+// stripEmphasisPairs drops matched emphasis delimiters (** __ * _): a run of
+// 1–2 of one character opens after start-of-line, whitespace or an opening
+// bracket/quote and before a non-space, and is closed by the same run after a
+// non-space and before end-of-line, whitespace or punctuation; an underscore
+// not before ".ext" ("__init__.py"). Chinese has no spaces around emphasis, so
+// a "**" also opens after a CJK rune, and closes before one or after one or its
+// punctuation; a line's last "**" before a CJK rune lost its closer to a cut.
+// A single "*" there may be a glob or a product. Any other run is literal.
 func stripEmphasisPairs(line string) string {
 	if !strings.ContainsAny(line, "*_") {
 		return line
@@ -145,7 +154,7 @@ func stripEmphasisPairs(line string) string {
 	drop := make([]bool, n)
 	for i := 0; i < n; {
 		c := rs[i]
-		if c != '*' && c != '_' {
+		if drop[i] || (c != '*' && c != '_') {
 			i++
 			continue
 		}
@@ -160,6 +169,9 @@ func stripEmphasisPairs(line string) string {
 		}
 		k := findEmphasisCloser(rs, j, c, runLen)
 		if k < 0 {
+			if c == '*' && runLen == 2 && j < n && isCJKRune(rs[j]) && !strings.Contains(string(rs[j:]), "**") {
+				drop[i], drop[i+1] = true, true
+			}
 			i = j
 			continue
 		}
@@ -205,7 +217,7 @@ func emphasisOpenerOK(rs []rune, i, j int) bool {
 	if j >= len(rs) || isSpaceRune(rs[j]) {
 		return false
 	}
-	return i == 0 || isSpaceRune(rs[i-1]) || isOpenPunct(rs[i-1])
+	return i == 0 || isSpaceRune(rs[i-1]) || isOpenPunct(rs[i-1]) || (rs[i] == '*' && j-i == 2 && isCJKRune(rs[i-1]))
 }
 
 func emphasisCloserOK(rs []rune, k, e int, c rune) bool {
@@ -216,7 +228,7 @@ func emphasisCloserOK(rs []rune, k, e int, c rune) bool {
 		return true
 	}
 	next := rs[e]
-	if isSpaceRune(next) {
+	if isSpaceRune(next) || (c == '*' && e-k == 2 && (isCJKRune(next) || isCJKRune(rs[k-1]) || isClosePunct(rs[k-1]))) {
 		return true
 	}
 	if !isClosePunct(next) {
@@ -230,6 +242,13 @@ func emphasisCloserOK(rs []rune, k, e int, c rune) bool {
 }
 
 func isSpaceRune(r rune) bool { return r == ' ' || r == '\t' }
+
+// isCJKRune reports a rune of a script written without spaces, its full-width
+// punctuation included.
+func isCJKRune(r rune) bool {
+	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul) ||
+		(r >= 0x3000 && r <= 0x303f) || (r >= 0xff00 && r <= 0xffef)
+}
 
 func isAlnumRune(r rune) bool {
 	return (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
