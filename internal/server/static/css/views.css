@@ -1660,7 +1660,7 @@ button.wf-row-btn:focus-visible{outline:2px solid var(--nz-focus);outline-offset
 .rec-pop-acts .rec-pop-stop{border-color:color-mix(in srgb,var(--nz-red) 50%,var(--nz-border));color:var(--nz-red)}
 .rec-pop-acts .rec-pop-go{font-weight:600}
 .rec-pop-hint{margin:8px 0 0;color:var(--nz-text-dim);line-height:1.45}
-.mtg-manual{display:inline-block;padding:0 6px;border:1px solid var(--nz-border);border-radius:var(--nz-radius-pill);font-size:11px;line-height:16px}
+.mtg-manual{display:inline-block;padding:0 6px;border:1px solid var(--nz-border);border-radius:var(--nz-radius-pill);font-size:var(--nz-fs-xs);line-height:16px}
 @media(max-width:768px),(max-width:1000px) and (max-height:500px) and (orientation:landscape) and (pointer:coarse){
   .rec-pill{left:50%;bottom:auto;top:calc(env(safe-area-inset-top) + 6px);width:auto;transform:translateX(-50%)}
   .rec-pill[data-state="idle"]{display:none}
