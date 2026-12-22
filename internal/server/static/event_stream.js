@@ -12,7 +12,7 @@ import { runPendingAsync } from './render_md.js';
 import { processEventsForDisplay } from './file_refs.js';
 import { navRebuild, navSync } from './msg_nav.js';
 import { applyEventToTurnState, endStopping, idleTaskEvent, paintTurnElapsed, refreshBanner, resetTurnState, resetTurnStateForUserEcho, restoreScrollPos, saveScrollPos, turnState, updateSendButton } from './running_banner.js';
-import { markSendUnknown, refillUnsent, restoreSpawnFields, rollbackOptimisticRunning, settleSend } from './send_message.js';
+import { markSendUnknown, refillUnsent, restoreSpawnFields, rollbackOptimisticRunning, settleSend, takeBubble, takeEchoes } from './send_message.js';
 import { EARLIER_PAGE_LIMIT, EVENT_DIVIDER_GAP_MS, MAX_LIVE_DOM_EVENTS, lastDividerTime, stickEventsBottom, timeDividerHtml } from './utilities.js';
 import { notePane, settlePane } from './scroll_follow.js';
 import { isInternalEvent, sid } from './session_ident.js';
@@ -250,6 +250,7 @@ export async function loadEarlierEvents(maxPages) {
 function prependEvents(events) {
   const el = document.getElementById('events-scroll');
   if (!el || !events || events.length === 0) return false;
+  takeEchoes(events);
 
   // Preserve visual stability: capture distance-from-bottom before ANY mutation
   // (the reader clicked the button, so they sit at the top and removing it
@@ -407,6 +408,7 @@ function paintWholePane(el, events, display, hasMore) {
   // across a WS reconnect / fallback full fetch would skip the gap.
   seedEarlierCursor(events);
   if (showEarlier) ensureEarlierButton();
+  takeEchoes(events);
   runPendingAsync();
   navRebuild();
   placeRepaint();
@@ -425,7 +427,7 @@ const drilledIn = () => !!nzViews.agent?.activeTaskID();
 // puts a reader who moved up back where they stand; one who was following, or
 // has no position kept, is at the bottom. A hidden pane has no position to keep.
 function keepReader(el) {
-  if (!el.querySelector('.event')) return;
+  if (!el.querySelector('.event:not(.optimistic-msg)')) return;
   if (el.clientHeight) saveScrollPos(selection.key, selection.node);
   else delete perSession.scrollPos[sid(selection.key, selection.node)];
 }
@@ -464,8 +466,8 @@ export function trimEventsScroll(el) {
 // echoes it and says whether there was one. A message sent mid-turn echoes
 // when its own turn starts, so from then on it is the running turn's text and
 // interrupting refills it (interruptSession).
-function takeSendEcho() {
-  if (!removeOptimisticMsg()) return false;
+function takeSendEcho(e) {
+  if (!takeBubble(e)) return false;
   perSession.midTurnSent.delete(sid(selection.key, selection.node));
   return true;
 }
@@ -497,7 +499,7 @@ export function appendEvents(events) {
         if (e.time && e.time > transcript.lastRenderedEventTime) transcript.lastRenderedEventTime = e.time;
         return;
       }
-      takeSendEcho();
+      takeSendEcho(e);
       // Lock cards already on screen before this user bubble is appended.
       lockRenderedAskCards(el, e);
     }
@@ -563,7 +565,7 @@ function appendHistoryBackfill(el, display) {
         if (e.time && e.time > transcript.lastRenderedEventTime) transcript.lastRenderedEventTime = e.time;
         return;
       }
-      takeSendEcho();
+      takeSendEcho(e);
       lockRenderedAskCards(el, e);
     }
     const h = eventHtml(e);
@@ -706,7 +708,7 @@ function appendLiveEvent(ev) {
       return;
     }
     // First arrival of the real user event: drop the optimistic placeholder.
-    takeSendEcho();
+    takeSendEcho(ev);
   }
   const prevT = lastDividerTime(el);
   const evT = ev.time || 0;
@@ -808,7 +810,8 @@ const sessionFrames = {
       rollbackOptimisticRunning(msg.key || selection.key, msg.node || selection.node);
       return;
     }
-    settleSend(msg.id);
+    if (msg.status === 'busy' || msg.status === 'error') refillUnsent(msg.id);
+    settleSend(msg.id, msg.status === 'accepted' || msg.status === 'queued');
     // "reset" = /clear or /new — the send was consumed by the router to reset
     // the session, not handed to the CLI, so roll back the optimistic running
     // flip. No banner, no turn.
@@ -847,8 +850,6 @@ const sessionFrames = {
       // Queue disabled (MaxDepth<=0) and the session busy: the send was
       // dropped, so roll back and say so rather than silently eat it.
       showToast('会话正忙，消息未送达，请稍后重试', 'error');
-      // The send cleared the composer; its text goes back before its bubble does.
-      refillUnsent(msg.id);
       removeOptimisticMsg(msg.id);
       rollbackOptimisticRunning(msg.key || selection.key, msg.node || selection.node);
       // send 从未真正进入 turn，别把它当成「当前 turn 的输入」残留 —— 否则
@@ -858,9 +859,7 @@ const sessionFrames = {
       // The WS send_ack error is an in-band message, not an HTTP status:
       // the server's own reason, without an HTTP 500 that never happened.
       showAckError('发送消息', msg.error);
-      // Remove this send's optimistic message on send failure, its text back
-      // in the composer first.
-      refillUnsent(msg.id);
+      // Remove this send's optimistic message on send failure.
       removeOptimisticMsg(msg.id);
       restoreSpawnFields(msg.key || selection.key, msg.id);
       rollbackOptimisticRunning(msg.key || selection.key, msg.node || selection.node);

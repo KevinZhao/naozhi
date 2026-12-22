@@ -8,7 +8,8 @@ import { featureForCurrent } from './features.js';
 import { ICONS } from './icons.js';
 import { formatFileSize, getMsgValue, setMsgValue, showAuthModal } from './utilities.js';
 import { sid } from './session_ident.js';
-import { MAYBE_SENT, registerDrafts, takeMaybe } from './draft_store.js';
+import { forgetHeld, heldSends, settleHeld } from './unacked_sends.js';
+import { MAYBE_SENT, noteMaybe, registerDrafts, says, takeMaybe } from './draft_store.js';
 
 // --- File handling ---
 //
@@ -574,11 +575,20 @@ function restoreComposer() {
 for (const [s, text] of registerDrafts('chat', {
   texts() {
     saveDraft();
-    return Object.entries(perSession.drafts);
+    // A send with no ack yet comes back too, ahead of what was typed since.
+    const all = new Map(Object.entries(perSession.drafts));
+    for (const d of heldSends().reverse()) {
+      noteMaybe('chat', d.s, d.text);
+      all.set(d.s, [d.text, all.get(d.s)].filter(Boolean).join('\n'));
+    }
+    return all;
   },
   holds: () => composer.sending || !!composer.pendingFiles.length || !!Object.keys(perSession.files).length,
-  adopt(s, text) {
+  adopt(s, text, was) {
     if (s === ownerSid()) return false;
+    // Held text the other tab has in its draft, or had and sent, is that tab's
+    // now. Any other it never took over.
+    for (const d of heldSends()) if (d.s === s && (text ? says(text, d.text) : was === d.text)) settleHeld(d.id);
     if (text) perSession.drafts[s] = text;
     else delete perSession.drafts[s];
     return true;
@@ -586,6 +596,7 @@ for (const [s, text] of registerDrafts('chat', {
   forget(key, node) {
     const s = sid(key, node);
     delete perSession.drafts[s];
+    forgetHeld(s);
     // Still on screen, its text is no longer anyone's draft.
     if (ownerSid() === s) composer.owner = null;
   },

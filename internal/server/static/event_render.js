@@ -532,7 +532,8 @@ export function leadingTimeDivider(el) {
 // removeOptimisticMsg drops the optimistic user bubble a send rendered and says
 // whether one was there. A send id (echoed by the WS send_ack) picks that send's
 // bubble, so a busy/error ack for the 2nd of two sends keeps the 1st's;
-// without one (legacy server, HTTP send_error, the user echo) the oldest goes.
+// without one (legacy server, HTTP send_error) the oldest goes, but for those
+// marked unconfirmed (send_message.js paintLost), which wait for their own echo.
 export function removeOptimisticMsg(sendId) {
   const root = document.getElementById('events-scroll') || document;
   let opt;
@@ -540,7 +541,7 @@ export function removeOptimisticMsg(sendId) {
     const sel = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(sendId) : sendId;
     opt = root.querySelector('.optimistic-msg[data-send-id="' + sel + '"]');
   } else {
-    opt = root.querySelector('.optimistic-msg');
+    opt = root.querySelector('.optimistic-msg:not(.unconfirmed)');
   }
   if (opt) opt.remove();
   return !!opt;

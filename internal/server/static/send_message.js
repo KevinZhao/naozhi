@@ -4,17 +4,19 @@
 // session_list.js import this module, so fetchEvents and fetchSessions are
 // shell slots, as is dashboard's selectSession.
 import { NZ_CONTRACT } from './contract.js';
-import { composer, perSession, selection, sessionList, timers } from './state.js';
+import { composer, perSession, selection, sessionList, timers, transcript } from './state.js';
 import { interruptSession, startTurnTimer, turnState, updateSendButton } from './running_banner.js';
-import { fetchJSON, sendsOnEnter, showToast, patchCardHealth } from './nz_util.js';
-import { wsm } from './ws_manager.js';
+import { fetchJSON, nzViews, sendsOnEnter, showToast, patchCardHealth } from './nz_util.js';
+import { WS_STATES, wsm } from './ws_manager.js';
 import { featureForCurrent } from './features.js';
 import { EVENT_DIVIDER_GAP_MS, getMsgValue, lastDividerTime, persistPending, removeSidebarCard, setMsgValue, showAPIError, showAuthModal, showNetworkError, stickEventsBottom, timeDividerHtml } from './utilities.js';
 import { discoveredKey, dropDiscovered, sid } from './session_ident.js';
 import { eventHtml } from './event_render.js';
 import { awaitPendingOrients, dropSentFiles, filesBlockSend, renderFilePreviews } from './composer_files.js';
-import { noteMaybe, saveDrafts, takeMaybe } from './draft_store.js';
+import { noteMaybe, saveDrafts, says, takeMaybe } from './draft_store.js';
+import { ackHeld, confirmHeld, echoes, heldSends, holdSend, loseHeld, lostOf, settleHeld } from './unacked_sends.js';
 import { navSync } from './msg_nav.js';
+import { sessionStream } from './session_stream.js';
 import { shell } from './shell.js';
 
 // --- Send message ---
@@ -223,13 +225,16 @@ function holdRemoteFrame(id, frame) {
   if (sentRemoteFrames.size > MAX_SENT_REMOTE_FRAMES) sentRemoteFrames.delete(sentRemoteFrames.keys().next().value);
 }
 
-// settleSend forgets send id's frame and the unknown chip on its bubble; the
-// ack for it said how the node took it.
-export function settleSend(id) {
+// settleSend forgets send id's frame and the chip on its bubble: the ack for it
+// said how the server took it. One accepted keeps its text, for a refusal to
+// come (refillUnsent), but no longer in the stored drafts.
+export function settleSend(id, accepted) {
   if (!id) return;
   sentRemoteFrames.delete(id);
-  const chip = bubbleFor(id)?.querySelector('.msg-unknown-chip');
-  if (chip) chip.remove();
+  release(accepted ? ackHeld(id) : settleHeld(id));
+  const b = bubbleFor(id);
+  b?.classList.remove('unconfirmed');
+  b?.querySelector('.msg-unknown-chip')?.remove();
 }
 
 function bubbleFor(id) {
@@ -237,32 +242,130 @@ function bubbleFor(id) {
   return document.querySelector('#events-scroll .optimistic-msg[data-send-id="' + sel + '"]');
 }
 
-// markSendUnknown keeps send id's bubble and puts "状态未知，可重试" with a retry
-// button on it. An HTTP fallback send made while the socket was down has no
-// bubble yet; it gets one when its session is on screen.
-export function markSendUnknown(id) {
-  const frame = sentRemoteFrames.get(id);
-  if (!bubbleFor(id) && frame && frame.key === selection.key && frame.node === selection.node) {
-    renderOptimisticUserMsg(frame.text, id);
-  }
-  const content = bubbleFor(id)?.querySelector('.event-content');
-  if (!content) return;
+// unknownChip puts label and a button on a bubble, in place of those there, and
+// returns the button.
+function unknownChip(content, label, action) {
   let chip = content.querySelector('.msg-unknown-chip');
   if (!chip) {
     chip = document.createElement('div');
     chip.className = 'msg-unknown-chip';
     content.appendChild(chip);
   }
-  chip.textContent = '状态未知，可重试 ';
+  chip.textContent = label;
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'msg-retry-btn';
-  btn.textContent = '重试';
-  btn.addEventListener('click', () => {
-    btn.disabled = true;
-    retryUnknownSend(id).finally(() => { btn.disabled = false; });
-  });
+  btn.textContent = action;
   chip.appendChild(btn);
+  return btn;
+}
+
+const shownSid = () => (selection.key ? sid(selection.key, selection.node) : '');
+
+// release drops the stored copy of d, a send no longer at risk.
+function release(d) {
+  if (!d) return;
+  takeMaybe('chat', d.s);
+  saveDrafts();
+}
+
+// paintLost shows the open session's lost sends as bubbles marked unconfirmed.
+// A remote one offers a retry, as its node runs a send id once; a local one its
+// way back into the box. Drawn from the held data, so a repaint of the pane
+// calls this again. An agent drill-in owns the pane; the way back repaints.
+export function paintLost() {
+  if (nzViews.agent?.activeTaskID()) return;
+  for (const { id, text, maybe } of lostOf(shownSid())) {
+    if (!bubbleFor(id)) renderOptimisticUserMsg(text, id);
+    const b = bubbleFor(id);
+    const content = b?.querySelector('.event-content');
+    if (!content) continue;
+    const remote = sentRemoteFrames.has(id);
+    const label = remote ? '状态未知，可重试 ' : maybe ? '连接中断，可能已送达 ' : '连接中断，未确认送达 ';
+    if (content.querySelector('.msg-unknown-chip')?.firstChild.data === label) continue;
+    b.classList.add('unconfirmed');
+    content.querySelector('.msg-queued-chip')?.remove();
+    const btn = unknownChip(content, label, remote ? '重试' : '放回输入框');
+    btn.addEventListener('click', () => {
+      if (!remote) { takeBack(id); return; }
+      btn.disabled = true;
+      retryUnknownSend(id).finally(() => { btn.disabled = false; });
+    });
+  }
+}
+
+// giveBack puts d's text ahead of what its session's box, or its draft when
+// another session is open, holds by now, unless it is there: an interrupt puts
+// it back too.
+function giveBack(d) {
+  const input = d.s === shownSid() && document.getElementById('msg-input');
+  const now = (input ? getMsgValue(input) : perSession.drafts[d.s]) || '';
+  if (says(now, d.text)) return;
+  const text = [d.text, now].filter(Boolean).join('\n');
+  if (input) setMsgValue(input, text);
+  else perSession.drafts[d.s] = text;
+}
+
+function takeBack(id) {
+  bubbleFor(id)?.remove();
+  const d = settleHeld(id);
+  if (!d) return;
+  giveBack(d);
+  release(d);
+  document.getElementById('msg-input')?.focus();
+}
+
+// A socket gone before the ack: what was sent over it is unconfirmed, and may
+// not have spawned its session, so the next send carries the picks again.
+wsm.onStateChange((state, prev) => {
+  if (prev !== WS_STATES.CONNECTED || state === WS_STATES.CONNECTED) return;
+  for (const d of heldSends()) if (!d.lost) restoreSpawnFields(d.s.split('\t')[0], d.id);
+  loseHeld();
+  paintLost();
+});
+
+// takeEchoes matches the open session's events, just logged or repainted, with
+// the sends it holds, drops the bubbles of those they show and returns them.
+export function takeEchoes(events) {
+  const found = confirmHeld(shownSid(), events);
+  found.forEach((d) => { d.shown = !!bubbleFor(d.id); bubbleFor(d.id)?.remove(); sentRemoteFrames.delete(d.id); release(d); });
+  paintLost();
+  return found;
+}
+
+// takeBubble drops the bubble event e echoes and says whether there was one:
+// the held send's it shows, else the oldest waiting of the same text, else the
+// oldest. A lost send sent again by hand has two, one echo for both; an acked
+// one whose bubble a repaint took leaves its echo to the next alike.
+export function takeBubble(e) {
+  const found = takeEchoes([e]);
+  if (found.some((d) => d.shown && !d.lost)) return true;
+  const waiting = [...document.querySelectorAll('#events-scroll .optimistic-msg:not(.unconfirmed)')];
+  const same = waiting.find((b) => echoes(e.detail, b.dataset.sendText || ''));
+  const b = same || (found.length ? null : waiting[0]);
+  b?.remove();
+  if (same) release(settleHeld(same.dataset.sendId));
+  return !!b || found.length > 0;
+}
+
+// markSendUnknown offers a retry of remote send id, whose answer was lost. An
+// HTTP fallback send made while the socket was down is held from here on.
+export function markSendUnknown(id) {
+  const frame = sentRemoteFrames.get(id);
+  if (frame) hold(id, frame.key, frame.node, frame.text);
+  loseHeld(id);
+  paintLost();
+  saveDrafts();
+}
+
+// hold keeps the text of a frame just sent until its ack (unacked_sends.js).
+// With the history of a listed session still to come, the page cannot tell an
+// older message of the same text from this one.
+function hold(id, key, node, text) {
+  const s = sid(key, node);
+  const seen = s === shownSid() ? Math.max(sessionStream.lastEventTimeWs, transcript.lastEventTime) : 0;
+  const blind = s !== shownSid() || (sessionStream._initialSubscribe && !!sessionList.sessionsData[s]);
+  holdSend(id, s, text, seen || (blind ? null : 0));
 }
 
 // retryUnknownSend sends id's frame again. The node answers a send_id it has
@@ -275,11 +378,14 @@ async function retryUnknownSend(id) {
     showToast('连接已断开，恢复后再重试', 'warning');
     return;
   }
+  hold(id, frame.key, frame.node, frame.text);
   // The unknown answer gave the picks back (restoreSpawnFields); the retry
   // carries them again, so it takes them again.
   consumeSpawnFields(frame.key, spawnFields(frame.key), id);
   persistPending();
-  const chip = bubbleFor(id)?.querySelector('.msg-unknown-chip');
+  const b = bubbleFor(id);
+  b?.classList.remove('unconfirmed');
+  const chip = b?.querySelector('.msg-unknown-chip');
   if (chip) chip.textContent = '重试中…';
   markSessionOptimisticRunning(frame.key, frame.node);
 }
@@ -304,6 +410,7 @@ function trySendViaWS(text, fileIDs, input) {
   const spawn = spawnFields(selection.key);
   if (!wsm.send(Object.assign(sendMsg, spawn))) return false;
   if (remote) holdRemoteFrame(id, sendMsg);
+  hold(id, selection.key, selection.node, text);
   // Consume only now that the frame is out: a failed wsm.send above falls
   // through to HTTP, which must still see them.
   consumeSpawnFields(selection.key, spawn, id);
@@ -538,15 +645,16 @@ function refillComposer(target, text) {
   if (!perSession.drafts[s]) perSession.drafts[s] = text;
 }
 
-// refillUnsent puts the text of WS send id back into the composer when the
-// server turned it away (send_ack busy / error) and its bubble is still up —
-// the CLI never echoed it, so the bubble about to be removed holds the only
-// copy. Only into an empty composer: never over what was typed since.
+// refillUnsent gives back the text of WS send id when the server turned it away
+// (send_ack busy / error, even after an accepted). The log of a session not on
+// screen may show it all the same, so there it comes back with the warning.
 export function refillUnsent(id) {
-  const text = id ? bubbleFor(id)?.dataset.sendText : '';
-  if (!text) return;
-  const input = document.getElementById('msg-input');
-  if (input && !getMsgValue(input)) setMsgValue(input, text);
+  const d = settleHeld(id);
+  if (!d) return;
+  release(d);
+  giveBack(d);
+  if (d.acked && d.s !== shownSid()) noteMaybe('chat', d.s, d.text);
+  saveDrafts();
 }
 
 // renderOptimisticUserMsg appends the just-sent text as an optimistic user

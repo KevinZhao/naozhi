@@ -91,7 +91,7 @@ import {
 import { backendDisplayName, backendDisplayVersion, createNewSession, doCreateSession, keyTailDisplay, saveToken, startWSAuthRetryCountdown } from './auth_modal.js';
 import { accessProfileChipInfo, fetchAccessProfiles, fetchCLIBackends } from './backend_catalog.js';
 import { pendingBackendID } from './features.js';
-import { handleKey, sendMessage } from './send_message.js';
+import { handleKey, paintLost, sendMessage } from './send_message.js';
 import { collectWorkspaceSessionIDs, fetchSessions, onSessionsApplied, originBadgeHtml, refreshHeaderExitChip, renderSidebar, restorePending, toggleOnlyDispatched, toggleOnlyNeedsYou, updateCardUnreadChip, updateMainState } from './session_list.js';
 import { findDiscovered, isDiscoveredKey, matchProject, parseDiscoveredPid, sid } from './session_ident.js';
 import { ICONS } from './icons.js';
@@ -1021,6 +1021,7 @@ function selectSession(key, node) {
   fetchGitState(key, node); // populate the branch / worktree chip (best-effort)
   navRebuild(); // clear stale nav state before async events arrive
   restoreComposer();
+  paintLost(); // a session that never came to be has no history frame to paint them
 
   const changed = prevKey !== key || prevNode !== node;
   if (wsm.isConnected()) {
