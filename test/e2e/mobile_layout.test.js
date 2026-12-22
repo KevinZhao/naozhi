@@ -552,3 +552,55 @@ test('a desktop is as it was: every header control in place, no menu, no phone w
     await expect(page.locator('.settings-head h1')).toHaveText(/设置/);
   }, { ctx: { viewport: { width: 1440, height: 900 }, isMobile: false, hasTouch: false } });
 });
+
+// You, the assistant, a question; then a reply 5s after the last (grouped with
+// it) and one a minute later.
+const TALK = [
+  { type: 'user', detail: 'iso 帮我看看登录页', time: now - 90000, uuid: 'av-u1' },
+  { type: 'text', detail: 'iso 登录页的按钮在窄屏上被挤到了第二行，我先量一下它的宽度，再决定改哪一处样式。'.repeat(3), time: now - 80000, uuid: 'av-t1' },
+  { type: 'ask_question', time: now - 70000, uuid: 'av-q1', summary: 'iso 先改哪个？', ask_question: { tool_use_id: 'av-q', items: [{ header: '顺序', question: 'iso 先改哪个？', options: [{ label: '按钮' }, { label: '标题' }] }] } },
+  { type: 'text', detail: 'iso 量完了。', time: now - 65000, uuid: 'av-t2' },
+  { type: 'text', detail: 'iso 是边距的问题。', time: now - 60000, uuid: 'av-t3' },
+  { type: 'text', detail: 'iso 改好了。', time: now - 1000, uuid: 'av-t4' },
+];
+const talk = (mock) => {
+  send(mock, { type: 'subscribed', key: A, state: 'ready' });
+  send(mock, { type: 'history', key: A, initial: true, events: TALK });
+};
+const talkEdges = (page) => page.evaluate(() => {
+  const row = document.querySelector('.event[data-uuid="av-t1"]');
+  const side = parseFloat(getComputedStyle(row).paddingLeft);
+  const box = (id) => document.querySelector('.event[data-uuid="' + id + '"] .event-content').getBoundingClientRect();
+  return { side, left: box('av-t1').left, right: box('av-t1').right, ask: box('av-q1').left, you: box('av-u1').right, width: innerWidth };
+});
+
+test('a phone\'s conversation has no avatars: the text starts at the edge, upright and on its side', async ({ browser }) => {
+  await phone(browser, async (page, mock) => {
+    await open(page);
+    talk(mock);
+    await expect(page.locator('.event[data-uuid="av-t1"]')).toBeVisible();
+    for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
+      await page.setViewportSize(size);
+      await expect(page.locator('#events-scroll .event-icon:visible')).toHaveCount(0);
+      const m = await talkEdges(page);
+      expect(m.left).toBe(m.side);
+      // On its side the line stops at the reading width views.css gives it.
+      expect(m.right).toBe(Math.min(m.width - m.side, m.left + 720));
+      expect(m.ask).toBe(m.side);
+      expect(m.you).toBe(m.width - m.side);
+      const above = (id) => page.locator('.event[data-uuid="' + id + '"]').evaluate((el) => getComputedStyle(el).marginTop);
+      expect([await above('av-t3'), await above('av-t4')]).toEqual(['2px', '16px']);
+      await shot(page, 'talk-' + size.width);
+    }
+  });
+});
+
+test('a desktop\'s conversation keeps its avatars', async ({ browser }) => {
+  await phone(browser, async (page, mock) => {
+    await page.locator('.session-card[data-key="' + A + '"]').click();
+    await expect(page.locator('#msg-input')).toBeVisible();
+    talk(mock);
+    for (const id of ['av-u1', 'av-t1', 'av-q1']) await expect(page.locator('.event[data-uuid="' + id + '"] .event-icon')).toBeVisible();
+    await shot(page, 'talk-desktop');
+  }, { ctx: { viewport: { width: 1440, height: 900 }, isMobile: false, hasTouch: false } });
+});

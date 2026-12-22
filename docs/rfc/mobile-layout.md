@@ -105,6 +105,9 @@ body.mobile-chat-view:not([class*="nz-view-"]):has(#main > .main-header)
 - × 在手机上隐藏。左滑与长按都能删；读屏与键盘用户在会话的“⋯”里移除。外部进程的行没有“⋯”，保留 × 与类型标签。
 - 分组头显示高 36px，按钮的点击区用伪元素扩到 44px。
 
+### 会话里的头像
+手机上会话里的头像列整列不显示（`responsive.css` 的 `.event-icon`），文字从左边距排起，竖屏每行多约 2 到 3 个汉字（横屏仍止于 720px 行宽）；相隔 30 秒以上的两条 AI 回复之间留 16px，不靠头像也分得开；你的消息仍靠右带底色，AI 的回复靠左无框。桌面不变。测试在 `mobile_layout.test.js`。
+
 ## 5. 测试
 新增 `test/e2e/mobile_layout.test.js`（390×844 触屏，Chromium 与 WebKit；WebKit 在容器里跑）：
 1. 进会话底栏不见、返回后出现；从会话跳到 Planner / 设置底栏在。
