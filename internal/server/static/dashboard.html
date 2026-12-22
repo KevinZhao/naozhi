@@ -150,7 +150,7 @@
       <span class="nz-prompt" aria-hidden="true">&gt;<b>_</b></span>
       <div class="nz-empty-body">问点什么？</div>
       <form class="quick-ask-form" id="quick-ask-form">
-        <textarea id="quick-ask-input" class="quick-ask-input" rows="1" placeholder="Enter 发送 · Shift+Enter 换行" autocomplete="off" spellcheck="false" aria-label="快速提问输入框"></textarea>
+        <textarea id="quick-ask-input" class="quick-ask-input" rows="1" placeholder="Enter 发送 · Shift+Enter 换行" enterkeyhint="enter" autocomplete="off" spellcheck="false" aria-label="快速提问输入框"></textarea>
         <button type="submit" class="quick-ask-send" aria-label="发送"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></button>
       </form>
       <div class="nz-empty-hint">默认目录 · 通用助手 · 随时 <code>/cd</code> 切换目录，或用上方 <b>+</b> 开项目会话</div>
@@ -430,7 +430,7 @@
   <div class="ad-loading" id="ad-loading">正在思考…</div>
   <div class="ad-input-area">
     <div class="ad-input-row">
-      <textarea class="ad-input" id="ad-input" rows="1" placeholder="问一下这段内容…"></textarea>
+      <textarea class="ad-input" id="ad-input" rows="1" enterkeyhint="enter" placeholder="问一下这段内容…"></textarea>
       <button type="button" class="ad-send" id="ad-send" title="发送" aria-label="发送">↵</button>
     </div>
     <button type="button" class="ad-save-btn" id="ad-save" data-action="scratch-promote" title="保存为正式会话">💾 保存为正式会话</button>

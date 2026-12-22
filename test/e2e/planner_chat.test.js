@@ -602,7 +602,7 @@ for (const vp of [{ name: 'desktop', width: 1280, height: 800 }, { name: 'phone'
       conn.send({ type: 'subscribed', key: PLANNER, state: 'ready' });
       await page.evaluate(() => { const s = document.getElementById('pl-events'); s.scrollTop = s.scrollHeight; });
       await page.fill('#pl-input', 'iso 周报写到哪了？');
-      await page.press('#pl-input', 'Enter');
+      await page.click('#pl-send');
       await expect.poll(() => mock.plannerSendCalls).toEqual([{ text: 'iso 周报写到哪了？' }]);
       await expect(stream.locator('.pl-pending')).toHaveCount(1);
       conn.send({ type: 'event', key: PLANNER, event: { type: 'system', summary: '收到，正在看', time: Date.now() } });

@@ -191,6 +191,7 @@
   .sidebar-header{display:flex;flex-wrap:wrap;align-items:center;padding-top:max(16px,env(safe-area-inset-top));padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
   .sidebar-header .header-row{width:100%}
   .input-hints{display:none}
+  .cmd-palette-footer{display:none}
   /* Voice mode: larger hold button on mobile */
   .btn-hold-talk{font-size:var(--nz-fs-md);min-height:42px}
   .vo-card{padding:24px 32px}
@@ -288,4 +289,6 @@ body.kbd-open #workflow-panel{display:none!important}
 body.kbd-open .nav-pill{display:none!important}
 body.kbd-open .conn-status{display:none}
 body.kbd-open .input-hints{display:none}
+/* A phone on its side: Enter breaks the line there too (touchTyping). */
+@media (pointer:coarse) and (max-height:500px){.input-hints{display:none}}
 
