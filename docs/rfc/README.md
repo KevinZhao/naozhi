@@ -20,6 +20,7 @@ RFC 是落地前的设计取舍与实测记录，**不是最终规范**——架
 | [event-log-persistence.md](event-log-persistence.md) | v3 GA | EventLog 磁盘持久化 |
 | [memory-link-rendering.md](memory-link-rendering.md) | 已实装（#261） | memory 链接渲染 |
 | [meeting-notes.md](meeting-notes.md) | Draft v2（MR8 定做常开录音，未实施） | 会议录音、转写与纪要：Mac 线上会议自动录（进程音频捕获 + 麦克风两条音轨）、现场会议与手机 dashboard 录音、本机 Qwen3-ASR 识别、纪要进成品库、待办进任务；常开录音可行性实测（§12），决策 MR1–MR8 |
+| [mobile-pwa-basics.md](mobile-pwa-basics.md) | Draft v3（第一批 B1–B5 实施中） | 手机桌面 app 的基本功：手势与键盘视口、切回前台的连接活性、恢复位置与草稿、未确认的发送、手机回车换行 |
 | [multi-backend.md](multi-backend.md) | 已实装（v2，基于实测） | Claude + Kiro 多 backend |
 | [naozhi-owned-settings-v3.md](naozhi-owned-settings-v3.md) | 部分实装：PR-1/PR-2 已交付，PR-3（thinking 旋钮）、PR-4（UI）未做 | naozhi 独立 settings |
 | [node-pairing.md](node-pairing.md) | Draft v1（未实施） | `naozhi node add` / `naozhi join` |
