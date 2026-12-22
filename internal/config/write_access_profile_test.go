@@ -216,3 +216,57 @@ func TestRemoveAccessProfile(t *testing.T) {
 		t.Errorf("removing the default profile: err = %v", err)
 	}
 }
+
+// An access_profiles key with an empty value loads like an absent one, and the
+// first profile goes under it, keeping the comment and the other keys.
+func TestAppendAccessProfile_EmptyKey(t *testing.T) {
+	for name, section := range map[string]string{
+		"nothing":      "access_profiles:\n",
+		"comment only": "access_profiles:\n  # none yet\n",
+		"tilde":        "access_profiles: ~\n",
+		"null":         "access_profiles: null\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "config.yaml")
+			body := section + baseConfigYAML
+			if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{"work", "home"} {
+				if err := AppendAccessProfile(p, id, AccessProfile{DisplayName: id}); err != nil {
+					t.Fatalf("append %s: %v", id, err)
+				}
+			}
+			cfg, err := Load(p)
+			if err != nil {
+				t.Fatalf("reload: %v", err)
+			}
+			if len(cfg.AccessProfiles) != 2 || cfg.AccessProfiles["work"].DisplayName != "work" {
+				t.Errorf("profiles after reload = %v", cfg.AccessProfiles)
+			}
+			if cfg.CLI.Backend != "claude" {
+				t.Errorf("cli.backend = %q, want claude", cfg.CLI.Backend)
+			}
+			data, _ := os.ReadFile(p)
+			if strings.Contains(section, "# none yet") && !strings.Contains(string(data), "# none yet") {
+				t.Errorf("the comment is gone:\n%s", data)
+			}
+		})
+	}
+}
+
+// Any other non-mapping value is refused and the file is left alone.
+func TestAppendAccessProfile_NonMappingValue(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.yaml")
+	body := baseConfigYAML + "access_profiles: [work]\n"
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := AppendAccessProfile(p, "home", AccessProfile{DisplayName: "Home"})
+	if err == nil || !strings.Contains(err.Error(), "not a mapping") {
+		t.Errorf("err = %v, want one naming the bad value", err)
+	}
+	if data, _ := os.ReadFile(p); string(data) != body {
+		t.Errorf("config.yaml changed:\n%s", data)
+	}
+}
