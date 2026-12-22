@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"time"
 
@@ -567,15 +568,26 @@ func (r *Router) dirtySaveSnapshot(v sessView) saveSnapshot {
 	return snap
 }
 
+// awaitingID reports a live session whose CLI has not told its ID yet: a save
+// leaves it out, and the ID's arrival marks nothing.
+func awaitingID(s *ManagedSession) bool {
+	proc := s.loadProcess()
+	return proc != nil && proc.Alive() && s.getSessionID() == "" && proc.SessionID() == ""
+}
+
 // saveDirty writes snap outside any transaction and clears each dirty flag
-// only when no mutation happened since the snapshot.
+// only when no mutation happened since the snapshot. The session store also
+// stays dirty while a live session awaits its ID, so the tick after the ID
+// arrives stores it, its first turn still running or not.
 func (r *Router) saveDirty(snap saveSnapshot) {
 	if snap.sessions != nil {
+		// Asked before the save: an ID arriving during it may have missed it.
+		awaiting := slices.ContainsFunc(snap.sessions, awaitingID)
 		if err := saveStore(snap.storePath, snap.sessions); err != nil {
 			logStoreSaveFailure("periodic session save failed", err)
 		} else {
 			r.ss.Update(func(tx sessTx) {
-				if tx.Gen() == snap.gen {
+				if tx.Gen() == snap.gen && !awaiting {
 					tx.SetDirty(false)
 				}
 			})

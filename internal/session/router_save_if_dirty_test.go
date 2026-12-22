@@ -203,6 +203,31 @@ func spawnUnidentifiedT(t *testing.T, key string) (*Router, *ManagedSession, *Te
 	return r, s, proc
 }
 
+// identified is a TestProcess whose CLI has reported its session ID.
+type identified struct {
+	*TestProcess
+	sid string
+}
+
+func (p identified) SessionID() string { return p.sid }
+
+// The CLI reports its ID (system/init) after a save tick and its first turn
+// is still running: the next tick stores the session.
+func TestSaveIfDirty_IDReportedMidFirstTurnIsStored(t *testing.T) {
+	const key, sid = "feishu:direct:probe:general", "11111111-2222-4333-8444-555555555555"
+	r, s, proc := spawnUnidentifiedT(t, key)
+	s.storeProcess(identified{proc, sid})
+	r.saveIfDirty()
+	if e := loadStore(r.storePath)[key]; e == nil || e.SessionID != sid {
+		t.Fatalf("stored entry = %+v, want one with session ID %s", e, sid)
+	}
+	var dirty bool
+	r.ss.View(func(v sessView) { dirty = v.Dirty() })
+	if dirty {
+		t.Error("the store stays dirty once every live session is stored")
+	}
+}
+
 // A session whose ID arrives after a save tick is in the store at the next
 // one. The process here never runs the result hook, so the captured ID alone
 // has to mark the store.

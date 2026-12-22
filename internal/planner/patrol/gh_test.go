@@ -327,7 +327,7 @@ func manyBranches(e *env, dir string, n, hadPR int) *fakeGH {
 func TestUncheckedBranchItemStays(t *testing.T) {
 	for _, dirs := range []int{1, 2} {
 		e := newEnv(t)
-		dir := e.workspace(wsA, "gateway")
+		dir := e.workspace(wsA, "gate  way") // the ledger folds the two spaces
 		if dirs == 2 {
 			e.workspace(wsA, "notes")
 		}

@@ -528,6 +528,10 @@ type hit struct {
 func (p *Patrol) reconcile(rd *round, ws string, hits []hit, unchecked []string, match func(front.Item) bool) {
 	limit := maxPerCheck
 	if len(unchecked) > 0 {
+		// The ledger stores a source with its runs of whitespace folded.
+		for i, u := range unchecked {
+			unchecked[i] = strings.Join(strings.Fields(u), " ")
+		}
 		group := match
 		match = func(it front.Item) bool { return group(it) && !slices.Contains(unchecked, it.Source) }
 		for _, it := range p.cfg.Items.Items() {

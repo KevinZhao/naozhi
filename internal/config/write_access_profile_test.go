@@ -225,6 +225,7 @@ func TestAppendAccessProfile_EmptyKey(t *testing.T) {
 		"comment only": "access_profiles:\n  # none yet\n",
 		"tilde":        "access_profiles: ~\n",
 		"null":         "access_profiles: null\n",
+		"line comment": "access_profiles: ~ # none yet\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := filepath.Join(t.TempDir(), "config.yaml")
@@ -248,8 +249,9 @@ func TestAppendAccessProfile_EmptyKey(t *testing.T) {
 				t.Errorf("cli.backend = %q, want claude", cfg.CLI.Backend)
 			}
 			data, _ := os.ReadFile(p)
-			if strings.Contains(section, "# none yet") && !strings.Contains(string(data), "# none yet") {
-				t.Errorf("the comment is gone:\n%s", data)
+			if at := strings.Index(string(data), "# none yet"); strings.Contains(section, "# none yet") &&
+				(at < 0 || at > strings.Index(string(data), "\ncli:")) {
+				t.Errorf("the comment is gone or moved to another key:\n%s", data)
 			}
 		})
 	}

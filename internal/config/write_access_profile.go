@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -137,6 +138,12 @@ func accessProfilesNode(root *yaml.Node) (*yaml.Node, error) {
 		v := root.Content[i+1]
 		if v.Kind == yaml.ScalarNode && v.Tag == "!!null" {
 			v.Kind, v.Tag, v.Value = yaml.MappingNode, "", ""
+			// yaml.v3 does not write a block mapping's line comment in place.
+			if c := v.LineComment; c != "" {
+				key := root.Content[i]
+				key.HeadComment = strings.TrimPrefix(key.HeadComment+"\n"+c, "\n")
+				v.LineComment = ""
+			}
 		}
 		if v.Kind != yaml.MappingNode {
 			return nil, fmt.Errorf("access_profiles in config is not a mapping")
