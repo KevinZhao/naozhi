@@ -75,6 +75,13 @@ test('sent before the history came: an equal text in it may be an older one', ()
   loseHeld();
   assert.deepEqual(confirmHeld(S, [user('继续', 100)]), []);
   assert.equal(lostOf(S)[0].maybe, true);
+  // Acked, the text found is taken as it, whichever came first.
+  ackHeld('a');
+  assert.equal(settleHeld('a'), undefined);
+  holdSend('b', S, '继续', null);
+  ackHeld('b');
+  confirmHeld(S, [user('继续', 100)]);
+  assert.equal(settleHeld('b'), undefined);
 });
 
 test('an acked send is not at risk, takes its own echo, and gives its text back if refused later', () => {

@@ -13,7 +13,7 @@ import { EVENT_DIVIDER_GAP_MS, getMsgValue, lastDividerTime, persistPending, rem
 import { discoveredKey, dropDiscovered, sid } from './session_ident.js';
 import { eventHtml } from './event_render.js';
 import { awaitPendingOrients, dropSentFiles, filesBlockSend, renderFilePreviews } from './composer_files.js';
-import { noteMaybe, saveDrafts, takeMaybe } from './draft_store.js';
+import { noteMaybe, saveDrafts, says, takeMaybe } from './draft_store.js';
 import { ackHeld, confirmHeld, echoes, heldSends, holdSend, loseHeld, lostOf, settleHeld } from './unacked_sends.js';
 import { navSync } from './msg_nav.js';
 import { sessionStream } from './session_stream.js';
@@ -295,11 +295,15 @@ export function paintLost() {
 }
 
 // giveBack puts d's text ahead of what its session's box, or its draft when
-// another session is open, holds by now.
+// another session is open, holds by now, unless it is there: an interrupt puts
+// it back too.
 function giveBack(d) {
   const input = d.s === shownSid() && document.getElementById('msg-input');
-  if (input) setMsgValue(input, [d.text, getMsgValue(input)].filter(Boolean).join('\n'));
-  else perSession.drafts[d.s] = [d.text, perSession.drafts[d.s]].filter(Boolean).join('\n');
+  const now = (input ? getMsgValue(input) : perSession.drafts[d.s]) || '';
+  if (says(now, d.text)) return;
+  const text = [d.text, now].filter(Boolean).join('\n');
+  if (input) setMsgValue(input, text);
+  else perSession.drafts[d.s] = text;
 }
 
 function takeBack(id) {
@@ -324,21 +328,23 @@ wsm.onStateChange((state, prev) => {
 // the sends it holds, drops the bubbles of those they show and returns them.
 export function takeEchoes(events) {
   const found = confirmHeld(shownSid(), events);
-  found.forEach((d) => { bubbleFor(d.id)?.remove(); sentRemoteFrames.delete(d.id); release(d); });
+  found.forEach((d) => { d.shown = !!bubbleFor(d.id); bubbleFor(d.id)?.remove(); sentRemoteFrames.delete(d.id); release(d); });
   paintLost();
   return found;
 }
 
 // takeBubble drops the bubble event e echoes and says whether there was one:
-// the held send's it shows, else the oldest one waiting. A lost send sent again
-// by hand has two, one echo for both.
+// the held send's it shows, else the oldest waiting of the same text, else the
+// oldest. A lost send sent again by hand has two, one echo for both; an acked
+// one whose bubble a repaint took leaves its echo to the next alike.
 export function takeBubble(e) {
   const found = takeEchoes([e]);
-  if (found.some((d) => !d.lost)) return true;
-  const b = document.querySelector('#events-scroll .optimistic-msg:not(.unconfirmed)');
-  const same = !!b && echoes(e.detail, b.dataset.sendText || '');
-  if (b && (same || !found.length)) b.remove();
-  if (same) release(settleHeld(b.dataset.sendId));
+  if (found.some((d) => d.shown && !d.lost)) return true;
+  const waiting = [...document.querySelectorAll('#events-scroll .optimistic-msg:not(.unconfirmed)')];
+  const same = waiting.find((b) => echoes(e.detail, b.dataset.sendText || ''));
+  const b = same || (found.length ? null : waiting[0]);
+  b?.remove();
+  if (same) release(settleHeld(same.dataset.sendId));
   return !!b || found.length > 0;
 }
 

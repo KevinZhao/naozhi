@@ -9,7 +9,7 @@ import { ICONS } from './icons.js';
 import { formatFileSize, getMsgValue, setMsgValue, showAuthModal } from './utilities.js';
 import { sid } from './session_ident.js';
 import { forgetHeld, heldSends, settleHeld } from './unacked_sends.js';
-import { MAYBE_SENT, noteMaybe, registerDrafts, takeMaybe } from './draft_store.js';
+import { MAYBE_SENT, noteMaybe, registerDrafts, says, takeMaybe } from './draft_store.js';
 
 // --- File handling ---
 //
@@ -584,10 +584,11 @@ for (const [s, text] of registerDrafts('chat', {
     return all;
   },
   holds: () => composer.sending || !!composer.pendingFiles.length || !!Object.keys(perSession.files).length,
-  adopt(s, text) {
+  adopt(s, text, was) {
     if (s === ownerSid()) return false;
-    // The other tab had the held text in its draft: it is that tab's now.
-    for (const d of heldSends()) if (d.s === s) settleHeld(d.id);
+    // Held text the other tab has in its draft, or had and sent, is that tab's
+    // now. Any other it never took over.
+    for (const d of heldSends()) if (d.s === s && (text ? says(text, d.text) : was === d.text)) settleHeld(d.id);
     if (text) perSession.drafts[s] = text;
     else delete perSession.drafts[s];
     return true;

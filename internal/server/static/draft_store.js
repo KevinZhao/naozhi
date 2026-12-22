@@ -17,7 +17,7 @@ export const MAYBE_SENT = '上次离开时这条正在发送，可能已经发�
 const sources = new Map();
 const idOf = (domain, target) => domain + ' ' + target;
 // says reports whether mark is some whole lines of text.
-const says = (text, mark) => ('\n' + text + '\n').includes('\n' + mark + '\n');
+export const says = (text, mark) => ('\n' + text + '\n').includes('\n' + mark + '\n');
 
 // readStore returns the stored drafts still in date: id -> {t, at, maybe?}.
 function readStore() {
@@ -43,8 +43,8 @@ const maybes = new Map([...synced].filter(([, d]) => d.maybe).map(([id, d]) => [
 // text] each. src: texts() yields [target, text] for every draft held, a send
 // still out included, leaving the box as it is; holds() whether a reload would
 // lose what is not stored, attachments or a send under way; forget(key, node)
-// drops a removed session's; adopt(target, text) takes over what another tab
-// left ('' for nothing), false for a target in the box on screen.
+// drops a removed session's; adopt(target, text, was) takes over what another tab
+// left of was ('' for nothing), false for a target in the box on screen.
 export function registerDrafts(domain, src) {
   sources.set(domain, src);
   const prefix = idOf(domain, '');
@@ -81,7 +81,7 @@ export function adoptDrafts() {
     const now = stored[id]?.t || '';
     if (was === now || (held.get(id) || '') !== was) continue;
     const at = id.indexOf(' ');
-    if (!sources.get(id.slice(0, at))?.adopt(id.slice(at + 1), now)) continue;
+    if (!sources.get(id.slice(0, at))?.adopt(id.slice(at + 1), now, was)) continue;
     if (now) synced.set(id, stored[id]);
     else synced.delete(id);
     if (stored[id]?.maybe) maybes.set(id, now);

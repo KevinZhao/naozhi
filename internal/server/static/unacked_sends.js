@@ -42,6 +42,8 @@ export function settleHeld(id) {
 export function ackHeld(id) {
   const d = sends.get(id);
   if (!d) return d;
+  // The log shows its text already.
+  if (d.maybe) { sends.delete(id); return d; }
   Object.assign(d, { acked: true, lost: false });
   const acked = [...sends.values()].filter((o) => o.acked);
   if (acked.length > MAX_ACKED) sends.delete(acked[0].id);
@@ -74,8 +76,8 @@ export const echoes = (detail, text) => logged(detail).texts.includes(cut(plain(
 // confirmHeld takes session s's events and forgets the held sends its logged
 // user messages show, returning those: an echo can come before its ack, and
 // tells as much. One text confirms one send, the oldest: of two alike, the
-// second waits for its own. A send with no known time only turns to maybe, as
-// the text found may be an older one.
+// second waits for its own. For a send with no known time the text found may be
+// an older one: that is enough for an acked one, any other turns to maybe.
 export function confirmHeld(s, events) {
   const found = [];
   for (const e of events) {
@@ -86,7 +88,7 @@ export function confirmHeld(s, events) {
       const same = (o) => cut(plain(o.text)).trim() === t;
       const d = open().find(same);
       if (!d) {
-        heldOf(s).filter((o) => o.after === null && same(o)).forEach((o) => { o.maybe = true; });
+        heldOf(s).filter((o) => o.after === null && same(o)).forEach((o) => { if (o.acked) sends.delete(o.id); else o.maybe = true; });
         continue;
       }
       sends.delete(d.id);

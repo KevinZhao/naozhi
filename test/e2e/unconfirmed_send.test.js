@@ -342,3 +342,54 @@ test('another tab that took the text over and sent it: this one does not bring i
     expect(await drafts(page)).not.toContain('iso 换个标签页发');
   });
 });
+
+test('another tab that never had the text: its own draft does not push it out', async ({ browser }) => {
+  await run(browser, async (h) => {
+    const { page, mock } = h;
+    await h.open(A);
+    const other = await page.context().newPage();
+    await other.goto(mock.url + '/dashboard');
+    await waitForWs(other, 'CONNECTED');
+    await other.click('.session-card[data-key="' + A + '"]');
+    await page.locator('#msg-input').click();
+    await page.keyboard.insertText('iso 本页发的');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => sends(mock).length).toBe(1);
+    await page.click('.session-card[data-key="' + B + '"]');
+    await other.locator('#msg-input').click();
+    await other.keyboard.insertText('iso 那页写的');
+    await other.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+    await expect.poll(() => page.evaluate(() => { window.dispatchEvent(new Event('pagehide')); return localStorage.getItem('nz:drafts'); })).toContain('iso 本页发的\\niso 那页写的');
+  });
+});
+
+test('an acked message whose echo went unseen leaves the next one alike its own', async ({ browser }) => {
+  const later = { type: 'text', detail: 'iso 很长的回合', time: 5000, uuid: 'uc-t5' };
+  await run(browser, async (h) => {
+    const { page } = h;
+    await h.open(A);
+    const first = await h.say('继续');
+    h.conn().send({ type: 'send_ack', id: first.id, key: A, status: 'accepted' });
+    await h.open(B);
+    await h.open(A, [later]);
+    await h.say('继续');
+    h.conn().send({ type: 'event', key: A, event: user('继续', 6000) });
+    await expect(page.locator('#events-scroll .optimistic-msg')).toHaveCount(0);
+    await expect(users(page)).toHaveCount(1);
+  });
+});
+
+test('put back by Stop, then refused: the text is there once', async ({ browser }) => {
+  await run(browser, async (h) => {
+    const { page } = h;
+    await h.open(A);
+    const m = await h.say('iso 只一次');
+    h.conn().send({ type: 'send_ack', id: m.id, key: A, status: 'accepted' });
+    await page.locator('#msg-input').press('Escape');
+    await page.locator('#msg-input').press('Escape');
+    await expect.poll(() => boxText(page)).toBe('iso 只一次');
+    h.conn().send({ type: 'send_ack', id: m.id, key: A, status: 'error', error: 'iso max procs' });
+    await expect(page.locator('#toast')).toContainText('iso max procs');
+    expect(await boxText(page)).toBe('iso 只一次');
+  });
+});
