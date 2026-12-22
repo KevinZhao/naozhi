@@ -48,7 +48,7 @@ func (f *Feishu) SendQuestionCard(ctx context.Context, chatID string, card platf
 }
 
 // buildMultiQuestionMarkdownCardJSON renders a read-only card listing every
-// question + options and asking for one reply; no action block = free-form only.
+// question + options and asking for one reply; no buttons = free-form only.
 func buildMultiQuestionMarkdownCardJSON(card platform.QuestionCard) ([]byte, error) {
 	var b strings.Builder
 	b.WriteString("**Claude 想请你确认以下问题，请在一条消息里一次回复全部：**\n")
@@ -109,23 +109,24 @@ func buildMultiQuestionMarkdownCardJSON(card platform.QuestionCard) ([]byte, err
 }
 
 // buildQuestionCardJSON constructs a schema-2.0 interactive card: markdown
-// header + question, then one button per option whose `value` object the
-// card-action handler decodes back into a plain user reply. Multi-select still
-// emits single-press buttons (one click = one answer).
+// header + question, then one button per option whose callback value the
+// card-action handler decodes back into a plain user reply. Buttons sit
+// directly in body.elements: schema 2.0 rejects a card with the 1.0 "action"
+// container. Multi-select still emits single-press buttons (one click = one
+// answer).
 func buildQuestionCardJSON(card platform.QuestionCard) ([]byte, error) {
-	type action struct {
+	type behavior struct {
+		Type  string                    `json:"type"`
+		Value platform.AskAnswerPayload `json:"value"`
+	}
+	type button struct {
 		Tag  string `json:"tag"`
 		Text struct {
 			Tag     string `json:"tag"`
 			Content string `json:"content"`
 		} `json:"text"`
-		Type  string                    `json:"type"`
-		Value platform.AskAnswerPayload `json:"value"`
-	}
-	type actionModule struct {
-		Tag     string   `json:"tag"`
-		Layout  string   `json:"layout,omitempty"`
-		Actions []action `json:"actions"`
+		Type      string      `json:"type"`
+		Behaviors [1]behavior `json:"behaviors"`
 	}
 	type markdownElem struct {
 		Tag     string `json:"tag"`
@@ -143,7 +144,6 @@ func buildQuestionCardJSON(card platform.QuestionCard) ([]byte, error) {
 		b.WriteString(escapeMarkdown(item.Question))
 		elements = append(elements, markdownElem{Tag: "markdown", Content: b.String()})
 
-		acts := make([]action, 0, len(item.Options))
 		for _, opt := range item.Options {
 			btnText := opt.Label
 			if opt.Description != "" {
@@ -152,15 +152,14 @@ func buildQuestionCardJSON(card platform.QuestionCard) ([]byte, error) {
 			}
 			// Rune-boundary clip: byte-level slicing could produce invalid UTF-8.
 			btnText = textutil.TruncateRunesNoEllipsis(btnText, cardButtonTextMaxRunes)
-			a := action{Tag: "button", Type: "default"}
-			a.Text.Tag = "plain_text"
-			a.Text.Content = btnText
+			btn := button{Tag: "button", Type: "default"}
+			btn.Text.Tag = "plain_text"
+			btn.Text.Content = btnText
 			// chat_type lets the WebSocket card path (whose callback lacks it)
 			// route back to the same session key.
-			a.Value = platform.NewAskAnswerPayload(card, item, opt)
-			acts = append(acts, a)
+			btn.Behaviors[0] = behavior{Type: "callback", Value: platform.NewAskAnswerPayload(card, item, opt)}
+			elements = append(elements, btn)
 		}
-		elements = append(elements, actionModule{Tag: "action", Layout: "flow", Actions: acts})
 	}
 
 	payload := map[string]any{
