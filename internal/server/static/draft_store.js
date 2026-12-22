@@ -84,6 +84,8 @@ export function adoptDrafts() {
     if (!sources.get(id.slice(0, at))?.adopt(id.slice(at + 1), now)) continue;
     if (now) synced.set(id, stored[id]);
     else synced.delete(id);
+    if (stored[id]?.maybe) maybes.set(id, now);
+    else maybes.delete(id);
   }
 }
 

@@ -89,6 +89,18 @@ test('another tab\'s save: what it sent or edited follows, but not over this pag
   assert.deepEqual(stored(), { 'chat edited': 'e2', 'chat mine': 'm, edited here', 'chat shown': 'o2', 'chat fresh': 'f' });
 });
 
+test('a draft taken over from another tab keeps its mark', async () => {
+  const a = await open({ k: 'x' });
+  a.m.noteMaybe('chat', 'k', 'x');
+  const b = await open();
+  a.m.saveDrafts();
+  b.m.adoptDrafts();
+  b.box.other = 'y';
+  b.m.saveDrafts();
+  const c = await open();
+  assert.equal(c.m.takeMaybe('chat', 'k', 'x'), true);
+});
+
 test('old drafts are dropped, and only the newest 30 are kept', async () => {
   const a = await open({ old: 'x' });
   a.m.saveDrafts();
