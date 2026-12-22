@@ -36,9 +36,15 @@ const (
 	// short expiry, keeping singleflight effective against refresh storms.
 	minTokenCacheDuration = 30 * time.Second
 
-	// tokenFailCooldown bounds how long a failed token refresh is cached: 5s
-	// balances operator-visible recovery with upstream rate protection.
+	// tokenFailCooldown bounds how long a token refresh Feishu refused with an
+	// error code (bad app_id or app_secret) is cached: 5s balances
+	// operator-visible recovery with upstream rate protection.
 	tokenFailCooldown = 5 * time.Second
+
+	// tokenBlipCooldown is the same bound for a refresh that got no answer from
+	// Feishu (transport error, 5xx, unreadable body). It stays below
+	// ReplyWithRetry's shortest backoff (375ms), so every retry refreshes again.
+	tokenBlipCooldown = 300 * time.Millisecond
 
 	// maxEventIDLen caps inbound event_id before it lands in the dedup map.
 	maxEventIDLen = 256
@@ -160,8 +166,8 @@ type Feishu struct {
 	botInfoSF singleflight.Group
 
 	// Token refresh circuit breaker: a failed refresh is cached for
-	// tokenFailCooldown so every reply path does not re-hit open.feishu.cn
-	// (singleflight alone does not cache errors).
+	// tokenCooldown(tokenLastFailed) so every reply path does not re-hit
+	// open.feishu.cn (singleflight alone does not cache errors).
 	tokenLastFailAt time.Time
 	tokenLastFailed error
 
