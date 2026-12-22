@@ -132,7 +132,7 @@
   .pl-thing-title b{max-width:100%}
   .pl-thing-where{grid-column:1/-1;max-width:100%}
   .tt-sep,.tt-brief,.tt-sys,.tt-q{max-width:100%;padding:0 12px}
-  .pl-panel{position:fixed;inset:0;z-index:var(--nz-z-drawer);flex:none;border-left:0;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
+  .pl-panel{position:fixed;inset:var(--vv-top,0) 0 auto 0;height:var(--vv-height,100%);z-index:var(--nz-z-drawer);flex:none;border-left:0;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
   body.nz-split-open .pl-panel{display:none}
   /* 交给 alone, on one line: the input box keeps the width. */
   .btn-handoff{height:40px;padding:0 8px;font-size:var(--nz-fs-xs)}
@@ -172,8 +172,9 @@
   /* Main header: single-line flex, safe area top+sides */
   .main-header{gap:0;padding:max(8px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 8px max(12px,env(safe-area-inset-left));overflow:hidden}
   .main-header-content{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;overflow:hidden}
-  /* Input area: safe area bottom+sides padding */
-  .input-area{flex-shrink:0;padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right));padding-bottom:max(12px,env(safe-area-inset-bottom))}
+  /* Input area: safe area at the sides only. At the bottom .main keeps the
+     tab bar's room, home indicator included, and the keyboard covers both. */
+  .input-area{flex-shrink:0;padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right));padding-bottom:12px}
   /* Dismiss button always visible on touch screens */
   .session-card .btn-dismiss{opacity:1}
   /* Modal never wider than screen */
@@ -237,7 +238,14 @@
   .history-popover{min-width:0;max-width:calc(100vw - 32px);left:auto;right:0}
   .session-card[data-key]{touch-action:pan-y}
   .session-card.swiping{transition:none!important;user-select:none}
+  /* The iOS keyboard shrinks the visual viewport only: a sheet laid out on
+     the layout viewport would open behind it. */
+  .modal-overlay,.cmd-palette-overlay{top:var(--vv-top,0);height:var(--vv-height,100%);bottom:auto}
   .modal-overlay{align-items:flex-end}
+  .cmd-palette{max-height:calc(var(--vv-height,100vh) * .72)}
+  .history-sheet{bottom:var(--vv-bottom,0);max-height:calc(var(--vv-height,100vh) * .6)}
+  body.kbd-open .history-sheet{max-height:calc(var(--vv-height,100vh) * .9);padding-bottom:8px}
+  body.kbd-open .pl-panel{padding-bottom:0}
   .modal{width:100%;border-radius:var(--nz-radius-xl) 16px 0 0;padding-bottom:max(20px,env(safe-area-inset-bottom));animation:sheet-in .25s ease}
   .modal::before{content:'';display:block;width:36px;height:4px;background:var(--nz-text-faint);border-radius:2px;margin:0 auto 16px}
 }
@@ -266,7 +274,7 @@
      compact 36 footprint. */
   .hdr-btn{width:36px;height:36px}
   .modal h3{font-size:var(--nz-fs-base)}
-  .cmd-palette{width:100vw;max-height:88vh;border-radius:14px 14px 0 0}
+  .cmd-palette{width:100vw;max-height:calc(var(--vv-height,100vh) * .88);border-radius:14px 14px 0 0}
   .cmd-palette-overlay{padding-top:0;align-items:flex-end}
 }
 

@@ -617,8 +617,10 @@
   .modal .modal-btns{flex-shrink:0;background:var(--nz-bg-1);padding-top:8px;margin-top:8px;border-top:1px solid var(--nz-bg-2)}
   /* Hit-area boost inside modal on mobile */
   .proj-pick li{min-height:48px}
-  /* Keep trailing space above iOS home indicator while keyboard open */
-  body.kbd-open .modal{max-height:calc(100dvh - 16px)}
+  /* The keyboard covers the home indicator: no room kept for it. */
+  body.kbd-open .modal{max-height:calc(var(--vv-height,100dvh) - 16px)}
+  body.kbd-open .modal:not(.cron-modal){padding-bottom:20px}
+  body.kbd-open .modal.cron-modal .modal-btns{padding-bottom:12px}
 }
 
 /* Keyboard cheatsheet — opened via "?" when no input is focused. Reuses
