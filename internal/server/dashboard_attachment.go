@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/naozhi/naozhi/internal/dashboard/httputil"
 	dashproject "github.com/naozhi/naozhi/internal/dashboard/project"
 	"github.com/naozhi/naozhi/internal/datadir"
 	"github.com/naozhi/naozhi/internal/sessionkey"
@@ -244,7 +245,7 @@ func (h *SendHandler) handleAttachment(w http.ResponseWriter, r *http.Request) {
 	// formats (e.g. a future .svg) that slip past the ext check.
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox; img-src 'self' data:")
 
-	http.ServeContent(w, r, filepath.Base(resolved), info.ModTime(), f)
+	http.ServeContent(httputil.DownloadWriter(w), r, filepath.Base(resolved), info.ModTime(), f)
 }
 
 // toolImageDirPrefix is the state-root-relative prefix of a tool-returned

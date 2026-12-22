@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -16,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/naozhi/naozhi/internal/meeting"
+	"github.com/naozhi/naozhi/internal/node"
 	"github.com/naozhi/naozhi/internal/platform"
 	"github.com/naozhi/naozhi/internal/project"
 	"github.com/naozhi/naozhi/internal/session"
@@ -28,6 +31,10 @@ const (
 	slowWriteTimeout = 1500 * time.Millisecond
 	slowTransfer     = 2500 * time.Millisecond
 	slowToken        = "slow-transfer-token"
+
+	// slowSockBuf is small next to a slow download, and holds two loopback
+	// segments so the transfer is paced by the reader, not by TCP timers.
+	slowSockBuf = 128 << 10
 )
 
 type echoTranscriber struct{}
@@ -36,9 +43,22 @@ func (echoTranscriber) Transcribe(context.Context, []byte, string) (string, erro
 	return "transcribed", nil
 }
 
+// smallBufListener gives accepted connections a fixed send buffer, so a
+// slow reader holds up the server's writes instead of draining kernel buffers.
+type smallBufListener struct{ net.Listener }
+
+func (l smallBufListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err == nil {
+		_ = c.(*net.TCPConn).SetWriteBuffer(slowSockBuf)
+	}
+	return c, err
+}
+
 // startSlowTransferServer serves the full route table behind Start's
 // middleware chain on a real listener with short timeouts, and returns its
-// address and the directory of the one project, "proj".
+// address and the directory of the one project, "proj". Node "self" is the
+// server itself, reached over HTTP.
 func startSlowTransferServer(t *testing.T) (addr, projDir string) {
 	t.Helper()
 	root := t.TempDir()
@@ -53,8 +73,13 @@ func startSlowTransferServer(t *testing.T) (addr, projDir string) {
 	if err := mgr.Scan(); err != nil {
 		t.Fatal(err)
 	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr = ln.Addr().String()
 	router := session.NewRouter(session.RouterConfig{Workspace: root})
-	router.SetWorkspace("dash:direct:alice", root)
+	router.SetWorkspace("dash:direct:alice", projDir)
 	s := NewWithOptions(ServerOptions{
 		Addr:           ":0",
 		Router:         router,
@@ -63,19 +88,19 @@ func startSlowTransferServer(t *testing.T) (addr, projDir string) {
 		DashboardToken: slowToken,
 		ProjectManager: mgr,
 		Transcriber:    echoTranscriber{},
+		Meetings:       meeting.New(meeting.Config{Root: filepath.Join(root, ".meetings")}),
+		Remote: RemoteOptions{Nodes: map[string]node.Conn{
+			"self": node.NewHTTPClient("self", "http://"+addr, slowToken, "self"),
+		}},
 	})
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
 	srv := &http.Server{
 		Handler:      withTraceID(gzipMiddleware(s.mux)),
 		ReadTimeout:  slowReadTimeout,
 		WriteTimeout: slowWriteTimeout,
 	}
-	go func() { _ = srv.Serve(ln) }()
+	go func() { _ = srv.Serve(smallBufListener{ln}) }()
 	t.Cleanup(func() { _ = srv.Close() })
-	return ln.Addr().String(), projDir
+	return addr, projDir
 }
 
 // drip yields data in ten slices spread over slowTransfer.
@@ -197,6 +222,118 @@ func TestSlowUpload_AnonymousKeepsServerTimeout(t *testing.T) {
 				t.Fatalf("response = %.80q, want 401", got)
 			}
 		})
+	}
+}
+
+// TestSlowDownload_OutlastsServerTimeouts: a client that keeps reading gets
+// the whole body, however long past the server-wide WriteTimeout it takes, on
+// every route that streams a file and with either response writer.
+func TestSlowDownload_OutlastsServerTimeouts(t *testing.T) {
+	t.Parallel()
+	addr, projDir := startSlowTransferServer(t)
+	big := append([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\r"), bytes.Repeat([]byte("0123456789abcdef"), 256<<10)...)
+	const rel = ".naozhi/attachments/2026-05-07/big.png"
+	mt, err := (&meeting.Store{Root: filepath.Join(filepath.Dir(projDir), ".meetings")}).Create(meeting.Meeting{Started: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{
+		filepath.Join(projDir, "big.png"),
+		filepath.Join(projDir, filepath.FromSlash(rel)),
+		filepath.Join(filepath.Dir(projDir), ".meetings", mt.ID, "audio", "mic.m4a"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, big, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(projDir, "index.html"), []byte("<!doctype html><p>hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	client := &http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, network, a string) (net.Conn, error) {
+			c, err := (&net.Dialer{}).DialContext(ctx, network, a)
+			if err == nil {
+				_ = c.(*net.TCPConn).SetReadBuffer(slowSockBuf)
+			}
+			return c, err
+		},
+	}}
+	do := func(t *testing.T, method, path, body string, hdr map[string]string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(method, "http://"+addr+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+slowToken)
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { resp.Body.Close() })
+		return resp
+	}
+
+	var link struct {
+		URL string `json:"url"`
+	}
+	linkResp := do(t, http.MethodPost, "/api/preview", `{"project":"proj","path":"index.html"}`, nil)
+	if err := json.NewDecoder(linkResp.Body).Decode(&link); err != nil || !strings.HasSuffix(link.URL, "/index.html") {
+		t.Fatalf("preview link %q: %v", link.URL, err)
+	}
+
+	const from = 100_000
+	ranged := map[string]string{"Range": fmt.Sprintf("bytes=%d-", from)}
+	for _, tc := range []struct {
+		name, path string
+		hdr        map[string]string
+		status     int
+		want       []byte
+	}{
+		{name: "download", path: "/api/projects/file?project=proj&path=big.png&mode=download", status: http.StatusOK, want: big},
+		{name: "download_range", path: "/api/projects/file?project=proj&path=big.png&mode=download", hdr: ranged,
+			status: http.StatusPartialContent, want: big[from:]},
+		{name: "raw", path: "/api/projects/file?project=proj&path=big.png&mode=raw", status: http.StatusOK, want: big},
+		{name: "remote_node", path: "/api/projects/file?node=self&project=proj&path=big.png&mode=download", status: http.StatusOK, want: big},
+		{name: "attachment", path: "/api/sessions/attachment?key=dash:direct:alice:general&path=" + rel, status: http.StatusOK, want: big},
+		{name: "preview_asset", path: strings.TrimSuffix(link.URL, "index.html") + "big.png",
+			hdr: map[string]string{"Sec-Fetch-Dest": "image"}, status: http.StatusOK, want: big},
+		{name: "meeting_audio", path: "/api/meetings/" + mt.ID + "/audio/mic", status: http.StatusOK, want: big},
+	} {
+		for _, enc := range []string{"gzip", "identity"} {
+			t.Run(tc.name+"/"+enc, func(t *testing.T) {
+				t.Parallel()
+				hdr := map[string]string{"Accept-Encoding": enc}
+				for k, v := range tc.hdr {
+					hdr[k] = v
+				}
+				resp := do(t, http.MethodGet, tc.path, "", hdr)
+				if resp.StatusCode != tc.status || resp.ContentLength != int64(len(tc.want)) {
+					t.Fatalf("status = %d, length %d; want %d, %d", resp.StatusCode, resp.ContentLength, tc.status, len(tc.want))
+				}
+				var got bytes.Buffer
+				for {
+					_, err := io.CopyN(&got, resp.Body, int64(len(tc.want)/10+1))
+					if err == io.EOF {
+						break
+					}
+					if err != nil {
+						t.Fatalf("cut after %d of %d bytes: %v", got.Len(), len(tc.want), err)
+					}
+					time.Sleep(slowTransfer / 9)
+				}
+				if !bytes.Equal(got.Bytes(), tc.want) {
+					t.Fatalf("got %d bytes, want %d identical ones", got.Len(), len(tc.want))
+				}
+			})
+		}
 	}
 }
 
