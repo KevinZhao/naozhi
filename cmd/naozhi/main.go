@@ -98,6 +98,7 @@ func main() {
 		os.Exit(1)
 	}
 
+	useConfiguredTimezone(cfg)
 	logLevel := setupLogging(cfg)
 	configFP := server.NewConfigFingerprint(cfg.Fingerprint.SHA256, cfg.Fingerprint.LoadedAt)
 	reloader := newConfigReloader(absConfigPath(*configPath), cfg, logLevel, configFP)

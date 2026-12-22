@@ -208,7 +208,9 @@ func (j *Journal) Read(since, until time.Time) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	first := since.In(j.loc).Format(monthLayout)
+	// A day early: entries written before the time zone was changed may sit in
+	// the month before the one they fall in now.
+	first := since.In(j.loc).AddDate(0, 0, -1).Format(monthLayout)
 	last := until.In(j.loc).Format(monthLayout)
 	var out []Entry
 	for _, m := range months {

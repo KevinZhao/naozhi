@@ -33,6 +33,8 @@ func ProcStartTime(pid int) (uint64, error) {
 	if s == "" {
 		return 0, fmt.Errorf("ps returned empty lstart for pid %d", pid)
 	}
+	// Compared only with other values of this function, so cron.timezone moving
+	// time.Local away from the zone ps prints in does no harm.
 	// Darwin ps prints lstart in local time with no zone suffix; parsing as
 	// UTC would shift the start-time identity by the UTC offset and break
 	// stale-shim detection after TZ-sensitive restarts.
