@@ -6,6 +6,8 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -98,7 +100,8 @@ func recentSessionsUnder(ctx context.Context, root, claudeDir string, limit int,
 		return nil
 	}
 
-	cutoff := time.Now().Add(-maxAge).UnixMilli()
+	started := time.Now()
+	cutoff := started.Add(-maxAge).UnixMilli()
 
 	all := make([]RecentSession, 0, len(entries))
 	jsonlPaths := make(map[string]string, len(entries))
@@ -117,12 +120,13 @@ func recentSessionsUnder(ctx context.Context, root, claudeDir string, limit int,
 		dirName := e.Name()
 
 		projDir := filepath.Join(projectsDir, dirName)
-		// Both session sources below take LastActive from this same cached
-		// jsonl list and drop anything older than cutoff, so a directory with
-		// no recent jsonl contributes nothing. Skip it before resolving: most
-		// stale directories name a deleted worktree or temp dir, whose failed
-		// resolution (not cached, #1994) is a full bounded DFS every scan.
-		if !hasJSONLSince(projDir, cutoff) {
+		// Both session sources below take LastActive from this listing and drop
+		// anything older than cutoff, so a directory with no recent jsonl
+		// contributes nothing. Skip it before resolving: most stale directories
+		// name a deleted worktree or temp dir, whose failed resolution (not
+		// cached, #1994) is a full bounded DFS every scan.
+		files := listJSONLFiles(projDir)
+		if !hasJSONLSince(files, cutoff) {
 			continue
 		}
 		workspace, idx := resolveWorkspaceWithIndex(projDir, dirName, root)
@@ -146,7 +150,7 @@ func recentSessionsUnder(ctx context.Context, root, claudeDir string, limit int,
 
 		// Try sessions-index.json first (has prompt/summary inline)
 		if idx != nil {
-			if sessions := recentFromParsedIndex(idx, projDir, workspace, excludeSessionIDs); len(sessions) > 0 {
+			if sessions := recentFromParsedIndex(idx, files, workspace, excludeSessionIDs); len(sessions) > 0 {
 				for _, rs := range sessions {
 					if rs.LastActive < cutoff {
 						continue
@@ -161,7 +165,7 @@ func recentSessionsUnder(ctx context.Context, root, claudeDir string, limit int,
 			}
 		}
 
-		for _, rs := range recentFromJSONLFiles(projDir, workspace, excludeSessionIDs) {
+		for _, rs := range recentFromJSONLFiles(files, workspace, excludeSessionIDs) {
 			if rs.LastActive < cutoff {
 				continue
 			}
@@ -188,7 +192,7 @@ func recentSessionsUnder(ctx context.Context, root, claudeDir string, limit int,
 		if limit > 0 && len(result) >= limit {
 			break
 		}
-		// extractFirstPrompt opens+reads a JSONL per result; honour
+		// A prompt not memoised yet costs a JSONL read; honour
 		// cancellation here too so a slow FS cannot pin the leader (#2134).
 		// Cancellation stops the reads, not the result: the sessions the walk
 		// already found are still returned, just without a prompt (#3141).
@@ -201,77 +205,28 @@ func recentSessionsUnder(ctx context.Context, root, claudeDir string, limit int,
 		}
 		path := jsonlPaths[all[i].SessionID]
 		if extracting && all[i].LastPrompt == "" && all[i].Summary == "" && path != "" {
-			all[i].LastPrompt = extractFirstPrompt(path)
+			all[i].LastPrompt = firstPrompts.get(path)
 		}
 		result = append(result, all[i])
+	}
+	// A scan cut short did not look at every session it would return.
+	if ctx.Err() == nil {
+		firstPrompts.trim(started)
 	}
 	return result
 }
 
-// jsonlFileInfo holds cached metadata for a single .jsonl file.
+// jsonlFileInfo is the listing metadata of a single .jsonl file.
 type jsonlFileInfo struct {
 	sessionID string
 	mtime     int64 // unix ms
 }
 
-// dirFilesCacheEntry stores cached .jsonl metadata for a project directory;
-// byID is derived once at fill time so recentFromParsedIndex (called per
-// sidebar refresh) does not rebuild it. Both share the dirMtime lifetime.
-type dirFilesCacheEntry struct {
-	dirMtime int64 // directory mtime in UnixNano (changes on file add/remove)
-	files    []jsonlFileInfo
-	byID     map[string]int64 // sessionID → mtime; nil iff len(files)==0
-}
-
-// dirFilesCache caches per-directory .jsonl metadata, invalidated when the
-// directory mtime changes (file add/remove). Appends to individual files do
-// NOT invalidate it, which is acceptable for the 7-day history sidebar.
-var dirFilesCache sync.Map // projDir → *dirFilesCacheEntry
-
-// cachedJSONLFileInfo returns .jsonl file metadata for a project directory,
-// using a cache validated by the directory's own mtime.
-func cachedJSONLFileInfo(projDir string) []jsonlFileInfo {
-	if entry := loadCachedDirEntry(projDir); entry != nil {
-		return entry.files
-	}
-	return nil
-}
-
-// hasJSONLSince reports whether projDir holds a .jsonl whose mtime (unix ms)
-// is at or after cutoff, using the same cache as cachedJSONLFileInfo.
-func hasJSONLSince(projDir string, cutoff int64) bool {
-	for _, f := range cachedJSONLFileInfo(projDir) {
-		if f.mtime >= cutoff {
-			return true
-		}
-	}
-	return false
-}
-
-// cachedJSONLByID returns the sessionID→mtime map for a project directory from
-// the same mtime-validated cache as cachedJSONLFileInfo. Read-only for callers.
-func cachedJSONLByID(projDir string) map[string]int64 {
-	if entry := loadCachedDirEntry(projDir); entry != nil {
-		return entry.byID
-	}
-	return nil
-}
-
-// loadCachedDirEntry returns the cached entry for projDir, refilling on a
-// miss / stale dirMtime so both accessors share one scan per directory state.
-func loadCachedDirEntry(projDir string) *dirFilesCacheEntry {
-	dirInfo, err := os.Stat(projDir)
-	if err != nil {
-		return nil
-	}
-	dirMtime := dirInfo.ModTime().UnixNano()
-
-	if v, ok := dirFilesCache.Load(projDir); ok {
-		if entry := v.(*dirFilesCacheEntry); entry.dirMtime == dirMtime {
-			return entry
-		}
-	}
-
+// listJSONLFiles lists the non-empty .jsonl files of a project directory in
+// name order. It reads the directory on every call: an append moves a file's
+// mtime but not the directory's, and two creates can share one directory mtime,
+// so the directory's mtime cannot validate an older listing.
+func listJSONLFiles(projDir string) []jsonlFileInfo {
 	dirEntries, err := os.ReadDir(projDir)
 	if err != nil {
 		return nil
@@ -291,24 +246,24 @@ func loadCachedDirEntry(projDir string) *dirFilesCacheEntry {
 			mtime:     info.ModTime().UnixMilli(),
 		})
 	}
-
-	var byID map[string]int64
-	if len(files) > 0 {
-		byID = make(map[string]int64, len(files))
-		for _, f := range files {
-			byID[f.sessionID] = f.mtime
-		}
-	}
-	entry := &dirFilesCacheEntry{dirMtime: dirMtime, files: files, byID: byID}
-	dirFilesCache.Store(projDir, entry)
-	return entry
+	return files
 }
 
-// recentFromJSONLFiles scans a project directory for .jsonl files and collects
-// session metadata (ID, mtime, workspace). Prompt extraction is deferred to the
-// caller to avoid reading files that won't make the top-N cut.
-func recentFromJSONLFiles(projDir, workspace string, exclude map[string]bool) []RecentSession {
-	files := cachedJSONLFileInfo(projDir)
+// hasJSONLSince reports whether files holds one whose mtime (unix ms) is at or
+// after cutoff.
+func hasJSONLSince(files []jsonlFileInfo, cutoff int64) bool {
+	for _, f := range files {
+		if f.mtime >= cutoff {
+			return true
+		}
+	}
+	return false
+}
+
+// recentFromJSONLFiles collects session metadata (ID, mtime, workspace) from a
+// project directory's listing. Prompt extraction is deferred to the caller to
+// avoid reading files that won't make the top-N cut.
+func recentFromJSONLFiles(files []jsonlFileInfo, workspace string, exclude map[string]bool) []RecentSession {
 	var out []RecentSession
 	for _, f := range files {
 		if !claudefs.IsValidSessionID(f.sessionID) || exclude[f.sessionID] {
@@ -331,11 +286,12 @@ const firstPromptScanBudget = 512 * 1024
 
 // extractFirstPrompt reads the first user message from a JSONL file, scanning
 // at most firstPromptScanBudget bytes and skipping (not aborting on) a leading
-// oversized inline-image line via history.ReadJSONLLine.
-func extractFirstPrompt(path string) string {
+// oversized inline-image line via history.ReadJSONLLine. A transcript with no
+// prompt in that range yields "" and no error; err means it could not be read.
+func extractFirstPrompt(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	defer f.Close()
 
@@ -350,12 +306,15 @@ func extractFirstPrompt(path string) string {
 			var hl claudefs.Line
 			if json.Unmarshal(line, &hl) == nil && hl.Type == "user" {
 				if text := extractUserText(hl.Message); text != "" {
-					return SanitizePromptForTransport(textutil.TruncateRunes(text, 120))
+					return SanitizePromptForTransport(textutil.TruncateRunes(text, 120)), nil
 				}
 			}
 		}
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			return "", rerr
+		}
 		if rerr != nil || scanned > firstPromptScanBudget {
-			return ""
+			return "", nil
 		}
 	}
 }
@@ -438,9 +397,13 @@ func resolveWorkspaceWithIndex(projDir, dirName, root string) (string, *sessions
 }
 
 // recentFromParsedIndex extracts sessions from an already-parsed sessions
-// index using the cached sessionID→mtime map (O(1) per index entry).
-func recentFromParsedIndex(idx *sessionsIndex, projDir, workspace string, exclude map[string]bool) []RecentSession {
-	jsonlMtimes := cachedJSONLByID(projDir)
+// index; files is the project directory's listing, and an entry without a file
+// in it yields nothing.
+func recentFromParsedIndex(idx *sessionsIndex, files []jsonlFileInfo, workspace string, exclude map[string]bool) []RecentSession {
+	jsonlMtimes := make(map[string]int64, len(files))
+	for _, f := range files {
+		jsonlMtimes[f.sessionID] = f.mtime
+	}
 
 	var out []RecentSession
 	for _, entry := range idx.Entries {

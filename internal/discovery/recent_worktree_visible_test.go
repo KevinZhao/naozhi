@@ -98,8 +98,6 @@ func TestRecentSessions_IncludesWorktreeSession(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(projDir, sid+".jsonl"), []byte(line), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	dirFilesCache.Delete(projDir)
-	t.Cleanup(func() { dirFilesCache.Delete(projDir) })
 
 	got := recentSessionsUnder(context.Background(), root, claudeDir, 10, 365*24*time.Hour, nil, nil)
 	for _, s := range got {
@@ -165,8 +163,6 @@ func TestRecentSessions_StillSkipsToolHiddenDirs(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(projDir, sid+".jsonl"), []byte("data\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			dirFilesCache.Delete(projDir)
-			t.Cleanup(func() { dirFilesCache.Delete(projDir) })
 
 			for _, s := range recentSessionsUnder(context.Background(), root, claudeDir, 50, 365*24*time.Hour, nil, nil) {
 				if s.SessionID == sid {
@@ -267,8 +263,6 @@ func TestRecentSessions_RelativeHiddenWorkspaceStillSkipped(t *testing.T) {
 		OriginalPath: rel,
 		Entries:      []sessionsIndexEntry{{SessionID: sid, Summary: "tool internal"}},
 	})
-	dirFilesCache.Delete(projDir)
-	t.Cleanup(func() { dirFilesCache.Delete(projDir) })
 
 	for _, s := range recentSessionsUnder(context.Background(), root, claudeDir, 50, 365*24*time.Hour, nil, nil) {
 		if s.SessionID == sid {
