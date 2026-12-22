@@ -229,7 +229,7 @@ func (f *Feishu) EditMessage(ctx context.Context, msgID string, text string) err
 	}
 	if result.Code != 0 {
 		// Structured so errors.As-based token refresh works on the edit path too.
-		return &APIError{Code: result.Code, Msg: result.Msg, Op: "edit"}
+		return f.maybeInvalidateOnTokenError(&APIError{Code: result.Code, Msg: result.Msg, Op: "edit"})
 	}
 	return nil
 }

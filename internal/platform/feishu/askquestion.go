@@ -43,7 +43,8 @@ func (f *Feishu) SendQuestionCard(ctx context.Context, chatID string, card platf
 		return "", fmt.Errorf("get access token: %w", err)
 	}
 
-	return f.postMessage(ctx, token, chatID, card.ThreadID, "interactive", string(body))
+	id, err := f.postMessage(ctx, token, chatID, card.ThreadID, "interactive", string(body))
+	return id, f.maybeInvalidateOnTokenError(err)
 }
 
 // buildMultiQuestionMarkdownCardJSON renders a read-only card listing every

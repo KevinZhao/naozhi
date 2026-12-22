@@ -124,7 +124,9 @@ func (f *Feishu) getAccessToken(_ context.Context) (string, error) {
 
 		f.tokenMu.Lock()
 		f.accessToken = result.TenantAccessToken
-		f.tokenExpiry = time.Now().Add(ttl)
+		// Round(0) drops the monotonic reading, so the expiry is compared on the
+		// wall clock: the monotonic one stops while the machine is suspended.
+		f.tokenExpiry = time.Now().Round(0).Add(ttl)
 		// Clear the circuit breaker on success.
 		f.tokenLastFailed = nil
 		f.tokenLastFailAt = time.Time{}

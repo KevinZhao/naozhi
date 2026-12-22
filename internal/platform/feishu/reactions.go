@@ -72,8 +72,7 @@ func (f *Feishu) AddReaction(ctx context.Context, messageID string, r platform.R
 		return fmt.Errorf("decode reaction response: %w", err)
 	}
 	if result.Code != 0 {
-		// %q escapes bidi/C1/newline in the upstream msg.
-		return fmt.Errorf("feishu reaction api: code=%d msg=%q", result.Code, result.Msg)
+		return f.maybeInvalidateOnTokenError(&APIError{Code: result.Code, Msg: result.Msg, Op: "add_reaction"})
 	}
 	if result.Data.ReactionID != "" {
 		// Expiry lets cleanupReactionsTick GC entries that never see RemoveReaction.
@@ -136,7 +135,7 @@ func (f *Feishu) RemoveReaction(ctx context.Context, messageID string, r platfor
 		return fmt.Errorf("decode delete reaction response: %w", err)
 	}
 	if result.Code != 0 {
-		return fmt.Errorf("feishu delete reaction api: code=%d msg=%q", result.Code, result.Msg)
+		return f.maybeInvalidateOnTokenError(&APIError{Code: result.Code, Msg: result.Msg, Op: "remove_reaction"})
 	}
 	f.reactionIDs.Delete(cacheKey)
 	return nil
