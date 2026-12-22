@@ -177,3 +177,216 @@ test('after disconnect()+connect(), the old socket\'s late close leaves the new 
     if (wsm.reconnectTimer) clearTimeout(wsm.reconnectTimer);
   }
 });
+
+// --- liveness: check / wake / settled ---
+
+const CLOCK = { apis: ['Date', 'setTimeout', 'setInterval'], now: 100000 };
+const last = () => sockets[sockets.length - 1];
+const pings = (ws) => ws.sent.filter((m) => m.type === 'ping').length;
+const reply = (ws, msg) => ws.onmessage({ data: JSON.stringify(msg) });
+
+// clocked runs fn on a fresh wsm under a fake clock; up() dials it through to
+// CONNECTED. The page's own console.warn on a redial is expected here.
+async function clocked(fn) {
+  const { wsm, WS_STATES } = await fresh();
+  mock.timers.enable(CLOCK);
+  const warn = mock.method(console, 'warn', () => {});
+  const up = () => {
+    wsm.connect();
+    const ws = last();
+    ws.readyState = FakeSocket.OPEN;
+    ws.onopen();
+    reply(ws, { type: 'auth_ok' });
+    assert.equal(wsm.state, WS_STATES.CONNECTED);
+    return ws;
+  };
+  try {
+    await fn({ wsm, WS_STATES, up, tick: (ms) => mock.timers.tick(ms) });
+  } finally {
+    wsm.disconnect();
+    warn.mock.restore();
+    mock.timers.reset();
+  }
+}
+const resolved = async (p) => {
+  let done = false;
+  p.then(() => { done = true; });
+  await Promise.resolve(); await Promise.resolve();
+  return done;
+};
+
+test('wake: any frame within the deadline keeps the socket, even one answering only the second ping', async () => {
+  await clocked(async ({ wsm, up, tick }) => {
+    const ws = up();
+    wsm.wake();
+    assert.equal(pings(ws), 1);
+    tick(2000);
+    assert.equal(pings(ws), 2, 'the first may have been dropped by the send limiter');
+    reply(ws, { type: 'event', key: 'k' });
+    tick(20000);
+    assert.equal(wsm.conn, ws);
+    assert.equal(ws.closed, false);
+  });
+});
+
+test('wake: a silent socket is replaced at once, and its late events touch nothing', async () => {
+  await clocked(async ({ wsm, WS_STATES, up, tick }) => {
+    const ws = up();
+    const states = [];
+    wsm.onStateChange((s) => states.push(s));
+    wsm.wake();
+    tick(3999);
+    assert.equal(wsm.conn, ws);
+    tick(1);
+    assert.equal(ws.closed, true);
+    assert.notEqual(last(), ws);
+    assert.equal(wsm.conn, last());
+    assert.deepEqual(states, [WS_STATES.DISCONNECTED, WS_STATES.CONNECTING]);
+    ws.onclose();
+    assert.equal(wsm.state, WS_STATES.CONNECTING);
+    assert.equal(wsm.reconnectTimer, null);
+  });
+});
+
+test('the periodic ping replaces a socket that stops answering', async () => {
+  await clocked(async ({ wsm, up, tick }) => {
+    const ws = up();
+    tick(30000);
+    assert.equal(pings(ws), 1);
+    reply(ws, { type: 'pong' });
+    tick(30000);
+    assert.equal(wsm.conn, ws, 'answered: kept');
+    tick(10000);
+    assert.notEqual(wsm.conn, ws, 'silent: replaced');
+  });
+});
+
+test('a deadline that fires late, after a suspension, checks again instead of redialing', async () => {
+  await clocked(async ({ wsm, up, tick }) => {
+    const ws = up();
+    wsm.wake();
+    const waiting = wsm.settled();
+    // The page was frozen past the deadline: the clock is far ahead when the timer runs.
+    const real = Date.now;
+    Date.now = () => real() + 60000;
+    try { tick(4000); } finally { Date.now = real; }
+    assert.equal(wsm.conn, ws);
+    assert.equal(await resolved(waiting), false, 'still no verdict');
+    reply(ws, { type: 'pong' });
+    assert.equal(await resolved(waiting), true);
+    tick(10000);
+    assert.equal(wsm.conn, ws);
+  });
+});
+
+test('a dial that hangs, before or after it opens, is given up and retried by the backoff', async () => {
+  await clocked(async ({ wsm, WS_STATES, tick }) => {
+    for (const opens of [false, true]) {
+      wsm.disconnect();
+      wsm.backoff = 2000;
+      wsm.connect();
+      const ws = last();
+      if (opens) { ws.readyState = FakeSocket.OPEN; ws.onopen(); }
+      tick(10000);
+      assert.equal(ws.closed, true);
+      assert.equal(wsm.state, WS_STATES.DISCONNECTED);
+      assert.equal(last(), ws, 'no tight redial loop');
+      tick(2500); // the backoff plus the largest jitter
+      assert.notEqual(last(), ws);
+    }
+  });
+});
+
+test('wake dials at once during a backoff, replaces an old dial, leaves a fresh one and a lockout alone', async () => {
+  await clocked(async ({ wsm, up, tick }) => {
+    const ws = up();
+    wsm.backoff = 30000;
+    ws.readyState = 3;
+    ws.onclose();
+    assert.notEqual(wsm.reconnectTimer, null);
+    wsm.wake();
+    const second = last();
+    assert.notEqual(second, ws);
+    assert.equal(wsm.reconnectTimer, null);
+    assert.equal(wsm.backoff, 1000);
+    tick(1000);
+    wsm.wake();
+    assert.equal(last(), second, 'a dial 1s old goes on');
+    tick(2500);
+    wsm.wake();
+    assert.notEqual(last(), second, 'a dial over 3s old is replaced');
+    assert.equal(second.closed, true);
+
+    const third = last();
+    wsm._authBlockUntil = Date.now() + 60000;
+    tick(5000);
+    wsm.wake();
+    assert.equal(last(), third, 'no dial inside the lockout');
+  });
+});
+
+test('wake before the first dial, or after disconnect(), does nothing', async () => {
+  await clocked(async ({ wsm }) => {
+    const n = sockets.length;
+    wsm.wake();
+    assert.equal(sockets.length, n);
+  });
+});
+
+test('rest: a send waiting for the check finds no socket to write to; one is dialed again', async () => {
+  await clocked(async ({ wsm, up, tick }) => {
+    const ws = up();
+    wsm.wake();
+    const sent = wsm.settled().then(() => wsm.isConnected() || wsm.send({ type: 'send' }));
+    wsm.rest();
+    assert.equal(await sent, false);
+    assert.equal(ws.sent.some((m) => m.type === 'send'), false);
+    tick(1500);
+    assert.notEqual(wsm.conn, ws);
+    assert.ok(wsm.conn);
+  });
+});
+
+test('rest keeps a socket nothing waits on, without pings, and leaves a dial its deadline', async () => {
+  await clocked(async ({ wsm, up, tick }) => {
+    const ws = up();
+    wsm.wake();
+    wsm.rest();
+    const n = pings(ws);
+    tick(120000);
+    assert.equal(wsm.conn, ws);
+    assert.equal(pings(ws), n);
+    ws.readyState = 3; // CLOSED
+    ws.onclose();
+    tick(1500);
+    const dial = last();
+    assert.notEqual(dial, ws);
+    wsm.rest();
+    wsm.wake();
+    tick(10000);
+    tick(3000);
+    assert.notEqual(last(), dial, 'the hung dial was given up');
+  });
+});
+
+test('settled resolves at once with no waking check, and on every end of one', async () => {
+  await clocked(async ({ wsm, up, tick }) => {
+    const ends = {
+      frame: (ws) => reply(ws, { type: 'pong' }),
+      abandoned: () => tick(4000),
+      closed: (ws) => ws.onclose(),
+      disconnected: () => wsm.disconnect(),
+      hidden: () => wsm.rest(),
+    };
+    for (const [name, end] of Object.entries(ends)) {
+      wsm.disconnect();
+      const ws = up();
+      assert.equal(await resolved(wsm.settled()), true, name + ': nothing to wait for');
+      wsm.wake();
+      const p = wsm.settled();
+      assert.equal(await resolved(p), false, name + ': waits');
+      end(ws);
+      assert.equal(await resolved(p), true, name);
+    }
+  });
+});

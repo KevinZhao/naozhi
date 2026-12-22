@@ -509,22 +509,14 @@ function showNetworkError(action, err, duration) {
   showToast((action ? action + '失败：' : '') + '网络错误', 'error', duration);
 }
 
-// reconnectNow cancels any pending reconnect timer, resets the exponential
-// backoff so the next failure window starts tight again, and kicks an
-// immediate connect. Triggered by the #conn-status "重连" button
-// that surfaces after backoff has grown past 8s (see updateStatusBar).
-// Idempotent: double-click only results in one connect attempt because
-// wsm.connect short-circuits when the socket is already OPEN/CONNECTING.
+// reconnectNow redials without waiting out the backoff. Triggered by the
+// #conn-status "重连" button that surfaces after backoff has grown past 8s
+// (see updateStatusBar). A double-click dials once: wake leaves a fresh dial be.
 function reconnectNow() {
-  if (wsm.reconnectTimer) {
-    clearTimeout(wsm.reconnectTimer);
-    wsm.reconnectTimer = null;
-  }
-  wsm.backoff = 1000;
   // No toast: the #conn-status pill already flips to "正在重连" when
   // wsm.connect() sets CONNECTING, and the outage/reconnect button update
   // through updateStatusBar. A toast here was redundant with that signal.
-  wsm.connect();
+  wsm.wake();
 }
 
 // copyText writes text to the clipboard and resolves whether it worked:
