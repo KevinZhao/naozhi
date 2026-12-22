@@ -31,7 +31,7 @@ func newTestHubWithNodes(t testing.TB, nodes map[string]node.Conn) *Hub {
 		Router:    router,
 		Nodes:     newNodeRegistry(nodes),
 		DashToken: "tok",
-		CookieMAC: testCookieMAC("tok"),
+		Auth:      testAuth("tok"),
 	}, sendEngineOpts{})
 }
 

@@ -77,12 +77,6 @@ type Hub struct {
 type HubOptions struct {
 	Router    HubRouter
 	DashToken string
-	// CookieMAC is a static auth-cookie HMAC for tests without AuthHandlers.
-	CookieMAC string
-	// CookieMACFn, when non-nil, is preferred over CookieMAC so each WS
-	// upgrade reads the live auth.CookieMAC() and cookie rotation is not
-	// bypassed via WS (#1398).
-	CookieMACFn func() string
 	// Nodes is the Server-owned node registry. Nil (bare test Hubs) gets a
 	// private empty registry so every nodes access stays nil-safe.
 	Nodes *nodeRegistry
@@ -97,8 +91,9 @@ type HubOptions struct {
 	WSAuthLimiter    func(ip string) bool
 	WSAuthPeek       func(ip string) bool // reads WSAuthLimiter's bucket without spending it
 	WSUpgradeLimiter func(ip string) bool
-	// Auth, when non-nil, lets HandleUpgrade mint a per-browser nz_anon
-	// cookie in no-token mode so WS upload-owner derivation mirrors HTTP (#1326).
+	// Auth checks the login session of an upgrade's cookie and, without a
+	// dashboard token, mints the per-browser nz_anon cookie, so the WS upload
+	// owner is the HTTP one (#1326). Nil accepts no cookie.
 	Auth *auth.Handlers
 	// ParentCtx, when set, parents h.ctx so an application cancel tears down
 	// send/push goroutines even if Shutdown() is never called. Nil ⇒ Background.
@@ -159,6 +154,17 @@ func NewHub(opts HubOptions) *Hub {
 
 func (h *Hub) register(c *wsClient) {
 	h.subs.add(c)
+}
+
+// CloseOwner closes the connections of upload owner, a login session that
+// ended; their pumps unregister them.
+func (h *Hub) CloseOwner(owner string) {
+	for _, c := range h.subs.ownedBy(owner) {
+		if c.conn != nil {
+			_ = c.conn.Close()
+		}
+	}
+	h.admit.sendLimiters.Delete(owner)
 }
 
 func (h *Hub) unregister(c *wsClient) {

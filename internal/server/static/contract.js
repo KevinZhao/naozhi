@@ -39,6 +39,9 @@ export const NZ_CONTRACT = Object.freeze({
   },
   API: {
     access_profiles: '/api/access-profiles',
+    auth_devices: '/api/auth/devices',
+    auth_devices_revoke_others: '/api/auth/devices/revoke-others',
+    auth_devices_id: '/api/auth/devices/{id}',
     auth_login: '/api/auth/login',
     auth_noscript: '/api/auth/noscript',
     cc_assets: '/api/cc/assets',

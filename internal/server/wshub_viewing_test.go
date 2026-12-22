@@ -61,7 +61,7 @@ func TestWS_Viewing(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			sink := &fakeViewing{}
 			hub := newHubForTest(t, HubOptions{Router: session.NewRouter(session.RouterConfig{}), DashToken: "secret",
-				CookieMAC: testCookieMAC("secret"), Viewing: sink}, sendEngineOpts{})
+				Auth: testAuth("secret"), Viewing: sink}, sendEngineOpts{})
 			url, cleanup := startWSServer(t, hub)
 			defer cleanup()
 			conn := dialWS(t, url)

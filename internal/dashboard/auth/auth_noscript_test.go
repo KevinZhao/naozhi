@@ -23,7 +23,7 @@ func TestHandleLoginNoScript(t *testing.T) {
 
 	a := &Handlers{
 		DashboardToken: "secret",
-		cookieSecret:   []byte("cookie"),
+		Devices:        memStore(),
 		loginLimiter:   NewLoginLimiter(),
 	}
 

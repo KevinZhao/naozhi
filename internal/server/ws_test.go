@@ -1,9 +1,6 @@
 package server
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -15,6 +12,8 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/naozhi/naozhi/internal/cli/clievent"
+	"github.com/naozhi/naozhi/internal/dashboard/auth"
+	"github.com/naozhi/naozhi/internal/dashboard/auth/devices"
 	"github.com/naozhi/naozhi/internal/node"
 	"github.com/naozhi/naozhi/internal/session"
 	"github.com/naozhi/naozhi/internal/wsproto"
@@ -22,22 +21,29 @@ import (
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
-// testCookieSecret is a fixed HMAC key for deterministic test cookie values.
-var testCookieSecret = []byte("test-cookie-secret-key-for-hmac!")
-
-func testCookieMAC(token string) string {
+// testAuth is the auth of a hub under token, with a session store in memory.
+// Without a token it is nil: such a hub derives its owners from the IP.
+func testAuth(token string) *auth.Handlers {
 	if token == "" {
-		return ""
+		return nil
 	}
-	mac := hmac.New(sha256.New, testCookieSecret)
-	mac.Write([]byte(token))
-	return hex.EncodeToString(mac.Sum(nil))
+	return auth.New(token, devices.Open(devices.Config{Token: token}), false)
+}
+
+// signIn issues a login session of ah and returns its cookie value.
+func signIn(t testing.TB, ah *auth.Handlers) string {
+	t.Helper()
+	cookie, _, err := ah.Devices.Issue("test", false, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cookie
 }
 
 func newTestHub(t testing.TB, token string) (*Hub, *session.Router) {
 	t.Helper()
 	router := session.NewRouter(session.RouterConfig{})
-	hub := newHubForTest(t, HubOptions{Router: router, DashToken: token, CookieMAC: testCookieMAC(token)}, sendEngineOpts{})
+	hub := newHubForTest(t, HubOptions{Router: router, DashToken: token, Auth: testAuth(token)}, sendEngineOpts{})
 	return hub, router
 }
 
@@ -51,7 +57,7 @@ func newTestHubWithUploads(t testing.TB, token string) (*Hub, *session.Router) {
 	hub := newHubForTest(t, HubOptions{
 		Router:      router,
 		DashToken:   token,
-		CookieMAC:   testCookieMAC(token),
+		Auth:        testAuth(token),
 		UploadStore: newUploadStore(),
 	}, sendEngineOpts{})
 	return hub, router
@@ -60,7 +66,7 @@ func newTestHubWithUploads(t testing.TB, token string) (*Hub, *session.Router) {
 func newTestHubWithAgents(t testing.TB, token string, agents map[string]session.AgentOpts) (*Hub, *session.Router) {
 	t.Helper()
 	router := session.NewRouter(session.RouterConfig{})
-	hub := newHubForTest(t, HubOptions{Router: router, DashToken: token, CookieMAC: testCookieMAC(token)}, sendEngineOpts{Agents: agents})
+	hub := newHubForTest(t, HubOptions{Router: router, DashToken: token, Auth: testAuth(token)}, sendEngineOpts{Agents: agents})
 	return hub, router
 }
 

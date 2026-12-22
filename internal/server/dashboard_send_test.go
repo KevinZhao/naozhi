@@ -88,7 +88,7 @@ func TestMintAnonCookie_SecureByMode(t *testing.T) {
 	}{{"deploy-token", true}, {"", false}} {
 		r := httptest.NewRequest("POST", "/api/sessions/upload", nil)
 		w := httptest.NewRecorder()
-		if _, err := mintAnonCookie(w, r, auth.New(tc.token, nil, "", false)); err != nil {
+		if _, err := mintAnonCookie(w, r, auth.New(tc.token, nil, false)); err != nil {
 			t.Fatalf("mintAnonCookie returned error: %v", err)
 		}
 		var got *http.Cookie

@@ -116,6 +116,10 @@ func (h *Hub) HandleUpgrade(w http.ResponseWriter, r *http.Request) {
 	// leaving them to run past teardown on torn-down router/hub state.
 	h.clientWG.Add(2)
 	h.register(c)
+	// Signed out between the cookie check and register, CloseOwner missed c.
+	if preAuthenticated && h.admit.tokenMode() && !h.admit.auth.Devices.LiveOwner(uploadOwnerKey) {
+		conn.Close()
+	}
 	// Slot ownership transfers to register/unregister; unregister() Add(-1)s
 	// on disconnect, so the upgrade-path defer must not double-decrement.
 	slotReleased = true
@@ -132,6 +136,13 @@ func (h *Hub) handleAuth(c *wsClient, msg node.ClientMsg) {
 		return
 	}
 	valid := !h.admit.tokenMode() || h.admit.tokenMatches(msg.Token)
+	// The dashboard authenticates by cookie and sends no token. A page whose
+	// session has ended keeps redialling; that is no guess, and charging it
+	// would lock its user out of signing in again.
+	if !valid && msg.Token == "" {
+		c.SendRaw([]byte(wsproto.RawAuthFailInvalid))
+		return
+	}
 	// Per-IP rate limit against brute force via rapid connect/auth/disconnect
 	// cycles; only a failed attempt spends it.
 	if !h.admit.allowAuthAttempt(c.remoteIP, valid) {

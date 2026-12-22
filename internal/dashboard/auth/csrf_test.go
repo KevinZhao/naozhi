@@ -179,7 +179,7 @@ func TestRequireSameOrigin_CSRFGate(t *testing.T) {
 func TestHandleLogin_CSRFGate(t *testing.T) {
 	a := &Handlers{
 		DashboardToken: "secret",
-		cookieSecret:   []byte("cookie"),
+		Devices:        memStore(),
 		loginLimiter:   NewLoginLimiter(),
 	}
 	r := httptest.NewRequest(http.MethodPost, "http://naozhi.example/api/auth/login",

@@ -19,21 +19,23 @@ func TestWS_AuthOKCarriesServedAssetVersion(t *testing.T) {
 	if m == nil {
 		t.Fatal("served page carries no nz-asset-version meta")
 	}
-	cookie := http.Header{}
-	cookie.Set("Cookie", auth.AuthCookieName+"="+testCookieMAC("secret"))
 	for _, tc := range []struct {
 		name, hubToken, sentToken string
-		header                    http.Header
+		cookie                    bool
 	}{
-		{"token", "secret", "secret", nil},
-		{"cookie", "secret", "", cookie},
-		{"no token configured", "", "", nil},
+		{"token", "secret", "secret", false},
+		{"cookie", "secret", "", true},
+		{"no token configured", "", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hub, _ := newTestHub(t, tc.hubToken)
 			url, cleanup := startWSServer(t, hub)
 			defer cleanup()
-			conn, _, err := websocket.DefaultDialer.Dial(url, tc.header)
+			header := http.Header{}
+			if tc.cookie {
+				header.Set("Cookie", auth.AuthCookieName+"="+signIn(t, hub.admit.auth))
+			}
+			conn, _, err := websocket.DefaultDialer.Dial(url, header)
 			if err != nil {
 				t.Fatalf("ws dial: %v", err)
 			}

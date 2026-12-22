@@ -19,7 +19,7 @@ func TestHandleLogin_Sets429AndRetryAfterOnRateLimit(t *testing.T) {
 	t.Parallel()
 	a := &Handlers{
 		DashboardToken: "secret",
-		cookieSecret:   []byte("cookie"),
+		Devices:        memStore(),
 		loginLimiter:   NewLoginLimiter(),
 	}
 

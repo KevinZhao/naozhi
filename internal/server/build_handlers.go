@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/naozhi/naozhi/internal/dashboard/auth"
 	dashcost "github.com/naozhi/naozhi/internal/dashboard/cost"
 	dashcron "github.com/naozhi/naozhi/internal/dashboard/cron"
 	dashdiscovery "github.com/naozhi/naozhi/internal/dashboard/discovery"
@@ -32,12 +31,6 @@ const defaultUploadQuotaBytes int64 = 4 << 30
 // ServerOptions plus already-resolved derived state. No helper accepts a
 // partially-constructed *Server — needed fields are passed explicitly so
 // initialization order stays inspectable at the buildServer call site (#738).
-
-// buildAuthHandlers constructs the AuthHandlers shared by login + WS
-// upgrade paths.
-func buildAuthHandlers(opts ServerOptions, cookieSecret []byte, cookieGen string) *auth.Handlers {
-	return auth.New(opts.DashboardToken, cookieSecret, cookieGen, opts.TrustedProxy)
-}
 
 // buildCronHandlers constructs the dashboard cron handlers.
 func buildCronHandlers(opts ServerOptions, claudeDir string) *dashcron.Handlers {

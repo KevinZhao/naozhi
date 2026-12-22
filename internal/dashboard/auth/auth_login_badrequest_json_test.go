@@ -14,7 +14,7 @@ func TestHandleLogin_BadRequestIsJSON(t *testing.T) {
 	t.Parallel()
 	a := &Handlers{
 		DashboardToken: "secret",
-		cookieSecret:   []byte("cookie"),
+		Devices:        memStore(),
 		loginLimiter:   NewLoginLimiter(),
 	}
 	r := httptest.NewRequest(http.MethodPost, "http://naozhi.example/api/auth/login",

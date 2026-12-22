@@ -199,6 +199,7 @@ var routeDeclOwners = map[string]string{
 	"../dashboard/project/routes.go":           "*dashproject.Handlers",
 	"../dashboard/discovery/routes.go":         "*discovery.Handlers",
 	"../dashboard/cron/routes.go":              "*dashcron.Handlers",
+	"../dashboard/auth/routes.go":              "*auth.Handlers",
 	"../dashboard/ext/agentevents/routes.go":   "*agentevents.Handler",
 	"../dashboard/ext/workflows/routes.go":     "*workflows.Handler",
 	"../dashboard/ext/scratch/routes.go":       "*scratch.Handler",

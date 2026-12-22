@@ -38,7 +38,7 @@ func TestHandleLogin_NoTokenConfiguredRejects(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &Handlers{
 				DashboardToken: tc.DashboardToken,
-				cookieSecret:   []byte("cookie"),
+				Devices:        memStore(),
 				loginLimiter:   NewLoginLimiter(),
 			}
 			body := `{"token":"` + tc.submitted + `"}`

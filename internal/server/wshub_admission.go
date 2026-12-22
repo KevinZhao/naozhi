@@ -36,11 +36,9 @@ type connAdmission struct {
 	// dashTokenHash is sha256(dashToken) for constant-time comparison;
 	// rotating dashToken requires a restart.
 	dashTokenHash [32]byte
-	// cookieMAC is a getter, not a snapshot, so a cookie rotation reaches the
-	// next upgrade without a Hub rebuild.
-	cookieMAC func() string
-	// auth, when set, mints the per-browser nz_anon cookie in no-token mode;
-	// nil only in test harnesses, which fall back to an IP-derived owner.
+	// auth, when set, checks the upgrade's login session and mints the
+	// per-browser nz_anon cookie in no-token mode; nil only in test harnesses,
+	// which accept no cookie and fall back to an IP-derived owner.
 	auth         *auth.Handlers
 	trustedProxy bool // trust X-Forwarded-For for client IP extraction
 	// upgradeLimiter gates the handshake, which fires legitimately on
@@ -72,15 +70,8 @@ type connAdmission struct {
 }
 
 func newConnAdmission(opts HubOptions) *connAdmission {
-	// Always a getter, so the upgrade path never calls a nil func.
-	cookieMAC := opts.CookieMACFn
-	if cookieMAC == nil {
-		static := opts.CookieMAC
-		cookieMAC = func() string { return static }
-	}
 	a := &connAdmission{
 		dashToken:      opts.DashToken,
-		cookieMAC:      cookieMAC,
 		auth:           opts.Auth,
 		trustedProxy:   opts.TrustedProxy,
 		upgradeLimiter: opts.WSUpgradeLimiter,
@@ -223,13 +214,11 @@ func (a *connAdmission) deriveUploadOwner(w http.ResponseWriter, r *http.Request
 	// Token mode: only the auth cookie is examined here. Bearer-token clients
 	// authenticate via the inner `auth` message; until then the client is
 	// unauthenticated with an empty owner and never reaches uploadStore.
-	if cookie, err := r.Cookie(auth.AuthCookieName); err == nil {
-		// One read of the getter so the compare and the empty-guard agree.
-		mac := a.cookieMAC()
-		if mac != "" && subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(mac)) == 1 {
-			// Same derivation as the HTTP uploadOwner, so files uploaded on one
-			// transport can be claimed on the other.
-			return ownerKeyFromCookie(cookie.Value), true, true
+	if a.auth != nil {
+		// The owner is the HTTP uploadOwner's, so files uploaded on one
+		// transport can be claimed on the other.
+		if s, ok := a.auth.Session(r); ok {
+			return s.Owner, true, true
 		}
 	}
 	return "", false, true

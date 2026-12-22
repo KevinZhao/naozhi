@@ -201,6 +201,7 @@ func (s *Server) Start(ctx context.Context) error {
 		}
 	}()
 
+	go s.auth.Devices.Run(s.appCtx)
 	s.startDashboardLoops()
 	s.nodeCache.StartLoop(s.appCtx)
 	s.discoveryCache.startLoop(s.appCtx)
