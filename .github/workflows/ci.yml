@@ -308,6 +308,11 @@ jobs:
       - name: Test the draft store
         run: node --test scripts/draft-store.test.mjs
 
+      # unacked_sends.js is a leaf too: which logged user message confirms a
+      # send whose ack was lost, against the forms the server logs one in.
+      - name: Test the unacked sends
+        run: node --test scripts/unacked-sends.test.mjs
+
       # workflow_state.js is a leaf too: the workflow frames, HTTP answers and
       # Summary fallback of docs/rfc/workflow-dashboard.md §6.1, frame by frame.
       - name: Test the workflow store
