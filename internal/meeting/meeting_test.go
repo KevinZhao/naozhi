@@ -59,6 +59,8 @@ type fakeHelper struct {
 	bundles  []string
 	// tapped are the bundles the next part's "started" line reports.
 	tapped []string
+	// hold, when set, keeps a part from ending until it is closed (or the recording stopped).
+	hold chan struct{}
 }
 
 func (f *fakeHelper) Status(context.Context) (Auth, error)  { return f.auth, nil }
@@ -97,6 +99,12 @@ func (f *fakeHelper) Record(_ context.Context, dir string, bundles []string, opt
 		writeSegment(f.t, mp, SampleRate, 500)
 		writeSegment(f.t, rp, SampleRate, remote)
 		events(Event{Event: "segment", Index: idx, Seconds: 1, Mic: &Level{Path: mp, Peak: 0.015}, Remote: &Level{Path: rp, Peak: float64(remote) / 32768}})
+	}
+	if f.hold != nil {
+		select {
+		case <-f.hold:
+		case <-stop:
+		}
 	}
 	f.mu.Lock()
 	if len(f.exits) > 0 {
@@ -1255,11 +1263,15 @@ func TestManualResumesAfterRestart(t *testing.T) {
 }
 
 func TestManualWithOldHelperFails(t *testing.T) {
+	// Held until StartManual returned: a recorder gone before it looks is "录音没能开始" to it.
+	hold := make(chan struct{})
 	x := newHarness(t, func(_ *Config, h *fakeHelper) {
 		h.perPart = 0
 		h.exits = []int{exitNoProcess}
+		h.hold = hold
 	})
 	x.manual(t)
+	close(hold)
 	waitFor(t, "failed", func() bool { ms := x.m.Store().List(); return len(ms) == 1 && ms[0].State == StateFailed })
 	if mt := x.only(t); mt.Error != errOldHelper.Error() {
 		t.Fatalf("error = %q", mt.Error)
