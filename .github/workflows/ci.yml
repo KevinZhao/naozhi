@@ -36,11 +36,35 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          # setup-go keys its cache on go.sum alone, so every Linux job shares
+          # one entry and the first to finish writes it: vuln, which compiles
+          # nothing under -race. This job keeps its own instead.
+          cache: false
+
+      # Restored everywhere, saved by the push to master only: a pull request
+      # reads master's caches, and one of its own would only take room from
+      # them (10 GB for the repository, least recently used out first).
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-race-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-race-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            go-race-${{ matrix.shard }}-${{ runner.os }}-
 
       - name: Test
         # go test -race implicitly builds and vets the packages it runs.
         run: scripts/ci-test-shard.sh ${{ matrix.shard }}
+
+      - uses: actions/cache/save@v6
+        if: github.event_name != 'pull_request'
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-race-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
 
   # The single branch-protection required check. It passes only when every
   # gate below passed, so adding or removing a gate is a change to this
@@ -78,11 +102,30 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
+      # Its own cache, for the reason test-shard has one.
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/.cache/staticcheck
+            ~/go/pkg/mod
+          key: go-lint-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-lint-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            go-lint-${{ runner.os }}-
       - name: Run gofmt (fail mode)
         run: make lint-gofmt
       - name: Run staticcheck (fail mode)
         run: make lint-staticcheck
+      - uses: actions/cache/save@v6
+        if: github.event_name != 'pull_request'
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/.cache/staticcheck
+            ~/go/pkg/mod
+          key: go-lint-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
 
   vuln:
     runs-on: ubuntu-latest
@@ -174,30 +217,35 @@ jobs:
 
   # The meeting-audio helper (Swift, macOS only) must keep compiling; the
   # release builds and ships it the same way (release.yml build-audio). Its
-  # own job: the SwiftPM build of FluidAudio takes about 4 minutes cold, and
-  # the Go steps of test-macos need not wait in front of it.
+  # own job: the SwiftPM build of FluidAudio takes about 4 minutes, and the Go
+  # steps of test-macos need not wait in front of it.
   audio-macos:
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
-      # A compiler from another Xcode cannot read the cached modules, so the
-      # toolchain is part of the key.
+      # Another Xcode may refuse what this one compiled, so the toolchain is
+      # part of the key.
       - name: Read the Swift toolchain version
         id: swift
         run: echo "version=$(swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
 
-      # FluidAudio's checkout and objects. The helper's own sources are
-      # compiled on every run: a fresh checkout gives them new mtimes.
+      # The helper built from exactly these sources by this toolchain. The
+      # binary and not SwiftPM's .build: with that restored, FluidAudio is
+      # compiled again all the same.
       - uses: actions/cache@v6
+        id: helper
         with:
-          path: tools/naozhi-audio/.build
-          key: spm-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift.outputs.version }}-${{ hashFiles('tools/naozhi-audio/Package.swift', 'tools/naozhi-audio/Package.resolved') }}
+          path: ${{ runner.temp }}/naozhi-audio
+          key: naozhi-audio-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift.outputs.version }}-${{ hashFiles('tools/naozhi-audio/**') }}
 
       - name: Build naozhi-audio
+        if: steps.helper.outputs.cache-hit != 'true'
+        run: tools/naozhi-audio/build.sh "$RUNNER_TEMP/naozhi-audio" "$(uname -m)"
+
+      - name: Run naozhi-audio
         run: |
-          tools/naozhi-audio/build.sh "$RUNNER_TEMP/naozhi-audio" "$(uname -m)"
           "$RUNNER_TEMP/naozhi-audio" status
 
   # Playwright smoke suite (test/e2e). Offline and deterministic: the mock
@@ -209,20 +257,20 @@ jobs:
   # every PR, and a paths-filtered job stays "expected" forever on PRs that
   # don't touch the dashboard, blocking the merge.
   #
-  # Three shards: the suite is about 15 minutes of test time, 7.5 on one
-  # runner's two workers. Every spec file starts its own mock server on a free
+  # Six shards: the suite is about 20 minutes of test time, 10 on one runner's
+  # two workers. Every spec file starts its own mock server on a free
   # port and Playwright keeps a file's tests on one worker, so a shard is a
   # set of whole files and needs nothing from the others. Workers stay at
   # Playwright's default, half the runner's 4 cores; the browsers take the
-  # rest.
+  # rest (tried on 4 cores, 4 workers had a test run out its 30 seconds).
   e2e:
-    name: e2e (${{ matrix.shard }}/3)
+    name: e2e (${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
 
@@ -245,7 +293,7 @@ jobs:
         # (.gitignore:18), and the suite has a single pinned dep.
         run: |
           npm install
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps --only-shell chromium
 
       # --grep-invert is matched against "project file describe title", so
       # the file name leaves rendered_dashboard.test.js out of every shard.
@@ -253,7 +301,7 @@ jobs:
         working-directory: test/e2e
         run: >-
           npx playwright test --project=desktop-chrome
-          --shard=${{ matrix.shard }}/3
+          --shard=${{ matrix.shard }}/6
           --grep-invert 'rendered_dashboard\.test\.js'
 
       # Named by file: a rename fails here with "no tests found" instead of
