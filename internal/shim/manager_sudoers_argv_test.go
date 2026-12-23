@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -143,16 +142,15 @@ func TestSudoersExampleMirrorsRuntimeLiterals(t *testing.T) {
 	}
 }
 
-// findRepoRoot walks upward from this test file until it finds go.mod.
-// Used by the sudoers policy diff to locate the project root regardless
-// of where `go test` is invoked from.
+// findRepoRoot walks upward from the package directory, where `go test` runs
+// a package's tests, until it finds go.mod. Not from runtime.Caller: under
+// -trimpath (the Makefile's GOFLAGS) that names no directory on disk.
 func findRepoRoot(t *testing.T) string {
 	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller unavailable")
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
 	}
-	dir := filepath.Dir(thisFile)
 	for i := 0; i < 10; i++ {
 		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
 			return dir
@@ -163,6 +161,6 @@ func findRepoRoot(t *testing.T) string {
 		}
 		dir = parent
 	}
-	t.Fatalf("go.mod not found walking up from %s", thisFile)
+	t.Fatalf("go.mod not found walking up from the package directory")
 	return ""
 }
