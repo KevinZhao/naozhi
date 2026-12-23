@@ -62,9 +62,11 @@ func withFakeExec(t *testing.T, f *fakeExec) {
 	t.Cleanup(func() { execCommand = orig })
 }
 
-// TestRestartLaunchd_ArgvIsKickstartOnTheVerifiedLabel is the behavioural
-// replacement for TestRestartLaunchdUsesKickstart.
-func TestRestartLaunchd_ArgvIsKickstartOnTheVerifiedLabel(t *testing.T) {
+// TestRestartLaunchd_NoPlistKickstartsTheVerifiedLabel: when launchd does not
+// name the job's plist (here `launchctl print` answers nothing) the restart
+// cannot be a bootout + bootstrap (relaunch_launchd_test.go), and falls back to
+// kickstarting the VERIFIED label.
+func TestRestartLaunchd_NoPlistKickstartsTheVerifiedLabel(t *testing.T) {
 	self, err := SelfPath()
 	if err != nil {
 		t.Skipf("SelfPath unavailable: %v", err)
@@ -96,8 +98,8 @@ func TestRestartLaunchd_ArgvIsKickstartOnTheVerifiedLabel(t *testing.T) {
 			t.Errorf("argv[%d] = %q, want %q (full argv %v)", i+1, argv[i+1], w, argv)
 		}
 	}
-	// unload/load would remove the job whose own process is making the call, so the
-	// service ends up stopped rather than restarted.
+	// unload/load from the job's own process would remove the job making the call,
+	// so the service ends up stopped rather than restarted.
 	for _, c := range f.calls {
 		for _, a := range c {
 			if a == "unload" || a == "load" {

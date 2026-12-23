@@ -185,7 +185,7 @@ func (f *flushRecorder) Flush() { f.once.Do(func() { close(f.flushed) }) }
 // TestUpdateApply_FlushesAcceptedBeforeStartingWork pins the ordering that keeps
 // the operator from being told an apply failed while it succeeds.
 //
-// On the restart path the goroutine reaches `launchctl kickstart -k` /
+// On the restart path the goroutine reaches `launchctl bootout` /
 // `systemctl restart` within milliseconds — there is no download in front of it
 // — and the SIGTERM that follows can kill this process before net/http gets
 // around to shipping the response, because a handler's bytes sit in a buffer

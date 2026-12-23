@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -140,7 +139,17 @@ func RollbackHint(serviceRunning bool) string {
 	if !serviceRunning {
 		return restore
 	}
-	return restore + " && " + restartCommand()
+	return restore + " && " + chainable(restartCommand())
+}
+
+// chainable groups a restart command made of several steps so it can follow
+// a `&&` as one: the relaunch's bootstrap runs whether or not bootout found
+// the job loaded.
+func chainable(cmd string) string {
+	if strings.Contains(cmd, ";") {
+		return "(" + cmd + ")"
+	}
+	return cmd
 }
 
 // RestoreCommand puts backup back at path as a NEW file renamed into place,
@@ -157,7 +166,7 @@ func RestoreCommand(backup, path string) string {
 // this host; only meaningful when one exists (callers gate on that).
 func restartCommand() string {
 	if runtime.GOOS == "darwin" {
-		return fmt.Sprintf("launchctl kickstart -k gui/%d/%s", os.Getuid(), launchdServiceLabel())
+		return LaunchdRestartCommand(launchdTarget(launchdServiceLabel()))
 	}
 	return "sudo systemctl restart naozhi"
 }

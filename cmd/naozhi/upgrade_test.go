@@ -52,8 +52,11 @@ func TestRestartRecovery(t *testing.T) {
 	// kickstart after that left the macOS service down.
 	restore := "cp " + bak + " " + self + ".restore && chmod 0755 " + self + ".restore && mv -f " + self + ".restore " + self
 
-	check, rollback := restartRecovery("darwin", "gui/501/com.naozhi.agent", bak, self)
-	if want := restore + " && launchctl kickstart -k gui/501/com.naozhi.agent"; rollback != want {
+	// The restart is bootout + bootstrap, grouped so that the bootstrap after
+	// the `;` still belongs to the && chain.
+	const relaunch = "launchctl bootout gui/501/com.naozhi.agent; launchctl bootstrap gui/501 /u/Library/LaunchAgents/com.naozhi.agent.plist"
+	check, rollback := restartRecovery("darwin", "gui/501/com.naozhi.agent", relaunch, bak, self)
+	if want := restore + " && (" + relaunch + ")"; rollback != want {
 		t.Errorf("darwin rollback = %q, want %q", rollback, want)
 	}
 	if len(check) != 1 || check[0] != "launchctl print gui/501/com.naozhi.agent" {
@@ -65,12 +68,12 @@ func TestRestartRecovery(t *testing.T) {
 		}
 	}
 
-	// Job unconfirmed: the restore alone, no guessed kickstart.
-	if check, rollback := restartRecovery("darwin", "", bak, self); len(check) != 0 || rollback != restore {
+	// Job unconfirmed: the restore alone, no guessed restart.
+	if check, rollback := restartRecovery("darwin", "", "", bak, self); len(check) != 0 || rollback != restore {
 		t.Errorf("darwin without a target = %v, %q; want only %q", check, rollback, restore)
 	}
 
-	check, rollback = restartRecovery("linux", "", bak, self)
+	check, rollback = restartRecovery("linux", "", "", bak, self)
 	if want := "sudo cp " + bak + " " + self + " && sudo chmod 0755 " + self + " && sudo systemctl restart naozhi"; rollback != want {
 		t.Errorf("linux rollback = %q, want %q", rollback, want)
 	}
@@ -111,8 +114,8 @@ func TestUpgradeRemovesBackup(t *testing.T) {
 		{"linux restart confirmed", "linux", true, false, true},
 		{"linux restart not confirmed", "linux", true, true, false},
 		{"linux no restart (--no-restart or service stopped)", "linux", false, false, false},
-		// kickstart returns once launchd took the request; it confirms nothing.
-		{"darwin kickstart accepted", "darwin", true, false, false},
+		// The relaunch returns once launchd loaded the job; it confirms nothing.
+		{"darwin relaunch accepted", "darwin", true, false, false},
 		{"darwin no restart", "darwin", false, false, false},
 	}
 	for _, c := range cases {
