@@ -484,17 +484,7 @@ func (m *Manager) Start() (Meeting, error) {
 	case !auth.Ready():
 		return Meeting{}, ErrNotReady
 	}
-	m.startRecording(ctx, app, "user")
-	return m.started()
-}
-
-func (m *Manager) started() (Meeting, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.rec == nil {
-		return Meeting{}, errors.New("录音没能开始")
-	}
-	return m.rec.m, nil
+	return m.startRecording(ctx, app, "user")
 }
 
 // StartManual is the user's 手动录音: the microphone, and whatever meeting program or browser
@@ -515,8 +505,7 @@ func (m *Manager) StartManual() (Meeting, error) {
 	case !auth.Ready():
 		return Meeting{}, ErrNotReady
 	}
-	m.startRecording(ctx, nil, "user")
-	return m.started()
+	return m.startRecording(ctx, nil, "user")
 }
 
 // resumeManual goes on with a manual recording the last run of the gateway was making when it
@@ -578,14 +567,18 @@ func (m *Manager) tellUnauthorised(app App, now time.Time) {
 		"在 dashboard 的 设置 → 会议录音 里授权「麦克风」和「屏幕与系统录音」。授权后，正在开的这场和以后的会议开始时，录音标记会提示「录音」，点了才录；也可以随时手动录音。")
 }
 
-// startRecording records app's meeting, or a manual recording when app is nil.
-func (m *Manager) startRecording(ctx context.Context, app *App, by string) {
+// startRecording records app's meeting, or a manual recording when app is nil. It returns the
+// meeting it started, or the one already recording. A caller must not look at m.rec for it
+// instead: a recorder that fails at once may be gone from there already, its reason kept in the
+// meeting.
+func (m *Manager) startRecording(ctx context.Context, app *App, by string) (Meeting, error) {
 	now := m.cfg.Now()
 	manual := app == nil
 	m.mu.Lock()
 	if m.rec != nil {
+		mt := m.rec.m
 		m.mu.Unlock()
-		return
+		return mt, nil
 	}
 	// A recording the last run of the gateway left behind continues when the same program is
 	// still (or again) in a meeting, or, a manual one, when the user starts again.
@@ -627,7 +620,7 @@ func (m *Manager) startRecording(ctx context.Context, app *App, by string) {
 		var err error
 		if mt, err = m.store.Create(mt); err != nil {
 			slog.Error("meeting: create", "err", err)
-			return
+			return Meeting{}, errors.New("录音没能开始")
 		}
 	}
 	r := &recording{m: mt, stop: make(chan struct{}), stopped: make(chan struct{}), retap: make(chan struct{}, 1)}
@@ -643,6 +636,7 @@ func (m *Manager) startRecording(ctx context.Context, app *App, by string) {
 		defer m.wg.Done()
 		m.record(ctx, r)
 	}()
+	return mt, nil
 }
 
 func lastActive(mt Meeting) time.Time {

@@ -6,15 +6,21 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
 
-// script writes an executable shell script standing in for naozhi-audio.
+// script writes an executable shell script standing in for naozhi-audio. Under ForkLock: a
+// parallel test that forks while the file is open for writing hands its child the descriptor, and
+// until that child execs, running the script fails with ETXTBSY ("text file busy").
 func script(t *testing.T, body string) ExecHelper {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "naozhi-audio")
-	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(p, []byte("#!/bin/sh\n"+body), 0o755)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 	return ExecHelper{Path: p, StopGrace: 200 * time.Millisecond, StallAfter: time.Minute}
@@ -26,12 +32,14 @@ type recordResult struct {
 }
 
 // record runs h.Record; started is closed at the recorder's first line (a new executable can be
-// slow to start on macOS, so tests do not time the stop from the call).
+// slow to start on macOS, so tests do not time the stop from the call), or once Record returned: a
+// recorder that never started fails its test with the error, not the package with a timeout.
 func record(h ExecHelper, stop <-chan struct{}) (res <-chan recordResult, started <-chan struct{}) {
 	out, first := make(chan recordResult, 1), make(chan struct{})
-	var once sync.Once
+	begun := sync.OnceFunc(func() { close(first) })
 	go func() {
-		ev, err := h.Record(context.Background(), "", []string{"b"}, false, 1, stop, func(Event) { once.Do(func() { close(first) }) })
+		ev, err := h.Record(context.Background(), "", []string{"b"}, false, 1, stop, func(Event) { begun() })
+		begun()
 		out <- recordResult{ev, err}
 	}()
 	return out, first
@@ -58,7 +66,7 @@ func TestRecordStopsCleanly(t *testing.T) {
 	close(stop)
 	r := wait(t, res)
 	if r.err != nil || r.ev.Event != "stopped" || r.ev.ExitCode != 0 {
-		t.Fatalf("got %+v", r)
+		t.Fatalf("got %+v, err %v", r.ev, r.err)
 	}
 }
 
@@ -73,7 +81,7 @@ func TestRecordKillsRecorderIgnoringStop(t *testing.T) {
 	<-started
 	close(stop)
 	if r := wait(t, res); !errors.Is(r.err, errRecorderHung) {
-		t.Fatalf("got %+v, want errRecorderHung", r)
+		t.Fatalf("got %+v, err %v, want errRecorderHung", r.ev, r.err)
 	}
 }
 
@@ -83,7 +91,7 @@ func TestRecordKillsSilentRecorder(t *testing.T) {
 	h.StallAfter = 300 * time.Millisecond
 	res, _ := record(h, make(chan struct{}))
 	if r := wait(t, res); !errors.Is(r.err, errRecorderHung) {
-		t.Fatalf("got %+v, want errRecorderHung", r)
+		t.Fatalf("got %+v, err %v, want errRecorderHung", r.ev, r.err)
 	}
 }
 
@@ -96,6 +104,6 @@ func TestRecordTalkingRecorderIsNotStalled(t *testing.T) {
 	res, _ := record(h, make(chan struct{}))
 	r := wait(t, res)
 	if r.err != nil || r.ev.Event != "segment" {
-		t.Fatalf("got %+v", r)
+		t.Fatalf("got %+v, err %v", r.ev, r.err)
 	}
 }
