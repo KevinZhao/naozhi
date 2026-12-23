@@ -90,24 +90,14 @@ function formatHomeCost(cost) {
   return '$0.00';
 }
 
-// buildHomeHealthLines turns a stats snapshot into the lines of the bottom
-// health strip of the Home panel. No DOM access, so a contract test can
-// exercise each data-path directly. Returns [] when the snapshot is missing
-// entirely — caller suppresses the strip.
+// buildHomeHealthLines turns the /api/sessions stats into the lines of the
+// Home panel's bottom health strip, in order, each only when it has something
+// to say: uptime, claude 子进程 running/max, CLI name + version, naozhi build
+// tag, backends roll-up (more than one configured), watchdog kills.
 //
-// Lines, in order, each only when its condition holds:
-//   - uptime: stats.uptime is set (the session counts are the 全会话健康
-//     table's, not repeated here)
-//   - claude 子进程 running/max: stats.max_procs > 0; warn when saturated
-//   - CLI name + version: stats.cli_name is set (version appended when
-//     stats.cli_version is)
-//   - naozhi build tag: stats.version_tag is set
-//   - backends roll-up: more than one backend configured. This one reads
-//     the global serverInfo.cliBackends, not `stats`; warn when any
-//     backend is unavailable
-//   - watchdog kills: stats.watchdog.total_kills > 0; always warn
-//
-// Everything but the backends line comes from /api/sessions `stats`.
+// No DOM access, so a contract test can exercise each data-path directly. The
+// backends line alone reads the global serverInfo.cliBackends, not `stats`.
+// Returns [] without a snapshot: the caller hides the strip.
 function buildHomeHealthLines(stats) {
   if (!stats || typeof stats !== 'object') return [];
   const lines = [];
