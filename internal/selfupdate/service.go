@@ -74,7 +74,7 @@ func RestartService(ctx context.Context) error {
 	case "darwin":
 		// The external upgrader is not the job, so the label comes from
 		// serviceLaunchdLabel, which also finds a job by the binary it runs.
-		return kickstartLaunchd(serviceLaunchdLabel())
+		return relaunchLaunchd(ctx, serviceLaunchdLabel())
 	default:
 		return fmt.Errorf("service restart not supported on %s — restart manually", runtime.GOOS)
 	}
@@ -325,7 +325,7 @@ func LaunchdServiceTarget() string {
 // launchdTarget is the gui/<uid> domain target for label: the LaunchAgent
 // domain `naozhi install` writes to; a LaunchDaemon would need `system/`.
 func launchdTarget(label string) string {
-	return fmt.Sprintf("gui/%d/%s", os.Getuid(), label)
+	return launchdDomain() + "/" + label
 }
 
 // launchdJobPathRe / launchdJobArgv0Re pull the executable out of `launchctl
@@ -412,24 +412,146 @@ func waitServiceActive(ctx context.Context, timeout time.Duration) error {
 }
 
 // restartLaunchd restarts the launchd job THIS process runs under (the
-// in-process path); see kickstartLaunchd.
+// in-process path). The job is booted out and bootstrapped again rather than
+// kickstarted (see relaunchLaunchd), and the caller IS the job, so the two
+// steps run in a helper outside its process group that outlives this process:
+// launchd's bootout SIGTERMs us and the helper goes on to load the job again.
 func restartLaunchd() error {
 	// Must be the VERIFIED label — see verifiedLaunchdLabel.
-	return kickstartLaunchd(verifiedLaunchdLabel())
-}
-
-// kickstartLaunchd restarts the job via `launchctl kickstart -k`: launchd, not
-// the dying caller, must own the restart. An unload+load pair cannot
-// self-restart (unload removes the job making the call). An empty label (no
-// confirmed job) is a no-op. kickstart returns once launchd took the request;
-// it does not wait for the new process.
-func kickstartLaunchd(label string) error {
+	label := verifiedLaunchdLabel()
 	if label == "" {
 		return nil
 	}
 	target := launchdTarget(label)
+	plist := launchdPlistPath(target)
+	if plist == "" {
+		return kickstartLaunchd(target)
+	}
+	lc := resolveTrustedBin("launchctl")
+	cmd := execCommand(resolveTrustedBin("sh"), "-c", relaunchScript, "naozhi-relaunch",
+		lc, target, launchdDomain(), plist,
+		strconv.Itoa(launchdBootstrapAttempts), strconv.FormatFloat(launchdBootstrapInterval.Seconds(), 'f', -1, 64))
+	detach(cmd)
+	// The helper's output goes where ours does: under launchd that is the
+	// plist's StandardErrorPath, still open after this process is gone, and
+	// the only trace left should the bootstrap fail.
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start launchd relaunch helper: %w", err)
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
+// relaunchScript is the helper restartLaunchd starts: $1 launchctl, $2 the
+// job target, $3 its domain, $4 the plist, $5 bootstrap attempts, $6 seconds
+// between them. bootout may return before launchd has let go of the job, when
+// bootstrap answers "service already loaded", hence the retries.
+const relaunchScript = `l=$1 t=$2 d=$3 p=$4 n=$5 w=$6
+"$l" bootout "$t"
+i=0
+while [ "$i" -lt "$n" ]; do
+	"$l" bootstrap "$d" "$p" && exit 0
+	i=$((i+1))
+	[ "$i" -lt "$n" ] && sleep "$w"
+done
+echo "naozhi: launchctl bootstrap $d $p failed $n times; the service is unloaded, load it with: launchctl bootstrap $d $p" >&2
+exit 1`
+
+// launchdBootstrapAttempts / launchdBootstrapInterval bound the retries of
+// bootstrap after bootout: launchd waits up to the job's exit timeout (5s by
+// default) for naozhi to stop before it lets the label be loaded again.
+var (
+	launchdBootstrapAttempts = 30
+	launchdBootstrapInterval = time.Second
+)
+
+// relaunchLaunchd restarts the job from a process that is not the job (the
+// external upgrader) by booting it out and bootstrapping it from its plist.
+//
+// Not `kickstart -k`: with an ad-hoc signed binary the job's launch constraint
+// (the LWCR launchd keeps with the job's background-item record) holds the
+// cdhash of the binary it was loaded with. Once the binary is replaced, a
+// kickstart, or KeepAlive bringing the job back, fails with "Unable to get
+// updated LWCR … error 0x3" and exit code 78, every 10 seconds, with nothing
+// in naozhi's log; loading the job again records the new binary.
+//
+// A job whose plist launchd does not name is kickstarted as before: without
+// the plist a bootout could not be undone.
+func relaunchLaunchd(ctx context.Context, label string) error {
+	if label == "" {
+		return nil
+	}
+	target := launchdTarget(label)
+	plist := launchdPlistPath(target)
+	if plist == "" {
+		return kickstartLaunchd(target)
+	}
+	lc := resolveTrustedBin("launchctl")
+	if out, err := execCommand(lc, "bootout", target).CombinedOutput(); err != nil {
+		return fmt.Errorf("launchctl bootout %s: %w\n%s", target, err, out)
+	}
+	domain := launchdDomain()
+	var lastErr error
+	for i := 0; i < launchdBootstrapAttempts; i++ {
+		if i > 0 {
+			t := time.NewTimer(launchdBootstrapInterval)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return fmt.Errorf("launchctl bootstrap %s %s interrupted, the service is unloaded (%w); load it with: launchctl bootstrap %s %s", domain, plist, ctx.Err(), domain, plist)
+			case <-t.C:
+			}
+		}
+		out, err := execCommand(lc, "bootstrap", domain, plist).CombinedOutput()
+		if err == nil {
+			return nil
+		}
+		lastErr = fmt.Errorf("%w\n%s", err, out)
+	}
+	return fmt.Errorf("launchctl bootstrap %s %s failed, the service is unloaded; load it with: launchctl bootstrap %s %s: %w", domain, plist, domain, plist, lastErr)
+}
+
+// kickstartLaunchd restarts target via `launchctl kickstart -k`, the fallback
+// when the job's plist is unknown. kickstart returns once launchd took the
+// request; it does not wait for the new process.
+func kickstartLaunchd(target string) error {
 	if out, err := execCommand(resolveTrustedBin("launchctl"), "kickstart", "-k", target).CombinedOutput(); err != nil {
 		return fmt.Errorf("launchctl kickstart -k %s: %w\n%s", target, err, out)
 	}
 	return nil
+}
+
+// launchdPrintPathRe is the job's own `path = …` line in `launchctl print`
+// output, one tab in; deeper lines with that name belong to nested blocks.
+var launchdPrintPathRe = regexp.MustCompile(`(?m)^\tpath = (/.+\.plist)$`)
+
+// launchdPlistPath returns the plist launchd loaded target from, asking
+// launchd itself, or "" when it does not say.
+func launchdPlistPath(target string) string {
+	out, err := execCommand(resolveTrustedBin("launchctl"), "print", target).Output()
+	if err != nil {
+		return ""
+	}
+	m := launchdPrintPathRe.FindSubmatch(out)
+	if m == nil {
+		return ""
+	}
+	return string(m[1])
+}
+
+// LaunchdRestartCommand is the shell command an operator runs to restart the
+// job target: bootout + bootstrap from the plist launchd names, for the reason
+// relaunchLaunchd gives; `kickstart -k` when the plist is unknown. The two
+// steps are joined by `;` — wrap the command before chaining it after `&&`.
+func LaunchdRestartCommand(target string) string {
+	if plist := launchdPlistPath(target); plist != "" {
+		return fmt.Sprintf("launchctl bootout %s; launchctl bootstrap %s %s", target, launchdDomain(), plist)
+	}
+	return "launchctl kickstart -k " + target
+}
+
+// launchdDomain is the gui/<uid> domain launchdTarget's jobs live in.
+func launchdDomain() string {
+	return fmt.Sprintf("gui/%d", os.Getuid())
 }

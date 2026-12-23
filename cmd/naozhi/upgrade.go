@@ -86,7 +86,12 @@ Flags:
 			fmt.Fprintf(os.Stderr, "\nwarning: service restart could not be confirmed: %v\n", stepErr(rctx, err, upgradeRestartTimeout))
 			fmt.Fprintf(os.Stderr, "The new binary IS installed and verified. naozhi may still be starting\n")
 			fmt.Fprintf(os.Stderr, "(slow cold start) OR may be failing to start. Check which:\n")
-			check, rollback := restartRecovery(runtime.GOOS, selfupdate.LaunchdServiceTarget(), backupPath, selfPath)
+			target := selfupdate.LaunchdServiceTarget()
+			restartCmd := ""
+			if target != "" {
+				restartCmd = selfupdate.LaunchdRestartCommand(target)
+			}
+			check, rollback := restartRecovery(runtime.GOOS, target, restartCmd, backupPath, selfPath)
 			for _, c := range check {
 				fmt.Fprintf(os.Stderr, "    %s\n", c)
 			}
@@ -149,9 +154,9 @@ func downloadAndReplace(rel *selfupdate.Release, selfPath string) (string, error
 // upgradeRemovesBackup reports whether the upgrade may delete Replace's
 // backup: only once a restart ran and confirmed the new binary is up. With no
 // restart (--no-restart, service not running) the new binary has never
-// started, and launchd's kickstart returns once the request is accepted, so on
-// darwin nothing confirms it either. A kept backup costs nothing more: the
-// next Replace overwrites it.
+// started, and on darwin the restart returns once launchd loaded the job,
+// before the new binary has proven it starts, so nothing confirms it either.
+// A kept backup costs nothing more: the next Replace overwrites it.
 func upgradeRemovesBackup(goos string, restarted, restartWarned bool) bool {
 	return restarted && !restartWarned && goos != "darwin"
 }
@@ -160,7 +165,8 @@ const (
 	// upgradeCheckTimeout bounds the release lookup (one redirect).
 	upgradeCheckTimeout = 60 * time.Second
 	// upgradeRestartTimeout covers systemd's wait for the unit to come back
-	// active (3 minutes) with room to spare; launchd's kickstart does not wait.
+	// active (3 minutes) with room to spare; on launchd it bounds the bootstrap
+	// retries after bootout.
 	upgradeRestartTimeout = 4 * time.Minute
 )
 
@@ -178,17 +184,18 @@ func stepErr(ctx context.Context, err error, budget time.Duration) error {
 // that restores the previous binary when the restart was not confirmed. The
 // backup is 0600 non-executable, so the restore MUST chmod. On macOS the
 // service is a LaunchAgent of this user: launchctl, no sudo, and the restore
-// renames a new file into place (selfupdate.RestoreCommand); launchdTarget is
-// "" when the job could not be confirmed, then only the restore is printed
-// (a guessed kickstart would fail inside the && chain).
-func restartRecovery(goos, launchdTarget, backupPath, selfPath string) (check []string, rollback string) {
+// renames a new file into place (selfupdate.RestoreCommand) and the restart is
+// restartCmd (selfupdate.LaunchdRestartCommand); launchdTarget is "" when the
+// job could not be confirmed, then only the restore is printed (a guessed
+// restart would fail inside the && chain).
+func restartRecovery(goos, launchdTarget, restartCmd, backupPath, selfPath string) (check []string, rollback string) {
 	if goos == "darwin" {
 		rollback = selfupdate.RestoreCommand(backupPath, selfPath)
 		if launchdTarget == "" {
 			return nil, rollback
 		}
 		return []string{"launchctl print " + launchdTarget},
-			rollback + " && launchctl kickstart -k " + launchdTarget
+			rollback + " && (" + restartCmd + ")"
 	}
 	return []string{"systemctl status naozhi", "journalctl -u naozhi -n 50 --no-pager"},
 		fmt.Sprintf("sudo cp %s %s && sudo chmod 0755 %s && sudo systemctl restart naozhi", backupPath, selfPath, selfPath)

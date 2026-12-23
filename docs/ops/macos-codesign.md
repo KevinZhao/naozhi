@@ -39,3 +39,21 @@ scripts/macos-codesign-setup.sh            # 默认 ~/.local/bin/naozhi
 ```bash
 codesign -f -s naozhi-local --identifier <原 identifier> <binary>
 ```
+
+## 升级后服务起不来（退出码 78）
+
+现象：升级后 naozhi 不再运行，`launchctl print gui/$(id -u)/<label>` 显示 `last exit code = 78: EX_CONFIG`、`state = spawn scheduled`，`runs` 一直在涨，naozhi 自己的日志里没有任何启动记录。系统日志里是 launchd 的报错：
+
+```bash
+/usr/bin/log show --last 10m --predicate 'eventMessage CONTAINS "<label>"' --style compact
+# Service could not initialize: Unable to get updated LWCR for (<BTM uuid>, <plist>, <uid>), error 0x3 - No such process
+```
+
+原因：launchd 给这个 job 记了一条启动约束（LWCR，挂在后台项目 BTM 记录上），里面是 job 加载时那个 binary 的 cdhash。ad-hoc 签名的 binary 一换，cdhash 就变，`kickstart -k` 和 KeepAlive 拉起都过不了这条约束，进程根本没被执行。
+
+升级和 dashboard 的"应用更新"重启时，会先 `bootout` 再从 plist `bootstrap`（`internal/selfupdate/service.go`），这样约束会按新 binary 重新登记。旧版本用的是 `kickstart -k`，碰到这种情况就按下面的命令手动恢复：
+
+```bash
+launchctl bootout gui/$(id -u)/<label>
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<label>.plist
+```
