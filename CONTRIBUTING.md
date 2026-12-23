@@ -13,12 +13,10 @@ naozhi 的定位是"轻量 IM -> AI CLI 网关"：用最少的代码把 Claude C
 ## Pull Request
 
 1. 从 `master` 建分支，PR 目标是 `master`，不要直推。PR 标题用 `<type>(<scope>): <短描述>`（`feat` / `fix` / `perf` / `refactor` / `docs` / `test` / `chore`）。
-2. 推送前本地跑过：
+2. 推送前跑 `make prepush`，全量测试可以在推送后与 CI 同时跑，合入前两边都要绿：
    ```bash
-   go build ./...
-   go vet ./...
-   gofmt -l .        # 输出须为空
-   go test -race ./...   # 同 make test / CI
+   make prepush   # go vet、gofmt、go build
+   make test      # go test -race ./...，同 CI
    ```
    不接受用 `-run` / `-skip` 跳过或删除失败测试来凑绿。
 3. PR 描述写清动机（why）和关联 issue。
