@@ -240,7 +240,7 @@ function renderPathListFence(pathLines) {
     return '<div class="md-pathline">' + fileRefCode(esc(p.path), '') + noteHtml + '</div>';
   }).join('');
   return '<div class="md-code-wrap md-pathlist">' + rows +
-    '<div class="md-code-actions">' +
+    '<div class="md-code-actions" data-lang="文件">' +
       '<button type="button" class="md-code-btn md-copy-btn" data-action="code-copy" aria-label="复制文件路径">复制</button>' +
     '</div>' +
     '</div>';
@@ -248,8 +248,9 @@ function renderPathListFence(pathLines) {
 
 function renderCodeFence(code, lang) {
   const langAttr = lang ? ' data-lang="' + escAttr(lang) + '"' : '';
-  return '<div class="md-code-wrap"><pre class="md-pre"><code' + langAttr + '>' + esc(code) + '</code></pre>' +
-    '<div class="md-code-actions">' +
+  const one = code.trimEnd().includes('\n') ? '' : ' md-code-one';
+  return '<div class="md-code-wrap' + one + '"><pre class="md-pre"><code' + langAttr + '>' + esc(code) + '</code></pre>' +
+    '<div class="md-code-actions"' + langAttr + '>' +
       '<button type="button" class="md-code-btn md-copy-btn" data-action="code-copy" aria-label="复制代码">复制</button>' +
     '</div>' +
     '</div>';

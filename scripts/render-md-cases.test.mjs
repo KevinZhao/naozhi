@@ -85,7 +85,7 @@ describe('renderMd list 渲染', () => {
   });
 
   test('fence code 不被误识为 list', () => {
-    assert.match(render('1. a\n```\n2. fake\n```\n'), /<li>a<\/li><\/ol>.*<div class="md-code-wrap">/s);
+    assert.match(render('1. a\n```\n2. fake\n```\n'), /<li>a<\/li><\/ol>.*<div class="md-code-wrap md-code-one">/s);
   });
 
   test('list 行后非空行的 table 仍能渲染', () => {

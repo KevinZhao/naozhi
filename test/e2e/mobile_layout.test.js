@@ -645,3 +645,139 @@ test('a desktop\'s reading sizes are as they were', async ({ browser }) => {
     expect(await sizes(page, mock)).toEqual({ body: 15, h: [16, 15, 14], code: 13, pre: 13, th: 13, td: 14, ask: 14, opt: 14, desc: 12, input: 16, relay: 13 });
   }, { ctx: { viewport: { width: 1440, height: 900 }, isMobile: false, hasTouch: false } });
 });
+
+const F = '```';
+const RICH = [
+  { type: 'user', time: now - 90000, uuid: 'rh-u1', detail: 'iso 看看 `.row`' },
+  { type: 'text', time: now - 80000, uuid: 'rh-t1', detail: 'iso 开头\n\n## 标题\n\n第一段。\n\n第二段。\n\n- 一\n- 二\n\n### 小节\n\n| 列 | 值 |\n|---|---|\n| a | 1 |\n| b | 2 |\n\n' + F + 'css\n.a{color:red;background:blue;border:1px solid green;margin:0 auto}\n.b{color:red}\n' + F + '\n\n' + F + 'bash\nnpx playwright test mobile_layout.test.js --workers=1 --reporter=list --retries=0\n' + F + '\n\n末段。' },
+  { type: 'user', source: 'custody', time: now - 70000, uuid: 'rh-c1', detail: 'iso 继续' },
+];
+const rich = async (page, mock) => {
+  send(mock, { type: 'subscribed', key: A, state: 'ready' });
+  send(mock, { type: 'history', key: A, initial: true, events: RICH });
+  await expect(page.locator('.event[data-uuid="rh-c1"]')).toBeVisible();
+};
+
+test('a phone\'s reply: a heading sits on its text, blank lines beside a block add nothing, a table is ruled by rows', async ({ browser }) => {
+  await phone(browser, async (page, mock) => {
+    await open(page);
+    await rich(page, mock);
+    const g = await page.locator('.event[data-uuid="rh-t1"] .event-content').evaluate((el) => {
+      const text = (s) => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode());) if (n.data.includes(s)) { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect(); } return null; };
+      const box = (s) => el.querySelector(s).getBoundingClientRect();
+      const td = getComputedStyle(el.querySelector('.md-table td'));
+      return {
+        overH2: box('.md-h2').top - text('iso 开头').bottom, underH2: text('第一段').top - box('.md-h2').bottom, paras: text('第二段').top - text('第一段').bottom,
+        underH3: box('.md-table').top - box('.md-h3').bottom, tableToCode: box('.md-code-wrap').top - box('.md-table').bottom, codeToCode: el.querySelectorAll('.md-code-wrap')[1].getBoundingClientRect().top - box('.md-code-wrap').bottom,
+        sides: [td.borderLeftWidth, td.borderTopWidth, td.borderBottomWidth],
+      };
+    });
+    expect(g.underH2).toBeLessThan(g.overH2 / 2);
+    expect(g.underH2).toBeLessThan(g.paras);
+    expect(g.underH3).toBe(6);
+    expect([g.tableToCode, g.codeToCode]).toEqual([12, 12]);
+    expect(g.sides).toEqual(['0px', '0px', '1px']);
+    await shot(page, 'rich');
+  });
+});
+
+test('a phone\'s code: 复制 is over no code, 44px to touch, and a one-line command is all in view', async ({ browser }) => {
+  await phone(browser, async (page, mock) => {
+    await open(page);
+    await rich(page, mock);
+    const wraps = page.locator('.event[data-uuid="rh-t1"] .md-code-wrap');
+    for (const i of [0, 1]) {
+      const [pre, btn] = await Promise.all([wraps.nth(i).locator('.md-pre').boundingBox(), wraps.nth(i).locator('.md-copy-btn').boundingBox()]);
+      expect(btn.y + btn.height <= pre.y || btn.x >= pre.x + pre.width, 'block ' + i).toBe(true);
+      expect(btn.width).toBeGreaterThanOrEqual(44);
+      // 21px off its middle either way is still the button.
+      expect(await wraps.nth(i).locator('.md-copy-btn').evaluate((el) => { el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return [-21, 21].map((d) => el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2 + d))); })).toEqual([true, true]);
+    }
+    expect(await wraps.nth(1).locator('.md-pre').evaluate((el) => [el.scrollWidth <= el.clientWidth, el.scrollHeight <= el.clientHeight])).toEqual([true, true]);
+    expect(await wraps.nth(0).locator('.md-code-actions').evaluate((el) => getComputedStyle(el, '::before').content)).toBe('"css"');
+  });
+});
+
+test('a phone\'s bubbles: yours is filled, code in it still stands out, custody\'s is outlined', async ({ browser }) => {
+  await phone(browser, async (page, mock) => {
+    await open(page);
+    await rich(page, mock);
+    const bg = (sel) => page.locator(sel).evaluate((el) => getComputedStyle(el).backgroundColor);
+    const you = await bg('.event[data-uuid="rh-u1"] .event-content');
+    expect(you).not.toBe('rgba(0, 0, 0, 0)');
+    expect(await bg('.event[data-uuid="rh-u1"] .md-code')).not.toBe(you);
+    expect(await bg('.event[data-uuid="rh-c1"] .event-content')).toBe('rgba(0, 0, 0, 0)');
+    await expect(page.locator('.event[data-uuid="rh-c1"] .event-content')).toHaveCSS('border-top-style', 'dashed');
+  });
+});
+
+test('a phone\'s send button is lit only with something to send', async ({ browser }) => {
+  await phone(browser, async (page) => {
+    await open(page);
+    const lit = () => page.locator('#btn-send').evaluate((el) => getComputedStyle(el).backgroundColor === 'rgb(217, 119, 87)');
+    const input = page.locator('#msg-input');
+    await expect.poll(lit).toBe(false);
+    await input.tap();
+    await page.keyboard.type('a');
+    await expect.poll(lit).toBe(true);
+    // Emptied by hand it is empty: the placeholder is back, and typing goes on.
+    await page.keyboard.press('Backspace');
+    await expect.poll(lit).toBe(false);
+    expect(await input.evaluate((el) => getComputedStyle(el, '::before').content)).toContain('发消息');
+    await page.keyboard.type('bc');
+    await expect(input).toHaveText('bc');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    await page.locator('#file-input').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
+    await expect.poll(lit).toBe(true);
+  });
+});
+
+test('a phone\'s send button goes quiet when a composition, or a line break, is taken back', async ({ browser, browserName }) => {
+  test.skip(browserName !== 'chromium', 'composes over CDP');
+  await phone(browser, async (page) => {
+    await open(page);
+    const input = page.locator('#msg-input');
+    const lit = () => page.locator('#btn-send').evaluate((el) => getComputedStyle(el).backgroundColor === 'rgb(217, 119, 87)');
+    await input.tap();
+    const cdp = await page.context().newCDPSession(page);
+    const compose = (text) => cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+    await compose('ni');
+    await expect.poll(lit).toBe(true);
+    await compose('');
+    await expect.poll(lit).toBe(false);
+    await cdp.send('Input.insertText', { text: '你' });
+    await expect(input).toHaveText('你');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Backspace');
+    await expect.poll(lit).toBe(false);
+    await page.keyboard.type('ok');
+    await expect(input).toHaveText('ok');
+  });
+});
+
+test('a phone\'s bubble that is only a code block has the same room above and below it', async ({ browser }) => {
+  await phone(browser, async (page, mock) => {
+    await open(page);
+    send(mock, { type: 'subscribed', key: A, state: 'ready' });
+    send(mock, { type: 'history', key: A, initial: true, events: [{ type: 'user', time: now - 90000, uuid: 'fc-u1', detail: F + '\nmake test\n' + F }] });
+    const [over, under] = await page.locator('.event[data-uuid="fc-u1"] .event-content').evaluate((el) => { const o = el.getBoundingClientRect(), w = el.querySelector('.md-code-wrap').getBoundingClientRect(); return [w.top - o.top, o.bottom - w.bottom]; });
+    expect(over).toBe(under);
+  });
+});
+
+test('a desktop\'s replies, bubbles and send button are as they were', async ({ browser }) => {
+  await phone(browser, async (page, mock) => {
+    await page.locator('.session-card[data-key="' + A + '"]').click();
+    await expect(page.locator('#msg-input')).toBeVisible();
+    await rich(page, mock);
+    const t = '.event[data-uuid="rh-t1"] ';
+    await expect(page.locator(t + '.md-table td').first()).toHaveCSS('border-left-width', '1px');
+    await expect(page.locator(t + '.md-code-actions').first()).toHaveCSS('position', 'absolute');
+    await expect(page.locator(t + '.md-h2')).toHaveCSS('margin', '8px 0px 4px');
+    for (const el of await page.locator(t + '.md-blank').all()) await expect(el).toHaveCSS('display', 'block');
+    await expect(page.locator('.event[data-uuid="rh-u1"] .event-content')).toHaveCSS('background-color', 'rgba(88, 166, 255, 0.1)');
+    await expect(page.locator('#btn-send')).toHaveCSS('background-color', 'rgb(217, 119, 87)');
+  }, { ctx: { viewport: { width: 1440, height: 900 }, isMobile: false, hasTouch: false } });
+});

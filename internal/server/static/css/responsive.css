@@ -118,14 +118,14 @@
   .pl-news{flex-shrink:0}
   .pl-host{min-width:56px}
   .pl-paused{flex-shrink:4;min-width:3em}
-  .pl-note{margin:10px 12px 0}
-  .pl-brief{max-width:100%;padding:0 12px}
-  .pl-dyn,.pl-shift{max-width:100%;padding:0 12px}
+  .pl-note{margin:10px 16px 0}
+  .pl-brief{max-width:100%;padding:0 16px}
+  .pl-dyn,.pl-shift{max-width:100%;padding:0 16px}
   .pl-dyn-src{max-width:7em}
   .pl-dyn-h{white-space:normal}
   .pl-news-tool{display:flex}
   .pl-composer{padding:6px 12px 10px}
-  .pl-sess-status{margin:8px 12px 0;flex-wrap:wrap}
+  .pl-sess-status{margin:8px 16px 0;flex-wrap:wrap}
   /* A line of work: its panel is the "⋯" menu's, and opens over the page. */
   .pl-panel-b{display:none}
   .pl-panel-tool{display:flex}
@@ -290,7 +290,7 @@
   .section-header :is(.sh-count,.node-tag,.node-state){margin-right:8px}
   /* Compact "no sessions" on mobile */
   .no-sessions{padding:4px 16px!important;font-size:var(--nz-fs-sm)}
-  .event{padding:4px max(12px,env(safe-area-inset-right)) 4px max(12px,env(safe-area-inset-left));max-width:100%}
+  .event{padding:4px max(16px,env(safe-area-inset-right)) 4px max(16px,env(safe-area-inset-left));max-width:100%}
   /* No avatars: a bubble's side and frame say who speaks, and the text gets
      their 38-46px of the line. */
   .event-icon{display:none}
