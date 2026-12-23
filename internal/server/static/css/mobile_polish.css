@@ -280,6 +280,53 @@
   .event.ask_question .ask-title,.ask-q-header,.ask-q-hint,.ask-opt-desc,.ask-status{color:var(--nz-text-mute)}
 }
 
+/* ---- A phone's reading rhythm (docs/rfc/mobile-layout.md). Desktop keeps
+   split_view.css's spacing. ---- */
+@media(max-width:768px),(max-width:1000px) and (max-height:500px) and (orientation:landscape) and (pointer:coarse){
+  /* Every block brings its own space, so a blank line beside one adds none;
+     a heading stands off what it follows and sits on what it names. */
+  .event-content :is(.md-ul,.md-ol,.md-quote,.md-table-wrap,.md-code-wrap,.md-pathlist,.mermaid-wrap){margin-top:12px;margin-bottom:12px}
+  .event-content li>:is(.md-ul,.md-ol){margin-top:2px;margin-bottom:2px}
+  .event-content :is(.md-h1,.md-h2,.md-h3,.md-h4){margin:22px 0 6px}
+  .event-content :is(.md-h1,.md-h2,.md-h3,.md-h4)+:is(.md-ul,.md-ol,.md-quote,.md-table-wrap,.md-code-wrap,.mermaid-wrap),.event-content :is(.md-h1,.md-h2,.md-h3,.md-h4)+.md-blank+:is(.md-ul,.md-ol,.md-quote,.md-table-wrap,.md-code-wrap,.mermaid-wrap){margin-top:6px}
+  .event-content>:is(.md-h1,.md-h2,.md-h3,.md-h4,.md-ul,.md-ol,.md-quote,.md-table-wrap,.md-code-wrap,.mermaid-wrap):is(:first-child,.md-blank:first-child+*){margin-top:0}
+  .event-content>:is(.md-ul,.md-ol,.md-quote,.md-table-wrap,.md-code-wrap,.mermaid-wrap):is(:last-child,:has(+.md-blank:last-child)){margin-bottom:0}
+  .event-content .md-blank+.md-blank,
+  .event-content :is(.md-h1,.md-h2,.md-h3,.md-h4,.md-ul,.md-ol,.md-quote,.md-table-wrap,.md-code-wrap,.mermaid-wrap)+.md-blank,
+  .event-content .md-blank:has(+:is(.md-h1,.md-h2,.md-h3,.md-h4,.md-ul,.md-ol,.md-quote,.md-table-wrap,.md-code-wrap,.mermaid-wrap)),
+  .event-content .md-blank:has(+.md-blank+:is(.md-h1,.md-h2,.md-h3,.md-h4,.md-ul,.md-ol,.md-quote,.md-table-wrap,.md-code-wrap,.mermaid-wrap)){display:none}
+  /* A table is its rows: a line under each, none around them. */
+  .event-content .md-table{border-collapse:separate;border-spacing:0} /* WebKit drops collapsed 1px lines at some scales */
+  .event-content .md-table :is(th,td){border-width:0 0 1px;padding:8px 14px 8px 0;line-height:1.5}
+  .event-content .md-table :is(th,td):last-child{padding-right:0}
+  .event-content .md-table tr:last-child td{border-bottom-width:0}
+  .event-content .md-table th{background:none;color:var(--nz-text-mute)}
+  /* 复制 has room of its own: a bar over the code with the language's name,
+     or the end of the line when the code is one line. */
+  .md-code-wrap{display:flex;flex-direction:column;background:var(--nz-bg-1);border:1px solid var(--nz-border);border-radius:var(--nz-radius-md)}
+  .md-code-wrap .md-pre,.ctr-detail .ctr-final-body.md .md-pre{margin:0;padding:0 12px 10px;border:0;background:none}
+  .md-code-actions{position:static;order:-1;flex:none;align-items:center;justify-content:flex-end;padding-left:12px}
+  .md-code-actions[data-lang]::before{content:attr(data-lang);margin-right:auto;font-size:var(--nz-fs-xs);color:var(--nz-text-mute)}
+  .md-code-btn{position:relative;min-width:48px;min-height:34px;border:0;background:none}
+  .md-code-btn::after{content:'';position:absolute;inset:-5px 0} /* 44px to touch */
+  .md-code-one{flex-direction:row;align-items:center}
+  /* A command wraps: what 复制 takes is all in view. */
+  .md-code-one .md-pre,.ctr-detail .ctr-final-body.md .md-code-one .md-pre{flex:1;min-width:0;max-height:180px;padding:10px 0 10px 12px}
+  .md-code-one .md-pre code{white-space:pre-wrap;overflow-wrap:anywhere}
+  .md-code-one .md-code-actions{order:0;padding-left:0}
+  .md-code-one .md-code-actions::before{display:none}
+  .md-pathlist{padding:0 12px 10px}
+  .md-pathlist .md-code-actions{margin-right:-12px;padding-left:0}
+  /* Filled is yours; what custody, the Planner or another session sent is
+     outlined, and says whose it is on its first line. */
+  .event.user .event-content{padding:10px 16px;background:var(--nz-bg-2);border-color:transparent;border-radius:18px}
+  .event.user:is(.custody-msg,.relay-msg) .event-content,.event.peer_message .event-content{background:none;border-color:var(--nz-border)}
+  .event.user:not(.custody-msg,.relay-msg) :is(.md-code,.md-code-wrap){background:var(--nz-bg-0)}
+  .event-ask-btn,.event-copy-btn{color:var(--nz-text-mute)}
+  /* Nothing to send: the button is quiet until there is. */
+  :is(.input-area:has(#msg-input:empty),.pl-composer:has(#pl-input:placeholder-shown)):not(:has(.file-preview>*)) .btn-send{background:var(--nz-bg-2);border-color:transparent;color:var(--nz-text-mute)}
+}
+
 /* Memory wiki-link [[slug]] inline marker + hover/click popover.
    docs/rfc/memory-link-rendering.md. The .md-memlink span is emitted by
    inlineMd; the popover container lives at the end of body and is
