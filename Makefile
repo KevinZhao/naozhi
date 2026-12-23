@@ -3,7 +3,13 @@ LDFLAGS := -s -w -X main.version=$(VERSION)
 BINARY  := naozhi
 MAIN    := ./cmd/naozhi/
 
-.PHONY: build vet test lint lint-gofmt deploy release clean release-gate
+# Without -trimpath a package's directory is part of its build cache key, so
+# each new worktree compiles the repository again and leaves its own copy in
+# GOCACHE. With it, worktrees share one.
+GOFLAGS ?= -trimpath
+export GOFLAGS
+
+.PHONY: build vet test lint lint-gofmt prepush deploy release clean release-gate
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags='$(LDFLAGS)' -o bin/$(BINARY) $(MAIN)
@@ -44,6 +50,10 @@ lint-gofmt:
 
 test:
 	go test -race ./...
+
+# What to run before a push; `make test` then runs beside CI.
+prepush: vet lint-gofmt
+	go build ./...
 
 # Cross-compile all supported platforms. Windows omitted: internal/shim
 # depends on POSIX-only syscalls (Kill, Setsid) not present on windows/*.

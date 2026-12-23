@@ -9,8 +9,9 @@ description: Engineering workflow for the naozhi repo — every code change goes
 
 1. Open a fresh worktree from the `master` tip (`EnterWorktree`, or `git worktree add .claude/worktrees/<topic> -b <branch> origin/master`). One task per worktree/branch; never edit on `master` and never push to it directly.
 2. Implement with tests. A bug fix should come with a test that fails on the old code. Never make CI green by deleting a failing test.
-3. Before pushing run `go build ./...`, `go vet ./...`, `gofmt -l .` (must be empty) and the full `go test -race ./...` (same as `make test` and CI).
-4. Open a PR (conventional-commit title). Merge once the aggregate `test` check is green.
+3. Run `make prepush` (`go vet`, `gofmt`, `go build`), and the tests of the packages you changed. Then push, open a PR (conventional-commit title), and run the full `make test` (`go test -race ./...`, same as CI) while CI runs: both must be green.
+4. Merge once the aggregate `test` check is green and the local run passed. A PR that waits on nobody's review can be handed over once the local run passed: `gh pr merge --auto --merge`.
+5. Prefer the `make` targets to bare `go` commands: they set `GOFLAGS=-trimpath`, with which worktrees share one build cache. For a single package or test, `GOFLAGS=-trimpath go test -race -run TestX ./internal/foo/`.
 
 ## Releasing & upgrading naozhi
 
