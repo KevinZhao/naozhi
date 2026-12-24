@@ -504,10 +504,19 @@ func TestManualCommand(t *testing.T) {
 	got := ManualCommand(ActionRestart, true)
 	switch runtime.GOOS {
 	case "darwin":
+		// launchctl is faked: what launchd answers depends on whether this
+		// host has the job loaded, which a test must not read.
 		t.Setenv(xpcServiceNameEnv, "com.naozhi.agent")
+		withRelaunchExec(t, &relaunchExec{})
 		got = ManualCommand(ActionRestart, true)
 		if !strings.HasPrefix(got, "launchctl kickstart -k gui/") || !strings.HasSuffix(got, "/com.naozhi.agent") {
-			t.Errorf("restart on darwin = %q; want kickstart -k gui/<uid>/<real label>", got)
+			t.Errorf("restart on darwin, plist unknown = %q; want kickstart -k gui/<uid>/<real label>", got)
+		}
+		const plist = "/Users/someone/Library/LaunchAgents/com.naozhi.agent.plist"
+		withRelaunchExec(t, &relaunchExec{printOut: printOut(plist)})
+		got = ManualCommand(ActionRestart, true)
+		if !strings.HasPrefix(got, "launchctl bootout gui/") || !strings.HasSuffix(got, "/com.naozhi.agent; launchctl bootstrap "+launchdDomain()+" "+plist) {
+			t.Errorf("restart on darwin, plist known = %q; want bootout gui/<uid>/<real label>; bootstrap gui/<uid> %s", got, plist)
 		}
 	default:
 		if got != "sudo systemctl restart naozhi" {
@@ -515,7 +524,7 @@ func TestManualCommand(t *testing.T) {
 		}
 	}
 	// The same command RollbackHint appends, so the two never disagree.
-	if hint := RollbackHint(true); hint != "" && !strings.HasSuffix(hint, " && "+got) {
-		t.Errorf("RollbackHint(true) = %q must end with ManualCommand(restart) = %q", hint, got)
+	if hint := RollbackHint(true); hint != "" && !strings.HasSuffix(hint, " && "+chainable(got)) {
+		t.Errorf("RollbackHint(true) = %q must end with ManualCommand(restart) = %q", hint, chainable(got))
 	}
 }
