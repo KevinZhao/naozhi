@@ -41,7 +41,7 @@ import (
 
 // Launch spec (§15.1, §4.1).
 const (
-	Model  = "claude-opus-5-5[1m]"
+	Model  = "claude-opus-5-6[1m]"
 	Effort = "medium"
 	// PromptCacheTTL keeps the Planner's prompt cache an hour (§5.2): its
 	// turns are often more than the default 5 minutes apart, and each miss

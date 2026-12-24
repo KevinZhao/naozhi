@@ -234,7 +234,7 @@ func TestFrontLaunchArgv(t *testing.T) {
 		"--dangerously-skip-permissions",
 		"--mcp-config /state/mcp.json",
 		"--name " + NameFor(lay.PlannerRoot()),
-		"--model claude-opus-5-5[1m]",
+		"--model claude-opus-5-6[1m]",
 		"--effort medium",
 		"--append-system-prompt 通用会话的约定。\n\n你是 Planner（前台",
 		"--debug --system-prompt-snapshot off",
@@ -398,7 +398,7 @@ func TestBackLaunchArgv(t *testing.T) {
 		"--tools Read,Grep,Glob,ListAgents,SendMessage,Bash",
 		"--strict-mcp-config",
 		"--name " + BackNameFor(lay.PlannerRoot()),
-		"--model claude-opus-5-5[1m]",
+		"--model claude-opus-5-6[1m]",
 		"--effort medium",
 		"--append-system-prompt 你是 Planner 的后台会话",
 	} {
