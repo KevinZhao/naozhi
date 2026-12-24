@@ -355,7 +355,7 @@ runtelemetry 扩展普通会话类别（`SubsystemSession` 已预留但未发出
 
 ### 4.1 模型、工具与单例
 
-- **模型**：owner 排序的偏好表，取第一个当前凭证能调通的（`ccprobe` 实跑验证）。当前 owner 判断 opus 5.5 优于 fable 5.1，偏好表为 `[claude-opus-5-5[1m], …]`。**effort 自适应**（D63）：路由、回答、汇报用低档，检查点评审、复盘、拿不准的决策用高档（Anthropic Projects 的协调者默认 low effort）。弱 planner 的损失远大于弱执行者（PEAR，EACL 2026 Findings；arXiv 2603.26458）。
+- **模型**：owner 排序的偏好表，取第一个当前凭证能调通的（`ccprobe` 实跑验证）。当前为 `claude-opus-5-6[1m]`（2026-12-24 owner 定，此前为 opus 5.5）。**effort 自适应**（D63）：路由、回答、汇报用低档，检查点评审、复盘、拿不准的决策用高档（Anthropic Projects 的协调者默认 low effort）。弱 planner 的损失远大于弱执行者（PEAR，EACL 2026 Findings；arXiv 2603.26458）。
 - **工具**（D82）：内置工具只开 `Read` / `Grep` / `Glob`，权限模式 `dontAsk`（没预先允许的一律拒绝）；Read 不允许读 `~/.aws`、`~/.ssh`、`~/.naozhi/*.yaml` 等凭证路径；不开 Bash、不开网页搜索（v0.2.0 的 Planner 没有任何外发通道）；`--strict-mcp-config` 不挂 MCP；与会话通信用 CC 原生的 `ListAgents` / `SendMessage`，向网关请求动作用动作块（§6.2）。只读工具只用于核实具体说法，不用于"读一眼就判定已修好"。 **D129（11-20）放权**：加上邮件与日历、Slack、Asana、网页搜索、内网的读类 MCP 工具与 `gh` 的只读命令，读范围放宽到整个用户目录（凭证路径除外），见 §15.16。
 - **全局单例与串行**（D60）：只有一个 Planner，你只对它说话；想限定范围时说"@naozhi"指定工作区。所有触发都是投给它的消息；单轮"看状态 → 决策 → 派活 / 建议 → 返回"，单轮设上限（如 3 分钟），从不等待。耗时的检查派给干净上下文的评审会话或工作区幕僚并行做（§6.3），Planner 只读结论。
 - **按工作区加载**：醒来时只加载唤醒原因所属工作区的懂系统分区与章程；懂你全局一份常驻。工作区之间的上下文不搅在一起。
