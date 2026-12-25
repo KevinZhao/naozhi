@@ -629,6 +629,38 @@ func TestSpawnSession_FailedSpawnKeepsTheTuningPick(t *testing.T) {
 	}
 }
 
+// TestSpawnSession_FailedSpawnKeepsTheBackendPicks: the backend and access
+// profile picked for a new session survive a spawn that fails too, and are
+// gone once a spawn ran with them.
+func TestSpawnSession_FailedSpawnKeepsTheBackendPicks(t *testing.T) {
+	boom := errors.New("spawn failed")
+	r := spawnRouter(t, 4, func(context.Context, cli.SpawnOptions) (processIface, error) { return nil, boom })
+	r.backends.accessProfiles.Store(&map[string]AccessProfile{"work": {}})
+	const key = "dashboard:direct:spawn-fail:general"
+	r.SetSessionBackend(key, "claude")
+	r.SetSessionAccessProfile(key, "work")
+
+	if _, _, err := r.GetOrCreate(context.Background(), key, AgentOpts{}); !errors.Is(err, boom) {
+		t.Fatalf("GetOrCreate = %v, want the spawn error", err)
+	}
+	if b, p := pickedBackendForTest(r, key), pickedAccessProfileForTest(r, key); b != "claude" || p != "work" {
+		t.Errorf("picks after a failed spawn = %q / %q, want claude / work", b, p)
+	}
+
+	proc := newIdleProc()
+	r.spawn.hook = func(context.Context, cli.SpawnOptions) (processIface, error) { return proc, nil }
+	s, _, err := r.GetOrCreate(context.Background(), key, AgentOpts{})
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if s.Backend() != "claude" || s.AccessProfile() != "work" {
+		t.Errorf("the retried session runs %q / %q, want claude / work", s.Backend(), s.AccessProfile())
+	}
+	if b, p := pickedBackendForTest(r, key), pickedAccessProfileForTest(r, key); b != "" || p != "" {
+		t.Errorf("picks after the spawn = %q / %q, want none", b, p)
+	}
+}
+
 // TestSpawnSession_ShutdownGateRefusesLateSpawns: once Shutdown has taken
 // its snapshot no spawn starts a process.
 func TestSpawnSession_ShutdownGateRefusesLateSpawns(t *testing.T) {

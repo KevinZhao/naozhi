@@ -6,7 +6,6 @@
 package session
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -573,15 +572,14 @@ func (r *Router) Takeover(ctx context.Context, lease *TakeoverLease, sessionID s
 	s, err := r.completeSpawn(ctx, &res)
 	// The external CLI is already gone and nothing was sent yet, so a resume
 	// the backend refused (codex, ACP) is retried fresh once, chained to the
-	// transcript. Its one-shot picks were consumed: pin what they resolved.
+	// transcript. A failed spawn leaves the key's one-shot picks, so it resolves
+	// to the same backend and access profile.
 	if sessionID == "" || !errors.Is(err, clierr.ErrResumeRejected) || ctx.Err() != nil {
 		return s, err
 	}
 	slog.Warn("resume rejected; takeover started fresh", "key", osutil.SanitizeForLog(key, 64),
 		"session_id", sessionID, "backend", res.backendID, "err", err)
 	stuck := !waitSocketGoneForKey(key)
-	opts.Backend = cmp.Or(res.backendID, opts.Backend)
-	opts.AccessProfile = cmp.Or(res.accessProfileID, opts.AccessProfile)
 	// A GetOrCreate parked on the first spawn may own the key by now: one
 	// still spawning makes reserveSpawn refuse with ErrSpawnInFlight, and a
 	// session it already installed is not displaced (nor its shim's socket).

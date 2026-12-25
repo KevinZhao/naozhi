@@ -1759,10 +1759,6 @@ func TestResolveSpawnParamsLocked(t *testing.T) {
 		if len(sp.Args) != 1 || sp.Args[0] != "--kiro-arg" {
 			t.Errorf("Args = %v, want [--kiro-arg]", sp.Args)
 		}
-		// Override is consumed (one-shot).
-		if _, still := stateOf(r).picks.backend["feishu:user:bob:agent1"]; still {
-			t.Error("backendOverride was not consumed")
-		}
 	})
 
 	t.Run("opts.Backend beats backendOverride", func(t *testing.T) {
@@ -1992,16 +1988,13 @@ func TestResolveSpawnParamsLocked_AccessProfile(t *testing.T) {
 		}
 	})
 
-	t.Run("one-shot dashboard override beats opts and is consumed", func(t *testing.T) {
+	t.Run("one-shot dashboard override beats opts", func(t *testing.T) {
 		r := mkRouter()
 		key := "feishu:user:bob:agent1"
 		stateOf(r).picks.accessProfile[key] = "bedrock-opus"
 		sp := resolveT(r, key, "", AgentOpts{AccessProfile: "1p-fable"})
 		if sp.AccessProfileID != "bedrock-opus" {
 			t.Errorf("AccessProfileID = %q, want bedrock-opus (override wins over opts)", sp.AccessProfileID)
-		}
-		if _, still := stateOf(r).picks.accessProfile[key]; still {
-			t.Error("one-shot override was not consumed")
 		}
 	})
 
