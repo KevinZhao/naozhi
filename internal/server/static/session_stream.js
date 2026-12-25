@@ -13,6 +13,18 @@ import { WS_STATES, wsm } from './ws_manager.js';
 // regardless (maxEventsPageLimit) so 100-500 is the effective window.
 export const INITIAL_HISTORY_LIMIT = 100;
 
+// CATCH_UP_CAP is how many events a catch-up can bring at most: the size of
+// the server's in-memory log (ring.EventLog), and of a relayed frame.
+const CATCH_UP_CAP = 500;
+
+// leavesGap says whether events, what came from the cursor `after` on, lack
+// some in between: a full log that no longer reaches back to the event at the
+// cursor, which every catch-up brings again. Appended, they would read as if
+// nothing were missing; the caller takes an opening page instead.
+export function leavesGap(events, after) {
+  return after > 0 && events.length >= CATCH_UP_CAP && events[0].time > after;
+}
+
 export const sessionStream = {
   subscribedKey: null,
   subscribedNode: null,
