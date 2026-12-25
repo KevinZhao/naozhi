@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -408,6 +409,34 @@ func TestHelperFailingWithoutSegmentsGivesUp(t *testing.T) {
 	waitFor(t, "failed", func() bool { ms := x.m.Store().List(); return len(ms) == 1 && ms[0].State == StateFailed })
 	if x.m.Status().Recording != nil {
 		t.Fatal("still recording")
+	}
+}
+
+// Two starts at once make one recording: the second would be out of reach of 停止.
+func TestStartsAtOnceMakeOneRecording(t *testing.T) {
+	var x *harness
+	var nested atomic.Bool
+	var first Meeting
+	ready := make(chan struct{})
+	x = newHarness(t, func(c *Config, _ *fakeHelper) {
+		c.Calendar = func() []CalendarEvent {
+			<-ready
+			// Asked while the lock is released: another start goes through meanwhile.
+			if nested.CompareAndSwap(false, true) {
+				first, _ = x.m.startRecording(context.Background(), nil, "user")
+			}
+			return nil
+		}
+	})
+	close(ready)
+	second := x.manual(t)
+	if first.ID == "" || second.ID != first.ID || x.only(t).ID != first.ID {
+		t.Fatalf("first %q, second %q", first.ID, second.ID)
+	}
+	waitFor(t, "recorder", func() bool { return x.records() == 1 })
+	x.m.StopRecording("user")
+	if st := x.m.Status(); st.Recording != nil || x.records() != 1 {
+		t.Fatalf("recording = %+v, records = %d", st.Recording, x.records())
 	}
 }
 

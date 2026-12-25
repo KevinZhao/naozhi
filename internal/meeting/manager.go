@@ -591,12 +591,6 @@ func (m *Manager) startRecording(ctx context.Context, app *App, by string) (Meet
 			break
 		}
 	}
-	if manual {
-		// The meeting the detector follows, offered or not, is this recording's now: its end
-		// must not end it, nor be offered again.
-		m.det.Decline()
-		m.heldForAuth = false
-	}
 	m.mu.Unlock()
 	if !resumed {
 		if manual {
@@ -625,6 +619,26 @@ func (m *Manager) startRecording(ctx context.Context, app *App, by string) (Meet
 	}
 	r := &recording{m: mt, stop: make(chan struct{}), stopped: make(chan struct{}), retap: make(chan struct{}, 1)}
 	m.mu.Lock()
+	if m.rec != nil {
+		// Another start came first while the lock was released: this one is that recording.
+		other := m.rec.m
+		if resumed {
+			m.orphans = append(m.orphans, mt)
+		}
+		m.mu.Unlock()
+		if !resumed {
+			if err := os.RemoveAll(m.store.Dir(mt.ID)); err != nil {
+				slog.Warn("meeting: discard", "meeting", mt.ID, "err", err)
+			}
+		}
+		return other, nil
+	}
+	if manual {
+		// The meeting the detector follows, offered or not, is this recording's now: its end
+		// must not end it, nor be offered again.
+		m.det.Decline()
+		m.heldForAuth = false
+	}
 	m.rec = r
 	m.detected = nil
 	m.mu.Unlock()
