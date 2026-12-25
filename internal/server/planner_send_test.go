@@ -100,6 +100,23 @@ func TestPlannerTurnEndedOnAPIError(t *testing.T) {
 	}
 }
 
+// TestPlannerTurnInterrupted: a turn somebody stopped ends as ErrAborted,
+// so what went in it is not sent again.
+func TestPlannerTurnInterrupted(t *testing.T) {
+	for _, res := range []clievent.SendResult{
+		{SubType: "error_during_execution", IsError: true, Aborted: true},
+		{IsError: true, TerminalReason: "aborted_streaming"},
+	} {
+		var got error
+		o := &plannerOrigin{key: sessionkey.PlannerMainKey, turns: &(&sendEngine{}).plannerTurns, notify: nopNotifier{},
+			done: func(_ string, err error) { got = err }}
+		o.Finish(context.Background(), turn.Outcome{Stage: turn.StageDone, Result: &res})
+		if !errors.Is(got, agent.ErrAborted) {
+			t.Errorf("%+v: done(%v), want ErrAborted", res, got)
+		}
+	}
+}
+
 // TestPlannerTurnsCarriedOver: a request in flight when the engine shut
 // down stays on disk, and the next run counts it until a result answers it.
 // A watched session's turn end is carried by its own source, so the turn a

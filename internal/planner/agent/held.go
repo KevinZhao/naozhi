@@ -126,7 +126,7 @@ func (a *Agent) flushWatch(now time.Time) {
 		return
 	}
 	// No snapshot, as a receipt: the lines name what the turn is about.
-	if err := a.submit(SourceWatch, nil, watchBlock(lines)); err != nil {
+	if err := a.submit(SourceWatch, nil, watchBlock(lines), nil); err != nil {
 		slog.Warn("planner: watched sessions' turn ends not sent", "err", err)
 		return
 	}

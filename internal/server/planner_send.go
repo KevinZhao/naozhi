@@ -44,7 +44,6 @@ var errScoutNamespace = sendUsageError("巡检与会议纪要会话不接收消�
 var (
 	errPlannerBusy     = errors.New("服务忙：Planner 消息未送达，请稍后重试")
 	errPlannerClosing  = errors.New("服务正在关闭，消息未送达")
-	errPlannerDropped  = errors.New("消息未被处理")
 	errPlannerNoEngine = errors.New("planner turn entry not wired")
 )
 
@@ -514,7 +513,11 @@ func (o *plannerOrigin) Finish(_ context.Context, out turn.Outcome) {
 	case out.Result.IsError:
 		// The CLI ended the turn on an error (the API not reached, credentials
 		// expired) and Send returns it as a result: nobody read the message.
-		o.done(out.Result.Text, fmt.Errorf("the turn ended in an error: %s", textutil.TruncateRunes(out.Result.Text, 200)))
+		err := fmt.Errorf("the turn ended in an error: %s", textutil.TruncateRunes(out.Result.Text, 200))
+		if out.Result.Aborted || out.Result.CLIAborted() {
+			err = agent.ErrAborted
+		}
+		o.done(out.Result.Text, err)
 	default:
 		o.done(out.Result.Text, nil)
 	}
@@ -523,7 +526,7 @@ func (o *plannerOrigin) Finish(_ context.Context, out turn.Outcome) {
 func (o *plannerOrigin) Dropped(context.Context, turn.DropReason) {
 	defer o.unpend()
 	if o.done != nil {
-		o.done("", errPlannerDropped)
+		o.done("", agent.ErrDropped)
 	}
 }
 

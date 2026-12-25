@@ -81,9 +81,13 @@ type Promise struct {
 	// across restarts.
 	RemindedAt time.Time `json:"reminded_at,omitzero"`
 	// WakeOwed marks a due promise with a close condition whose wake the
-	// Planner could not take (Waker): it is woken again at each check until
-	// it takes one or the promise closes, never reminded again.
-	WakeOwed bool `json:"wake_owed,omitempty"`
+	// Planner could not take, or took in a turn that failed (Waker): it is
+	// woken again at each check from WakeAfter on until it takes one or the
+	// promise closes, never reminded again. WakeFails counts the turns that
+	// failed.
+	WakeOwed  bool      `json:"wake_owed,omitempty"`
+	WakeAfter time.Time `json:"wake_after,omitzero"`
+	WakeFails int       `json:"wake_fails,omitempty"`
 	// Task is the dispatched session the Planner made it for in the reply
 	// that dispatched it, before it could know the session's key.
 	Task string `json:"task,omitempty"`
@@ -143,9 +147,10 @@ type Reminder interface {
 // work on, so a reminder to the user alone leaves it undone. The user's own
 // to-do (Todo) wakes nobody. Wake returns an error when
 // the Planner did not take it (off, stopped, starting); the store then owes
-// it the wake and tries again at each check.
+// it the wake and tries again at each check. ended is told how the turn of a
+// wake it took went, from any goroutine: one that failed is owed too.
 type Waker interface {
-	Wake(p Promise) error
+	Wake(p Promise, ended func(err error)) error
 }
 
 // Errors the API returns.
@@ -168,6 +173,9 @@ const (
 	maxBytes        = 4 << 20
 	// interval is how often due times are checked.
 	interval = time.Minute
+	// wakeTries bounds the turns a due promise's wake is given: 1, 4 and 16
+	// minutes after a failed one, then an hour, some three hours in all.
+	wakeTries = 7
 )
 
 // Config wires a Store.
@@ -390,6 +398,29 @@ func dropPunct(r rune) rune {
 	return r
 }
 
+// wakeEnded is told how the turn promise id's wake went in ended. One that
+// failed did nothing for the promise, so the wake is owed again, up to
+// wakeTries turns in all: the user was reminded either way, and a promise
+// still open past its time is in the morning brief.
+func (s *Store) wakeEnded(id string, err error) {
+	if err == nil {
+		return
+	}
+	now := s.cfg.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.IndexFunc(s.items, func(p Promise) bool { return p.ID == id })
+	if i < 0 || s.items[i].State != StateOpen {
+		return
+	}
+	p := &s.items[i]
+	p.WakeFails++
+	p.WakeOwed = p.WakeFails < wakeTries
+	p.WakeAfter = now.Add(min(time.Minute<<(2*min(p.WakeFails-1, 3)), time.Hour))
+	slog.Warn("promise: the turn a due wake went in failed", "id", id, "fails", p.WakeFails, "again", p.WakeOwed, "err", err)
+	s.saveLocked(now)
+}
+
 // Run checks due times every interval until ctx ends.
 func (s *Store) Run(ctx context.Context) {
 	t := time.NewTicker(interval)
@@ -434,7 +465,7 @@ func (s *Store) Check() {
 				// the Planner on those: it is owed none (written with the
 				// next save).
 				s.items[i].WakeOwed = false
-			case p.WakeOwed:
+			case p.WakeOwed && !now.Before(p.WakeAfter):
 				owed = append(owed, p)
 			}
 		}
@@ -448,15 +479,19 @@ func (s *Store) Check() {
 	w, _ := r.(Waker)
 	// woke is each woken promise's outcome: nil once the Planner took it.
 	woke := map[string]error{}
+	fails := map[string]int{}
+	wake := func(p Promise) error {
+		err := w.Wake(p, func(err error) { s.wakeEnded(p.ID, err) })
+		woke[p.ID], fails[p.ID] = err, p.WakeFails
+		return err
+	}
 	// Remind before marking: a crash in between reminds again on restart,
 	// and the inbox keeps one open item per promise.
 	for _, p := range due {
 		r.Due(p)
 		s.record(p, "promise_due")
 		if w != nil && wakes(p) {
-			err := w.Wake(p)
-			woke[p.ID] = err
-			if err != nil {
+			if err := wake(p); err != nil {
 				slog.Warn("promise: due wake not taken by the Planner; owed until it can", "id", p.ID, "err", err)
 			}
 		}
@@ -467,9 +502,7 @@ func (s *Store) Check() {
 		if w == nil {
 			continue
 		}
-		err := w.Wake(p)
-		woke[p.ID] = err
-		if err == nil {
+		if err := wake(p); err == nil {
 			slog.Info("promise: owed due wake taken by the Planner", "id", p.ID)
 		}
 	}
@@ -492,7 +525,8 @@ func (s *Store) Check() {
 	}
 	for id, err := range woke {
 		i := slices.IndexFunc(s.items, func(p Promise) bool { return p.ID == id })
-		if i >= 0 {
+		// A turn that failed already has said what is owed.
+		if i >= 0 && s.items[i].WakeFails == fails[id] {
 			// Closed meanwhile: nothing is owed any more.
 			s.items[i].WakeOwed = err != nil && s.items[i].State == StateOpen
 		}

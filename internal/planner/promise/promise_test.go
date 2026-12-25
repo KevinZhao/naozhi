@@ -228,10 +228,15 @@ type fakeWaker struct {
 	fakeReminder
 	woke []string
 	err  error
+	// turnErr is how each wake's turn ends, told before Wake returns.
+	turnErr error
 }
 
-func (w *fakeWaker) Wake(p Promise) error {
+func (w *fakeWaker) Wake(p Promise, ended func(error)) error {
 	w.woke = append(w.woke, p.ID)
+	if w.err == nil {
+		ended(w.turnErr)
+	}
 	return w.err
 }
 
@@ -306,6 +311,42 @@ func TestDueWakeOwed(t *testing.T) {
 	s2.Check()
 	if got, _ := s2.Get(q.ID); got.WakeOwed || len(w2.woke) != n {
 		t.Errorf("closed promise %+v woken again (%d → %d)", got, n, len(w2.woke))
+	}
+}
+
+// A wake whose turn failed is owed as one not taken is, after a wait that
+// grows, across a restart, and wakeTries turns in all; the user is reminded
+// once.
+func TestDueWakeTurnFailed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "promises.json")
+	s, clock, _ := newTest(t, path)
+	w := &fakeWaker{turnErr: errors.New("API Error")}
+	s.SetReminder(w)
+	p := mustAdd(t, s, Promise{Text: "派出补拍", Due: t0.Add(time.Minute), CloseWhen: "补拍会话已派出"})
+	clock.advance(time.Minute)
+	s.Check()
+	s.Check()
+	if got, _ := s.Get(p.ID); !got.WakeOwed || len(w.woke) != 1 {
+		t.Fatalf("after a failed turn %+v, woke %d: want it owed, not woken before its wait", got, len(w.woke))
+	}
+	s2 := New(Config{Path: path, Now: clock.Now})
+	w2 := &fakeWaker{}
+	s2.SetReminder(w2)
+	clock.advance(time.Minute)
+	s2.Check()
+	s2.Check()
+	if got, _ := s2.Get(p.ID); got.WakeOwed || len(w2.woke) != 1 || len(w2.due) != 0 {
+		t.Fatalf("after the wait %+v, woke %d, reminded %q: want one wake, no reminder", got, len(w2.woke), w2.due)
+	}
+
+	q := mustAdd(t, s2, Promise{Text: "第二件", Due: clock.Now(), CloseWhen: "做完"})
+	w2.turnErr, w2.woke = errors.New("API Error"), nil
+	for range 20 {
+		s2.Check()
+		clock.advance(time.Hour)
+	}
+	if got, _ := s2.Get(q.ID); got.WakeOwed || got.State != StateOpen || len(w2.woke) != wakeTries {
+		t.Errorf("a wake no turn took %+v, woke %d: want it given up after %d", got, len(w2.woke), wakeTries)
 	}
 }
 

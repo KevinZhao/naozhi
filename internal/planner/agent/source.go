@@ -276,8 +276,8 @@ func (a *Agent) Wake(src Source, sent func(block int, err error), blocks ...stri
 // WakeEnded is Wake for a caller that follows each block to its turn's
 // end: ended (nil for none) is told how block's turn went once it is over,
 // the error of one that failed or was dropped from the queue. Submitted is
-// not handled: a turn may fail, or be lost to a restart while it waits, in
-// which case ended is never told.
+// not handled: a turn may fail. One a restart of naozhi cuts across goes on
+// without it, and ended is never told.
 func (a *Agent) WakeEnded(src Source, sent, ended func(block int, err error), blocks ...string) error {
 	if !a.cfg.Enabled {
 		return ErrOff
@@ -339,7 +339,9 @@ func (a *Agent) wakeChain(src Source, sent, ended func(int, error), blocks []str
 	if ended != nil {
 		next := done
 		done = func(reply string, err error) {
-			ended(i, err)
+			if !a.carriedOver(err) {
+				ended(i, err)
+			}
 			if next != nil {
 				next(reply, err)
 			}
