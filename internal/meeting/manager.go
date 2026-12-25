@@ -803,6 +803,7 @@ func (m *Manager) onEvent(r *recording, ev Event) {
 	mt, err := m.store.Update(r.m.ID, func(mt *Meeting) {
 		mt.QuietSoFar = !heard && (mt.Segments == 0 || mt.QuietSoFar)
 		mt.MicQuietSoFar = !micOn && (mt.Segments == 0 || mt.MicQuietSoFar)
+		mt.addGap(now.Add(-time.Duration(ev.Seconds * float64(time.Second))))
 		mt.Segments++
 		mt.Seconds += ev.Seconds
 		mt.LastSegment = now
@@ -895,6 +896,11 @@ func (m *Manager) finishRecording(r *recording, errMsg string) {
 		}
 		mt.Ended, mt.StopBy = now, by
 		none := mt.Segments == 0
+		if mt.Manual && by == "user" && !none {
+			// One the user stops was to run until then; a meeting's end is only noticed a while
+			// after its program left.
+			mt.addGap(now)
+		}
 		mt.Silent, mt.MicSilent = none || mt.QuietSoFar, none || mt.MicQuietSoFar
 		mt.QuietSoFar, mt.MicQuietSoFar = false, false
 		if errMsg != "" && !none {
@@ -1180,12 +1186,20 @@ func (m *Manager) process(ctx context.Context, id string) error {
 	}
 	now := m.cfg.Now()
 	// A re-recognised meeting keeps the promises its earlier summary made, each under the
-	// line it was registered under.
-	made := map[string]Todo{}
-	for _, t := range mt.Todos {
-		if t.Promise != "" {
-			made[t.Text] = t
+	// line it was registered under: found by the ID the summary gives (Same), or by the same
+	// words. Each is one to-do's only.
+	made := registered(mt.Todos)
+	earlier := func(t Todo) (Todo, bool) {
+		i := slices.IndexFunc(made, func(w Todo) bool { return w.Promise == t.Same })
+		if i < 0 {
+			i = slices.IndexFunc(made, func(w Todo) bool { return w.Text == t.Text })
 		}
+		if i < 0 {
+			return Todo{}, false
+		}
+		was := made[i]
+		made = slices.Delete(made, i, i+1)
+		return was, true
 	}
 	// The lines as they stand now: one that ended while the summary was written is none.
 	open := map[string]bool{}
@@ -1201,9 +1215,12 @@ func (m *Manager) process(ctx context.Context, id string) error {
 			t.Front = ""
 		}
 		if !t.Mine || m.cfg.Promise == nil {
+			t.Same = ""
 			continue
 		}
-		if was, ok := made[t.Text]; ok {
+		was, ok := earlier(*t)
+		t.Same = ""
+		if ok {
 			t.Promise, t.Front = was.Promise, was.Front
 			continue
 		}
@@ -1216,7 +1233,9 @@ func (m *Manager) process(ctx context.Context, id string) error {
 	}
 	m.compressAudio(ctx, mt)
 	mt, err = m.store.Update(id, func(mt *Meeting) {
-		mt.Todos, mt.State, mt.Stage, mt.Error = todos, StateDone, "", mt.RecordError
+		// The ones this summary does not name are the user's still: kept, for the next
+		// re-recognition to know they are registered.
+		mt.Todos, mt.State, mt.Stage, mt.Error = append(slices.Clone(todos), made...), StateDone, "", mt.RecordError
 		mt.AudioExpires = now.Add(AudioRetention)
 	})
 	if err != nil {
@@ -1239,6 +1258,9 @@ func (m *Manager) process(ctx context.Context, id string) error {
 		}
 		if mt.RecordError != "" {
 			body += "。" + mt.RecordError
+		}
+		if g := mt.gapText(); g != "" {
+			body += "。" + g
 		}
 		m.notifyOutcome(id, "会议「"+mt.Title+"」的纪要好了", body)
 	}

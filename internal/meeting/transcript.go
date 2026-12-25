@@ -128,6 +128,9 @@ func TranscriptMarkdown(m Meeting, lines []Line) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s · 文字稿\n\n", m.Title)
 	fmt.Fprintf(&b, "%s · %s\n\n", m.Started.Local().Format("2006-01-02 15:04"), Clock(m.Seconds))
+	if g := m.gapText(); g != "" {
+		fmt.Fprintf(&b, "%s\n\n", g)
+	}
 	prev := ""
 	for _, l := range lines {
 		if l.Speaker != prev {

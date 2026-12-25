@@ -5,10 +5,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -47,7 +49,9 @@ type Meeting struct {
 	// LastSegment is when the last segment was written: a recording a restarted gateway left
 	// behind is resumed by the same meeting only shortly after it.
 	LastSegment time.Time `json:"last_segment,omitzero"`
-	Attendees   []string  `json:"attendees,omitempty"`
+	// Gaps are the stretches of the meeting nothing was recorded in (addGap).
+	Gaps      []Gap    `json:"gaps,omitempty"`
+	Attendees []string `json:"attendees,omitempty"`
 	// Silent is set when the far-end track never rose above silence: the usual sign of a missing
 	// system-audio grant, which Core Audio answers with zeros rather than an error.
 	Silent    bool `json:"silent,omitempty"`
@@ -75,6 +79,44 @@ type Meeting struct {
 	Engine   string `json:"engine,omitempty"`
 }
 
+// Gap is a stretch of wall time missing from a recording: Seconds of it, At seconds into what
+// was recorded.
+type Gap struct {
+	At      float64 `json:"at"`
+	Seconds float64 `json:"seconds"`
+}
+
+// minGap is the shortest stretch told as missing: a new helper part, or the segment a stopped
+// gateway left uncounted, takes less.
+const minGap = time.Minute
+
+// addGap notes what was not recorded between the last segment and from, when the next one
+// starts (or the recording ends): the Mac slept, or the helper had stopped taking audio in.
+// LastSegment and Started come from the file, so this is wall time: the monotonic clock stands
+// still while a Mac sleeps.
+func (m *Meeting) addGap(from time.Time) {
+	last := m.LastSegment
+	if last.IsZero() {
+		last = m.Started
+	}
+	if d := from.Round(0).Sub(last.Round(0)); d >= minGap {
+		m.Gaps = append(m.Gaps, Gap{At: m.Seconds, Seconds: d.Seconds()})
+	}
+}
+
+// gapText says how much of the meeting was not recorded and where, "" for none.
+func (m Meeting) gapText() string {
+	if len(m.Gaps) == 0 {
+		return ""
+	}
+	total, at := 0.0, make([]string, 0, len(m.Gaps))
+	for _, g := range m.Gaps {
+		total += g.Seconds
+		at = append(at, fmt.Sprintf("%s 处缺 %.0f 分钟", Clock(g.At), g.Seconds/60))
+	}
+	return fmt.Sprintf("中间约 %.0f 分钟没有录到（电脑睡眠或录音中断；%s）", total/60, strings.Join(at, "，"))
+}
+
 // Span is a stretch of a recording, seconds from its start.
 type Span struct {
 	Start float64 `json:"start"`
@@ -92,6 +134,9 @@ type Todo struct {
 	// §15.24), by its ID; "" for none. The summary's word is checked against the lines in
 	// progress before it is kept (process): what was said in a meeting is not the ledger's.
 	Front string `json:"front,omitempty"`
+	// Same is the promise of an earlier summary the new one says this to-do is (process); not
+	// kept.
+	Same string `json:"same,omitempty"`
 }
 
 var idRE = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}-[0-9a-f]{6}$`)
