@@ -897,6 +897,23 @@ function onHostChanged() {
   refreshCustody();
 }
 
+// onHostBack reads anew what the page shows once its node answers again.
+// Nothing shown is dropped for it, nor what is typed: the line of work or
+// the session open reads on by its own poll.
+function onHostBack() {
+  fetchStatus();
+  fetchInbox();
+  refreshCustody();
+  if (!pl.host) return;
+  fetchBriefs();
+  refreshHealth($('pl-center'), true);
+  if (pl.host === 'page') { refreshTasks(); refreshFronts(); }
+  // The subscription went with the link, not always with a frame saying so.
+  // A first page that never came is read as one.
+  pl.sub = '';
+  loadEvents(!pl.lastTime).then(() => { if (pl.host && !pl.sub) subscribe(); });
+}
+
 // ---- controls ----
 
 // notifyToolHtml is 允许浏览器通知 while the browser has not asked yet; once
@@ -1909,7 +1926,7 @@ onSessionsApplied(() => {
     hostWasOnline = online;
     paintStatus();
     notePlannerStatus(pl.status);
-    if (online) onHostChanged();
+    if (online) onHostBack();
   }
   if (pl.host) { paintSessionCards($('pl-stream')); relayer(); }
 });

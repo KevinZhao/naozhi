@@ -888,3 +888,136 @@ test('reads out when the page switches Planner do not land on the other node\'s'
     mock.server.close();
   }
 });
+
+// A node that drops and comes back (remote-planner.md §6): what was loaded
+// stays, and with it what the user was looking at and had typed; then the
+// page reads what it shows anew, fills the gap and subscribes again. Away
+// past the primary's grace the node is listed without its caps and its
+// sessions, and the subscription was let go of with a frame naming no key.
+for (const away of ['a moment', 'past the grace']) {
+  test('a node back after ' + away + ' leaves the conversation open, reads anew and subscribes again', async ({ page }) => {
+    test.setTimeout(60000);
+    const s = sessions();
+    const all = s.sessions.slice();
+    const up = s.nodes[NODE];
+    const node = withLedger(remote());
+    node.briefs = [];
+    // This card takes a typed reply.
+    node.inbox.open.push({ id: 'in_r1', kind: 'question', level: 'timely', unit: OLD_TASK, title: 'iso 用哪个标题？', why: '派出的任务在等你决定', created: iso(now - 60000), state: 'open', source: 'report:' + OLD_TASK });
+    const mock = await startMockServer({ ws: true, sessions: s, remote: { [NODE]: node }, planner: { enabled: false } });
+    const conn = () => mock.wsConnections.at(-1);
+    const subs = () => mock.wsConnections.flatMap((c) => c.messages).filter((m) => m.type === 'subscribe' && m.key === PLANNER && m.node === NODE);
+    const list = () => page.evaluate(async () => { const m = await import('/static/session_list.js'); await m.fetchSessions(); });
+    const drop = async () => {
+      node.offline = true;
+      if (away === 'a moment') s.nodes[NODE] = { ...up, status: 'error' };
+      else {
+        s.nodes[NODE] = { display_name: 'MBP', status: 'offline' };
+        s.sessions = all.filter((x) => x.node !== NODE);
+        conn().send({ type: 'error', node: NODE, error: 'node disconnected' });
+      }
+      await list();
+    };
+    const back = async () => {
+      delete node.offline;
+      s.nodes[NODE] = up;
+      s.sessions = all;
+      await list();
+    };
+    try {
+      await page.goto(mock.url + '/dashboard');
+      await waitForWs(page, 'CONNECTED');
+      await page.click('#abnav-planner');
+      await expect(page.locator('#pl-stream')).toContainText('iso 早上好');
+      await expect.poll(() => subs().length).toBe(1);
+      conn().send({ type: 'subscribed', key: PLANNER, node: NODE, state: 'ready' });
+      await page.locator('#pl-front .th-row[data-id="' + LINE + '"] .th-main').click();
+      await expect(page.locator('#pl-thing-stream')).toContainText('iso 目录理好了');
+      const input = page.locator('#pl-input');
+      await input.fill('iso 还没写完的话');
+      const reply = page.locator('#pl-wait .pl-reply input');
+      await reply.fill('iso 写到一半的回复');
+      await reply.blur();
+
+      await drop();
+      await expect(page.locator('#pl-status')).toHaveText('离线');
+      // What was loaded stays.
+      await expect(page.locator('#pl-thing-name')).toHaveText('iso 文档整理');
+      await expect(page.locator('#pl-wait .pl-card')).toHaveCount(2);
+      await expect(input).toHaveValue('iso 还没写完的话');
+
+      // Meanwhile the node went on.
+      const t = Date.now();
+      node.events[PLANNER].push({ type: 'text', detail: 'iso 断线时 Planner 说的话。', time: t, uuid: 'r-gap' });
+      node.inbox.open.push({ id: 'in_q2', kind: 'question', level: 'timely', unit: OLD_TASK, title: 'iso 断线时问的', why: '会话在问你', created: iso(t), state: 'open', source: 'health:x' });
+      node.briefs.push({ day: '2026-12-03', at: iso(t), sent: true, counts: {}, markdown: 'iso 断线时的早报' });
+      node.fronts.fronts[0].state = 'iso README 写好了';
+      node.tasks.tasks.push({ id: NEW_TASK, kind: 'session', title: 'iso 断线时派的', state: 'doing', at: iso(t), created: iso(t) });
+      node.custody.paused = true;
+      node.planner.back = 2;
+      node.frontTalk[LINE].entries.push({ key: OLD_TASK, title: 'iso 整理 README', kind: 'reply', time: t, event: { uuid: 'm-gap', type: 'text', time: t, summary: 'iso 断线时会话的回复。', detail: 'iso 断线时会话的回复。' } });
+      const before = subs().length;
+      await back();
+
+      // The line is still what the column shows, with what it said since;
+      // the words typed are where they were, and still for the line.
+      await expect(page.locator('#pl-status')).toHaveText('后台在处理 2 件');
+      await expect(page.locator('#pl-thing-stream')).toContainText('iso 断线时会话的回复。', { timeout: 8000 });
+      await expect(page.locator('#pl-thing-name')).toHaveText('iso 文档整理');
+      await expect(page.locator('#pl-thing-where')).toContainText('iso README 写好了');
+      await expect(input).toHaveValue('iso 还没写完的话');
+      await expect(input).toBeEnabled();
+      await expect(reply.first()).toHaveValue('iso 写到一半的回复');
+      await expect(page.locator('#pl-wait .pl-card')).toHaveCount(3);
+      await expect(page.locator('#pl-other-toggle')).toContainText('会话 1');
+      await expect.poll(() => page.evaluate(() => window.nz.test.custody.paused)).toBe(true);
+      // The Planner's own conversation under it: the gap filled, once, the
+      // brief in it, and a subscription after the last event taken.
+      const main = page.locator('#pl-stream');
+      await expect(main.locator('.event', { hasText: 'iso 断线时 Planner 说的话。' })).toHaveCount(1);
+      await expect(main.locator('.event', { hasText: 'iso 早上好' })).toHaveCount(1);
+      await expect(main).toContainText('iso 断线时的早报');
+      await expect.poll(() => subs().length).toBe(before + 1);
+      expect(subs().at(-1).after).toBe(t);
+      conn().send({ type: 'subscribed', key: PLANNER, node: NODE, state: 'ready' });
+      conn().send({ type: 'event', key: PLANNER, node: NODE, event: { type: 'text', detail: 'iso 恢复后推来的。', time: t + 5, uuid: 'r-live' } });
+      await expect(main).toContainText('iso 恢复后推来的。');
+
+      await page.click('#pl-send');
+      await expect.poll(() => mock.remoteCalls.filter((c) => c.method === 'POST').map((c) => [c.path, c.body]))
+        .toEqual([['/api/planner/fronts/send', { id: LINE, text: 'iso 还没写完的话' }]]);
+    } finally {
+      mock.server.close();
+    }
+  });
+}
+
+test('a session open when its node drops is still open once it is back, with what it said since', async ({ page }) => {
+  const s = sessions();
+  const node = withLedger(remote());
+  node.events[OLD_TASK] = [{ type: 'text', detail: 'iso 先看目录。', time: now - 40000, uuid: 's-1' }];
+  const mock = await startMockServer({ ws: true, sessions: s, remote: { [NODE]: node }, planner: { enabled: false } });
+  const list = () => page.evaluate(async () => { const m = await import('/static/session_list.js'); await m.fetchSessions(); });
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await waitForWs(page, 'CONNECTED');
+    await page.click('#abnav-planner');
+    await expect(page.locator('#pl-stream')).toContainText('iso 早上好');
+    await page.evaluate(async (k) => { const m = await import('/static/planner_chat.js'); m.openPlannerSession(k); }, OLD_TASK);
+    await expect(page.locator('#pl-sess-stream')).toContainText('iso 先看目录。');
+    await page.fill('#pl-input', 'iso 写给会话的');
+    node.offline = true;
+    s.nodes[NODE] = { ...s.nodes[NODE], status: 'error' };
+    await list();
+    await expect(page.locator('#pl-status')).toHaveText('离线');
+    node.events[OLD_TASK].push({ type: 'text', detail: 'iso 断线时写完了。', time: Date.now(), uuid: 's-2' });
+    delete node.offline;
+    s.nodes[NODE] = { ...s.nodes[NODE], status: 'ok' };
+    await list();
+    await expect(page.locator('#pl-sess-stream')).toContainText('iso 断线时写完了。');
+    await expect(page.locator('#pl-sess')).toBeVisible();
+    await expect(page.locator('#pl-input')).toHaveValue('iso 写给会话的');
+  } finally {
+    mock.server.close();
+  }
+});

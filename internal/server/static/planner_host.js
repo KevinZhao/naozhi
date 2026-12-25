@@ -45,11 +45,16 @@ export function eventsURL(key, node, q) {
     (isLocalNode(node) ? '' : '&node=' + encodeURIComponent(node)) + (q || '');
 }
 
-// nodeRunsPlanner reports whether node advertises a Planner.
+// nodeRunsPlanner reports whether node advertises a Planner. The node shown
+// still counts while it is away: past the primary's grace it is listed
+// without its caps, and what the page holds of it must not make way for
+// another's.
 export function nodeRunsPlanner(node) {
   if (isLocalNode(node)) return plannerHost.localOn === true;
   const nd = sessionList.nodesData[node];
-  return !!(nd && Array.isArray(nd.caps) && nd.caps.includes(PLANNER_CAP));
+  if (!nd) return false;
+  if (!nd.caps && nd.status !== 'ok') return node === plannerHost.node;
+  return Array.isArray(nd.caps) && nd.caps.includes(PLANNER_CAP);
 }
 
 // plannerNodes lists the nodes a Planner runs on, this one first.
