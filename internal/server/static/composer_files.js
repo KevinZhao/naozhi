@@ -314,17 +314,19 @@ async function maybeAutoOrient(entry) {
   }
 }
 
-// awaitPendingOrients resolves once no pending image is still auto-orienting,
+// awaitPendingOrients resolves once none of files is still auto-orienting,
 // or after ORIENT_MAX_WAIT_MS as a hard ceiling. send() awaits this so an
 // in-flight rotation lands (server Replace) BEFORE TakeAll consumes the
-// upload. Polling (rather than tracking promises) keeps it robust to entries
-// added/removed mid-wait — it simply re-reads the tray's live list each tick.
-function awaitPendingOrients(tray = mainTray) {
-  if (!tray.files.some(f => f.orienting)) return Promise.resolve();
+// upload. A send that settled what it takes before the wait passes that; by
+// default it is the chat composer's live list, re-read each tick (polling,
+// rather than tracking promises, keeps it robust to entries added/removed).
+function awaitPendingOrients(files) {
+  const pending = () => (files || mainTray.files).some(f => f.orienting);
+  if (!pending()) return Promise.resolve();
   return new Promise((resolve) => {
     const deadline = Date.now() + ORIENT_MAX_WAIT_MS;
     const tick = () => {
-      if (!tray.files.some(f => f.orienting) || Date.now() >= deadline) { resolve(); return; }
+      if (!pending() || Date.now() >= deadline) { resolve(); return; }
       setTimeout(tick, 120);
     };
     setTimeout(tick, 120);

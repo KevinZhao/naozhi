@@ -68,7 +68,7 @@ import { decisionActsHtml, firstSentence, sessionTitle } from './planner_cards.j
 import { REPORT_WORD, isRunningTask, refreshTasks, seenTask, taskOf } from './tasks.js';
 import { frontCounts, frontsWritable, mountThingPanel, showThingPanel, thingInfo } from './fronts.js';
 import { clearPending, closePlannerSession, repaintComposer, setThingTarget, showPlannerHome, showPlannerLeft } from './planner_chat.js';
-import { hostName, hostRemote, isLocalNode, plannerAPI, plannerHost } from './planner_host.js';
+import { hostName, hostRemote, isLocalNode, nodeAPI, plannerAPI, plannerHost } from './planner_host.js';
 import { followPane, notePane, paneFollows, placedPane, settlePane } from './scroll_follow.js';
 import { EVENT_DIVIDER_GAP_MS, formatAbsTime, formatTimeFull, formatTimeShort, isMobile, timeDividerHtml } from './utilities.js';
 import { isPreviewableOutput, mimeForPath, outputRowsHtml } from './file_rows.js';
@@ -795,14 +795,14 @@ function blocked() {
 
 // ---- sending ----
 
-// send takes what the input box sent to line id. Sent or reopened, a
+// send takes what the input box sent to line id of node. Sent or reopened, a
 // session's record soon holds it; handed to the Planner, the line's own
 // does (the gateway journals the words with the line). Either way the news
 // brings it, and takes the stand-in bubble away.
-async function send(id, text, fileIDs) {
+async function send(id, node, text, fileIDs) {
   const body = { id, text };
   if (fileIDs.length) body.file_ids = fileIDs;
-  await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner_fronts_send), {
+  await fetchJSON(nodeAPI(node, NZ_CONTRACT.API.planner_fronts_send), {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeoutMs: SEND_MS,
   });
   // The session takes a turn on it: the row's word and the tasks follow.
@@ -1124,9 +1124,12 @@ function open(id, name, key) {
   if (box) box.innerHTML = '<div class="pl-empty">正在加载…</div>';
   // A mark that failed is sent again when the line is opened again.
   seenTried.clear();
+  // The line is of the Planner shown now: what is said to it goes there,
+  // also once the page shows another node's.
+  const node = plannerHost.node;
   th.target = {
     id, name: th.name, box: stream, blocked, close,
-    send: (text, fileIDs) => send(id, text, fileIDs),
+    send: (text, fileIDs) => send(id, node, text, fileIDs),
     has: (k) => members().some((m) => m.key === k),
   };
   setThingTarget(th.target);

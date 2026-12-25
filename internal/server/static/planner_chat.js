@@ -54,8 +54,8 @@ import { shell } from './shell.js';
 import { followPane, notePane, settlePane } from './scroll_follow.js';
 import { getMsgValue, isMobile, pushView, replaceView, setMsgValue } from './utilities.js';
 import { MAYBE_SENT, noteMaybe, registerDrafts, saveDrafts, takeMaybe } from './draft_store.js';
-import { awaitPendingOrients, clearFiles, createFileTray, filesBlockSend, handleFiles, renderFilePreviews } from './composer_files.js';
-import { eventsURL, hostOnline, hostRemote, isLocalNode, plannerAPI, plannerHost } from './planner_host.js';
+import { awaitPendingOrients, clearFiles, createFileTray, dropSentFiles, filesBlockSend, handleFiles, renderFilePreviews } from './composer_files.js';
+import { eventsURL, hostOnline, hostRemote, isLocalNode, nodeAPI, plannerAPI, plannerHost } from './planner_host.js';
 
 const PLANNER_KEY = 'planner:main';
 // BACK_KEY is the Planner's back session (D148): its record opens here as
@@ -72,7 +72,7 @@ const SESS_POLL_MS = 2000;
 const NOTE_MS = 8000;
 const st = {
   status: null, // GET /api/planner; null until read
-  statusLoading: false,
+  statusLoading: '', // the node whose switch is being read, '' for none
   sending: false,
   // posting: {target, text} of the box's send while it is out; its text left
   // the box already.
@@ -263,26 +263,25 @@ export function notePlannerStatus(s) {
 }
 
 async function fetchPlannerStatus() {
-  if (st.statusLoading) return;
-  st.statusLoading = true;
-  try {
-    st.status = await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner), { timeoutMs: 8000 });
-  } catch {
-    // An unreadable switch hides the button until the next connect.
-    st.status = st.status || { enabled: false };
-  } finally {
-    st.statusLoading = false;
-  }
-  notePlannerStatus();
+  const node = plannerHost.node;
+  if (st.statusLoading === node) return;
+  st.statusLoading = node;
+  const s = await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner), { timeoutMs: 8000 }).catch(() => null);
+  if (st.statusLoading === node) st.statusLoading = '';
+  // The page went to another node's Planner, which is read by itself.
+  if (node !== plannerHost.node) return;
+  // An unreadable switch hides the button until the next connect.
+  notePlannerStatus(s || st.status || { enabled: false });
 }
 
-async function sendToPlanner(text, ref, fileIDs) {
+// sendToPlanner says text to node's Planner.
+async function sendToPlanner(node, text, ref, fileIDs) {
   const body = { text };
   if (ref) body.ref = ref;
   if (fileIDs && fileIDs.length) body.file_ids = fileIDs;
   // Before the POST: the stream's watermark now is what the answer follows.
-  nzBus.dispatchEvent(new CustomEvent('planner:sent'));
-  await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner_send), {
+  if (node === plannerHost.node) nzBus.dispatchEvent(new CustomEvent('planner:sent'));
+  await fetchJSON(nodeAPI(node, NZ_CONTRACT.API.planner_send), {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeoutMs: 15000,
   });
 }
@@ -468,6 +467,9 @@ function paintComposer() {
 // and with it the breadcrumb of a session opened over the line.
 export const repaintComposer = () => (st.sess ? paintSessionStatus() : paintComposer());
 
+// sendFromComposer sends what the box holds to what the column shows, both
+// as they are now: the wait for the pictures and the POST leave the user
+// free to move on to another target, or another node's Planner.
 async function sendFromComposer() {
   const input = $('pl-input');
   if (!input || st.sending) return;
@@ -475,6 +477,7 @@ async function sendFromComposer() {
   if (!text && !tray.files.length) return;
   const thing = st.sess ? null : st.thing;
   const key = st.sess ? st.sess.key : PLANNER_KEY;
+  const node = plannerHost.node;
   if (st.sess && (isBack(key) || !sessionListed(key))) return;
   if (thing && thing.blocked()) return;
   if (filesBlockSend(tray)) return;
@@ -482,6 +485,7 @@ async function sendFromComposer() {
   paintComposer();
   const box = thing ? thing.box() : key === PLANNER_KEY ? $('pl-stream') : $('pl-sess-stream');
   const target = boxTarget();
+  const files = tray.files.slice();
   st.posting = { target, text };
   noteMaybe('planner', target, text);
   addPending(box, text);
@@ -489,23 +493,22 @@ async function sendFromComposer() {
   fitInput(input, BOX_MAX_PX);
   try {
     // An auto-orient still running lands before the send takes the upload.
-    await awaitPendingOrients(tray);
-    const files = tray.files.slice();
+    await awaitPendingOrients(files);
     const fileIDs = files.map((f) => f.id).filter(Boolean);
     try {
       if (thing) {
         await thing.send(text, fileIDs);
       } else if (key === PLANNER_KEY) {
-        await sendToPlanner(text, '', fileIDs);
-        st.acked = true;
+        await sendToPlanner(node, text, '', fileIDs);
+        if (node === plannerHost.node) st.acked = true;
       } else {
         const body = { key, text };
-        if (hostRemote()) body.node = plannerHost.node;
+        if (!isLocalNode(node)) body.node = node;
         if (fileIDs.length) body.file_ids = fileIDs;
         await fetchJSON(NZ_CONTRACT.API.sessions_send, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeoutMs: 15000,
         });
-        if (st.sess && st.sess.key === key) loadSession(false);
+        if (st.sess && st.sess.key === key && st.sess.node === node) loadSession(false);
       }
       takeMaybe('planner', target);
       clearFiles(tray, files);
@@ -853,23 +856,25 @@ async function handoff(key, text, done) {
   st.sending = true;
   paintHandoffButton();
   paintComposer();
-  let files = [];
-  // The text stays in key's box, or its draft once another session is opened,
-  // until the Planner took it.
-  const s = sid(key, plannerHost.node);
+  // What goes is key's as it is now, to the Planner of its node: another
+  // session may be opened, or Planner shown, while this waits. The text stays
+  // in key's box, or its draft once another session is opened, until the
+  // Planner took it.
+  const node = plannerHost.node;
+  const files = hostRemote() ? [] : composer.pendingFiles.slice();
+  const s = sid(key, node);
   try {
-    await awaitPendingOrients();
+    await awaitPendingOrients(files);
     noteMaybe('chat', s, text);
-    files = hostRemote() ? [] : composer.pendingFiles.slice();
-    await sendToPlanner(text, key, files.map((f) => f.id).filter(Boolean));
+    await sendToPlanner(node, text, key, files.map((f) => f.id).filter(Boolean));
     takeMaybe('chat', s);
     if (perSession.drafts[s] === text) delete perSession.drafts[s];
-    clearFiles(undefined, files);
+    dropSentFiles(files, key, node);
     done();
   } catch (e) {
     if (e.status) takeMaybe('chat', s);
     if (filesConsumed(e)) {
-      clearFiles(undefined, files);
+      dropSentFiles(files, key, node);
       showToast('附件已失效，请重新添加后再发送', 'warning');
     }
     showToast('没有交给 Planner：' + apiError(e), 'error');

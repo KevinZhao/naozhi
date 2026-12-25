@@ -174,12 +174,14 @@ export function paintCustodyChip() {
 
 async function plannerEnabled() {
   if (custody.enabled !== null) return custody.enabled;
+  const node = plannerHost.node;
   try {
     const s = await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner), { timeoutMs: 8000 });
+    if (node !== plannerHost.node) return false;
     custody.enabled = !!(s && s.enabled);
   } catch (e) {
     // No Planner route (404): no custody. Anything else is asked again.
-    if (e.status === 404) custody.enabled = false;
+    if (e.status === 404 && node === plannerHost.node) custody.enabled = false;
   }
   return custody.enabled === true;
 }
@@ -221,18 +223,24 @@ function noteList(res, seq) {
   }
 }
 
-// refreshCustody reads GET /api/custody again; one read at a time.
+// refreshCustody reads GET /api/custody again; one read at a time. A read
+// the page switched Planner over (planner:node lets go of it) says nothing:
+// it is the last node's.
 export function refreshCustody() {
   if (custody.loading) return custody.loading;
   const seq = ++readSeq;
-  custody.loading = (async () => {
+  const p = (async () => {
     try {
-      if (!(await plannerEnabled())) return;
-      noteList(await fetchJSON(plannerAPI(NZ_CONTRACT.API.custody), { timeoutMs: 8000 }), seq);
+      if (!(await plannerEnabled()) || custody.loading !== p) return;
+      const res = await fetchJSON(plannerAPI(NZ_CONTRACT.API.custody), { timeoutMs: 8000 });
+      if (custody.loading === p) noteList(res, seq);
     } catch { /* the next refresh tries again */ }
-    finally { custody.loading = null; custody.readAt = Date.now(); changed(); reportViewing(); }
+    finally {
+      if (custody.loading === p) { custody.loading = null; custody.readAt = Date.now(); changed(); reportViewing(); }
+    }
   })();
-  return custody.loading;
+  custody.loading = p;
+  return p;
 }
 
 // refreshAfter is a read started from now on: one already out may have
@@ -575,6 +583,7 @@ nzBus.addEventListener('custody:changed', paintCustodyChip);
 // Another node's Planner: its custody.
 nzBus.addEventListener('planner:node', () => {
   custody.enabled = null;
+  custody.loading = null;
   // What was held was the last node's.
   held.clear();
   pauseHold = null;

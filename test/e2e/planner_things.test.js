@@ -1051,3 +1051,39 @@ test('off the Planner page a task moving on does not read the ledger again', asy
     mock.server.close();
   }
 });
+
+test('a row opens at once while the ledger is being read again; a later choice is not overtaken', async ({ page }) => {
+  // hold keeps the reads of the ledger out while set.
+  let hold = null;
+  await page.route('**/api/planner/fronts', async (route) => { if (hold) await hold; await route.continue().catch(() => {}); });
+  const fronts = ledger();
+  const mock = await open(page, { fronts });
+  let release;
+  try {
+    await expect(row(page, 'cost').locator('.th-name')).toHaveText('费用跟踪');
+    hold = new Promise((r) => { release = r; });
+    // A Planner turn ended: the ledger is asked for, and does not answer.
+    const asked = page.waitForRequest((q) => q.url().endsWith('/api/planner/fronts'));
+    mock.wsConnections.at(-1).send({ type: 'event', key: PLANNER, event: { type: 'result', time: Date.now(), uuid: 'th-hold' } });
+    await asked;
+    await row(page, 'cost').locator('.th-main').click();
+    await expect(page.locator('#pl-thing-name')).toHaveText('费用跟踪', { timeout: 1500 });
+    await row(page, '').locator('.th-main').click();
+    await expect(page.locator('#pl-thing')).toBeHidden({ timeout: 1500 });
+
+    // A line the page has not read yet waits for the ledger; choosing
+    // another row meanwhile is what stands.
+    fronts.fronts.push(line('fresh', '刚建的事'));
+    await page.evaluate(async () => { const m = await import('/static/fronts.js'); window.__late = m.openThingRead('fresh'); });
+    await row(page, 'dev').locator('.th-main').click();
+    await expect(page.locator('#pl-thing-name')).toHaveText('某项开发', { timeout: 1500 });
+    hold = null;
+    release();
+    await page.evaluate(() => window.__late);
+    await expect(row(page, 'fresh')).toHaveCount(1);
+    await expect(page.locator('#pl-thing-name')).toHaveText('某项开发');
+  } finally {
+    if (release) release();
+    mock.server.close();
+  }
+});

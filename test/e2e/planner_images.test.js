@@ -8,7 +8,7 @@
 //
 // 跑法：cd test/e2e && npx playwright test planner_images.test.js --project=desktop-chrome
 const { test, expect } = require('@playwright/test');
-const { startMockServer } = require('./mock-server');
+const { startMockServer, defaultSessions } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
 
 const SESSION = 'dashboard:direct:2026-01-01-120000-1:myproject';
@@ -164,6 +164,156 @@ test('desktop: 交给 Planner carries the chat input\'s image with the session',
     await expect(page.locator('#handoff-note')).toContainText('已交给 Planner');
   } finally {
     await ctx.close();
+    mock.server.close();
+  }
+});
+
+// ---- the page moves on while a send waits ----
+//
+// A send waits for its pictures' auto-orientation (seconds). What was sent
+// is what the box held at the click, to whom it was speaking then; another
+// target chosen meanwhile, and what is in its box, have no part in it.
+
+const LINES = [['cost', '费用跟踪'], ['trip', '出差安排']];
+const iso = (ms) => new Date(ms).toISOString();
+const ledger = () => ({ writable: true, items: [], loose: [], fronts: LINES.map(([id, name]) => ({ id, name, sessions: [], members: [], created: iso(now - 86400e3), updated: iso(now - 3600e3) })) });
+
+// openHeld opens the page with the orientation of up-<n> pictures held:
+// orient.wait resolves once n were asked, orient.go lets them all through.
+async function openHeld(page, overrides) {
+  const orient = {};
+  const held = new Promise((r) => { orient.go = r; });
+  let asked = 0;
+  await page.route('**/api/sessions/orient', async (route) => { asked++; await held; await route.fulfill({ json: { rotated: false } }).catch(() => {}); });
+  orient.wait = (n) => expect.poll(() => asked).toBe(n);
+  const mock = await startMockServer({ ws: true, uploads: true, plannerEvents: plannerEvents(), planner: planner(), fronts: ledger(), frontTalk: {}, frontSend: {}, ...overrides });
+  await page.goto(mock.url + '/dashboard');
+  await waitForWs(page, 'CONNECTED');
+  return { mock, orient };
+}
+const thumbs = (page) => page.locator('#pl-file-preview .file-thumb');
+const pickLine = (page, id) => page.locator('#pl-front .th-row[data-id="' + id + '"] .th-main').click();
+
+test('a line of work chosen while a message to the Planner waits: it goes to the Planner with its picture', async ({ page }) => {
+  const { mock, orient } = await openHeld(page);
+  try {
+    await page.click('#abnav-planner');
+    await expect(page.locator('#pl-front .th-row[data-id="cost"]')).toHaveCount(1);
+    // The line has a picture of its own waiting in its box.
+    await pickLine(page, 'cost');
+    await paste(page, '#pl-input');
+    await orient.wait(1);
+    await expect(thumbs(page)).toHaveCount(1);
+    await pickLine(page, '');
+    await expect(thumbs(page)).toHaveCount(0);
+    await paste(page, '#pl-input');
+    await orient.wait(2);
+    await page.fill('#pl-input', 'iso 看这张图');
+    await page.click('#pl-send');
+    await pickLine(page, 'cost');
+    await expect(thumbs(page)).toHaveCount(1);
+    orient.go();
+    await expect.poll(() => mock.plannerSendCalls).toEqual([{ text: 'iso 看这张图', file_ids: ['up-2'] }]);
+    expect(mock.frontSendCalls).toEqual([]);
+    // Gone from the Planner's box; the line's own is still there.
+    await expect(page.locator('#pl-send')).toBeEnabled();
+    await expect(thumbs(page)).toHaveCount(1);
+    await pickLine(page, '');
+    await expect(thumbs(page)).toHaveCount(0);
+    await expect(page.locator('#pl-input')).toHaveValue('');
+  } finally {
+    mock.server.close();
+  }
+});
+
+test('another line chosen while a message to a line waits: it goes to that line with its picture', async ({ page }) => {
+  const { mock, orient } = await openHeld(page);
+  try {
+    await page.click('#abnav-planner');
+    await pickLine(page, 'cost');
+    await paste(page, '#pl-input');
+    await orient.wait(1);
+    await page.fill('#pl-input', 'iso 对一下这张账单');
+    await page.click('#pl-send');
+    await pickLine(page, 'trip');
+    orient.go();
+    await expect.poll(() => mock.frontSendCalls).toEqual([{ id: 'cost', text: 'iso 对一下这张账单', file_ids: ['up-1'] }]);
+    await pickLine(page, 'cost');
+    await expect(thumbs(page)).toHaveCount(0);
+  } finally {
+    mock.server.close();
+  }
+});
+
+test('a session closed while a message to it waits: it goes to that session with its picture', async ({ page }) => {
+  const { mock, orient } = await openHeld(page);
+  try {
+    await page.click('#abnav-planner');
+    await expect(page.locator('#pl-front .th-row[data-id="cost"]')).toHaveCount(1);
+    await page.evaluate(async (k) => { const m = await import('/static/planner_chat.js'); m.openPlannerSession(k); }, SESSION);
+    await expect(page.locator('#pl-sess')).toBeVisible();
+    await paste(page, '#pl-input');
+    await orient.wait(1);
+    await page.fill('#pl-input', 'iso 按这张图改');
+    const sent = page.waitForRequest((q) => q.url().endsWith('/api/sessions/send'));
+    await page.click('#pl-send');
+    await pickLine(page, '');
+    await expect(page.locator('#pl-sess')).toBeHidden();
+    orient.go();
+    expect((await sent).postDataJSON()).toEqual({ key: SESSION, text: 'iso 按这张图改', file_ids: ['up-1'] });
+    expect(mock.plannerSendCalls).toEqual([]);
+  } finally {
+    mock.server.close();
+  }
+});
+
+test('the page switched to another node\'s Planner while a message waits: it goes to this one, with its picture', async ({ page }) => {
+  const sessions = defaultSessions();
+  sessions.nodes = { local: { display_name: 'EC2', status: 'ok' }, pc: { display_name: 'MBP', status: 'ok', caps: ['files', 'planner', 'subscribe-history'] } };
+  const { mock, orient } = await openHeld(page, { sessions, remote: { pc: { planner: planner(), tasks: { tasks: [] }, inbox: { open: [], closed: [], counts: { open: 0, badge: 0 } }, events: { [PLANNER]: [{ type: 'text', detail: 'iso MBP 的 Planner。', time: now - 5000, uuid: 'pi-r1' }] } } } });
+  try {
+    await page.click('#abnav-planner');
+    await expect(page.locator('#pl-stream .event.user')).toHaveCount(1);
+    await paste(page, '#pl-input');
+    await orient.wait(1);
+    await page.fill('#pl-input', 'iso 看这张图');
+    await page.click('#pl-send');
+    await page.locator('#pl-host select').selectOption('pc');
+    await expect(page.locator('#pl-stream')).toContainText('iso MBP 的 Planner。');
+    orient.go();
+    await expect.poll(() => mock.plannerSendCalls).toEqual([{ text: 'iso 看这张图', file_ids: ['up-1'] }]);
+    expect(mock.remoteCalls.filter((c) => c.method !== 'GET')).toEqual([]);
+    // Its receipt is not this Planner's.
+    await expect(page.locator('#pl-send')).toBeEnabled();
+    await expect(page.locator('#pl-target-note')).toHaveText('');
+  } finally {
+    mock.server.close();
+  }
+});
+
+test('another session chosen while 交给 Planner waits: the picture goes with the session handed over', async ({ page }) => {
+  const sessions = defaultSessions();
+  const other = { ...sessions.sessions.find((x) => x.key === SESSION), key: 'dashboard:direct:2026-01-01-130000-2:myproject', last_prompt: 'iso 另一个会话' };
+  sessions.sessions.push(other);
+  const { mock, orient } = await openHeld(page, { sessions });
+  try {
+    await page.click('.session-card[data-key="' + SESSION + '"]');
+    await expect(page.locator('#msg-input')).toBeVisible();
+    await paste(page, '#msg-input');
+    await orient.wait(1);
+    await page.click('#msg-input');
+    await page.keyboard.type('iso 这个页面不对');
+    await page.click('#btn-handoff');
+    await page.click('.session-card[data-key="' + other.key + '"]');
+    await expect(page.locator('#file-preview .file-thumb')).toHaveCount(0);
+    orient.go();
+    await expect.poll(() => mock.plannerSendCalls).toEqual([{ text: 'iso 这个页面不对', ref: SESSION, file_ids: ['up-1'] }]);
+    // Taken from the session it belonged to: it is not there to send again.
+    await expect(page.locator('#handoff-note')).toBeVisible();
+    await page.click('.session-card[data-key="' + SESSION + '"]');
+    await expect(page.locator('#file-preview .file-thumb')).toHaveCount(0);
+    await expect(page.locator('#msg-input')).toHaveText('');
+  } finally {
     mock.server.close();
   }
 });

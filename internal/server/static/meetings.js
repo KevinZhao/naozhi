@@ -202,7 +202,7 @@ function onState(st) {
   mt.status = st;
   paintPill();
   paintSettings();
-  if (!$('mtg-panel')?.hidden) refreshList();
+  if ($('mtg-panel')) refreshList();
 }
 
 async function loadStatus() {
@@ -221,13 +221,14 @@ loadStatus();
 
 // ─── panel ───────────────────────────────────────────────────────
 
+// The panel is in the page only while it is open: trapFocus takes any overlay it finds there for
+// the dialog on top. Taken out, its audio stops with it (HTML: a removed media element pauses).
 function panel() {
   let el = $('mtg-panel');
   if (el) return el;
   el = document.createElement('div');
   el.id = 'mtg-panel';
   el.className = 'mtg-overlay';
-  el.hidden = true;
   el.innerHTML = '<div class="mtg-card" role="dialog" aria-modal="true" aria-label="会议纪要">' +
     '<div class="mtg-head"><button type="button" class="mtg-back" id="mtg-back" hidden>‹ 会议</button>' +
     '<h2 id="mtg-h">会议纪要</h2><button type="button" class="mtg-close" id="mtg-close" aria-label="关闭">×</button></div>' +
@@ -236,22 +237,16 @@ function panel() {
   el.addEventListener('click', (e) => { if (e.target === el) closePanel(); });
   el.querySelector('#mtg-close').addEventListener('click', closePanel);
   el.querySelector('#mtg-back').addEventListener('click', () => openPanel());
-  el.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePanel(); });
   el.querySelector('#mtg-body').addEventListener('click', onBodyClick);
   return el;
 }
 
 function closePanel() {
-  const el = $('mtg-panel');
-  if (!el) return;
-  el.hidden = true;
-  $('mtg-audio')?.pause();
+  $('mtg-panel')?.remove();
 }
 
 function openPanel(id) {
-  const el = panel();
-  el.hidden = false;
-  trapFocus(el);
+  trapFocus(panel());
   if (id) return openMeeting(id);
   $('mtg-back').hidden = true;
   $('mtg-h').textContent = '会议纪要';
@@ -259,17 +254,19 @@ function openPanel(id) {
 }
 
 async function refreshList() {
-  if (!$('mtg-back') || !$('mtg-back').hidden) return;
+  const back = $('mtg-back');
+  if (!back || !back.hidden) return;
+  const body = $('mtg-body');
   try {
     const res = await fetchJSON(API.meetings);
     mt.meetings = res.meetings || [];
   } catch (e) {
-    $('mtg-body').innerHTML = '<div class="files-empty">加载失败：' + esc(e.message) + '</div>';
+    body.innerHTML = '<div class="files-empty">加载失败：' + esc(e.message) + '</div>';
     return;
   }
   const head = ready(mt.status) && !mt.status.recording ?
     '<div class="mtg-actions"><button type="button" data-manual="1">● 手动录音</button><span class="mtg-keep">录麦克风和正在放声音的会议软件，点「停止」才结束</span></div>' : '';
-  $('mtg-body').innerHTML = head + (mt.meetings.length ? mt.meetings.map(rowHtml).join('') :
+  body.innerHTML = head + (mt.meetings.length ? mt.meetings.map(rowHtml).join('') :
     '<div class="files-empty">还没有会议。开启 meeting.enabled 并授权后，线上会议开始时会提示「录音」，点了才录；也可以随时手动录音。</div>');
 }
 
@@ -289,8 +286,10 @@ function rowHtml(m) {
 }
 
 async function openMeeting(id) {
-  $('mtg-back').hidden = false;
   const body = $('mtg-body');
+  if (!body) return; // closed while the change it follows was out
+  $('mtg-back').hidden = false;
+  const h = $('mtg-h');
   body.innerHTML = '<div class="files-empty">加载中…</div>';
   let d;
   try {
@@ -300,7 +299,7 @@ async function openMeeting(id) {
     return;
   }
   const m = d.meeting;
-  $('mtg-h').textContent = m.title;
+  h.textContent = m.title;
   const audio = d.audio || [];
   let actions = '';
   if (audio.length) {
