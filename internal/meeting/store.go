@@ -56,13 +56,16 @@ type Meeting struct {
 	// segment so far was silent. They are kept so that a restarted gateway does not judge the
 	// whole recording by the part it made itself. Unset means heard or not known: a track is
 	// transcribed for nothing rather than left out.
-	QuietSoFar    bool      `json:"quiet_so_far,omitempty"`
-	MicQuietSoFar bool      `json:"mic_quiet_so_far,omitempty"`
-	Todos         []Todo    `json:"todos,omitempty"`
-	KeepAudio     bool      `json:"keep_audio,omitempty"`
-	AudioDeleted  bool      `json:"audio_deleted,omitempty"`
-	AudioExpires  time.Time `json:"audio_expires,omitzero"`
-	Speakers      int       `json:"speakers,omitempty"`
+	QuietSoFar    bool `json:"quiet_so_far,omitempty"`
+	MicQuietSoFar bool `json:"mic_quiet_so_far,omitempty"`
+	// RecordError is set when the recorder gave up before the meeting ended. Error is about the
+	// last step and is cleared by a later one that goes through; this stays.
+	RecordError  string    `json:"record_error,omitempty"`
+	Todos        []Todo    `json:"todos,omitempty"`
+	KeepAudio    bool      `json:"keep_audio,omitempty"`
+	AudioDeleted bool      `json:"audio_deleted,omitempty"`
+	AudioExpires time.Time `json:"audio_expires,omitzero"`
+	Speakers     int       `json:"speakers,omitempty"`
 	// MinePaused are the stretches of the recording (seconds into it) in which the user paused
 	// their own track: that audio is silenced before anything reads it, so it is neither
 	// transcribed nor kept. An open stretch (End 0) runs to the end.

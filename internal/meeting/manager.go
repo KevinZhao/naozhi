@@ -38,6 +38,10 @@ const (
 	silentPeak = 1e-4
 	// maxRestarts bounds how often one recording restarts the helper without a new segment.
 	maxRestarts = 5
+	// maxNoProcess is how long a meeting's recording is retried while its program has no audio
+	// process. The detector ends it before that, Grace after the program left the microphone; the
+	// minute on top is how far apart its snapshots can be.
+	maxNoProcess = Grace + time.Minute
 	// orphanAge is how long a recording left by a restarted gateway waits to be resumed by the
 	// same meeting before it is processed as ended.
 	orphanAge = 10 * time.Minute
@@ -669,6 +673,8 @@ func (m *Manager) record(ctx context.Context, r *recording) {
 	dir := filepath.Join(m.store.Dir(r.m.ID), "audio")
 	restarts := 0
 	var lastErr string
+	// noProcess is since when the helper found no audio process of the meeting program.
+	var noProcess time.Time
 	for {
 		next := nextIndex(m.store, r.m.ID)
 		before := next
@@ -707,19 +713,33 @@ func (m *Manager) record(ctx context.Context, r *recording) {
 		default:
 			lastErr = fmt.Sprintf("naozhi-audio exited %d", ev.ExitCode)
 		}
-		if nextIndex(m.store, r.m.ID) > before || retapped() {
-			restarts = 0
-		} else {
+		// A meeting program without an audio process has left the microphone as far as the helper
+		// can tell, maybe only for a moment (it reconnects, or switches devices): whether the
+		// meeting is over is the detector's to say.
+		waiting := err == nil && ev.ExitCode == exitNoProcess && !r.m.Manual
+		first := noProcess.IsZero()
+		switch {
+		case waiting:
+			if first {
+				noProcess = m.cfg.Now()
+			}
+		case nextIndex(m.store, r.m.ID) > before || ev.ExitCode == ExitInputChanged || retapped():
+			restarts, noProcess = 0, time.Time{}
+		default:
 			restarts++
+			noProcess = time.Time{}
 		}
 		// An old helper refusing a manual recording would only refuse it again.
 		oldHelper := r.m.Manual && ev.ExitCode == exitNoProcess
-		if restarts > maxRestarts || ev.ExitCode == 77 || oldHelper || errors.Is(err, ErrNoHelper) {
+		if restarts > maxRestarts || ev.ExitCode == 77 || oldHelper || errors.Is(err, ErrNoHelper) ||
+			waiting && m.cfg.Now().Sub(noProcess) > maxNoProcess {
 			m.finishRecording(r, lastErr)
 			return
 		}
-		m.store.Update(r.m.ID, func(mt *Meeting) { mt.Parts++ })
-		slog.Info("meeting: recorder restarting", "meeting", r.m.ID, "exit", ev.ExitCode, "err", lastErr)
+		if !waiting || first {
+			m.store.Update(r.m.ID, func(mt *Meeting) { mt.Parts++ })
+			slog.Info("meeting: recorder restarting", "meeting", r.m.ID, "exit", ev.ExitCode, "err", lastErr)
+		}
 		select {
 		case <-r.stop:
 			m.finishRecording(r, "")
@@ -877,7 +897,10 @@ func (m *Manager) finishRecording(r *recording, errMsg string) {
 		none := mt.Segments == 0
 		mt.Silent, mt.MicSilent = none || mt.QuietSoFar, none || mt.MicQuietSoFar
 		mt.QuietSoFar, mt.MicQuietSoFar = false, false
-		mt.State, mt.Error = StateProcessing, errMsg
+		if errMsg != "" && !none {
+			mt.RecordError = "录音中途断了：" + errMsg
+		}
+		mt.State, mt.Error = StateProcessing, mt.RecordError
 		if none {
 			mt.State = StateFailed
 			mt.Error = cmp.Or(errMsg, "没有录到任何音频")
@@ -926,7 +949,7 @@ func (m *Manager) Retry(id string) error {
 	retried := false
 	mt, err := m.store.Update(id, func(mt *Meeting) {
 		if mt.State == StateFailed && !mt.AudioDeleted && mt.Segments > 0 {
-			mt.State, mt.Error = StateProcessing, ""
+			mt.State, mt.Error = StateProcessing, mt.RecordError
 			retried = true
 		}
 	})
@@ -992,7 +1015,7 @@ func (m *Manager) Retranscribe(ctx context.Context, id, language string) error {
 			return
 		}
 		os.Remove(filepath.Join(m.store.Dir(id), "transcript.json"))
-		x.Language, x.State, x.Stage, x.Error = language, StateProcessing, "", ""
+		x.Language, x.State, x.Stage, x.Error = language, StateProcessing, "", x.RecordError
 	}); err != nil {
 		return err
 	}
@@ -1193,7 +1216,7 @@ func (m *Manager) process(ctx context.Context, id string) error {
 	}
 	m.compressAudio(ctx, mt)
 	mt, err = m.store.Update(id, func(mt *Meeting) {
-		mt.Todos, mt.State, mt.Stage, mt.Error = todos, StateDone, "", ""
+		mt.Todos, mt.State, mt.Stage, mt.Error = todos, StateDone, "", mt.RecordError
 		mt.AudioExpires = now.Add(AudioRetention)
 	})
 	if err != nil {
@@ -1213,6 +1236,9 @@ func (m *Manager) process(ctx context.Context, id string) error {
 		}
 		if mt.Silent && !mt.Manual {
 			body += "。对方那一轨全是静音：检查「屏幕与系统录音」授权"
+		}
+		if mt.RecordError != "" {
+			body += "。" + mt.RecordError
 		}
 		m.notifyOutcome(id, "会议「"+mt.Title+"」的纪要好了", body)
 	}

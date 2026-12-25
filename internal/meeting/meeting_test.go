@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -44,7 +45,8 @@ func writeSegment(t *testing.T, path string, n int, v int16) {
 }
 
 // fakeHelper stands in for naozhi-audio. Each Record call writes perPart segments, then either
-// waits for stop (exit 0) or, while exits is not empty, exits with the next code.
+// waits for stop (exit 0) or, while exits is not empty, exits with the next code. exitNoProcess is
+// decided before anything is recorded, as in the helper.
 type fakeHelper struct {
 	t       *testing.T
 	auth    Auth
@@ -81,6 +83,11 @@ func (f *fakeHelper) Record(_ context.Context, dir string, bundles []string, opt
 	f.starts = append(f.starts, start)
 	f.optional = append(f.optional, optional)
 	f.bundles = bundles
+	if len(f.exits) > 0 && f.exits[0] == exitNoProcess {
+		f.exits = f.exits[1:]
+		f.mu.Unlock()
+		return Event{Event: "error", Error: "no audio process", ExitCode: exitNoProcess}, nil
+	}
 	var procs []Proc
 	for _, b := range f.tapped {
 		procs = append(procs, Proc{Bundle: b, Output: true})
@@ -410,6 +417,83 @@ func TestHelperFailingWithoutSegmentsGivesUp(t *testing.T) {
 	if x.m.Status().Recording != nil {
 		t.Fatal("still recording")
 	}
+}
+
+// synced is a meeting being recorded in a synctest bubble, on the bubble's clock, whose helper
+// then exits with exits.
+func synced(t *testing.T, perPart int, exits ...int) *harness {
+	x := newHarness(t, func(c *Config, h *fakeHelper) {
+		c.Now, c.Calendar = time.Now, nil
+		h.perPart, h.exits = perPart, exits
+	})
+	x.record(t)
+	return x
+}
+
+// The program has no audio process for a while (it reconnects): the recording goes on, and when
+// it does not come back it ends as the detector says, not as a broken one.
+func TestNoProcessWaitsForTheDetector(t *testing.T) {
+	gone := slices.Repeat([]int{exitNoProcess}, 60)
+	t.Run("back", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			x := synced(t, 3, append([]int{ExitInputChanged}, gone...)...)
+			time.Sleep(90 * time.Second)
+			if r := x.m.Status().Recording; r == nil || r.Segments != 6 || r.Parts != 2 {
+				t.Fatalf("recording = %+v, meetings = %+v", r, x.m.Store().List())
+			}
+		})
+	})
+	t.Run("left", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			x := synced(t, 3, append([]int{ExitInputChanged}, slices.Repeat(gone, 5)...)...)
+			x.snap()
+			time.Sleep(Grace + time.Second)
+			x.snap()
+			time.Sleep(time.Minute)
+			if mt := x.only(t); mt.State != StateDone || mt.StopBy != "auto" || mt.Error != "" {
+				t.Fatalf("meeting = %+v", mt)
+			}
+		})
+	})
+}
+
+// A recording that broke off says so once processed, and after being recognised again.
+func TestBrokenRecordingKeepsItsError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// The detector says nothing, so the wait for the program runs out.
+		x := synced(t, 3, append([]int{ExitInputChanged}, slices.Repeat([]int{exitNoProcess}, 600)...)...)
+		time.Sleep(maxNoProcess + time.Minute)
+		check := func(when string) {
+			t.Helper()
+			mt := x.only(t)
+			x.mu.Lock()
+			last := x.notices[len(x.notices)-1]
+			x.mu.Unlock()
+			if mt.State != StateDone || mt.StopBy != "error" || !strings.Contains(mt.Error, "录音中途断了") {
+				t.Fatalf("%s: meeting = %+v", when, mt)
+			}
+			if !strings.Contains(last, "纪要好了") || !strings.Contains(last, "录音中途断了") {
+				t.Fatalf("%s: notice = %q", when, last)
+			}
+		}
+		check("processed")
+		if err := x.m.Retranscribe(t.Context(), x.only(t).ID, "English"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		check("recognised again")
+	})
+}
+
+// The microphone changing is no failure, however often it does before a segment is closed.
+func TestInputChangesDoNotEndTheRecording(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		x := synced(t, 0, slices.Repeat([]int{ExitInputChanged}, maxRestarts+3)...)
+		time.Sleep(time.Minute)
+		if x.m.Status().Recording == nil {
+			t.Fatalf("meetings = %+v", x.m.Store().List())
+		}
+	})
 }
 
 // Two starts at once make one recording: the second would be out of reach of 停止.
