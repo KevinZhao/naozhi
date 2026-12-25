@@ -583,7 +583,7 @@ func TestHandoffFailureKeepsConversation(t *testing.T) {
 		reply string
 		err   error
 	}{
-		{"api error as the reply", apiErr, nil},
+		{"api error", apiErr, errors.New("the turn ended in an error")},
 		{"turn error", "", errors.New("turn failed")},
 		{"empty reply", "  ", nil},
 	} {
@@ -641,7 +641,7 @@ func TestHandoffFailureKeepsConversation(t *testing.T) {
 	})
 
 	t.Run("past the context limit", func(t *testing.T) {
-		a, sess, turns, _, lay := start(t, "API Error: 400 prompt is too long: 1000001 tokens > 1000000 maximum", nil)
+		a, sess, turns, _, lay := start(t, "API Error: 400 prompt is too long: 1000001 tokens > 1000000 maximum", errors.New("the turn ended in an error"))
 		a.reconcile(ctx)
 		if sess.recreated != 1 || len(turns.sent) != 1 || stored(lay) != 0 {
 			t.Fatalf("recreated %d, turns %d, stored %d", sess.recreated, len(turns.sent), stored(lay))
