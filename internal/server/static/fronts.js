@@ -893,6 +893,9 @@ export function mountFronts(el, itemsEl) {
   return refreshFronts();
 }
 
+// choice numbers what was asked to be shown.
+let choice = 0;
+
 // openThing shows line id's conversation in the middle column, '' the
 // Planner's own. It only says which ('planner:thing' on nzBus, with the
 // line's name and key, the session of it to bring into view, '' for its
@@ -901,22 +904,28 @@ export function mountFronts(el, itemsEl) {
 // the ledger does not list (ended, or never there) is said as such (gone)
 // rather than shown as the Planner's conversation.
 export function openThing(id, key = '') {
+  choice++;
   const f = id ? byId(id) : null;
   nzBus.dispatchEvent(new CustomEvent('planner:thing', {
     detail: { id: f ? f.id : '', name: f ? str(f.name) || f.id : '', key: f ? key : '', gone: !!id && !f },
   }));
 }
 
-// openThingRead is openThing for a line named by a card rather than a row:
-// the ledger still being read (the page just opened) is waited for, and a
-// line it does not list is asked for once more before it is said to be
-// over — the Planner names a line in the reply that makes it, which the
-// page may show before it reads the ledger again.
+// openThingRead is openThing for a line the last read may not list: one it
+// lists opens at once, whatever read is out. For another the ledger still
+// being read (the page just opened) is waited for, and a line it does not
+// list is asked for once more before it is said to be over — the Planner
+// names a line in the reply that makes it, which the page may show before
+// it reads the ledger again. Something else chosen meanwhile stands.
 export async function openThingRead(id, key = '') {
-  await frontsRead();
+  const mine = ++choice;
   if (id && !byId(id)) {
-    refreshFronts();
     await frontsRead();
+    if (!byId(id)) {
+      refreshFronts();
+      await frontsRead();
+    }
+    if (mine !== choice) return;
   }
   openThing(id, key);
 }
