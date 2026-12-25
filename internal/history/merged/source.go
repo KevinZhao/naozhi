@@ -3,13 +3,14 @@
 //
 // Both tiers are always consulted: after an upgrade events/ starts empty and
 // Claude JSONL must fill the gap, while new events cover the recent range.
-// The two tiers can describe the SAME turn with DIFFERENT UUIDs (naozhi stamps
-// crypto/rand UUIDs; Claude JSONL carries Claude's message uuid), so a
-// fallback entry is dropped on EITHER an exact UUID match OR a matching
-// content key (Type, Detail) whose timestamps sit inside a directional skew
-// window — see contentKey, pairContent and skewWindowFor. The content key
-// must NOT include Time: the tiers stamp the same turn at different pipeline
-// points.
+// A user message has one UUID in both: naozhi logs it under the uuid it writes
+// to the CLI, whose transcript line repeats it. Everything else, and a user
+// message logged before that was so, has DIFFERENT UUIDs (naozhi stamps
+// crypto/rand UUIDs; Claude JSONL carries Claude's message uuid). So a fallback
+// entry is dropped on EITHER an exact UUID match OR a matching content key
+// (Type, Detail) whose timestamps sit inside a directional skew window — see
+// contentKey, pairContent and skewWindowFor. The content key must NOT include
+// Time: the tiers stamp the same turn at different pipeline points.
 //
 // The merged result is ordered by (Time, UUID) ascending, filtered to
 // Time < beforeMS after the merge, and trimmed to the newest `limit`.
@@ -50,30 +51,45 @@ type windowSource interface {
 // `limit` entries with Time < beforeMS (beforeMS <= 0: no upper bound). An
 // error from one source does not short-circuit: it is logged and the other
 // tier's result is used. Only when both fail is the local error returned.
+//
+// The local twin of a message that waited in the CLI's queue may lie below the
+// local rows that fill the page. Left unseen, the message would show here and
+// once more on the page its local row is on, so both tiers are read further
+// back while the page holds a row such a twin may exist for.
 func (s *Source) LoadBefore(ctx context.Context, beforeMS int64, limit int) ([]clievent.EventEntry, error) {
 	if s == nil || limit <= 0 {
 		return nil, nil
 	}
+	for n := limit; ; n *= 4 {
+		page, older, err := s.loadPage(ctx, beforeMS, limit, n)
+		if !older || err != nil || ctx.Err() != nil {
+			return page, err
+		}
+	}
+}
 
+// loadPage is LoadBefore over the newest n rows of each tier. older reports
+// that the page has a fallback row whose local twin may be older than those.
+func (s *Source) loadPage(ctx context.Context, beforeMS int64, limit, n int) (page []clievent.EventEntry, older bool, err error) {
 	var local, fallback []clievent.EventEntry
 	var localErr, fallbackErr error
 
 	if s.Local != nil {
-		local, localErr = s.Local.LoadBefore(ctx, beforeMS, limit)
+		local, localErr = s.Local.LoadBefore(ctx, beforeMS, n)
 	}
 	var floorMS int64
 	if localErr == nil {
 		floorMS = pageFloor(local, beforeMS, limit)
 	}
 	if ws, ok := s.Fallback.(windowSource); ok && floorMS > 0 {
-		fallback, fallbackErr = ws.LoadWindow(ctx, floorMS, beforeMS, limit)
+		fallback, fallbackErr = ws.LoadWindow(ctx, floorMS, beforeMS, n)
 	} else if s.Fallback != nil {
-		fallback, fallbackErr = s.Fallback.LoadBefore(ctx, beforeMS, limit)
+		fallback, fallbackErr = s.Fallback.LoadBefore(ctx, beforeMS, n)
 	}
 
 	switch {
 	case localErr != nil && fallbackErr != nil:
-		return nil, localErr
+		return nil, false, localErr
 	case localErr != nil:
 		slog.Warn("merged: local source failed; degrading to fallback", "err", localErr)
 	case fallbackErr != nil:
@@ -84,12 +100,29 @@ func (s *Source) LoadBefore(ctx context.Context, beforeMS int64, limit int) ([]c
 	if len(merged) > limit {
 		merged = merged[len(merged)-limit:]
 	}
-	return merged, nil
+	return merged, len(local) >= n && twinMayBeOlder(merged, local), nil
+}
+
+// twinMayBeOlder reports whether page has a fallback row that would pair with a
+// local row as old as the oldest of local, or older.
+func twinMayBeOlder(page, local []clievent.EventEntry) bool {
+	uuids := make(map[string]struct{}, len(local))
+	oldest := local[0].Time
+	for _, e := range local {
+		uuids[e.UUID] = struct{}{}
+		oldest = min(oldest, e.Time)
+	}
+	return slices.ContainsFunc(page, func(e clievent.EventEntry) bool {
+		lead, _ := skewWindowFor(e.Type)
+		_, isLocal := uuids[e.UUID]
+		return !isLocal && e.Time-lead <= oldest
+	})
 }
 
 // pageFloor returns the Time below which a fallback entry cannot change the
 // page: with `limit` visible local entries, whatever is older than the oldest
-// of them is trimmed, and pairs with none once it is past the skew bounds.
+// of them is trimmed, and pairs with none once it is past contentSkewLagMS, the
+// most a fallback entry is older than its twin.
 // 0 when local alone does not fill the page.
 func pageFloor(local []clievent.EventEntry, beforeMS int64, limit int) int64 {
 	visible, oldest := 0, int64(0)
@@ -105,7 +138,7 @@ func pageFloor(local []clievent.EventEntry, beforeMS int64, limit int) int64 {
 	if visible < limit {
 		return 0
 	}
-	return max(0, oldest-contentSkewLeadMS)
+	return max(0, oldest-contentSkewLagMS)
 }
 
 // entryCmp is the canonical (Time, UUID) ordering of merged output.
@@ -118,7 +151,7 @@ func entryCmp(a, b clievent.EventEntry) int {
 
 // contentKey is the cross-source identity that dedups a fallback entry
 // against local when the tiers carry different UUIDs for the same turn.
-// Keyed on (Type, Detail) — never Time (the tiers stamp one turn up to ~1.4 s
+// Keyed on (Type, Detail) — never Time (the tiers stamp one turn up to minutes
 // apart; see skewWindowFor) and never Summary (local appends " [+N image(s)]"
 // for attachments). Detail is normalised to the live tier's cap because the
 // fallback readers truncate at the wider history.DetailMaxRunes. Returns ""
@@ -176,16 +209,20 @@ func loggedKey(e clievent.EventEntry) string {
 // sit and still be recognised as duplicates. The skew is directional and
 // causal — whichever side RECEIVES the message stamps it later:
 //
-//	user          naozhi → CLI   local earlier   measured -1391..-8 ms
+//	user          naozhi → CLI   local earlier   milliseconds to minutes
 //	text/others   CLI → naozhi   local later     measured 0..+19 ms
 //
-// Both hosts share one clock, so this is pipeline latency, not drift. Sizing
-// each bound for its own direction keeps assistant text from getting the 1.4 s
-// window only cold-spawn user messages need.
+// Both hosts share one clock, so this is latency, not drift: naozhi logs a user
+// message when it sends it, the CLI when it takes it from its queue, after the
+// turn it was sent during. Sizing each bound for its own direction keeps
+// assistant text from getting the window only a queued message needs.
 const (
 	// contentSkewLeadMS: how far local may lead (be older than) its twin — the
-	// user direction. Measured ~1391 ms on a cold spawn; 3000 gives ~2x headroom.
-	contentSkewLeadMS = 3000
+	// user direction. Only messages logged before they carried the uuid sent to
+	// the CLI depend on it; one in ten of them was over 3 s apart, 0.4% over
+	// this bound. So wide a window is safe because pairContent is one-to-one: it
+	// never removes more copies of a sentence than local has.
+	contentSkewLeadMS = 10 * 60 * 1000
 	// contentSkewLagMS: how far local may lag (be newer) — the assistant
 	// direction. Measured 19 ms; 500 stays far below the gap between real turns.
 	contentSkewLagMS = 500
@@ -206,8 +243,7 @@ func skewWindowFor(entryType string) (lead, lag int64) {
 // dupSet holds the fallback indices pairContent decided are duplicates of a
 // local entry. It is computed once for the whole page so the verdict is a
 // fixed function of (local, fallback) — independent of walk order — and
-// one-to-one, so exactly min(N, M)
-// same-content copies are ever removed.
+// one-to-one, so exactly min(N, M) same-content copies are ever removed.
 type dupSet map[int]struct{}
 
 // pairContent computes a maximum one-to-one pairing between local and
@@ -215,7 +251,10 @@ type dupSet map[int]struct{}
 // and returns the paired fallback indices. Only entries below the beforeMS
 // cutoff take part; fallback entries whose UUID is in localUUIDs are excluded
 // because the UUID branch already drops them and letting them consume a slot
-// would double-charge the local row. Each bucket is solved by pairBucket,
+// would double-charge the local row. The local user row such an entry names is
+// out too: a message is one transcript line, so another of the same text is a
+// message sent again. (An assistant line's further blocks have UUIDs of their
+// own, and still pair with its row.) Each bucket is solved by pairBucket,
 // optimal on (1) maximum cardinality, then (2) minimum total |Δtime|. (1)
 // bounds removals to min(N, M) so no tier loses a turn to over-collapsing;
 // (2) decides which row survives so a Δ=0 twin never outlives a distinct
@@ -231,9 +270,18 @@ func pairContent(local, fallback []clievent.EventEntry, beforeMS int64, localUUI
 		idx  int
 		time int64
 	}
+	fbUsers := make(map[string]struct{})
+	for _, e := range fallback {
+		if e.Type == clievent.KindUser && e.UUID != "" {
+			fbUsers[e.UUID] = struct{}{}
+		}
+	}
 	localBuckets := make(map[string][]int64)
 	for _, e := range local {
 		if !visible(e) {
+			continue
+		}
+		if _, matched := fbUsers[e.UUID]; matched {
 			continue
 		}
 		if k := contentKey(e); k != "" {

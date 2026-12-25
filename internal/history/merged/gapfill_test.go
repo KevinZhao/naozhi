@@ -71,22 +71,29 @@ func TestGapFill_ReturnsDroppedTurnsOldestFirst(t *testing.T) {
 }
 
 // TestGapFill_WindowEdges pins both window bounds, inclusive: from the previous
-// local entry minus contentSkewLagMS to the gap record plus contentSkewLeadMS.
-// One millisecond outside either edge is not filled.
+// local entry minus the lag bound of the row's Type to the gap record plus its
+// lead bound. One millisecond outside either edge is not filled.
 func TestGapFill_WindowEdges(t *testing.T) {
+	for _, typ := range []string{clievent.KindText, clievent.KindUser} {
+		t.Run(typ, func(t *testing.T) { testGapFillWindowEdges(t, typ) })
+	}
+}
+
+func testGapFillWindowEdges(t *testing.T, typ string) {
 	const prev, gap = 10_000, 20_000
+	lead, lag := skewWindowFor(typ)
 	local := []clievent.EventEntry{
 		{UUID: "l0", Time: prev, Type: "text", Detail: "before the gap"},
 		gapRec(gap),
 		{UUID: "l9", Time: gap, Type: "text", Detail: "after the gap"},
 	}
-	lo, hi := int64(prev-contentSkewLagMS), int64(gap+contentSkewLeadMS)
+	lo, hi := prev-lag, gap+lead
 	fb := &countingSource{entries: []clievent.EventEntry{
-		{UUID: "below", Time: lo - 1, Type: "text", Detail: "a"},
-		{UUID: "lo", Time: lo, Type: "text", Detail: "b"},
-		{UUID: "mid", Time: 15_000, Type: "text", Detail: "c"},
-		{UUID: "hi", Time: hi, Type: "text", Detail: "d"},
-		{UUID: "above", Time: hi + 1, Type: "text", Detail: "e"},
+		{UUID: "below", Time: lo - 1, Type: typ, Detail: "a"},
+		{UUID: "lo", Time: lo, Type: typ, Detail: "b"},
+		{UUID: "mid", Time: 15_000, Type: typ, Detail: "c"},
+		{UUID: "hi", Time: hi, Type: typ, Detail: "d"},
+		{UUID: "above", Time: hi + 1, Type: typ, Detail: "e"},
 	}}
 	got := (&Source{Fallback: fb}).GapFill(context.Background(), local, 0, 100)
 	if want := []string{"lo", "mid", "hi"}; !slices.Equal(uuids(got), want) {
@@ -97,14 +104,15 @@ func TestGapFill_WindowEdges(t *testing.T) {
 // TestGapFill_RecordWithNothingBeforeIt: a gap record that is local's first
 // entry has no lower bound; the gap's window is not taken from a later entry.
 func TestGapFill_RecordWithNothingBeforeIt(t *testing.T) {
+	const after = 50_000 + contentSkewLeadMS
 	local := []clievent.EventEntry{
 		gapRec(50_000),
 		{UUID: "l1", Time: 50_000, Type: "user", Detail: "q"},
-		{UUID: "l2", Time: 90_000, Type: "user", Detail: "later"},
+		{UUID: "l2", Time: after + 2, Type: "user", Detail: "later"},
 	}
 	fb := &countingSource{entries: []clievent.EventEntry{
 		{UUID: "early", Time: 1, Type: "user", Detail: "first ever"},
-		{UUID: "between", Time: 70_000, Type: "user", Detail: "outside every window"},
+		{UUID: "between", Time: after + 1, Type: "user", Detail: "outside every window"},
 	}}
 	got := (&Source{Fallback: fb}).GapFill(context.Background(), local, 0, 100)
 	if want := []string{"early"}; !slices.Equal(uuids(got), want) {
