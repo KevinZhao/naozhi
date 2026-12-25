@@ -14,12 +14,13 @@ import (
 	"github.com/naozhi/naozhi/internal/ctxutil"
 )
 
-// newSlotUUID returns a 128-bit random hex string for the Claude CLI's uuid
-// field (an opaque round-tripped blob; RFC4122 formatting is not needed).
+// newMessageUUID returns a 128-bit random hex string for the Claude CLI's uuid
+// field (an opaque round-tripped blob; RFC4122 formatting is not needed). It
+// has the dashless form of an EventEntry UUID, which it also becomes.
 // crypto/rand.Read never returns an error (it aborts the process on an OS
 // failure), so the result is never the all-zero UUID that would break slot
 // FIFO matching.
-func newSlotUUID() string {
+func newMessageUUID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
@@ -51,7 +52,7 @@ func (p *Process) SendPassthrough(ctx context.Context, text string, images []cli
 
 	slot := &sendSlot{
 		id:        p.slots.idGen.Add(1),
-		uuid:      newSlotUUID(),
+		uuid:      newMessageUUID(),
 		text:      text,
 		priority:  priority,
 		runID:     ctxutil.RunID(ctx),
@@ -99,6 +100,7 @@ func (p *Process) SendPassthrough(ctx context.Context, text string, images []cli
 		// the log in the order they hit the shim; after the write so a
 		// rejected write leaves no ghost entry.
 		entry := buildUserEntry(loggedText(ctx, text), images, slot.runID, ctxutil.Source(ctx))
+		entry.UUID = slot.uuid
 		c := ctxutil.CustodyOf(ctx)
 		entry.CustodyReason, entry.CustodyN = c.Reason, c.N
 		p.eventLog.Append(entry)

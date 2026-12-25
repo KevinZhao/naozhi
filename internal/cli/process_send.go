@@ -36,7 +36,9 @@ func loggedText(ctx context.Context, text string) string {
 }
 
 // buildUserEntry renders the ring.EventLog entry for a single user message of
-// run runID, sent by source ("" for the user). Shared by Send and SendPassthrough: readLoop filters the CLI's
+// run runID, sent by source ("" for the user). Its UUID is the caller's to set, to
+// the uuid written to the CLI: the transcript line repeats it, and history/merged
+// drops that copy by it. Shared by Send and SendPassthrough: readLoop filters the CLI's
 // replay echo out of ring.EventLog, so both paths must append the bubble explicitly.
 func buildUserEntry(text string, images []clievent.Attachment, runID, source string) clievent.EventEntry {
 	entry := clievent.EventEntry{
@@ -150,13 +152,16 @@ func (p *Process) Send(ctx context.Context, text string, images []clievent.Attac
 	// Turn start for the ring.EventLog fallback when eventCh drops events.
 	turnStartMS := time.Now().UnixMilli()
 
-	if err := p.protocol.WriteMessage(p.link.stdinWriter(), text, images); err != nil {
+	// stdinWriter takes the link's write lock for its one write.
+	uuid := newMessageUUID()
+	if err := p.protocol.WriteUserMessageLocked(p.link.stdinWriter(), uuid, text, images, ""); err != nil {
 		return nil, fmt.Errorf("write message: %w", err)
 	}
 
 	// Log the user message AFTER a successful write so a rejected write leaves
 	// no ghost entry; passthrough.go orders the same way.
 	entry := buildUserEntry(loggedText(ctx, text), images, ctxutil.RunID(ctx), ctxutil.Source(ctx))
+	entry.UUID = uuid
 	c := ctxutil.CustodyOf(ctx)
 	entry.CustodyReason, entry.CustodyN = c.Reason, c.N
 	p.eventLog.Append(entry)

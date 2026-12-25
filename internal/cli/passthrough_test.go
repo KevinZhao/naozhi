@@ -14,6 +14,7 @@ import (
 	"github.com/naozhi/naozhi/internal/cli/clierr"
 	"github.com/naozhi/naozhi/internal/cli/clievent"
 	"github.com/naozhi/naozhi/internal/testhelper"
+	"github.com/naozhi/naozhi/internal/textutil"
 )
 
 // passthroughShim extends shimTestServer with a recv goroutine that parses
@@ -508,6 +509,49 @@ func TestPassthrough_ReplayEventNotLoggedAsUserTurn(t *testing.T) {
 	}
 	if !foundResult {
 		t.Error("ring.EventLog does not contain result entry")
+	}
+}
+
+// TestUserEntryUUIDIsTheOneWritten: the logged user entry's UUID is the uuid
+// written to the CLI, in the form the transcript reader gives the line that
+// repeats it, so the two copies of a message dedup by UUID however long it
+// waited in the CLI's queue.
+func TestUserEntryUUIDIsTheOneWritten(t *testing.T) {
+	sends := map[string]func(*Process) error{
+		"passthrough": func(p *Process) error {
+			_, err := p.SendPassthrough(context.Background(), "hi", nil, nil, "")
+			return err
+		},
+		"send": func(p *Process) error {
+			_, err := p.Send(context.Background(), "hi", nil, nil)
+			return err
+		},
+	}
+	for name, send := range sends {
+		t.Run(name, func(t *testing.T) {
+			sh := newPassthroughShim(t)
+			defer sh.close()
+			go sh.proc.readLoop()
+			out := make(chan error, 1)
+			go func() { out <- send(sh.proc) }()
+			input := sh.expectWrite(t, 2*time.Second)
+			sh.emitInit("s1")
+			sh.emitReplay(input.UUID, "hi")
+			sh.emitResult("s1", "reply")
+			if err := <-out; err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, e := range sh.proc.EventEntries() {
+				if e.Type == clievent.KindUser {
+					got = append(got, e.UUID)
+				}
+			}
+			want := textutil.DashlessUUID(input.UUID)
+			if want == "" || len(got) != 1 || got[0] != want {
+				t.Errorf("user entry UUIDs = %q, want the written uuid %q", got, input.UUID)
+			}
+		})
 	}
 }
 
