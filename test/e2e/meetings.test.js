@@ -169,3 +169,67 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['mob
     });
   });
 }
+
+// silentWav is half a minute of silence (8 kHz, 8 bit).
+function silentWav() {
+  const n = 8000 * 30;
+  const b = Buffer.alloc(44 + n, 128);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(8000, 24); b.writeUInt32LE(8000, 28);
+  b.writeUInt16LE(1, 32); b.writeUInt16LE(8, 34); b.write('data', 36); b.writeUInt32LE(n, 40);
+  return b;
+}
+
+// A closed panel leaves the page: one only hidden still counts as the dialog
+// on top, which holds Tab and takes the next Esc.
+test('the panel closed gives the keyboard back to the page and stops the audio', async ({ page }) => {
+  const mock = await startMockServer({ meetings: meetingsFixture({ microphone: 'authorized', audio_capture: 'authorized' }) });
+  await page.route('**/audio/mic', (route) => route.fulfill({ contentType: 'audio/wav', body: silentWav() }));
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await page.waitForFunction(() => !!document.getElementById('rec-pill'));
+    const open = () => page.evaluate(async () => { const m = await import('/static/meetings.js'); m.openMeetings(); });
+    // keys counts what a page's own handler hears of Tab and Esc.
+    await page.evaluate(() => {
+      window.__keys = [];
+      document.addEventListener('keydown', (e) => window.__keys.push(e.key + (e.defaultPrevented ? '!' : '')));
+      const b = document.createElement('button');
+      b.id = 'iso-outside';
+      document.body.prepend(b);
+    });
+    const panel = page.locator('#mtg-panel');
+    const heard = async () => {
+      await page.evaluate(() => { window.__keys = []; document.getElementById('iso-outside').focus(); });
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Tab');
+      return page.evaluate(() => window.__keys);
+    };
+    for (const how of ['button', 'Escape']) {
+      await open();
+      await expect(panel.locator('.mtg-row')).toHaveCount(1);
+      await panel.locator('.mtg-row').click();
+      await panel.locator('.mtg-ts').first().click();
+      await page.evaluate(() => { window.__audio = document.getElementById('mtg-audio'); });
+      await expect.poll(() => page.evaluate(() => !window.__audio.paused && window.__audio.currentTime > 0)).toBe(true);
+      if (how === 'button') await panel.locator('#mtg-close').click();
+      else {
+        // From outside the panel, as after a click that left the focus on the page.
+        await page.evaluate(() => document.getElementById('iso-outside').focus());
+        await page.keyboard.press('Escape');
+      }
+      await expect(panel).toBeHidden();
+      await expect.poll(() => page.evaluate(() => window.__audio.paused)).toBe(true);
+      expect(await heard()).toEqual(['Escape', 'Tab']);
+    }
+    // Closed while its list is being read: nothing is left to write into.
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.route('**/api/meetings', async (route) => { await new Promise((r) => setTimeout(r, 200)); await route.continue(); });
+    await open();
+    await panel.locator('#mtg-close').click();
+    await page.waitForTimeout(400);
+    expect(errors).toEqual([]);
+  } finally {
+    await new Promise((r) => mock.server.close(r));
+  }
+});
