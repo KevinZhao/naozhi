@@ -650,6 +650,11 @@ func (r *Reaper) checkLocked(ctx context.Context, key string, force bool, rec *r
 			delete(r.prFails, wt.Dir)
 			r.next[wt.Dir] = now.Add(recheckAfter)
 		}
+		// What the last lookup that answered said stands: gh failing now and
+		// then would else have the reason, and the journal, go back and forth.
+		if prFailed && wt.State == WTPending && (wt.Why == whyNoPR || wt.Why == whyOpenPR || strings.HasPrefix(wt.Why, whyPRUnknown)) {
+			continue
+		}
 		if state == wt.State && why == wt.Why {
 			continue
 		}
@@ -682,6 +687,13 @@ func (r *Reaper) checkLocked(ctx context.Context, key string, force bool, rec *r
 		slog.Warn("reap: worktree state not saved", "key", key, "err", err)
 	}
 }
+
+// What a worktree pending on its PR waits for.
+const (
+	whyNoPR      = "分支还没有 PR"
+	whyOpenPR    = "PR 还没合并或关闭"
+	whyPRUnknown = "查不到 PR："
+)
 
 // judge decides wt's state: removed (it was, here), gone, kept (work not
 // committed or not pushed) or pending (in use by another session, no PR
@@ -718,7 +730,7 @@ func (r *Reaper) judge(ctx context.Context, key string, wt sidecar.Worktree) (st
 		if !st.Pushed {
 			return WTKept, "有没推送的提交", false
 		}
-		return WTPending, "查不到 PR：" + short(err), true
+		return WTPending, whyPRUnknown + short(err), true
 	}
 	if !st.Pushed && (pr.Head == "" || pr.Head != st.Head) {
 		return WTKept, "有没推送的提交", false
@@ -726,9 +738,9 @@ func (r *Reaper) judge(ctx context.Context, key string, wt sidecar.Worktree) (st
 	switch pr.State {
 	case "MERGED", "CLOSED":
 	case "":
-		return WTPending, "分支还没有 PR", false
+		return WTPending, whyNoPR, false
 	default:
-		return WTPending, "PR 还没合并或关闭", false
+		return WTPending, whyOpenPR, false
 	}
 	if err := r.cfg.Git.Remove(ctx, wt.GitDir, wt.Dir); err != nil {
 		return WTPending, "删除失败：" + short(err), false

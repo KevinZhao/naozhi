@@ -817,6 +817,36 @@ func TestPRLookupBackoff(t *testing.T) {
 	}
 }
 
+// TestPRLookupFailureKeepsTheReason: gh failing between answers changes
+// neither what a worktree is said to wait for nor the journal.
+func TestPRLookupFailureKeepsTheReason(t *testing.T) {
+	d := mkdirs(t, "wt")
+	wt := d[0]
+	f := newFixture(t, d...)
+	f.git.st[wt] = Status{Head: "h", Pushed: true}
+	f.git.pr[wt] = PR{State: "OPEN", Head: "h"}
+	f.markDone(t)
+	f.r.Tick(context.Background())
+	want := len(f.records(t))
+	for _, err := range []error{errors.New("gh pr: unexpected EOF"), nil, errors.New("gh pr: timeout"), nil} {
+		f.git.mu.Lock()
+		f.git.prErr = err
+		f.git.mu.Unlock()
+		calls := f.git.prCalls[wt]
+		f.now = f.now.Add(ghBackoff(3))
+		f.r.Tick(context.Background())
+		if f.git.prCalls[wt] == calls {
+			t.Fatal("the PR was not looked up")
+		}
+		if got := wtState(f, wt); got.State != WTPending || got.Why != "PR 还没合并或关闭" {
+			t.Errorf("gh %v: %+v", err, got)
+		}
+	}
+	if recs := f.records(t); len(recs) != want {
+		t.Errorf("%d records, want %d: %+v", len(recs), want, recs)
+	}
+}
+
 // A worktree kept for unpushed commits stays on recheckAfter while gh fails:
 // what keeps it is git's answer, so the push the user was told to make is
 // seen at the next check, not a day later.
