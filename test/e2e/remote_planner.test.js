@@ -745,3 +745,64 @@ test('desktop: switching to another node\'s Planner drops the receipt of a messa
     mock.server.close();
   }
 });
+
+// Hidden, the page still polls the node's inbox (its badge and
+// notifications); the tasks and custody, which only show, wait for the page
+// to be seen again.
+test('a hidden page reads the node\'s inbox alone; shown again it reads the tasks and custody', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__hidden = false;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.__hidden });
+    window.__hide = (h) => { window.__hidden = h; document.dispatchEvent(new Event('visibilitychange')); };
+  });
+  const node = withLedger(remote());
+  const mock = await startMockServer({ ws: true, sessions: sessions(), remote: { [NODE]: node }, planner: { enabled: false } });
+  const reads = (p) => mock.remoteCalls.filter((c) => c.method === 'GET' && c.path === p).length;
+  // poll is what the page's 15 s timer runs.
+  const poll = () => page.evaluate(async () => { const m = await import('/static/planner_view.js'); await m.fetchInbox(); });
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await waitForWs(page, 'CONNECTED');
+    await page.click('#abnav-planner');
+    await expect(page.locator('#pl-front .th-row[data-id="' + LINE + '"] .th-word')).toHaveText('在跑 1');
+    await page.waitForTimeout(500);
+    await page.evaluate(() => window.__hide(true));
+    await page.waitForTimeout(300);
+    const was = { inbox: reads('/api/inbox'), tasks: reads('/api/tasks'), custody: reads('/api/custody') };
+    await poll();
+    await poll();
+    await page.waitForTimeout(300);
+    expect({ inbox: reads('/api/inbox'), tasks: reads('/api/tasks'), custody: reads('/api/custody') }).toEqual({ ...was, inbox: was.inbox + 2 });
+    await page.evaluate(() => window.__hide(false));
+    await expect.poll(() => reads('/api/tasks')).toBeGreaterThan(was.tasks);
+    await expect.poll(() => reads('/api/custody')).toBeGreaterThan(was.custody);
+  } finally {
+    mock.server.close();
+  }
+});
+
+// The same with the Planner page never opened: a dispatched session's header
+// went by a list read moments before the page was hidden.
+test('a dispatched session\'s header is right again once the hidden page is shown', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__hidden = false;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.__hidden });
+    window.__hide = (h) => { window.__hidden = h; document.dispatchEvent(new Event('visibilitychange')); };
+  });
+  const node = remote();
+  const mock = await startMockServer({ ws: true, sessions: sessions(), remote: { [NODE]: node }, planner: { enabled: false } });
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await waitForWs(page, 'CONNECTED');
+    await page.click('.session-card[data-key="' + OLD_TASK + '"]');
+    const badge = page.locator('#header-task .tk-badge');
+    await expect(badge).toHaveClass(/tk-b-idle/);
+    await page.evaluate(() => window.__hide(true));
+    Object.assign(node.tasks.tasks[0], { state: 'failed', why: 'iso 出错了' });
+    await page.evaluate(async () => { const m = await import('/static/planner_view.js'); await m.fetchInbox(); });
+    await page.evaluate(() => window.__hide(false));
+    await expect(badge).toHaveClass(/tk-b-fail/);
+  } finally {
+    mock.server.close();
+  }
+});

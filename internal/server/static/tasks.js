@@ -764,11 +764,7 @@ nzBus.addEventListener('session:state', (e) => {
     else if (forHeader && !document.hidden) ensureTasks(0);
   }, STATE_DEBOUNCE_MS);
 });
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return;
-  if (mounts.size && last) refreshTasks();
-  else if (headerTaskKey()) ensureTasks();
-});
+document.addEventListener('visibilitychange', readForPage);
 
 // ---- a dispatched session's header (the 会话 view) ----
 
@@ -1119,13 +1115,18 @@ function repaintAll() {
   for (const el of mounts) if (el.isConnected) paint(el, last);
 }
 
-// A health change (等你, 失败, 停滞) is no turn's edge: the header of a
-// dispatched session reads it here too, the page not mounted (mounted, the
-// page's read repaints it).
-nzBus.addEventListener('inbox:count', () => {
+// readForPage reads the tasks (and custody) again for what this page shows:
+// the group, or with the page not mounted a dispatched session's header.
+// Nothing hidden is read for — another node's Planner has its inbox polled
+// all the while, each read through its link — so the page shown again reads
+// what it left out.
+function readForPage() {
+  if (document.hidden) return;
   refreshTasks();
   if (!mounts.size && headerTaskKey()) ensureTasks(0);
-});
+}
+// A health change (等你, 失败, 停滞) is no turn's edge: it is read here.
+nzBus.addEventListener('inbox:count', readForPage);
 nzBus.addEventListener('custody:changed', repaintAll);
 // 观察 switched in a session's header (custody.js): 你开的 loses it at once,
 // ahead of the gateway, and gains it from the list read once the gateway
