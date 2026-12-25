@@ -480,7 +480,7 @@ function invalidateGitState(key, node) {
 function clearMainIfSelected(key) {
   if (selection.key !== key) return;
   selection.key = null;
-  if (sessionStream.subscribedKey === key) sessionStream.unsubscribe();
+  sessionStream.unsubscribe();
   showMainEmpty();
 }
 

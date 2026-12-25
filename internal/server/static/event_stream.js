@@ -842,7 +842,7 @@ const sessionFrames = {
       if (perSession.sentPicks[key]?.sendId === msg.id) delete perSession.sentPicks[key].sendId;
       // Subscribe to the session just sent to, unless the user has left it or
       // it is subscribed, or about to be, already.
-      if (key && key === selection.key && node === selection.node && sessionStream.subscribedKey !== key && sessionStream._pendingSubscribeKey !== key) {
+      if (key && key === selection.key && node === selection.node && !sessionStream.covers(key, node)) {
         sessionStream.lastEventTimeWs = 0;
         sessionStream.subscribe(key, node);
       }
