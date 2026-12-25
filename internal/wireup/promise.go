@@ -26,8 +26,9 @@ type PromiseReminder struct {
 	// Note writes text into the Planner conversation as a gateway event
 	// (agent.Agent.Note); nil skips it.
 	Note func(text string)
-	// Planner starts a Planner turn (agent.Agent.Wake); nil wakes nothing.
-	Planner func(src agent.Source, sent func(int, error), blocks ...string) error
+	// Planner starts a Planner turn and tells its end (agent.Pair.WakeEnded);
+	// nil wakes nothing.
+	Planner func(src agent.Source, sent, ended func(int, error), blocks ...string) error
 	// Fronts is the ledger a promise's line of work is looked up in as it
 	// comes due: the line may have ended since the promise was registered.
 	// nil knows no line, so a reminder names none.
@@ -100,12 +101,12 @@ func PromiseWakeBlock(p promise.Promise, line string) string {
 // Wake implements promise.Waker. The Planner off, stopped or starting is an
 // error, so the store owes the wake and tries again; a block it will never
 // take is logged and given up, as is a missing Planner.
-func (r PromiseReminder) Wake(p promise.Promise) error {
+func (r PromiseReminder) Wake(p promise.Promise, ended func(error)) error {
 	if r.Planner == nil {
 		return nil
 	}
 	f, _ := r.line(p)
-	err := r.Planner(agent.SourceReminder, nil, PromiseWakeBlock(p, f.ID))
+	err := r.Planner(agent.SourceReminder, nil, func(_ int, err error) { ended(err) }, PromiseWakeBlock(p, f.ID))
 	if errors.Is(err, agent.ErrTooLong) || errors.Is(err, agent.ErrNoBlock) {
 		slog.Warn("promise: due wake never takeable; given up", "id", p.ID, "err", err)
 		return nil

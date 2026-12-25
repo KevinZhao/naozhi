@@ -333,6 +333,9 @@ type persisted struct {
 	// Held is the lines waiting to ride on a receipt and the watched
 	// sessions' turn ends waiting (held.go), kept so a restart loses none.
 	Held []heldReceipt `json:"held,omitempty"`
+	// Owed is the user's answers whose turn failed, to be sent again
+	// (owed.go).
+	Owed []owedAnswer `json:"owed,omitempty"`
 	// Dispatched are the sessions the front dispatched that no snapshot it
 	// ran with listed yet (RecordDispatched).
 	Dispatched []Dispatched `json:"dispatched,omitempty"`
@@ -356,6 +359,9 @@ type Agent struct {
 	state persisted
 	opts  sessionview.AgentOpts
 	turns Turns
+	// done is closed as this run of naozhi ends (carriedOver); nil until
+	// Start.
+	done <-chan struct{}
 	// failures and retryAt pace revival after failed spawns.
 	failures int
 	retryAt  time.Time
@@ -889,7 +895,7 @@ func (a *Agent) Start(ctx context.Context, turns Turns) {
 		return
 	}
 	a.mu.Lock()
-	a.turns = turns
+	a.turns, a.done = turns, ctx.Done()
 	a.mu.Unlock()
 	go a.loop(ctx)
 }
@@ -970,6 +976,7 @@ func (a *Agent) reconcile(ctx context.Context) {
 			return
 		}
 		a.refreshScope(st)
+		a.sendOwed(now)
 		a.flushWatch(now)
 	case a.keepsFirstPrompt() && prompt != a.promptVersion:
 		// The front on a CLI without promptFresh: a resume would run on the
@@ -990,6 +997,7 @@ func (a *Agent) reconcile(ctx context.Context) {
 		// A new prompt is taken on the conversation (D148): the process
 		// restarts with it (promptFresh), a shift change only by size.
 		a.refreshScope(st)
+		a.sendOwed(now)
 		a.flushWatch(now)
 	}
 }
@@ -1546,19 +1554,17 @@ func (a *Agent) TellWatchRefused(text string) error { return a.tell(SourceWatch,
 // same limits.
 func (a *Agent) TellPatrolRefused(text string) error { return a.tell(SourcePatrolRefusal, text) }
 
-// TellAnswer is Tell for the user's answer to a question: a turn the user
-// started, w its words, so the Planner may pass the answer on (D98).
-func (a *Agent) TellAnswer(text string, w Words) error { return a.tellSaid(SourceAnswer, &w, text) }
+func (a *Agent) tell(src Source, text string) error {
+	return a.submit(src, nil, receiptBlock(text), nil)
+}
 
-func (a *Agent) tell(src Source, text string) error { return a.tellSaid(src, nil, text) }
-
-func (a *Agent) tellSaid(src Source, said *Words, text string) error {
-	return a.submit(src, said, "<naozhi-receipt>\n"+strings.TrimSpace(text)+"\n</naozhi-receipt>")
+func receiptBlock(text string) string {
+	return "<naozhi-receipt>\n" + strings.TrimSpace(text) + "\n</naozhi-receipt>"
 }
 
 // submit runs block, the gateway's own message, as a Planner turn from src:
-// no snapshot, no receipt shown.
-func (a *Agent) submit(src Source, said *Words, block string) error {
+// no snapshot, no receipt shown. done (nil for none) is told the turn's end.
+func (a *Agent) submit(src Source, said *Words, block string, done func(reply string, err error)) error {
 	if !a.cfg.Enabled {
 		return ErrOff
 	}
@@ -1572,7 +1578,7 @@ func (a *Agent) submit(src Source, said *Words, block string) error {
 	case turns == nil:
 		return ErrNotReady
 	}
-	_, err := turns.SubmitPlanner(a.key, src, said, block, nil, opts, nil)
+	_, err := turns.SubmitPlanner(a.key, src, said, block, nil, opts, done)
 	return err
 }
 

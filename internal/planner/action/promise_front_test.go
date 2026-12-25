@@ -123,7 +123,7 @@ type wakes struct{ due, woke []string }
 
 func (w *wakes) Due(p promise.Promise)  { w.due = append(w.due, p.Text) }
 func (w *wakes) Closed(promise.Promise) {}
-func (w *wakes) Wake(p promise.Promise) error {
+func (w *wakes) Wake(p promise.Promise, _ func(error)) error {
 	w.woke = append(w.woke, p.Text)
 	return nil
 }

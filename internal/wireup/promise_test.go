@@ -53,7 +53,7 @@ func TestPromiseReminder_Wake(t *testing.T) {
 	wakeErr := agent.ErrStopped
 	s.SetReminder(PromiseReminder{
 		Note: func(text string) { notes = append(notes, text) },
-		Planner: func(src agent.Source, _ func(int, error), b ...string) error {
+		Planner: func(src agent.Source, _, _ func(int, error), b ...string) error {
 			srcs = append(srcs, src)
 			blocks = append(blocks, b...)
 			return wakeErr
@@ -114,7 +114,7 @@ func TestPromiseReminderLine(t *testing.T) {
 	r := PromiseReminder{
 		Fronts: fronts,
 		Note:   func(text string) { notes = append(notes, text) },
-		Planner: func(_ agent.Source, _ func(int, error), b ...string) error {
+		Planner: func(_ agent.Source, _, _ func(int, error), b ...string) error {
 			blocks = append(blocks, b...)
 			return nil
 		},
@@ -129,7 +129,7 @@ func TestPromiseReminderLine(t *testing.T) {
 			}
 		}
 		r.Due(under(id))
-		if err := r.Wake(under(id)); err != nil {
+		if err := r.Wake(under(id), nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -146,7 +146,7 @@ func TestPromiseReminderLine(t *testing.T) {
 	}
 	// With no ledger wired none is named.
 	r.Fronts = nil
-	if err := r.Wake(under("cost")); err != nil || strings.Contains(blocks[4], `"front"`) {
+	if err := r.Wake(under("cost"), nil); err != nil || strings.Contains(blocks[4], `"front"`) {
 		t.Errorf("no ledger: err %v, block %s", err, blocks[4])
 	}
 }
@@ -165,12 +165,12 @@ func TestPromiseReminder_WakeErrors(t *testing.T) {
 		{agent.ErrNoBlock, false},
 		{nil, false},
 	} {
-		r := PromiseReminder{Planner: func(agent.Source, func(int, error), ...string) error { return c.err }}
-		if got := r.Wake(promise.Promise{ID: "pr_a", Text: "x", CloseWhen: "y"}) != nil; got != c.owed {
+		r := PromiseReminder{Planner: func(agent.Source, func(int, error), func(int, error), ...string) error { return c.err }}
+		if got := r.Wake(promise.Promise{ID: "pr_a", Text: "x", CloseWhen: "y"}, nil) != nil; got != c.owed {
 			t.Errorf("%v: owed = %v, want %v", c.err, got, c.owed)
 		}
 	}
-	if err := (PromiseReminder{}).Wake(promise.Promise{}); err != nil {
+	if err := (PromiseReminder{}).Wake(promise.Promise{}, nil); err != nil {
 		t.Errorf("no Planner: %v", err)
 	}
 }
@@ -193,7 +193,7 @@ func TestMeetingTodoRemindsOnly(t *testing.T) {
 		Notify: inbox,
 		Fronts: fronts,
 		Note:   func(text string) { notes = append(notes, text) },
-		Planner: func(_ agent.Source, _ func(int, error), b ...string) error {
+		Planner: func(_ agent.Source, _, _ func(int, error), b ...string) error {
 			blocks = append(blocks, b...)
 			return nil
 		},
