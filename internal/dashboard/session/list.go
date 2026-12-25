@@ -21,7 +21,7 @@ import (
 )
 
 // HandleList serves GET /api/sessions. It orchestrates focused helpers —
-// filterAndCountSnapshots, fillProjectAndSummary, buildSessionStats,
+// filterAndCountSnapshots, fillProject, buildSessionStats,
 // buildLocalResp / buildMultiNodeResp — each of which documents its own
 // mutation contract (#736). Every response carries a content ETag
 // (sessionsBodyETag); an If-None-Match naming it gets a bodyless 304.
@@ -51,7 +51,7 @@ func (h *Handlers) HandleList(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	h.fillProjectAndSummary(snapshots)
+	h.fillProject(snapshots)
 	h.fillHealth(snapshots, now)
 
 	stats := h.buildSessionStats(now, version, running, ready)
@@ -153,10 +153,9 @@ func hiddenFromList(key string) bool {
 		sessionkey.IsPlannerNSKey(key) || sessionkey.IsOneShotKey(key)
 }
 
-// fillProjectAndSummary stamps each snapshot with its project name (from
-// ProjectManager + planner-key fallback) and any persisted Summary from
-// sessions-index.json. Mutates snapshots in place.
-func (h *Handlers) fillProjectAndSummary(snapshots []sessionpkg.SessionSnapshot) {
+// fillProject stamps each snapshot with its project name (from ProjectManager +
+// planner-key fallback). Mutates snapshots in place.
+func (h *Handlers) fillProject(snapshots []sessionpkg.SessionSnapshot) {
 	if h.deps.ProjectMgr != nil {
 		workspaces := make([]string, 0, len(snapshots))
 		for i := range snapshots {
@@ -188,16 +187,6 @@ func (h *Handlers) fillProjectAndSummary(snapshots []sessionpkg.SessionSnapshot)
 				// collapse together.
 				snapshots[i].Project = base
 				snapshots[i].ProjectFallback = true
-			}
-		}
-	}
-
-	// Fill summary from sessions-index.json for managed sessions
-	if h.deps.ClaudeDir != "" {
-		summaryMap := h.lookupSummariesCached(snapshots)
-		for i := range snapshots {
-			if summary := summaryMap[snapshots[i].SessionID]; summary != "" {
-				snapshots[i].Summary = summary
 			}
 		}
 	}

@@ -194,7 +194,7 @@ func TestRefresh_ConcurrentReadersRace(t *testing.T) {
 					return
 				default:
 					for _, s := range dc.snapshot() {
-						_ = s.Summary + s.LastPrompt + s.State
+						_ = s.LastPrompt + s.State
 					}
 				}
 			}

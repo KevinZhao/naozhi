@@ -254,7 +254,7 @@ const FOLD_ROWS = [
   ['iso 周报 和 iso 评审（A、B）都在跑。', 'iso 周报 和 iso 评审都在跑。'],
   ['三个都在 naozhi（A，B，C）。', '三个都在 naozhi。'],
   ['派出了 A（iso 周报整理）。', '派出了 iso 周报（iso 周报整理）。'],
-  // The Planner names a session by its whole summary; the dashboard by a
+  // The Planner names a session by its whole name; the dashboard by a
   // shortened title. Either is its name.
   ['修复 dashboard 在断线重连之后滚动跳动的问题并补上测试 {D} 在跑。', '修复 dashboard 在断线重连之后滚动跳动的问题并补上测试 在跑。'],
   // A session no list knows (put away a day ago) is named only by its kind:
@@ -270,7 +270,7 @@ test('keys in a reply fold to names or away, never to bare separators', async ({
       workspace: '/home/user/workspace/naozhi', last_active: now - 20000, node: 'local' });
   }
   s.sessions.push({ key: 'task:isod4', state: 'ready', platform: 'task', agent: 'general', cli_name: 'claude', purpose: 'task',
-    summary: '修复 dashboard 在断线重连之后滚动跳动的问题并补上测试', workspace: '/home/user/workspace/naozhi', last_active: now - 20000, node: 'local' });
+    user_label: '修复 dashboard 在断线重连之后滚动跳动的问题并补上测试', workspace: '/home/user/workspace/naozhi', last_active: now - 20000, node: 'local' });
   const tick = (key) => '`' + key + '`';
   const reply = (line) => line.replace('A', tick(tasks[0][0])).replace('B', tick(tasks[1][0])).replace('C', tick(tasks[2][0]))
     .replace('{D}', tick('task:isod4')).replace('{G}', tick('task:gone9'));

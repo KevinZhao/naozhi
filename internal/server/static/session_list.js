@@ -408,7 +408,7 @@ function buildSidebarItems(data) {
       cli_name: d.cli_name || 'cli',
       type_label: d.type_label || '',
       last_active: d.last_active || d.started_at,
-      last_prompt: d.last_prompt || d.summary || '',
+      last_prompt: d.last_prompt || '',
       workspace: d.cwd,
       project: d.project || matchProject(d.cwd),
       node: d.node || 'local',

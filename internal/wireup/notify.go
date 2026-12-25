@@ -30,16 +30,14 @@ func UnitNames(router *session.Router, sched *cron.Scheduler, remote func() (map
 		if name == "" && router != nil {
 			if s := router.SessionFor(unit); s != nil {
 				snap := s.Snapshot()
-				name = cmp.Or(snap.UserLabel, snap.Summary, promptTitle(snap.LastPrompt), s.CLISessionName())
+				name = cmp.Or(snap.UserLabel, promptTitle(snap.LastPrompt), s.CLISessionName())
 			}
 		}
 		if node, key, ok := strings.Cut(unit, "/"); ok && name == "" && remote != nil {
 			sessions, _ := remote()
 			for _, row := range sessions[node] {
 				if k, _ := row["key"].(string); k == key {
-					label, _ := row["user_label"].(string)
-					summary, _ := row["summary"].(string)
-					name = cmp.Or(label, summary)
+					name, _ = row["user_label"].(string)
 					break
 				}
 			}

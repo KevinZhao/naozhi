@@ -838,12 +838,12 @@ function lineBefore(node) {
 }
 
 // knownNames are the names a reply may have written a session by: the
-// Planner reads a session's whole summary or the 任务 title, while the
+// Planner reads a session's whole name or the 任务 title, while the
 // dashboard shows a shortened title, so any of them counts. Empty for a
 // session known to none, which only its kind names.
 function knownNames(key) {
   const s = sessionList.sessionsData[sid(key, plannerHost.node)];
-  const names = [s?.user_label, s?.summary, listedTitle(key), pc.tasks.get(key), pc.health.get(key)?.name];
+  const names = [s?.user_label, listedTitle(key), pc.tasks.get(key), pc.health.get(key)?.name];
   const out = [];
   names.forEach((n) => {
     const t = String(n || '').trim();

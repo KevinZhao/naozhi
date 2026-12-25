@@ -12,9 +12,8 @@
 // symbol), ccassets and session each wrapped the slug function, and the
 // `filepath.Join(claudeDir, "projects", slug, id+".jsonl")` expression appeared
 // seven times. The slug encoding in particular is security-relevant — it turns
-// operator-persisted state (cron_jobs.json, sessions-index.json) into a
-// filesystem path, and #465 was a control-byte injection into exactly that step
-// — so it must have one implementation, not one plus four wrappers.
+// operator-persisted state (cron_jobs.json) into a filesystem path, and #465 was
+// a control-byte injection into exactly that step — so it must have one implementation, not one plus four wrappers.
 //
 // # Scope
 //
@@ -39,10 +38,6 @@ import (
 // projectsDirName is the directory under claudeDir holding one subdirectory per
 // project.
 const projectsDirName = "projects"
-
-// sessionsIndexName is the per-project sidecar the CLI writes alongside the
-// transcripts.
-const sessionsIndexName = "sessions-index.json"
 
 // DefaultDir is ~/.claude, the CLI's own default. Falls back to $HOME when
 // os.UserHomeDir fails (a container with no passwd entry), and returns "" when
@@ -204,15 +199,6 @@ func LiveSessionFile(claudeDir string, pid int) string {
 	return filepath.Join(dir, strconv.Itoa(pid)+".json")
 }
 
-// SessionsIndexPath is a project's sessions-index.json sidecar.
-func SessionsIndexPath(claudeDir, cwd string) string {
-	dir := ProjectDir(claudeDir, cwd)
-	if dir == "" {
-		return ""
-	}
-	return filepath.Join(dir, sessionsIndexName)
-}
-
 // slugMaxLen mirrors the Claude CLI's cap on an encoded project directory
 // name: beyond it the CLI truncates and appends "-" + a base36 hash of the
 // original path (verified against CLI 2.1.219 with a 40-segment CWD).
@@ -222,9 +208,9 @@ const slugMaxLen = 200
 // e.g. "/home/user/workspace/foo" -> "-home-user-workspace-foo"; it is the
 // single source of truth for the scheme. Every character outside [A-Za-z0-9]
 // becomes '-' per UTF-16 code unit (see EncodeSegment). Control bytes (< 0x20)
-// are stripped first so hand-edited persisted state (cron_jobs.json,
-// sessions-index.json) with embedded \t/\n cannot steer the encoded path onto
-// an attacker-prepared directory (#465).
+// are stripped first so hand-edited persisted state (cron_jobs.json) with
+// embedded \t/\n cannot steer the encoded path onto an attacker-prepared
+// directory (#465).
 func ProjectSlug(cwd string) string {
 	if hasControlByte(cwd) {
 		cwd = stripControlBytes(cwd)

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/naozhi/naozhi/internal/discovery"
-	sessionpkg "github.com/naozhi/naozhi/internal/session"
 )
 
 // historySessions returns all filesystem sessions from the last 7 days.
@@ -38,10 +37,9 @@ func (h *Handlers) historySessions() []discovery.RecentSession {
 
 	v, _, _ := h.historyFlight.Do("history", func() (any, error) {
 		// Re-check via the atomic — a prior leader may have populated the cache
-		// before this closure ran (double-check pattern, as in
-		// lookupSummariesCached). Population is judged by UnixNano != 0, not
-		// historyCache != nil: an empty-history deployment legitimately caches a
-		// nil slice and must not re-scan every TTL window.
+		// before this closure ran (double-check pattern). Population is
+		// judged by UnixNano != 0, not historyCache != nil: an empty-history
+		// deployment legitimately caches a nil slice and must not re-scan every TTL window.
 		if ns := h.historyCacheTimeUnixNano.Load(); ns != 0 && time.Since(time.Unix(0, ns)) < cacheTTL {
 			h.historyCacheMu.RLock()
 			if !h.historyCacheTime.IsZero() && time.Since(h.historyCacheTime) < cacheTTL {
@@ -145,65 +143,6 @@ func (h *Handlers) InvalidateHistoryCache() {
 	h.historyCacheMu.Unlock()
 }
 
-// lookupSummariesCached returns sessionID→summary with a 30s TTL cache. The
-// full lookup result is stored and served to any snapshot subset; concurrent
-// misses at the TTL boundary collapse via summaryFlight so N tab polls don't
-// each pay the N×os.Stat fan-out.
-func (h *Handlers) lookupSummariesCached(snapshots []sessionpkg.SessionSnapshot) map[string]string {
-	const summaryTTL = 30 * time.Second
-
-	h.summaryCacheMu.RLock()
-	if h.summaryCache != nil && time.Since(h.summaryCacheTime) < summaryTTL {
-		cached := h.summaryCache
-		h.summaryCacheMu.RUnlock()
-		return cached
-	}
-	h.summaryCacheMu.RUnlock()
-
-	// Fixed "summary" flight key: the leader's result is cached for the whole
-	// 30s window regardless of which subset drove the miss. sessionWorkspaces is
-	// built INSIDE the closure so followers don't pay an O(N) map they'd
-	// discard; whichever caller's snapshots win the race is acceptable for a
-	// 30s window.
-	v, _, _ := h.summaryFlight.Do("summary", func() (any, error) {
-		// Re-check under lock — a prior leader could have populated the
-		// cache between our expiry detection and this closure running.
-		h.summaryCacheMu.RLock()
-		if h.summaryCache != nil && time.Since(h.summaryCacheTime) < summaryTTL {
-			cached := h.summaryCache
-			h.summaryCacheMu.RUnlock()
-			return cached, nil
-		}
-		h.summaryCacheMu.RUnlock()
-
-		// Only look up sessions that don't already carry a Summary (#1403): the
-		// fill loop is a no-op on missing keys, so wire output is identical
-		// while a cold miss shrinks the fan-out to O(N_new). Sized worst-case so
-		// the poll right after a workspace switch doesn't pay map growth.
-		sessionWorkspaces := make(map[string]string, len(snapshots))
-		for _, snap := range snapshots {
-			if snap.SessionID == "" || snap.Workspace == "" {
-				continue
-			}
-			if snap.Summary != "" {
-				continue
-			}
-			sessionWorkspaces[snap.SessionID] = snap.Workspace
-		}
-		fresh := discovery.LookupSummaries(h.deps.ClaudeDir, sessionWorkspaces)
-
-		h.summaryCacheMu.Lock()
-		h.summaryCache = fresh
-		h.summaryCacheTime = time.Now()
-		h.summaryCacheMu.Unlock()
-		return fresh, nil
-	})
-	if m, ok := v.(map[string]string); ok {
-		return m
-	}
-	return nil
-}
-
 // historyLimit and historyMaxAge bound what the history popover lists.
 const (
 	historyLimit  = 200
@@ -304,7 +243,7 @@ func mergePartialHistory(partial, prev []discovery.RecentSession, exclude map[st
 	seen := make(map[string]struct{}, len(partial))
 	for _, rs := range partial {
 		seen[rs.SessionID] = struct{}{}
-		if old, ok := prevByID[rs.SessionID]; ok && rs.LastPrompt == "" && rs.Summary == "" {
+		if old, ok := prevByID[rs.SessionID]; ok && rs.LastPrompt == "" {
 			rs.LastPrompt = old.LastPrompt
 		}
 		merged = append(merged, rs)

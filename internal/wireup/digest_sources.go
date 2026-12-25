@@ -109,7 +109,7 @@ func (d DigestSources) Facts(key string) (digest.Facts, bool) {
 	snap := s.Snapshot()
 	f := digest.Facts{
 		Key:        key,
-		Title:      cmp.Or(snap.UserLabel, snap.Summary),
+		Title:      snap.UserLabel,
 		Dir:        snap.Workspace,
 		LastOutput: unixMilli(snap.LastActive),
 		Born:       unixMilli(snap.CreatedAt),
