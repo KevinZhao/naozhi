@@ -31,22 +31,11 @@ import (
 // shorten it.
 var handleConnDrainBudget = 15 * time.Second
 
-// circuitBreakerThreshold is the number of consecutive runOnce failures
-// that trips the circuit breaker. With the 1s→30s doubling schedule, 6
-// failures cover ≈1 minute before the longer breaker backoff kicks in.
-var circuitBreakerThreshold = 6
-
 // reconnectBackoffCeiling caps the doubling reconnect backoff
-// (1s → 2s → 4s → 8s → 16s → 30s, jittered). The breaker kicks in past
-// this ceiling, so keep it readable next to circuitBreakerBackoff.
-// Package-level var so tests can shorten it.
+// (1s → 2s → 4s → 8s → 16s → 30s, jittered). It is also how long the node may
+// stay away after the primary is reachable again, so it does not grow with the
+// length of the outage. Package-level var so tests can shorten it.
 var reconnectBackoffCeiling = 30 * time.Second
-
-// circuitBreakerBackoff is the backoff floor once the breaker trips. 5 min
-// is short enough that transient outages (DNS hiccup, primary restart, cert
-// rollover) still auto-recover, but long enough to cut log noise versus the
-// 30s reconnectBackoffCeiling. Package-level var so tests can shorten it.
-var circuitBreakerBackoff = 5 * time.Minute
 
 // reasonSessionReset is the Reason on the terminal session_state message
 // streamEvents emits when the router has already dropped the session.
@@ -121,44 +110,26 @@ func New(cfg *Config, router SessionRouter, projMgr *project.Manager, discovery 
 // Blocks until ctx is cancelled.
 //
 // Reconnect schedule: 1s → 2s → … → reconnectBackoffCeiling, all jittered in
-// [0.75x, 1.25x); any successful session resets backoff to 1s. After
-// circuitBreakerThreshold consecutive failures the floor jumps to
-// circuitBreakerBackoff with a single breaker-tripped WARN; the first
-// success clears it. The per-attempt "connector disconnected" WARN still fires.
+// [0.75x, 1.25x); any successful session resets backoff to 1s. Failures warn
+// until the first one at the ceiling, then log at debug until a session
+// succeeds: an outage of hours would otherwise warn every 30 seconds.
 func (c *Connector) Run(ctx context.Context) {
 	backoff := time.Second
-	consecutiveFailures := 0
-	circuitTripped := false
+	level := slog.LevelWarn
 	for {
 		connected, err := c.runOnce(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		if err != nil {
-			slog.Warn("connector disconnected", "url", c.cfg.URL, "err", err)
-		}
 		// A "successful session" means runOnce returned connected=true, even
 		// if the eventual disconnect surfaced an error.
 		if connected {
-			consecutiveFailures = 0
-			if circuitTripped {
-				slog.Info("connector circuit breaker reset after successful connection", "url", c.cfg.URL)
-				circuitTripped = false
-			}
-			backoff = time.Second
-		} else {
-			consecutiveFailures++
-			if consecutiveFailures >= circuitBreakerThreshold {
-				if !circuitTripped {
-					slog.Warn("connector circuit breaker tripped, extending backoff",
-						"url", c.cfg.URL,
-						"consecutive_failures", consecutiveFailures,
-						"backoff", circuitBreakerBackoff)
-					circuitTripped = true
-				}
-				if backoff < circuitBreakerBackoff {
-					backoff = circuitBreakerBackoff
-				}
+			backoff, level = time.Second, slog.LevelWarn
+		}
+		if err != nil {
+			slog.Log(ctx, level, "connector disconnected", "url", c.cfg.URL, "err", err, "retry_in", backoff)
+			if backoff >= reconnectBackoffCeiling {
+				level = slog.LevelDebug
 			}
 		}
 		// Jitter so many connectors restarted together (e.g. fleet SIGHUP)
@@ -169,11 +140,7 @@ func (c *Connector) Run(ctx context.Context) {
 			timer.Stop()
 			return
 		case <-timer.C:
-			// Double only within the normal ceiling; once tripped, backoff stays
-			// pinned at circuitBreakerBackoff until the next successful connect.
-			if backoff < circuitBreakerBackoff {
-				backoff = min(backoff*2, reconnectBackoffCeiling)
-			}
+			backoff = min(backoff*2, reconnectBackoffCeiling)
 		}
 	}
 }
