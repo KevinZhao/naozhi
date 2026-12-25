@@ -616,6 +616,10 @@ func (m *Manager) startRecording(ctx context.Context, app *App, by string) (Meet
 			slog.Error("meeting: create", "err", err)
 			return Meeting{}, errors.New("录音没能开始")
 		}
+	} else if x, err := m.store.Update(mt.ID, m.store.recount); err != nil {
+		slog.Warn("meeting: recount", "meeting", mt.ID, "err", err)
+	} else {
+		mt = x
 	}
 	r := &recording{m: mt, stop: make(chan struct{}), stopped: make(chan struct{}), retap: make(chan struct{}, 1)}
 	m.mu.Lock()
@@ -1040,6 +1044,7 @@ func (m *Manager) sweepOrphans() {
 		mt, err := m.store.Update(o.ID, func(mt *Meeting) {
 			mt.Ended, mt.StopBy = lastActive(o), "restart"
 			mt.State = StateProcessing
+			m.store.recount(mt)
 			if mt.Segments == 0 {
 				mt.State, mt.Error = StateFailed, "没有录到任何音频"
 			}

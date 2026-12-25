@@ -198,6 +198,24 @@ func (s *Store) segments(id, track string) []string {
 	return out
 }
 
+// recount takes the length of a recording the last run of the gateway left from its segments (as
+// joinTracks will: one that a track lacks counts with the other's length). A segment written as
+// that run died — the helper closes it when its stdin does — was never counted, and what is
+// placed on the timeline from here on, the user's pauses, would sit too early by its length.
+func (s *Store) recount(m *Meeting) {
+	lens := map[string]float64{}
+	for _, track := range []string{"mic", "remote"} {
+		for _, p := range s.segments(m.ID, track) {
+			secs, _ := WAVSeconds(p)
+			lens[filepath.Base(p)] = max(lens[filepath.Base(p)], secs)
+		}
+	}
+	m.Segments, m.Seconds = len(lens), 0
+	for _, secs := range lens {
+		m.Seconds += secs
+	}
+}
+
 func writeJSON(path string, v any) error {
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {

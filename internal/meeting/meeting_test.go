@@ -497,6 +497,48 @@ func TestShutdownResumesSameMeeting(t *testing.T) {
 	}
 }
 
+// A segment the helper closed after the gateway died is on disk but in no count: the resumed
+// recording's timeline includes it.
+func TestResumeCountsTheSegmentsOnDisk(t *testing.T) {
+	root := t.TempDir()
+	x := newHarness(t, func(c *Config, h *fakeHelper) { c.Root = root; h.silent = true })
+	x.record(t)
+	waitFor(t, "recording", func() bool { r := x.m.Status().Recording; return r != nil && r.Segments == 3 })
+	x.stop()
+	adir := filepath.Join(x.m.Store().Dir(x.only(t).ID), "audio")
+	writeSegment(t, filepath.Join(adir, "mic", "000004.wav"), 20*SampleRate, 500)
+	writeSegment(t, filepath.Join(adir, "remote", "000004.wav"), 20*SampleRate, 1000)
+	y := newHarness(t, func(c *Config, h *fakeHelper) { c.Root = root; h.silent = true })
+	y.snap(teams)
+	waitFor(t, "resumed", func() bool { r := y.m.Status().Recording; return r != nil && r.Segments == 7 })
+	mt, err := y.m.PauseMine(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mt.Seconds != 26 || mt.MinePaused[0].Start != 25.5 {
+		t.Fatalf("seconds=%v paused=%+v", mt.Seconds, mt.MinePaused)
+	}
+}
+
+// The gateway died within the first segment: what the helper still wrote is a recording.
+func TestOrphanWithAnUncountedSegmentIsProcessed(t *testing.T) {
+	root := t.TempDir()
+	started := time.Date(2026, 11, 9, 9, 0, 0, 0, time.Local)
+	s := &Store{Root: root}
+	mt, err := s.Create(Meeting{Title: "周会", App: "Teams", Started: started, State: StateRecording})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, track := range []string{"mic", "remote"} {
+		writeSegment(t, filepath.Join(s.Dir(mt.ID), "audio", track, "000001.wav"), 2*SampleRate, 500)
+	}
+	x := newHarness(t, func(c *Config, _ *fakeHelper) { c.Root = root })
+	waitFor(t, "processed", func() bool { st := x.only(t).State; return st == StateDone || st == StateFailed })
+	if got := x.only(t); got.State != StateDone || got.Seconds != 2 {
+		t.Fatalf("meeting = %+v", got)
+	}
+}
+
 func TestOrphanProcessedAfterAge(t *testing.T) {
 	root := t.TempDir()
 	x := newHarness(t, func(c *Config, _ *fakeHelper) { c.Root = root })
