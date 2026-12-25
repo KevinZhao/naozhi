@@ -18,16 +18,14 @@ package session
 // the session's ManagedSession existing. It lives in the router's table state,
 // so every method runs inside a table transaction.
 //
-// Each pick is consumed by the key's next spawn, and the session then carries
-// the choice itself (a respawn of an existing session reuses its backend,
-// access profile and tuning). They stay three maps because they are consumed
-// at different points:
-//
-//   - backend and accessProfile are consumed when the spawn is reserved
-//     (read-and-delete in resolveSpawnParams), so a spawn that then fails has
-//     used them up.
-//   - tuning is consumed only once the spawn succeeds (consumePendingTuning in
-//     the commit), so a failed spawn leaves it for the retry.
+// Each pick is consumed by the key's next spawn that succeeds, and the session
+// then carries the choice itself (a respawn of an existing session reuses its
+// backend, access profile and tuning). A failed spawn leaves them for the
+// retry: the dashboard sends a pick once, and a retry without it would run on
+// the default account and say nothing. They stay three maps because they are
+// consumed at different points: backend and accessProfile when completeSpawn
+// returns a session, its own or another path's (consume); tuning in the commit,
+// onto the entry it installs (consumePendingTuning).
 //
 // accessProfile gates which credentials a spawn gets (RFC
 // project-access-profile §8.2), so when it clears matters.
@@ -83,7 +81,7 @@ func (p *pendingPicks) dropAll(key string) {
 // (ResetChatAndSetWorkspace, IM /cd) does; the per-key resets (/new, /clear)
 // drop every pick.
 //
-// It deliberately leaves accessProfile and tuning: both are consumed on the
+// It deliberately leaves accessProfile and tuning: both are consumed by the
 // first spawn, so normally there is nothing to clear, and in the window where
 // there IS (a pick made before the first message, then /cd) the pick was made
 // for THIS key and still applies to the next spawn. Only the backend pick
@@ -97,3 +95,21 @@ func (p *pendingPicks) dropBackend(key string) {
 func (p *pendingPicks) pickedBackend(key string) string { return p.backend[key] }
 
 func (p *pendingPicks) pickedAccessProfile(key string) string { return p.accessProfile[key] }
+
+// spawnPicks are the picks a spawn was resolved with; "" is none.
+type spawnPicks struct{ backend, accessProfile string }
+
+func (p *pendingPicks) spawnPicksOf(key string) spawnPicks {
+	return spawnPicks{backend: p.backend[key], accessProfile: p.accessProfile[key]}
+}
+
+// consume drops the picks a spawn used. One made while it was running stays:
+// it is for the next spawn.
+func (p *pendingPicks) consume(key string, used spawnPicks) {
+	if p.backend[key] == used.backend {
+		delete(p.backend, key)
+	}
+	if p.accessProfile[key] == used.accessProfile {
+		delete(p.accessProfile, key)
+	}
+}

@@ -243,7 +243,8 @@ type spawnParams struct {
 // MUST route through it rather than re-implement the precedence (#735).
 // workspace_resolver_contract_test.go asserts exactly one
 // `workspace = opts.Workspace` site survives in the package. No I/O beyond
-// bounded stat/ReadDir probes; consumes the one-shot dashboard backend pick.
+// bounded stat/ReadDir probes. The one-shot dashboard picks are only read;
+// completeSpawn drops them once the spawn succeeded.
 func (r *Router) resolveSpawnParams(tx sessTx, key, resumeID string, opts AgentOpts) spawnParams {
 	// One registry snapshot for the whole resolution: the overlay env and the
 	// profile default model and backend must come from the same map.
@@ -251,7 +252,7 @@ func (r *Router) resolveSpawnParams(tx sessTx, key, resumeID string, opts AgentO
 	// Access-profile precedence (RFC project-access-profile §2/§7): existing
 	// session's recorded profile (RESUME LOCK — a dead session must resume on
 	// the SAME auth chain; re-resolving would cross accounts) > one-shot
-	// dashboard override (consumed here) > opts.AccessProfile > "". An unknown
+	// dashboard override > opts.AccessProfile > "". An unknown
 	// ID resolves to "" with a warning: the SAFE default, never a wrong account.
 	//
 	// A user's pick (the dashboard override, SwitchAccessProfile) is pinned:
@@ -265,7 +266,6 @@ func (r *Router) resolveSpawnParams(tx sessTx, key, resumeID string, opts AgentO
 				ov = ""
 			}
 			accessProfileID, pinned = ov, true
-			delete(tx.Ext().picks.accessProfile, key)
 		}
 	}
 	if old := tx.Get(key); old != nil {
@@ -291,17 +291,14 @@ func (r *Router) resolveSpawnParams(tx sessTx, key, resumeID string, opts AgentO
 		}
 	}
 
-	// Backend precedence: opts.Backend > one-shot pick (consumed here) >
+	// Backend precedence: opts.Backend > one-shot pick >
 	// existing session's Backend, even "" (resume continuity: a dead kiro
 	// session or a RegisterForResume placeholder must not --resume on another
 	// CLI) > for a key with no session, opts.DefaultBackend > the resolved
 	// access profile's default_backend > defaultBackend.
 	reqBackend := opts.Backend
-	if len(tx.Ext().picks.backend) > 0 {
-		if reqBackend == "" {
-			reqBackend = tx.Ext().picks.backend[key]
-		}
-		delete(tx.Ext().picks.backend, key)
+	if reqBackend == "" {
+		reqBackend = tx.Ext().picks.pickedBackend(key)
 	}
 	if reqBackend == "" {
 		if old := tx.Get(key); old != nil {
@@ -486,6 +483,9 @@ type spawnReservation struct {
 	accessProfilePinned bool
 	accessProfileEnv    map[string]string
 	accessProfileAWS    string
+	// picks are the backend and access-profile picks this spawn was resolved
+	// with.
+	picks spawnPicks
 
 	// old is the session being replaced (nil for a fresh key), snapshotted
 	// in the same critical section.
@@ -586,8 +586,8 @@ func (r *Router) reserveSpawn(tx sessTx, res *spawnReservation, key, resumeID st
 		}
 	}
 
-	// Consumes the one-shot backend pick for `key`.
 	sp := r.resolveSpawnParams(tx, key, resumeID, opts)
+	res.picks = tx.Ext().picks.spawnPicksOf(key)
 	res.key, res.resumeID, res.opts, res.doneCh = key, sp.ResumeID, opts, doneCh
 	res.wrapper, res.backendID, res.workspace = sp.Wrapper, sp.BackendID, sp.Workspace
 	res.accessProfileID, res.accessProfileEnv, res.accessProfileAWS = sp.AccessProfileID, sp.AccessProfileEnv, sp.AccessProfileAWS
@@ -638,6 +638,9 @@ func (r *Router) completeSpawn(ctx context.Context, res *spawnReservation) (_ *M
 			res.slot.releaseIn(tx)
 			if countsAsStartupFailure(ctx, err) {
 				listed = noteSpawnFailure(tx, key, err, time.Now())
+			}
+			if err == nil {
+				tx.Ext().picks.consume(key, res.picks)
 			}
 			tx.Ext().spawns.EndSpawn(key, res.doneCh)
 		})
