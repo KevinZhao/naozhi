@@ -395,7 +395,7 @@ func TestBackLaunchArgv(t *testing.T) {
 	for _, want := range []string{
 		"--settings /state/session-settings/p.json",
 		"--permission-mode dontAsk",
-		"--tools Read,Grep,Glob,ListAgents,SendMessage,Bash",
+		"--tools Read,Grep,Glob,ListAgents,SendMessage,ToolSearch,Bash",
 		"--strict-mcp-config",
 		"--name " + BackNameFor(lay.PlannerRoot()),
 		"--model claude-opus-5-6[1m]",
