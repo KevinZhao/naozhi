@@ -1399,12 +1399,19 @@ func TestGapIsTold(t *testing.T) {
 		t.Fatalf("gaps = %+v, want one of 44 minutes at 6s", mt.Gaps)
 	}
 	const want = "中间约 44 分钟没有录到（电脑睡眠或录音中断；00:06 处缺 44 分钟）"
-	waitFor(t, "notice", func() bool { x.mu.Lock(); defer x.mu.Unlock(); return len(x.notices) > 0 })
+	// Sent after the meeting is marked done; the detector's offer came before it.
+	var notice string
+	waitFor(t, "notice", func() bool {
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		notice = x.notices[len(x.notices)-1]
+		return strings.Contains(notice, "的纪要好了")
+	})
+	if !strings.Contains(notice, want) {
+		t.Errorf("notice = %q", notice)
+	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	if n := x.notices[len(x.notices)-1]; !strings.Contains(n, want) {
-		t.Errorf("notice = %q", n)
-	}
 	if !strings.Contains(x.prompts[len(x.prompts)-1], want) {
 		t.Errorf("prompt does not say the recording lacks a stretch")
 	}
