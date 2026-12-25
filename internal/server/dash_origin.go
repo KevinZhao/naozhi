@@ -1,9 +1,10 @@
 // dash_origin.go — the dashboard's turn.Origin kinds. A WS send is its own
 // receiver (one sink per send id) and hears about its turn as an error
-// send_ack to that id. HTTP sends share one receiver per key: a failed turn is
-// one send_error broadcast to the key's subscribers, however many HTTP
-// requests it carried (#3004 分叉 22). Neither is Blocking, so the error goes
-// out before the post-turn state broadcast (分叉 21), and neither says
+// send_ack to that id. An HTTP send with a send_id is one too, and hears by a
+// send_error naming it. HTTP sends without one share a receiver per key: a
+// failed turn is one send_error broadcast to the key's subscribers, however
+// many such requests it carried (#3004 分叉 22). None is Blocking, so the error
+// goes out before the post-turn state broadcast (分叉 21), and none says
 // anything as an Observer of a batch it is not in.
 package server
 
@@ -21,10 +22,10 @@ import (
 // turnPanicMsg is what a request whose turn panicked is told.
 const turnPanicMsg = "处理异常，请稍后重试。"
 
-// evictedSendMsg is what a WS send pushed out of a full queue is told.
+// evictedSendMsg is what a send pushed out of a full queue is told.
 const evictedSendMsg = "排队消息过多，这条消息已被丢弃，请重新发送。"
 
-// removedSendMsg is what a WS send queued on a key the router retired is told.
+// removedSendMsg is what a send queued on a key the router retired is told.
 const removedSendMsg = "会话已结束，这条消息未被处理，请重新发送。"
 
 // dashOrigin is what both dashboard origins share. opts is the engine's
@@ -85,35 +86,49 @@ func (o *wsOrigin) Finish(_ context.Context, out turn.Outcome) {
 	}
 }
 
-// Dropped answers a send that will never run because of a failure: pushed
-// out of a full queue, discarded by a panic, or queued on a key the router
-// retired. A reset or a shutdown is already visible to the tab (reset ack,
-// closing socket).
 func (o *wsOrigin) Dropped(_ context.Context, why turn.DropReason) {
+	if msg := droppedMsg(why); msg != "" {
+		o.fail(msg)
+	}
+}
+
+// droppedMsg is what a send that will never run because of a failure is told:
+// pushed out of a full queue, discarded by a panic, or queued on a key the
+// router retired. "" for a reset or a shutdown, which is already visible to
+// the tab (reset ack, closing socket).
+func droppedMsg(why turn.DropReason) string {
 	switch why {
 	case turn.DropEvicted:
-		o.fail(evictedSendMsg)
+		return evictedSendMsg
 	case turn.DropPanic:
-		o.fail(turnPanicMsg)
+		return turnPanicMsg
 	case turn.DropRemoved:
-		o.fail(removedSendMsg)
+		return removedSendMsg
 	}
+	return ""
 }
 
 func (o *wsOrigin) fail(msg string) {
 	o.c.SendJSON(wsproto.NewSendAck(wsproto.SendAck{ID: o.id, Status: "error", Key: o.key, Error: msg}))
 }
 
-// httpOrigin is one HTTP send. Its receiver speaks for every HTTP send on the
-// key in the batch (the Mates), so a failed turn is broadcast once. The
-// broadcast reaches every tab on the key, so informational outcomes are
-// dropped: B's /new resetting A's send must not tear down B's own bubble.
+// httpOrigin is one HTTP send. With an id (its send_id) it is told what a WS
+// send is, by send_error. Without one its receiver speaks for every such send
+// on the key in the batch (the Mates), and any tab on the key may take the
+// broadcast for its own: informational outcomes and drops go unsaid, as B's
+// /new resetting A's send must not tear down B's own bubble.
 type httpOrigin struct {
 	dashOrigin
+	id     string
 	notify sendNotifier
 }
 
-func (o *httpOrigin) Sink() string { return "http:" + o.key }
+func (o *httpOrigin) Sink() string {
+	if o.id == "" {
+		return "http:" + o.key
+	}
+	return "http:" + o.key + ":" + o.id
+}
 
 func (o *httpOrigin) Begin(_ context.Context, t turn.TurnInfo) turn.Delivery {
 	if t.Role == turn.RoleObserver {
@@ -123,13 +138,16 @@ func (o *httpOrigin) Begin(_ context.Context, t turn.TurnInfo) turn.Delivery {
 }
 
 func (o *httpOrigin) Finish(_ context.Context, out turn.Outcome) {
-	if msg, failed, err := o.failure(out); failed && !informationalSendErr(err) {
-		o.notify.broadcastSendError(o.key, msg)
+	if msg, failed, err := o.failure(out); failed && (o.id != "" || !informationalSendErr(err)) {
+		o.notify.broadcastSendError(o.key, o.id, msg)
 	}
 }
 
-// Dropped says nothing: HTTP has no per-request channel after its 202.
-func (*httpOrigin) Dropped(context.Context, turn.DropReason) {}
+func (o *httpOrigin) Dropped(_ context.Context, why turn.DropReason) {
+	if msg := droppedMsg(why); msg != "" && o.id != "" {
+		o.notify.broadcastSendError(o.key, o.id, msg)
+	}
+}
 
 // wsOrigin and httpOrigin build the origins the two transports pass to
 // sessionSend.
@@ -137,8 +155,8 @@ func (e *sendEngine) wsOrigin(c *wsClient, id, key string) turn.Origin {
 	return &wsOrigin{dashOrigin: dashOrigin{key: key, opts: e.sessionOptsFor}, c: c, id: id}
 }
 
-func (e *sendEngine) httpOrigin(key string) turn.Origin {
-	return &httpOrigin{dashOrigin: dashOrigin{key: key, opts: e.sessionOptsFor}, notify: e.notify}
+func (e *sendEngine) httpOrigin(key, id string) turn.Origin {
+	return &httpOrigin{dashOrigin: dashOrigin{key: key, opts: e.sessionOptsFor}, id: id, notify: e.notify}
 }
 
 // dashAdmission runs every dashboard turn, owner loop or detached, on its

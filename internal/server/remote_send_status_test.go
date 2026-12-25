@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -90,8 +91,9 @@ func TestRemoteSend_ABusyNodeIsASendError(t *testing.T) {
 		err     error
 		wantErr string // "" = none reported
 	}{
-		{"busy", "busy", nil, "remote-error remote " + key + "   " + errSendBusy.Error()},
-		{"unknown", "", unknown, "remote-error remote " + key + " unknown s1 " + node.ErrSendUnknown.Error()},
+		{"busy", "busy", nil, "remote-error remote " + key + " s1   " + errSendBusy.Error()},
+		{"unknown", "", unknown, "remote-error remote " + key + " s1 unknown s1 " + node.ErrSendUnknown.Error()},
+		{"refused", "", errors.New("dial"), "remote-error remote " + key + " s1   "},
 		{"accepted", "accepted", nil, ""},
 		{"queued", "queued", nil, ""},
 		{"reset", "reset", nil, ""},

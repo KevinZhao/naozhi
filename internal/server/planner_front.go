@@ -117,7 +117,7 @@ func (f frontSessions) Deliver(w http.ResponseWriter, r *http.Request, key, text
 	}
 	p := sendParams{Key: key, Text: text, Images: images, Plain: true,
 		TraceID: osutil.SanitizeForLog(ctxutil.TraceID(r.Context()), 128)}
-	_, status, err := e.sessionSend(p, e.httpOrigin(key))
+	_, status, err := e.sessionSend(p, e.httpOrigin(key, ""))
 	switch {
 	case err != nil:
 		rollback()

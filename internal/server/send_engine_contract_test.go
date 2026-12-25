@@ -107,7 +107,7 @@ func TestSendEngine_NotifyNeverNil(t *testing.T) {
 		e.notify.BroadcastSessionReady("k")
 		e.notify.BroadcastSessionsUpdate()
 		e.notify.broadcastState("k", "running", "")
-		e.notify.broadcastSendError("k", "boom")
+		e.notify.broadcastSendError("k", "", "boom")
 	}
 }
 
@@ -134,7 +134,7 @@ func TestSendEngine_NotifyAfterDrainDoesNotArmPending(t *testing.T) {
 	n.BroadcastSessionsUpdate()
 	n.BroadcastSessionReady("k")
 	n.broadcastState("k", "running", "")
-	n.broadcastSendError("k", "boom")
+	n.broadcastSendError("k", "", "boom")
 
 	hub.bcast.debounce.mu.Lock()
 	armed := hub.bcast.debounce.armed

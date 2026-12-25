@@ -207,7 +207,7 @@ func (e *sendEngine) remoteSend(nc node.Conn, nodeID string, req node.SendReques
 			slog.Error("remote send",
 				"node", osutil.SanitizeForLog(nodeID, 128),
 				"key", sessionkey.SanitizeLogAttr(key), "err", err)
-			f := wsproto.SendError{Key: key, Node: nodeID, Error: remoteSendErrorText(err, asyncErrorMessage(err))}
+			f := wsproto.SendError{Key: key, Node: nodeID, SendID: req.TurnID, Error: remoteSendErrorText(err, asyncErrorMessage(err))}
 			if errors.Is(err, node.ErrSendUnknown) {
 				// As the WS path's send_ack "unknown": the tab keeps the
 				// message and retries it under the same turn ID.
@@ -216,7 +216,7 @@ func (e *sendEngine) remoteSend(nc node.Conn, nodeID string, req node.SendReques
 			}
 			e.notify.broadcastRemoteSendError(f)
 		} else if res.Status == string(sendAckBusy) {
-			e.notify.broadcastRemoteSendError(wsproto.SendError{Key: key, Node: nodeID, Error: errSendBusy.Error()})
+			e.notify.broadcastRemoteSendError(wsproto.SendError{Key: key, Node: nodeID, SendID: req.TurnID, Error: errSendBusy.Error()})
 		} else if res.Status != string(sendAckReset) {
 			nc.RefreshSubscription(key)
 		}
@@ -296,5 +296,5 @@ type nopNotifier struct{}
 func (nopNotifier) BroadcastSessionReady(string)               {}
 func (nopNotifier) BroadcastSessionsUpdate()                   {}
 func (nopNotifier) broadcastState(string, string, string)      {}
-func (nopNotifier) broadcastSendError(string, string)          {}
+func (nopNotifier) broadcastSendError(string, string, string)  {}
 func (nopNotifier) broadcastRemoteSendError(wsproto.SendError) {}

@@ -30,9 +30,11 @@ func (n *recordingNotifier) BroadcastSessionsUpdate()         { n.add("sessions"
 func (n *recordingNotifier) broadcastState(key, state, _ string) {
 	n.add("state " + key + " " + state)
 }
-func (n *recordingNotifier) broadcastSendError(key, msg string) { n.add("error " + key + " " + msg) }
+func (n *recordingNotifier) broadcastSendError(key, sendID, msg string) {
+	n.add("error " + key + " " + sendID + " " + msg)
+}
 func (n *recordingNotifier) broadcastRemoteSendError(f wsproto.SendError) {
-	n.add("remote-error " + f.Node + " " + f.Key + " " + f.Status + " " + f.TurnID + " " + f.Error)
+	n.add("remote-error " + f.Node + " " + f.Key + " " + f.SendID + " " + f.Status + " " + f.TurnID + " " + f.Error)
 }
 
 func (n *recordingNotifier) snapshot() string {

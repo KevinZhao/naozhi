@@ -32,7 +32,7 @@ var Frames = map[MsgType]any{
 	TypeSendAck: NewSendAck(SendAck{
 		Key: "k", ID: "i", Status: "accepted", Error: "e", Node: "n",
 	}),
-	TypeSendError: NewSendError(SendError{Key: "k", Error: "e", Node: "n"}),
+	TypeSendError: NewSendError(SendError{Key: "k", Error: "e", Node: "n", SendID: "s"}),
 	TypeInterruptAck: NewInterruptAck(InterruptAck{
 		Key: "k", ID: "i", Status: "ok", Error: "e", Node: "n",
 	}),

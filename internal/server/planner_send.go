@@ -500,7 +500,7 @@ func (o *plannerOrigin) Finish(_ context.Context, out turn.Outcome) {
 	o.id = 0
 	msg, failed, err := dashOrigin{key: o.key}.failure(out)
 	if failed && !informationalSendErr(err) {
-		o.notify.broadcastSendError(o.key, msg)
+		o.notify.broadcastSendError(o.key, "", msg)
 	}
 	if o.done == nil {
 		return

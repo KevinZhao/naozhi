@@ -2,11 +2,14 @@ package server
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/naozhi/naozhi/internal/node"
 	"github.com/naozhi/naozhi/internal/turn"
 )
 
@@ -63,6 +66,52 @@ func TestWSOrigin_EverySendInAMergedTurnIsAnswered(t *testing.T) {
 	}
 }
 
+// TestHTTPOrigin_EveryNamedSendInAMergedTurnIsAnswered is the same for HTTP
+// sends: each send_id gets its own send_error, and it reaches the tab that
+// made the send wherever that tab is by then, here on no session at all.
+func TestHTTPOrigin_EveryNamedSendInAMergedTurnIsAnswered(t *testing.T) {
+	h := newParityHarness(t, parityOpts{})
+	turns := h.session(parityKey, false)
+	elsewhere := &parityWS{h: h, c: &wsClient{hub: h.srv.hub, send: make(chan []byte, 256), done: make(chan struct{})}}
+	registerSub(h.srv.hub, elsewhere.c, "")
+	h.httpSendID(t, "s1", "first")
+	turns.next(t, "owner turn")
+	h.httpSendID(t, "s2", "second")
+	h.httpSendID(t, "s3", "third")
+	turns.answer(okTurn("R1"))
+	turns.turn(t, "merged drain turn", parityOutcome{Err: errParityBoom})
+	h.waitEngineIdle()
+	var ids []string
+	for _, f := range elsewhere.framesOfType("send_error") {
+		ids = append(ids, f.SendID)
+	}
+	if slices.Sort(ids); strings.Join(ids, ",") != "s2,s3" {
+		t.Fatalf("send_error frames named %q, want s2 and s3", ids)
+	}
+}
+
+// TestHTTPOrigin_ForwardedSendIsNamedByItsTurnID: a primary forwards a send
+// with the browser's send_id as the idempotency key, and the failure this node
+// reports back over the relay names it by that.
+func TestHTTPOrigin_ForwardedSendIsNamedByItsTurnID(t *testing.T) {
+	h := newParityHarness(t, parityOpts{})
+	turns := h.session(parityKey, false)
+	ws := h.ws()
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions/send", strings.NewReader(`{"key":"`+parityKey+`","text":"hi"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(node.IdempotencyKeyHeader, "s1")
+	rec := httptest.NewRecorder()
+	h.hs.sendH.handleSend(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("forwarded send: %d %s", rec.Code, rec.Body.String())
+	}
+	turns.turn(t, "turn", parityOutcome{Err: errParityBoom})
+	h.waitEngineIdle()
+	if errs := ws.framesOfType("send_error"); len(errs) != 1 || errs[0].SendID != "s1" {
+		t.Fatalf("send_error frames %+v, want one naming s1", errs)
+	}
+}
+
 // TestDashOrigins_ObserverHearsNothing: an owner whose sink is not in the
 // batch observes the turn and, on the dashboard, says nothing about it (the
 // row-12 drain panic must not reach the finished first send, and an HTTP
@@ -73,7 +122,7 @@ func TestDashOrigins_ObserverHearsNothing(t *testing.T) {
 	c, _ := newCapturedClient(t, hub)
 	for name, o := range map[string]turn.Origin{
 		"ws":   hub.engine.wsOrigin(c, "w1", "k"),
-		"http": hub.engine.httpOrigin("k"),
+		"http": hub.engine.httpOrigin("k", ""),
 	} {
 		if d := o.Begin(context.Background(), turn.TurnInfo{Role: turn.RoleObserver, Primary: true}); d != nil {
 			t.Errorf("%s origin as Observer opened a delivery", name)
@@ -82,7 +131,7 @@ func TestDashOrigins_ObserverHearsNothing(t *testing.T) {
 			t.Errorf("%s origin as Head: delivery %v, want a non-blocking one", name, d)
 		}
 	}
-	if a, b := hub.engine.httpOrigin("k").Sink(), hub.engine.httpOrigin("k").Sink(); a != b {
+	if a, b := hub.engine.httpOrigin("k", "").Sink(), hub.engine.httpOrigin("k", "").Sink(); a != b {
 		t.Errorf("two HTTP sends on one key have sinks %q and %q, want one", a, b)
 	}
 	if a, b := hub.engine.wsOrigin(c, "w1", "k").Sink(), hub.engine.wsOrigin(c, "w2", "k").Sink(); a == b {

@@ -12,7 +12,7 @@ import { runPendingAsync } from './render_md.js';
 import { processEventsForDisplay } from './file_refs.js';
 import { navRebuild, navSync } from './msg_nav.js';
 import { applyEventToTurnState, endStopping, idleTaskEvent, paintTurnElapsed, refreshBanner, resetTurnState, resetTurnStateForUserEcho, restoreScrollPos, saveScrollPos, turnState, updateSendButton } from './running_banner.js';
-import { markSendUnknown, refillUnsent, restoreSpawnFields, rollbackOptimisticRunning, settleSend, takeBubble, takeEchoes } from './send_message.js';
+import { FILES_GONE, markSendUnknown, refillUnsent, restoreSpawnFields, rollbackOptimisticRunning, sendTarget, settleSend, takeBubble, takeEchoes } from './send_message.js';
 import { EARLIER_PAGE_LIMIT, EVENT_DIVIDER_GAP_MS, MAX_LIVE_DOM_EVENTS, lastDividerTime, stickEventsBottom, timeDividerHtml } from './utilities.js';
 import { notePane, settlePane } from './scroll_follow.js';
 import { isInternalEvent, sid } from './session_ident.js';
@@ -522,10 +522,10 @@ export function appendEvents(events) {
 
 /* ===== Session-stream frames: history, event and the send / interrupt acks ===== */
 
-// showAckError toasts a WS ack's error: "<action>失败：<reason>".
-function showAckError(action, raw) {
+// showAckError toasts a WS ack's error: "<action>失败：<reason>", then more.
+function showAckError(action, raw, more = '') {
   const tail = String(raw || '').trim().slice(0, 120);
-  showToast(action + '失败' + (tail ? '：' + tail : ''), 'error');
+  showToast(action + '失败' + (tail ? '：' + tail : '') + more, 'error');
 }
 
 // renderInitialHistory paints a subscribe's opening frame over the whole pane.
@@ -799,6 +799,9 @@ const sessionFrames = {
   },
 
   onSendAck(msg) {
+    // The session it was sent to: the ack for a local send names no node, and
+    // the user may have moved on since.
+    const { key, node } = sendTarget(msg.id) || { key: msg.key || selection.key, node: msg.node || selection.node };
     // "unknown" = a remote send went out and its answer was lost; the node
     // may be running it. Keep the bubble and offer a retry with the same
     // send_id, which the node answers from its dedup table rather than run
@@ -806,18 +809,18 @@ const sessionFrames = {
     // if the frame never reached the node, the next send must carry them.
     if (msg.status === 'unknown') {
       markSendUnknown(msg.id);
-      restoreSpawnFields(msg.key || selection.key, msg.id);
-      rollbackOptimisticRunning(msg.key || selection.key, msg.node || selection.node);
+      restoreSpawnFields(key, msg.id);
+      rollbackOptimisticRunning(key, node);
       return;
     }
-    if (msg.status === 'busy' || msg.status === 'error') refillUnsent(msg.id);
+    const back = msg.status === 'busy' || msg.status === 'error' ? refillUnsent(msg.id) : undefined;
     settleSend(msg.id, msg.status === 'accepted' || msg.status === 'queued');
     // "reset" = /clear or /new — the send was consumed by the router to reset
     // the session, not handed to the CLI, so roll back the optimistic running
     // flip. No banner, no turn.
     if (msg.status === 'reset') {
-      rollbackOptimisticRunning(msg.key || selection.key, msg.node || selection.node);
-      delete perSession.lastSent[sid(msg.key || selection.key, msg.node || selection.node)];
+      rollbackOptimisticRunning(key, node);
+      delete perSession.lastSent[sid(key, node)];
       return;
     }
     // "accepted" = owner of a new turn, "queued" = appended to an active turn.
@@ -835,14 +838,13 @@ const sessionFrames = {
           lastOpt.appendChild(chip);
         }
       }
-      const ackKey = msg.key || selection.key;
       // It got through: a failed turn's later error ack must not restore its picks.
-      if (perSession.sentPicks[ackKey]?.sendId === msg.id) delete perSession.sentPicks[ackKey].sendId;
-      // Subscribe to the session we just sent to, unless we're already
-      // subscribed or a subscribe is already pending for this exact key.
-      if (ackKey && sessionStream.subscribedKey !== ackKey && sessionStream._pendingSubscribeKey !== ackKey) {
+      if (perSession.sentPicks[key]?.sendId === msg.id) delete perSession.sentPicks[key].sendId;
+      // Subscribe to the session just sent to, unless the user has left it or
+      // it is subscribed, or about to be, already.
+      if (key && key === selection.key && node === selection.node && sessionStream.subscribedKey !== key && sessionStream._pendingSubscribeKey !== key) {
         sessionStream.lastEventTimeWs = 0;
-        sessionStream.subscribe(ackKey, selection.node);
+        sessionStream.subscribe(key, node);
       }
       // A subscribed session must NOT re-subscribe (a history replay would duplicate
       // its eventPushLoop's events); a dead → running restart is onSessionState's.
@@ -851,19 +853,19 @@ const sessionFrames = {
       // dropped, so roll back and say so rather than silently eat it.
       showToast('会话正忙，消息未送达，请稍后重试', 'error');
       removeOptimisticMsg(msg.id);
-      rollbackOptimisticRunning(msg.key || selection.key, msg.node || selection.node);
+      rollbackOptimisticRunning(key, node);
       // send 从未真正进入 turn，别把它当成「当前 turn 的输入」残留 —— 否则
       // 下次中断会把这条从未送达的文本回填上来。
-      delete perSession.lastSent[sid(msg.key || selection.key, msg.node || selection.node)];
+      delete perSession.lastSent[sid(key, node)];
     } else if (msg.status === 'error') {
       // The WS send_ack error is an in-band message, not an HTTP status:
       // the server's own reason, without an HTTP 500 that never happened.
-      showAckError('发送消息', msg.error);
+      showAckError('发送消息', msg.error, back?.files ? FILES_GONE : '');
       // Remove this send's optimistic message on send failure.
       removeOptimisticMsg(msg.id);
-      restoreSpawnFields(msg.key || selection.key, msg.id);
-      rollbackOptimisticRunning(msg.key || selection.key, msg.node || selection.node);
-      delete perSession.lastSent[sid(msg.key || selection.key, msg.node || selection.node)];
+      restoreSpawnFields(key, msg.id);
+      rollbackOptimisticRunning(key, node);
+      delete perSession.lastSent[sid(key, node)];
     }
   },
 
@@ -884,36 +886,28 @@ const sessionFrames = {
     }
   },
 
-  // send_error: the HTTP send path (every file-bearing send, plus the WS-down
-  // fallback) has no per-request back-channel after its 202, so the server
-  // fans asynchronous failures (spawn error, passthrough send failure, remote
-  // node send failure) out to every subscriber of the key as this frame.
+  // send_error: an HTTP send (every file-bearing one, plus the WS-down
+  // fallback) has no back-channel of its own after its 202, so the server
+  // tells every tab of its asynchronous failure (spawn error, pushed out of
+  // the queue, remote node send failure) as this frame. The tab that made the
+  // send knows it by send_id and handles it as that send's error ack; any
+  // other ignores it, or it would tear down its own optimistic state and
+  // toast about a message it never sent.
   //
-  // Gate on httpSendPending / sessionLastSent: the frame reaches every tab
-  // watching the key, but only the tab that actually sent the failed message
-  // owns an optimistic bubble / running flip for it. A second operator's tab
-  // (or this tab after it sent nothing) must ignore the frame entirely —
-  // otherwise it would tear down its own legitimate optimistic state and
-  // toast about a message it never sent. httpSendPending is the primary gate
-  // (set for every HTTP send, image-only included); sessionLastSent is the
-  // text-only secondary. When we did send: reuse the send_ack error recovery
-  // (toast, drop the optimistic bubble if any, roll back running) for the
-  // on-screen key, or just undo the running flip for a key we sent to and
-  // then navigated away from.
+  // A request that named no send_id (an older node's, or not the composer's)
+  // is told to the key's subscribers, and httpSendPending / lastSent say
+  // whether it may be this tab's: on screen the oldest waiting bubble goes,
+  // elsewhere just the running flip.
   onSendError(msg) {
     if (!msg || !msg.key) return;
     const node = msg.node || 'local';
     const sKey = sid(msg.key, node);
-    if (!perSession.lastSent[sKey] && !perSession.httpSendPending.has(sKey)) return;
+    const id = msg.send_id || (msg.status === 'unknown' && msg.turn_id) || '';
+    if (id ? !sendTarget(id) : !perSession.lastSent[sKey] && !perSession.httpSendPending.has(sKey)) return;
     perSession.httpSendPending.delete(sKey);
-    // "unknown" = a remote send's answer was lost: the same handling as the
-    // WS ack, keyed by the send's turn_id.
-    if (msg.status === 'unknown' && msg.turn_id) {
-      sessionFrames.onSendAck({ status: 'unknown', id: msg.turn_id, key: msg.key, node: msg.node });
-      return;
-    }
-    if (msg.key === selection.key && node === (selection.node || 'local')) {
-      sessionFrames.onSendAck({ status: 'error', key: msg.key, node: msg.node, error: msg.error });
+    if (id || (msg.key === selection.key && node === (selection.node || 'local'))) {
+      // "unknown" = a remote send's answer was lost.
+      sessionFrames.onSendAck({ status: msg.status === 'unknown' && id ? 'unknown' : 'error', id, key: msg.key, node: msg.node, error: msg.error });
       return;
     }
     rollbackOptimisticRunning(msg.key, node);
