@@ -135,7 +135,7 @@ func TestSessionHandlers_FlushRetiredStore_Persists(t *testing.T) {
 
 // encodeWorkspaceForClaudeDir mirrors the Claude project-name encoding:
 // "/foo/bar" → "-foo-bar". Used by tests to seed a claudeDir that
-// resolveWorkspaceWithIndex can map back to a real on-disk workspace.
+// resolveWorkspaceUnder can map back to a real on-disk workspace.
 func encodeWorkspaceForClaudeDir(absPath string) string {
 	r := []rune(absPath)
 	for i, c := range r {

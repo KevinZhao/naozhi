@@ -2,10 +2,8 @@ package discovery
 
 import (
 	"bufio"
-	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -24,7 +22,6 @@ import (
 // RecentSession represents a past Claude session found on the filesystem.
 type RecentSession struct {
 	SessionID  string `json:"session_id"`
-	Summary    string `json:"summary,omitempty"`
 	LastPrompt string `json:"last_prompt,omitempty"`
 	LastActive int64  `json:"last_active"` // unix ms (JSONL mtime)
 	// RetiredAt is the unix ms instant the session left the live sidebar
@@ -120,17 +117,15 @@ func recentSessionsUnder(ctx context.Context, root, claudeDir string, limit int,
 		dirName := e.Name()
 
 		projDir := filepath.Join(projectsDir, dirName)
-		// Both session sources below take LastActive from this listing and drop
-		// anything older than cutoff, so a directory with no recent jsonl
-		// contributes nothing. Skip it before resolving: most stale directories
-		// name a deleted worktree or temp dir, whose failed resolution (not
+		// Anything older than cutoff is dropped below, so a directory with no
+		// recent jsonl contributes nothing. Skip it before resolving: most stale
+		// directories name a deleted worktree or temp dir, whose failed resolution (not
 		// cached, #1994) is a full bounded DFS every scan.
 		files := listJSONLFiles(projDir)
 		if !hasJSONLSince(files, cutoff) {
 			continue
 		}
-		workspace, idx := resolveWorkspaceWithIndex(projDir, dirName, root)
-
+		workspace := resolveWorkspaceUnder(root, dirName)
 		if workspace == "" {
 			continue
 		}
@@ -146,23 +141,6 @@ func recentSessionsUnder(ctx context.Context, root, claudeDir string, limit int,
 		// cannot leak AutoTitler prompt fragments into the user history panel.
 		if filter.SkipWorkspace(workspace) {
 			continue
-		}
-
-		// Try sessions-index.json first (has prompt/summary inline)
-		if idx != nil {
-			if sessions := recentFromParsedIndex(idx, files, workspace, excludeSessionIDs); len(sessions) > 0 {
-				for _, rs := range sessions {
-					if rs.LastActive < cutoff {
-						continue
-					}
-					if filter.SkipSessionID(rs.SessionID) {
-						continue
-					}
-					jsonlPaths[rs.SessionID] = claudefs.TranscriptIn(projDir, rs.SessionID)
-					all = append(all, rs)
-				}
-				continue
-			}
 		}
 
 		for _, rs := range recentFromJSONLFiles(files, workspace, excludeSessionIDs) {
@@ -204,7 +182,7 @@ func recentSessionsUnder(ctx context.Context, root, claudeDir string, limit int,
 			}
 		}
 		path := jsonlPaths[all[i].SessionID]
-		if extracting && all[i].LastPrompt == "" && all[i].Summary == "" && path != "" {
+		if extracting && path != "" {
 			all[i].LastPrompt = firstPrompts.get(path)
 		}
 		result = append(result, all[i])
@@ -300,14 +278,10 @@ func extractFirstPrompt(path string) (string, error) {
 	for {
 		line, oversized, rerr := history.ReadJSONLLine(r, maxJSONLLineBytes)
 		scanned += len(line)
-		// Cheap pre-filter before json.Unmarshal; the Unmarshal below is the
-		// authoritative check. Oversized lines carry no first-prompt text.
-		if len(line) > 0 && !oversized && bytes.Contains(line, []byte(`"type"`)) {
-			var hl claudefs.Line
-			if json.Unmarshal(line, &hl) == nil && hl.Type == "user" {
-				if text := extractUserText(hl.Message); text != "" {
-					return SanitizePromptForTransport(textutil.TruncateRunes(text, 120)), nil
-				}
+		// Oversized lines carry no first-prompt text.
+		if !oversized {
+			if text := userPromptText(line); text != "" {
+				return SanitizePromptForTransport(textutil.TruncateRunes(text, 120)), nil
 			}
 		}
 		if rerr != nil && !errors.Is(rerr, io.EOF) {
@@ -324,10 +298,9 @@ func extractFirstPrompt(path string) (string, error) {
 // stay visible in the history panel even though the path is dot-hidden.
 const worktreesMarker = ".claude" + string(filepath.Separator) + "worktrees" + string(filepath.Separator)
 
-// hasDotComponent reports whether any component of p is dot-prefixed. The
-// leading position is checked separately because workspace paths are not
-// guaranteed absolute (sessions-index.json's originalPath is used verbatim),
-// and a relative ".tool/observer" must not pass as non-hidden.
+// hasDotComponent reports whether any component of p is dot-prefixed, the
+// first one of a relative p included: isHiddenToolWorkspace also asks about
+// what follows a worktrees marker.
 func hasDotComponent(p string) bool {
 	return strings.HasPrefix(p, ".") || strings.Contains(p, string(filepath.Separator)+".")
 }
@@ -371,62 +344,6 @@ func cutWorktreesMarker(p string) (prefix, rest string, ok bool) {
 		return p[:i], p[i+len(sep)+len(worktreesMarker):], true
 	}
 	return "", "", false
-}
-
-// resolveWorkspaceWithIndex determines the real filesystem path for a Claude
-// project directory and returns the parsed sessions index if present, reading
-// the index once for both purposes.
-func resolveWorkspaceWithIndex(projDir, dirName, root string) (string, *sessionsIndex) {
-	data, err := os.ReadFile(filepath.Join(projDir, "sessions-index.json"))
-	if err == nil {
-		var idx sessionsIndex
-		if json.Unmarshal(data, &idx) == nil {
-			if idx.OriginalPath != "" {
-				if info, err := os.Stat(idx.OriginalPath); err == nil && info.IsDir() {
-					return idx.OriginalPath, &idx
-				}
-			}
-			// Index exists but originalPath missing or stale — keep entries, DFS for workspace.
-			if ws := resolveWorkspaceUnder(root, dirName); ws != "" {
-				return ws, &idx
-			}
-			return "", &idx
-		}
-	}
-	return resolveWorkspaceUnder(root, dirName), nil
-}
-
-// recentFromParsedIndex extracts sessions from an already-parsed sessions
-// index; files is the project directory's listing, and an entry without a file
-// in it yields nothing.
-func recentFromParsedIndex(idx *sessionsIndex, files []jsonlFileInfo, workspace string, exclude map[string]bool) []RecentSession {
-	jsonlMtimes := make(map[string]int64, len(files))
-	for _, f := range files {
-		jsonlMtimes[f.sessionID] = f.mtime
-	}
-
-	var out []RecentSession
-	for _, entry := range idx.Entries {
-		if entry.SessionID == "" || exclude[entry.SessionID] {
-			continue
-		}
-		mtime, ok := jsonlMtimes[entry.SessionID]
-		if !ok {
-			continue
-		}
-		prompt := entry.FirstPrompt
-		if prompt == "" {
-			prompt = entry.Summary
-		}
-		out = append(out, RecentSession{
-			SessionID:  entry.SessionID,
-			Summary:    SanitizePromptForTransport(entry.Summary),
-			LastPrompt: SanitizePromptForTransport(textutil.TruncateRunes(prompt, 120)),
-			LastActive: mtime,
-			Workspace:  workspace,
-		})
-	}
-	return out
 }
 
 // dfsPathCache caches successful resolveWorkspaceUnder results; encoded

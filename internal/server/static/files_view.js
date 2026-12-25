@@ -166,7 +166,7 @@ import { renderRich, runPendingAsync } from './render_md.js';
   // while it is listed, else its key's last segment.
   function sessionLabel(o) {
     var sd = sessionList.sessionsData[sid(o.key, 'local')];
-    var t = (sd && (sd.user_label || sd.summary || sd.last_prompt)) || o.key.split(':').pop() || o.key;
+    var t = (sd && (sd.user_label || sd.last_prompt)) || o.key.split(':').pop() || o.key;
     return t.length > 24 ? t.slice(0, 23) + '…' : t;
   }
 

@@ -3,7 +3,7 @@ package claudefs
 import "testing"
 
 // TestClaudeProjectSlug_ControlByteFilter pins R241-SEC-4 (#465):
-// hand-edited persisted state (cron_jobs.json, sessions-index.json)
+// hand-edited persisted state (cron_jobs.json)
 // can carry embedded control bytes in the WorkDir field. Without this
 // filter the bytes would survive the slug encoding and end up in the
 // resulting filesystem path component, where downstream Stat/Open

@@ -124,8 +124,8 @@ func TestMerged_ImageOnlyOutsideSkewWindowSurvives(t *testing.T) {
 			{UUID: "local-user-1", Time: 5000, Type: "user", Images: []string{thumbA}},
 		}},
 		Fallback: &stubSource{entries: []clievent.EventEntry{
-			// Same image re-sent 10s later — outside contentSkewLeadMS.
-			{UUID: "claude-user-2", Time: 15000, Type: "user", Images: []string{thumbA}},
+			// Same image re-sent once the lead is over.
+			{UUID: "claude-user-2", Time: 5000 + contentSkewLeadMS + 1, Type: "user", Images: []string{thumbA}},
 		}},
 	}
 	got, err := m.LoadBefore(context.Background(), 0, 100)

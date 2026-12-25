@@ -237,15 +237,6 @@ type Handlers struct {
 	// can wait for the background FS scan before tearing down claudeDir state.
 	warmHistoryWg sync.WaitGroup
 
-	// Summary cache (30s TTL) — avoids re-running discovery.LookupSummaries
-	// (N os.Stat + package-level lock) on every GET /api/sessions poll.
-	summaryCache     map[string]string
-	summaryCacheTime time.Time
-	summaryCacheMu   sync.RWMutex
-	// summaryFlight collapses concurrent misses at the TTL boundary into one
-	// LookupSummaries (N×os.Stat) invocation; mirrors historyFlight.
-	summaryFlight singleflight.Group
-
 	// replies caches the history sessions' recent replies for the reply
 	// search (search.go).
 	replies replyCache

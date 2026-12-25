@@ -72,7 +72,7 @@ func TestSessionFactTurnAtMillis(t *testing.T) {
 func TestRemoteFact(t *testing.T) {
 	var row map[string]any
 	if err := json.Unmarshal([]byte(`{"key":"dashboard:direct:x:general","state":"ready","workspace":"/srv/app",
-		"summary":"Fix CI","last_response":"done","last_active":1762246800000}`), &row); err != nil {
+		"user_label":"Fix CI","last_response":"done","last_active":1762246800000}`), &row); err != nil {
 		t.Fatal(err)
 	}
 	f, ok := remoteFact("mini", false, row)

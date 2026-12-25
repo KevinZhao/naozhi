@@ -355,7 +355,9 @@ type stubLinker struct {
 	resolved bool
 }
 
-func (s *stubLinker) OnResolve(fn func(taskID, toolUseID, internalAgentID string)) {}
+func (s *stubLinker) OnResolveOnce(func(taskID, toolUseID, internalAgentID string)) bool {
+	return true
+}
 func (s *stubLinker) Query(taskID string) (subagent.LinkInfo, bool) {
 	return s.info, s.resolved
 }

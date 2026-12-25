@@ -7,51 +7,8 @@ import (
 
 	"github.com/naozhi/naozhi/internal/claudefs"
 	"github.com/naozhi/naozhi/internal/session"
-	"github.com/naozhi/naozhi/internal/session/agentlink"
 	"github.com/naozhi/naozhi/internal/subagent"
 )
-
-// stubAgentLinker is a no-op AgentLinker of a different dynamic type than
-// recordingLinker (below); the wiring tests only look at identity.
-type stubAgentLinker struct{ id string }
-
-func (s *stubAgentLinker) OnResolve(func(taskID, toolUseID, internalAgentID string)) {}
-func (s *stubAgentLinker) Query(string) (subagent.LinkInfo, bool)                    { return subagent.LinkInfo{}, false }
-func (s *stubAgentLinker) QueryOrResolveFast(string) (subagent.LinkInfo, bool) {
-	return subagent.LinkInfo{}, false
-}
-func (s *stubAgentLinker) ProjectSessionDir() string { return "" }
-
-// TestWiredLinkers_WireOnce: a linker's callbacks are installed once per
-// linker. Identity is the interface key (dynamic type, value): the same
-// pointer wires once, a different pointer wires again, and so does a
-// different type — which is why a producer must hand over one canonical
-// AgentLinker per process, or a thin adapter would double-fire OnResolve.
-// After releaseLinkers nothing wires.
-func TestWiredLinkers_WireOnce(t *testing.T) {
-	t.Parallel()
-	r := newTailerRegistry("")
-
-	a := &stubAgentLinker{id: "a"}
-	if !r.wireOnce(a) {
-		t.Fatal("first wiring of a linker was refused")
-	}
-	if r.wireOnce(a) {
-		t.Error("the same linker wired twice")
-	}
-	if !r.wireOnce(&stubAgentLinker{id: "b"}) {
-		t.Error("a different linker of the same type was refused")
-	}
-	var c agentlink.AgentLinker = &recordingLinker{}
-	if !r.wireOnce(c) {
-		t.Error("a linker of a different dynamic type was refused")
-	}
-
-	r.releaseLinkers()
-	if r.wireOnce(&stubAgentLinker{id: "late"}) {
-		t.Error("a linker wired after releaseLinkers")
-	}
-}
 
 // TestTailerRegistry_RefusesPathsOutsideAllowedRoot: with allowedRoot set, a
 // tailer is never started on a JSONL file outside it.
@@ -180,8 +137,12 @@ type recordingLinker struct {
 	paths     map[string]string
 }
 
-func (l *recordingLinker) OnResolve(fn func(taskID, toolUseID, internalAgentID string)) {
+func (l *recordingLinker) OnResolveOnce(fn func(taskID, toolUseID, internalAgentID string)) bool {
+	if len(l.resolvers) > 0 {
+		return false
+	}
 	l.resolvers = append(l.resolvers, fn)
+	return true
 }
 func (l *recordingLinker) Query(taskID string) (subagent.LinkInfo, bool) {
 	p, ok := l.paths[taskID]
@@ -209,7 +170,7 @@ func TestWireLinker_InstallsOnceAndTailsResolvedAgents(t *testing.T) {
 	hub.wireLinker("k", l, done)
 	hub.wireLinker("k", l, done) // a re-subscribe
 	if len(l.resolvers) != 1 || done.hooks != 1 {
-		t.Fatalf("OnResolve registered %d times, task_done hooked %d times; want 1 and 1", len(l.resolvers), done.hooks)
+		t.Fatalf("OnResolveOnce registered %d times, task_done hooked %d times; want 1 and 1", len(l.resolvers), done.hooks)
 	}
 
 	resolve := l.resolvers[0]

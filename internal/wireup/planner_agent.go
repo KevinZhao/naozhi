@@ -60,8 +60,7 @@ func (p PlannerSessions) Label(key string) string {
 	if s == nil {
 		return ""
 	}
-	snap := s.Snapshot()
-	return cmp.Or(snap.UserLabel, snap.Summary)
+	return s.Snapshot().UserLabel
 }
 
 func (p PlannerSessions) Name(key string) string {

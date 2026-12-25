@@ -194,7 +194,7 @@ func sessionFact(snap session.SessionSnapshot, s *session.ManagedSession, logDir
 	}
 	e := &health.IndexEntry{
 		Key:        snap.Key,
-		Title:      cmp.Or(snap.UserLabel, snap.Summary),
+		Title:      snap.UserLabel,
 		LastActive: f.LastActive,
 		Result:     snap.LastResponse,
 		Background: health.NewIndexBackground(f.Background),
@@ -304,7 +304,7 @@ func remoteFact(nodeID string, down bool, m map[string]any) (health.Fact, bool) 
 	f.Index = &health.IndexEntry{
 		Key:        key,
 		Node:       nodeID,
-		Title:      cmp.Or(str("user_label"), str("summary")),
+		Title:      str("user_label"),
 		LastActive: f.LastActive,
 		Result:     str("last_response"),
 	}

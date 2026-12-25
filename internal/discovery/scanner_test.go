@@ -21,21 +21,12 @@ func newPromptEntry(mtime int64, prompt string, gen uint64) *promptCacheEntry {
 	return e
 }
 
-// newSummaryEntry builds a *summaryCacheEntry with gen initialised to v. The
-// map stores *summaryCacheEntry (#2330) with an inline atomic gen.
-func newSummaryEntry(mtime int64, idx sessionsIndex, gen uint64) *summaryCacheEntry {
-	e := &summaryCacheEntry{mtime: mtime, index: idx}
-	e.gen.Store(gen)
-	return e
-}
-
 // ---------------------------------------------------------------------------
 // helpers shared across scanner tests
 // ---------------------------------------------------------------------------
 
 // resetCaches clears the process-wide DefaultScanner's caches so tests
-// that rely on package-level Scan/LookupSummaries wrappers start from a
-// clean slate. For tests that want parallelism, prefer NewScanner() +
+// that rely on the package-level Scan wrapper start from a clean slate. For tests that want parallelism, prefer NewScanner() +
 // the *Scanner methods so each subtest has isolated caches.
 func resetCaches(t *testing.T) {
 	t.Helper()
@@ -45,22 +36,12 @@ func resetCaches(t *testing.T) {
 	sc.promptCache.generation.Store(0)
 	sc.promptCache.Unlock()
 
-	sc.summaryCache.Lock()
-	sc.summaryCache.entries = make(map[string]*summaryCacheEntry)
-	sc.summaryCache.generation.Store(0)
-	sc.summaryCache.Unlock()
-
 	t.Cleanup(func() {
 		sc := DefaultScanner()
 		sc.promptCache.Lock()
 		sc.promptCache.entries = make(map[string]*promptCacheEntry)
 		sc.promptCache.generation.Store(0)
 		sc.promptCache.Unlock()
-
-		sc.summaryCache.Lock()
-		sc.summaryCache.entries = make(map[string]*summaryCacheEntry)
-		sc.summaryCache.generation.Store(0)
-		sc.summaryCache.Unlock()
 	})
 }
 
@@ -77,18 +58,6 @@ func makeJSONLWithUserPrompts(t *testing.T, path string, prompts []string) {
 		lines = append(lines, fmt.Sprintf(`{"type":"user","timestamp":%q,"message":%s}`, ts, string(msg)))
 	}
 	writeJSONLFile(t, path, lines)
-}
-
-// writeSessionsIndex writes a sessions-index.json to projDir.
-func writeSessionsIndex(t *testing.T, projDir string, idx sessionsIndex) {
-	t.Helper()
-	data, err := json.Marshal(idx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(projDir, "sessions-index.json"), data, 0o644); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // makeSessionFile writes ~/.claude/sessions/{pid}.json.
@@ -117,40 +86,6 @@ func projectFor(t *testing.T, cwd, sessionID, prompt string) (claudeDir, projDir
 		makeJSONLWithUserPrompts(t, jsonlPath, []string{prompt})
 	}
 	return claudeDir, projDir, jsonlPath
-}
-
-// ---------------------------------------------------------------------------
-// LookupSummaries
-// ---------------------------------------------------------------------------
-
-// TestLookupSummaries: each session's summary from its project's index, the
-// same on a second (cached) call; a session the index does not list, or whose
-// project has no index, gets no entry; empty inputs give nil.
-func TestLookupSummaries(t *testing.T) {
-	t.Parallel()
-	sc := NewScanner()
-	if got := sc.LookupSummaries("", nil); got != nil {
-		t.Errorf("empty claudeDir: %v, want nil", got)
-	}
-	if got := sc.LookupSummaries("/some/dir", nil); got != nil {
-		t.Errorf("empty sessions: %v, want nil", got)
-	}
-
-	const cwd = "/tmp/multi"
-	sid1, sid2 := "aaaabbbb-0000-0000-0000-000000000005", "aaaabbbb-0000-0000-0000-000000000006"
-	unlisted, noIndex := "aaaabbbb-0000-0000-0000-000000000002", "aaaabbbb-0000-0000-0000-000000000004"
-	claudeDir, projDir, _ := projectFor(t, cwd, sid1, "")
-	writeSessionsIndex(t, projDir, sessionsIndex{OriginalPath: cwd, Entries: []sessionsIndexEntry{
-		{SessionID: sid1, Summary: "summary one"},
-		{SessionID: sid2, Summary: "summary two"},
-	}})
-	sessions := map[string]string{sid1: cwd, sid2: cwd, unlisted: cwd, noIndex: "/tmp/no-index"}
-	for call := 1; call <= 2; call++ {
-		got := sc.LookupSummaries(claudeDir, sessions)
-		if len(got) != 2 || got[sid1] != "summary one" || got[sid2] != "summary two" {
-			t.Errorf("call %d: %v, want only the two indexed summaries", call, got)
-		}
-	}
 }
 
 // ---------------------------------------------------------------------------
@@ -398,7 +333,7 @@ func TestExtractLastPrompt_Cache(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// evictPromptCache and evictSummaryCache
+// evictPromptCache
 // ---------------------------------------------------------------------------
 
 // Eviction tests now operate on an isolated *Scanner so they can run in
@@ -448,29 +383,6 @@ func TestEvictPromptCache_OverThreshold(t *testing.T) {
 	}
 }
 
-func TestEvictSummaryCache_OverThreshold(t *testing.T) {
-	t.Parallel()
-	sc := NewScanner()
-	sc.summaryCache.Lock()
-	for i := 0; i < 501; i++ {
-		key := fmt.Sprintf("idx%d", i)
-		sc.summaryCache.entries[key] = newSummaryEntry(1, sessionsIndex{}, 0)
-	}
-	sc.summaryCache.entries["current"] = newSummaryEntry(1, sessionsIndex{}, 3)
-	sc.summaryCache.generation.Store(3)
-	sc.evictSummaryCache()
-	afterLen := len(sc.summaryCache.entries)
-	_, hasCurrent := sc.summaryCache.entries["current"]
-	sc.summaryCache.Unlock()
-
-	if afterLen >= 502 {
-		t.Errorf("expected eviction to reduce entries, still have %d", afterLen)
-	}
-	if !hasCurrent {
-		t.Error("current-generation entry should not be evicted")
-	}
-}
-
 // ---------------------------------------------------------------------------
 // RefreshDynamic
 // ---------------------------------------------------------------------------
@@ -488,18 +400,13 @@ func TestRefreshDynamic_EmptyInputs(t *testing.T) {
 	}
 }
 
-// TestRefreshDynamic_LastActivePromptAndSummary: a refresh takes LastActive
-// from the JSONL's mtime, the prompt from its last user line and the summary
-// from the index, and reports the change; a second refresh with nothing new
-// reports none.
-func TestRefreshDynamic_LastActivePromptAndSummary(t *testing.T) {
+// TestRefreshDynamic_LastActiveAndPrompt: a refresh takes LastActive from the
+// JSONL's mtime and the prompt from its last user line, and reports the change; a second refresh with nothing new reports none.
+func TestRefreshDynamic_LastActiveAndPrompt(t *testing.T) {
 	t.Parallel()
 	sc := NewScanner()
 	const cwd, sessionID = "/tmp/refresh-dynamic", "eeeeffff-0000-0000-0000-000000000001"
-	claudeDir, projDir, jsonlPath := projectFor(t, cwd, sessionID, "refresh me")
-	writeSessionsIndex(t, projDir, sessionsIndex{OriginalPath: cwd, Entries: []sessionsIndexEntry{
-		{SessionID: sessionID, Summary: "freshly computed summary"},
-	}})
+	claudeDir, _, jsonlPath := projectFor(t, cwd, sessionID, "refresh me")
 	fi, err := os.Stat(jsonlPath)
 	if err != nil {
 		t.Fatal(err)
@@ -510,9 +417,9 @@ func TestRefreshDynamic_LastActivePromptAndSummary(t *testing.T) {
 		t.Error("expected changed=true after refresh")
 	}
 	s := sessions[0]
-	if s.LastActive != fi.ModTime().UnixMilli() || s.LastPrompt != "refresh me" || s.Summary != "freshly computed summary" {
-		t.Errorf("after refresh: LastActive %d (want %d), prompt %q, summary %q",
-			s.LastActive, fi.ModTime().UnixMilli(), s.LastPrompt, s.Summary)
+	if s.LastActive != fi.ModTime().UnixMilli() || s.LastPrompt != "refresh me" {
+		t.Errorf("after refresh: LastActive %d (want %d), prompt %q",
+			s.LastActive, fi.ModTime().UnixMilli(), s.LastPrompt)
 	}
 	if sc.RefreshDynamic(claudeDir, sessions) {
 		t.Error("expected changed=false when nothing changed")

@@ -511,10 +511,11 @@ func mapUserLine(raw transcriptLine, ts int64, strip bool) []clievent.EventEntry
 // transcriptAssistantBlock keeps tool_use input as RawMessage so it goes
 // straight to FormatToolInput without a Marshal round-trip.
 type transcriptAssistantBlock struct {
-	Type  string          `json:"type"`
-	Text  string          `json:"text"`
-	Name  string          `json:"name"`
-	Input json.RawMessage `json:"input"`
+	Type     string          `json:"type"`
+	Text     string          `json:"text"`
+	Thinking string          `json:"thinking"`
+	Name     string          `json:"name"`
+	Input    json.RawMessage `json:"input"`
 }
 
 func mapAssistantLine(raw transcriptLine, ts int64) []clievent.EventEntry {
@@ -532,8 +533,8 @@ func mapAssistantLine(raw transcriptLine, ts int64) []clievent.EventEntry {
 			out = append(out, clievent.EventEntry{
 				Time:    ts,
 				Type:    clievent.KindThinking,
-				Summary: textutil.TruncateRunes(block.Text, 120),
-				Detail:  textutil.TruncateRunes(block.Text, clievent.EventDetailMaxRunes),
+				Summary: textutil.TruncateRunes(block.Thinking, 120),
+				Detail:  textutil.TruncateRunes(block.Thinking, clievent.EventDetailMaxRunes),
 			})
 		case "text":
 			out = append(out, clievent.EventEntry{

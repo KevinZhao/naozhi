@@ -53,29 +53,27 @@ func (s *Source) GapFill(ctx context.Context, local []clievent.EventEntry, floor
 		if _, twin := twins[i]; twin {
 			continue
 		}
-		if f.Time >= floor && inGapWindow(wins, f.Time) {
+		if f.Time >= floor && inGapWindow(wins, f) {
 			out = append(out, f)
 		}
 	}
 	return out
 }
 
-// gapWindow is an inclusive Time range a dropped turn's fallback twin may hold.
+// gapWindow is the inclusive Time range the local copy of a dropped turn held.
 type gapWindow struct{ lo, hi int64 }
 
 // gapWindows derives one window per gap record: from the previous non-gap
-// entry minus the lag bound (an assistant twin is stamped earlier than its
-// local copy) to the record plus the lead bound (a user twin is stamped
-// later). A record with nothing before it has no lower bound.
+// entry to the record. A record with nothing before it has no lower bound.
 func gapWindows(local []clievent.EventEntry) []gapWindow {
 	var out []gapWindow
 	lo := int64(minTime)
 	for _, e := range local {
 		if e.Type != clievent.KindPersistGap {
-			lo = e.Time - contentSkewLagMS
+			lo = e.Time
 			continue
 		}
-		out = append(out, gapWindow{lo: lo, hi: e.Time + contentSkewLeadMS})
+		out = append(out, gapWindow{lo: lo, hi: e.Time})
 	}
 	return out
 }
@@ -83,9 +81,12 @@ func gapWindows(local []clievent.EventEntry) []gapWindow {
 // minTime is the open lower bound of a window with no entry before it.
 const minTime = -1 << 62
 
-func inGapWindow(wins []gapWindow, t int64) bool {
+// inGapWindow reports whether f may be the twin of a turn dropped in one of
+// wins, by the skew bounds of its Type.
+func inGapWindow(wins []gapWindow, f clievent.EventEntry) bool {
+	lead, lag := skewWindowFor(f.Type)
 	for _, w := range wins {
-		if t >= w.lo && t <= w.hi {
+		if f.Time >= w.lo-lag && f.Time <= w.hi+lead {
 			return true
 		}
 	}

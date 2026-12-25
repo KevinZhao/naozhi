@@ -256,14 +256,10 @@ func (h *Hub) Shutdown() {
 	// closed client (SendRaw drops gracefully).
 	h.tailers.Shutdown()
 
-	// clientWG.Wait MUST precede releasing the wired linkers: an in-flight
-	// completeSubscribe → maybeWireLinkerTailer would otherwise find the set
-	// gone and silently drop a wiring. After Wait no client goroutine remains.
 	h.clientWG.Wait()
 	// A fire that started before close may still be fanning out; let it
 	// finish before the admission state goes.
 	h.bcast.wait()
-	h.tailers.releaseLinkers()
 
 	// After clientWG.Wait: no owner-slot or send-budget caller remains.
 	h.admit.close()
@@ -272,7 +268,6 @@ func (h *Hub) Shutdown() {
 	// h.cancel() and h.bcast.close() above, none of the registry's locks
 	// or the debouncer's held (the drained goroutines re-enter them
 	// through sendNotifier), and before the node Close loop below.
-	// wshub_shutdown_order_test.go pins the source order.
 	h.engine.drain()
 
 	// Nodes close last so unregister → RemoveClient and in-flight RPCs

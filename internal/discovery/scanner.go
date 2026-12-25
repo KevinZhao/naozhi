@@ -17,8 +17,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/sync/singleflight"
-
 	"github.com/naozhi/naozhi/internal/claudefs"
 	"github.com/naozhi/naozhi/internal/cli/backend"
 	"github.com/naozhi/naozhi/internal/history"
@@ -27,20 +25,14 @@ import (
 )
 
 // Scanner holds the mutable caches behind the package-level wrappers
-// (Scan / LookupSummaries / RefreshDynamic → DefaultScanner()); tests needing
-// isolation use NewScanner(). promptCache and summaryCache are hit-result
-// caches keyed by path+mtime, aged by Scan's generation counter and bounded
-// at 500 entries. pathCache fronts findSessionJSONL's O(projects) fallback
-// scan: positive hits re-validate with one os.Stat, negatives expire by TTL.
+// (Scan / RefreshDynamic → DefaultScanner()); tests needing isolation use
+// NewScanner(). promptCache is a hit-result cache keyed by path+mtime, aged by
+// Scan's generation counter and bounded at 500 entries.
+// pathCache fronts findSessionJSONL's O(projects) fallback scan: positive hits
+// re-validate with one os.Stat, negatives expire by TTL.
 type Scanner struct {
-	promptCache  promptCacheState
-	summaryCache summaryCacheState
-	pathCache    pathCacheState
-
-	// summaryLoad collapses concurrent loads of the same sessions-index.json
-	// into one stat+read+parse, so promptWg goroutines on a cache miss do not
-	// serialise behind the slowest parse for the same workspace (#1967).
-	summaryLoad singleflight.Group
+	promptCache promptCacheState
+	pathCache   pathCacheState
 
 	// promptSem bounds the prompt-extraction fan-out to promptSemCap. Each
 	// worker does a symmetric send-then-receive, so the channel is drained
@@ -66,22 +58,6 @@ type promptCacheEntry struct {
 	// gen is an inline atomic. The map stores *promptCacheEntry so &gen stays
 	// stable for the entry's lifetime: getCachedPrompt refreshes it lock-free
 	// via Store and evictPromptCache reads it under the write lock (#2322).
-	gen atomic.Uint64
-}
-
-type summaryCacheState struct {
-	sync.RWMutex
-	entries map[string]*summaryCacheEntry
-	// generation is bumped once per Scan; atomic (like promptCache) so
-	// getCachedSummary can refresh a hit entry's gen lock-free (#2330).
-	generation atomic.Uint64
-}
-
-type summaryCacheEntry struct {
-	mtime int64
-	index sessionsIndex
-	// gen is an inline atomic; the map stores *summaryCacheEntry so &gen stays
-	// stable and getCachedSummary can refresh it lock-free on a hit (#2330).
 	gen atomic.Uint64
 }
 
@@ -158,10 +134,9 @@ func readBoundedSessionFile(path string) ([]byte, error) {
 // isolation; production callers use the wrappers over DefaultScanner.
 func NewScanner() *Scanner {
 	return &Scanner{
-		promptCache:  promptCacheState{entries: make(map[string]*promptCacheEntry)},
-		summaryCache: summaryCacheState{entries: make(map[string]*summaryCacheEntry)},
-		pathCache:    pathCacheState{entries: make(map[pathKey]pathCacheEntry)},
-		promptSem:    make(chan struct{}, promptSemCap),
+		promptCache: promptCacheState{entries: make(map[string]*promptCacheEntry)},
+		pathCache:   pathCacheState{entries: make(map[pathKey]pathCacheEntry)},
+		promptSem:   make(chan struct{}, promptSemCap),
 	}
 }
 
@@ -207,20 +182,6 @@ func (s *Scanner) evictPromptCache() {
 	}
 }
 
-// evictSummaryCache deletes entries more than one generation old once the
-// cache exceeds 500 entries. Caller must hold s.summaryCache.Lock().
-func (s *Scanner) evictSummaryCache() {
-	if len(s.summaryCache.entries) <= 500 {
-		return
-	}
-	gen := s.summaryCache.generation.Load()
-	for k, v := range s.summaryCache.entries {
-		if v.gen.Load()+1 < gen {
-			delete(s.summaryCache.entries, k)
-		}
-	}
-}
-
 // runningThreshold is the JSONL mtime window that classifies a discovered
 // process as "running" vs "ready". 30s avoids flapping: the CLI writes JSONL
 // during idle housekeeping (compaction, MCP events, index updates).
@@ -244,7 +205,6 @@ type DiscoveredSession struct {
 	Entrypoint string `json:"entrypoint"`            // "cli" etc.
 	CLIName    string `json:"cli_name,omitempty"`    // "claude-code", "kiro" (detected from process cmdline)
 	TypeLabel  string `json:"type_label,omitempty"`  // dashboard type chip ("Claude CLI"), from the backend profile
-	Summary    string `json:"summary,omitempty"`     // Claude-generated session name from sessions-index
 	LastPrompt string `json:"last_prompt,omitempty"` // most recent user message
 	// ProcStartTime is a per-PID boot identity that detects PID reuse (Linux:
 	// /proc/PID/stat field 22; Darwin: Unix μs from ps lstart). It crosses JSON
@@ -297,9 +257,8 @@ func (s *Scanner) ScanContext(ctx context.Context, claudeDir string, excludePIDs
 		return nil, err
 	}
 
-	// Advance cache generations once per scan; eviction ages by generation.
+	// Advance the cache generation once per scan; eviction ages by generation.
 	s.promptCache.generation.Add(1)
-	s.summaryCache.generation.Add(1)
 
 	var candidates []scanCandidate
 
@@ -361,12 +320,6 @@ func (s *Scanner) ScanContext(ctx context.Context, claudeDir string, excludePIDs
 		return nil, nil
 	}
 
-	candidateWorkspaces := make(map[string]string, len(candidates))
-	for i := range candidates {
-		candidateWorkspaces[candidates[i].sf.SessionID] = candidates[i].sf.CWD
-	}
-	summaryMap := s.LookupSummaries(claudeDir, candidateWorkspaces)
-
 	prompts := make([]string, len(candidates))
 	var promptWg sync.WaitGroup
 	promptSem := s.promptSem
@@ -413,7 +366,6 @@ func (s *Scanner) ScanContext(ctx context.Context, claudeDir string, excludePIDs
 			Entrypoint:    c.sf.Entrypoint,
 			CLIName:       cliName,
 			TypeLabel:     backend.TerminalLabelFor(cliName, c.sf.Entrypoint),
-			Summary:       SanitizePromptForTransport(summaryMap[c.sf.SessionID]),
 			LastPrompt:    prompts[i],
 			ProcStartTime: pst,
 		})
@@ -426,18 +378,6 @@ func (s *Scanner) ScanContext(ctx context.Context, claudeDir string, excludePIDs
 // and would misreport phantom processes as alive) is consistent across packages.
 func processAlive(pid int) bool {
 	return osutil.PidAlive(pid)
-}
-
-// sessionsIndex mirrors the sessions-index.json schema.
-type sessionsIndex struct {
-	OriginalPath string               `json:"originalPath"`
-	Entries      []sessionsIndexEntry `json:"entries"`
-}
-
-type sessionsIndexEntry struct {
-	SessionID   string `json:"sessionId"`
-	Summary     string `json:"summary"`
-	FirstPrompt string `json:"firstPrompt"`
 }
 
 // extractLastPrompt reads the JSONL file backwards to find the last user message.
@@ -562,11 +502,8 @@ func userPromptText(line []byte) string {
 	if !bytes.Contains(line, userTypeMarker) {
 		return ""
 	}
-	var hl struct {
-		Type    string          `json:"type"`
-		Message json.RawMessage `json:"message"`
-	}
-	if json.Unmarshal(line, &hl) != nil || hl.Type != "user" {
+	var hl claudefs.Line
+	if json.Unmarshal(line, &hl) != nil || hl.Type != "user" || hl.Injected() {
 		return ""
 	}
 	text := extractUserText(hl.Message)
@@ -688,142 +625,9 @@ func extractUserText(raw json.RawMessage) string {
 	return ""
 }
 
-// LookupSummaries is the package-level wrapper over DefaultScanner.
-func LookupSummaries(claudeDir string, sessions map[string]string) map[string]string {
-	return DefaultScanner().LookupSummaries(claudeDir, sessions)
-}
-
-// LookupSummaries looks up Claude-generated summaries for the given sessions.
-// The sessions map is sessionID → workspace (CWD path).
-// Returns a map of sessionID → summary.
-func (s *Scanner) LookupSummaries(claudeDir string, sessions map[string]string) map[string]string {
-	if claudeDir == "" || len(sessions) == 0 {
-		return nil
-	}
-
-	// Group session IDs by project directory to read each index file once.
-	byProjDir := make(map[string][]string, len(sessions)) // indexPath → []sessionID
-	for sid, workspace := range sessions {
-		if workspace == "" {
-			continue
-		}
-		indexPath := claudefs.SessionsIndexPath(claudeDir, workspace)
-		byProjDir[indexPath] = append(byProjDir[indexPath], sid)
-	}
-
-	result := make(map[string]string, len(sessions))
-	for indexPath, sids := range byProjDir {
-		idx, ok := s.loadSummaryIndex(indexPath)
-		if !ok {
-			continue
-		}
-
-		// Single-session projects (the common case) skip the set allocation;
-		// idx.Entries can reach the hundreds, so larger lists use O(1) membership.
-		switch len(sids) {
-		case 1:
-			want := sids[0]
-			for _, e := range idx.Entries {
-				if e.Summary == "" || e.SessionID != want {
-					continue
-				}
-				result[e.SessionID] = e.Summary
-			}
-		default:
-			sidSet := make(map[string]struct{}, len(sids))
-			for _, s := range sids {
-				sidSet[s] = struct{}{}
-			}
-			for _, e := range idx.Entries {
-				if e.Summary == "" {
-					continue
-				}
-				if _, ok := sidSet[e.SessionID]; ok {
-					result[e.SessionID] = e.Summary
-				}
-			}
-		}
-	}
-	return result
-}
-
-// loadSummaryIndex resolves indexPath to its parsed sessionsIndex, serving the
-// summary cache on an mtime hit and otherwise reading + parsing once. Concurrent
-// callers for the same indexPath are collapsed via singleflight so they share
-// one stat+read+parse (#1967). ok is false when missing or unparseable.
-func (s *Scanner) loadSummaryIndex(indexPath string) (sessionsIndex, bool) {
-	// Fast path: one stat serves a fresh cache hit without entering
-	// singleflight. On a miss the stat's mtime is carried into the flight so
-	// the closure does not re-stat the same file (#2247).
-	fastMtime, haveFastMtime := int64(0), false
-	if fi, err := os.Stat(indexPath); err == nil {
-		mtime := fi.ModTime().UnixNano()
-		fastMtime, haveFastMtime = mtime, true
-		if cachedIdx, ok := s.getCachedSummary(indexPath, mtime); ok {
-			return cachedIdx, true
-		}
-	}
-
-	v, err, _ := s.summaryLoad.Do(indexPath, func() (any, error) {
-		mtime := fastMtime
-		if !haveFastMtime {
-			// This caller's fast-path stat failed (transient error); stat inside
-			// the flight so a genuine miss still surfaces the file's mtime.
-			fi, err := os.Stat(indexPath)
-			if err != nil {
-				return sessionsIndex{}, err
-			}
-			mtime = fi.ModTime().UnixNano()
-		}
-		// Re-check inside the flight: an earlier flight may have just populated
-		// the cache, so a burst does not re-read the file N times.
-		if cachedIdx, ok := s.getCachedSummary(indexPath, mtime); ok {
-			return cachedIdx, nil
-		}
-		data, err := os.ReadFile(indexPath)
-		if err != nil {
-			return sessionsIndex{}, err
-		}
-		var idx sessionsIndex
-		if err := json.Unmarshal(data, &idx); err != nil {
-			return sessionsIndex{}, err
-		}
-		s.setCachedSummary(indexPath, mtime, idx)
-		return idx, nil
-	})
-	if err != nil {
-		return sessionsIndex{}, false
-	}
-	return v.(sessionsIndex), true
-}
-
-// getCachedSummary checks the summary cache under RLock; a hit refreshes gen lock-free.
-func (s *Scanner) getCachedSummary(indexPath string, mtime int64) (sessionsIndex, bool) {
-	s.summaryCache.RLock()
-	cached, ok := s.summaryCache.entries[indexPath]
-	s.summaryCache.RUnlock()
-	if !ok || cached.mtime != mtime {
-		return sessionsIndex{}, false
-	}
-	// Refresh gen lock-free so eviction keeps the entry alive; the entry
-	// address is stable so no write-lock upgrade is needed (#2330).
-	cached.gen.Store(s.summaryCache.generation.Load())
-	return cached.index, true
-}
-
-// setCachedSummary writes a summary cache entry under a deferred lock.
-func (s *Scanner) setCachedSummary(indexPath string, mtime int64, idx sessionsIndex) {
-	s.summaryCache.Lock()
-	defer s.summaryCache.Unlock()
-	entry := &summaryCacheEntry{mtime: mtime, index: idx}
-	entry.gen.Store(s.summaryCache.generation.Load())
-	s.summaryCache.entries[indexPath] = entry
-	s.evictSummaryCache()
-}
-
-// RefreshDynamic updates the mutable fields (LastActive, State, Summary,
-// LastPrompt) of already-discovered sessions in place using Scan's caches, so
-// unchanged files cost an os.Stat + cache hit. Returns true if anything changed.
+// RefreshDynamic updates the mutable fields (LastActive, State, LastPrompt)
+// of already-discovered sessions in place using Scan's caches, so unchanged
+// files cost an os.Stat + cache hit. Returns true if anything changed.
 func RefreshDynamic(claudeDir string, sessions []DiscoveredSession) bool {
 	return DefaultScanner().RefreshDynamic(claudeDir, sessions)
 }
@@ -841,12 +645,6 @@ func (s *Scanner) RefreshDynamicContext(ctx context.Context, claudeDir string, s
 	if claudeDir == "" || len(sessions) == 0 {
 		return false
 	}
-
-	workspaces := make(map[string]string, len(sessions))
-	for i := range sessions {
-		workspaces[sessions[i].SessionID] = sessions[i].CWD
-	}
-	summaryMap := s.LookupSummaries(claudeDir, workspaces)
 
 	// Batch-extract last prompts in parallel; the Stat the extraction performs
 	// also yields the JSONL mtime, reused below instead of a second os.Stat.
@@ -892,10 +690,6 @@ func (s *Scanner) RefreshDynamicContext(ctx context.Context, claudeDir string, s
 		}
 		if newState != sess.State {
 			sess.State = newState
-			changed = true
-		}
-		if sum := SanitizePromptForTransport(summaryMap[sess.SessionID]); sum != "" && sum != sess.Summary {
-			sess.Summary = sum
 			changed = true
 		}
 		if prompts[i] != sess.LastPrompt {

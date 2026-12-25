@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/naozhi/naozhi/internal/session"
-	"github.com/naozhi/naozhi/internal/session/agentlink"
 	"github.com/naozhi/naozhi/internal/subagent"
 )
 
@@ -28,13 +27,6 @@ type tailerRegistry struct {
 	// allowedRoot, when set, confines the JSONL files a tailer may read; the
 	// build wires the resolved Claude projects root (HubOptions.AllowedRoot).
 	allowedRoot string
-
-	// linkers dedups OnResolve / task_done wiring across re-subscribes. Keys
-	// dedup on (dynamic type, value), so a producer MUST pass one canonical
-	// AgentLinker per cli.Process; a thin adapter type would double-fire
-	// OnResolve. releaseLinkers nils the map so linkers can be GC'd.
-	linkersMu sync.Mutex
-	linkers   map[agentlink.AgentLinker]struct{}
 
 	// One registry-level goroutine drives every tailer's pollOnce and delivery.
 	// pollWG lets Shutdown block until its final iteration is over; pollWake
@@ -57,34 +49,9 @@ func newTailerRegistry(allowedRoot string) *tailerRegistry {
 		byTask:      make(map[tailerKey]*agentTailer),
 		clientSubs:  make(map[*wsClient]map[tailerKey]struct{}),
 		allowedRoot: allowedRoot,
-		linkers:     make(map[agentlink.AgentLinker]struct{}),
 		pollWake:    make(chan struct{}, 1),
 		pollStop:    make(chan struct{}),
 	}
-}
-
-// wireOnce reports whether linker still needs its callbacks installed,
-// recording it so later calls say no. After releaseLinkers every call says no.
-func (r *tailerRegistry) wireOnce(linker agentlink.AgentLinker) bool {
-	r.linkersMu.Lock()
-	defer r.linkersMu.Unlock()
-	if r.linkers == nil {
-		return false
-	}
-	if _, ok := r.linkers[linker]; ok {
-		return false
-	}
-	r.linkers[linker] = struct{}{}
-	return true
-}
-
-// releaseLinkers drops the wired set so linkers can be GC'd. Shutdown calls
-// it only after every client goroutine has exited: before that, an in-flight
-// subscribe would find no set and silently skip a wiring it needs.
-func (r *tailerRegistry) releaseLinkers() {
-	r.linkersMu.Lock()
-	r.linkers = nil
-	r.linkersMu.Unlock()
 }
 
 // startCentralPoller lazily launches the single pollLoop goroutine on first

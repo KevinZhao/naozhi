@@ -449,9 +449,10 @@ func historyLineEntries(line []byte, hl claudefs.Line, ts int64, toolImages bool
 		if toolImages && bytes.Contains(line, imageTypeGate) {
 			toolImageEntries = toolResultImageEntries(hl, ts, msg.Content)
 		}
-		// Drop only when there is nothing to show; an image-only turn is still
-		// surfaced, and the system-injected check only applies when text exists.
-		if (text == "" && len(images) == 0) || (text != "" && IsClaudeSystemInjectedText(text)) {
+		// Drop only when there is nothing of the user's to show; an image-only
+		// turn is still surfaced, and the injected-tag check only applies when
+		// text exists. A cross-session message, injected too, was taken above.
+		if hl.Injected() || (text == "" && len(images) == 0) || (text != "" && IsClaudeSystemInjectedText(text)) {
 			return toolImageEntries, len(toolImageEntries) > 0
 		}
 		summary := textutil.TruncateRunes(text, 120)

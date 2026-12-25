@@ -204,10 +204,7 @@ func TestIsHiddenToolWorkspace(t *testing.T) {
 		// contains a dot), so nothing is hidden in the first place and the
 		// worktrees marker never comes into play.
 		{"/home/u/my.claude/worktrees/x", false},
-		// Relative paths: workspace is NOT guaranteed absolute, because
-		// resolveWorkspaceWithIndex passes sessions-index.json's originalPath
-		// through verbatim. A leading dot component must still count as
-		// hidden, or a relative tool dir bypasses the filter entirely.
+		// A leading dot component counts as hidden.
 		{".relhidden-tool/observer", true},
 		{".claude/statsig", true},
 		{".cache", true},
@@ -222,52 +219,6 @@ func TestIsHiddenToolWorkspace(t *testing.T) {
 	for _, tc := range cases {
 		if got := isHiddenToolWorkspace(tc.in); got != tc.want {
 			t.Errorf("isHiddenToolWorkspace(%q) = %v, want %v", tc.in, got, tc.want)
-		}
-	}
-}
-
-// TestRecentSessions_RelativeHiddenWorkspaceStillSkipped is the end-to-end
-// guard for a regression this fix introduced and then closed: moving the
-// hidden-path check from the encoded directory name to the decoded workspace
-// made it dependent on the workspace being absolute — which it is not.
-// resolveWorkspaceWithIndex returns sessions-index.json's originalPath
-// verbatim once os.Stat confirms it is a directory, and that field is file
-// content, so a relative ".tool/observer" resolving against the process CWD
-// reached the history panel with the tool's prompts attached.
-func TestRecentSessions_RelativeHiddenWorkspaceStillSkipped(t *testing.T) {
-	claudeDir := makeClaudeDir(t)
-
-	// A relative hidden directory under the process CWD, which is what
-	// os.Stat resolves originalPath against.
-	const rel = ".relhidden-tool-2370/observer"
-	if err := os.MkdirAll(rel, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(".relhidden-tool-2370") })
-
-	// The encoded name is deliberately unresolvable so the index's
-	// originalPath is the only thing that can supply a workspace; an empty
-	// resolution root makes that true by construction rather than by hoping
-	// the host has no /nonresolvable.
-	root := t.TempDir()
-	projDir := filepath.Join(claudeDir, "projects", "-nonresolvable-relhidden-2370")
-	if err := os.MkdirAll(projDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	sid := "33333333-0003-0003-0003-000000000003"
-	line := `{"type":"user","message":{"role":"user","content":"tool internal prompt"}}` + "\n"
-	if err := os.WriteFile(filepath.Join(projDir, sid+".jsonl"), []byte(line), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	writeSessionsIndex(t, projDir, sessionsIndex{
-		OriginalPath: rel,
-		Entries:      []sessionsIndexEntry{{SessionID: sid, Summary: "tool internal"}},
-	})
-
-	for _, s := range recentSessionsUnder(context.Background(), root, claudeDir, 50, 365*24*time.Hour, nil, nil) {
-		if s.SessionID == sid {
-			t.Errorf("relative hidden workspace leaked into history: ws=%q prompt=%q",
-				s.Workspace, s.LastPrompt)
 		}
 	}
 }

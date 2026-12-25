@@ -165,9 +165,14 @@ func walkReachable(s *ManagedSession, pageLimit int, frontend bool) (map[string]
 	return seen, served
 }
 
-// gapLeadMS mirrors merged's contentSkewLeadMS, the upper widening of a gap
-// window.
-const gapLeadMS = 3000
+// gapLeadMS mirrors the lead of merged's skewWindowFor, the upper widening of a
+// gap window for an entry type.
+func gapLeadMS(typ string) int64 {
+	if typ == clievent.KindUser {
+		return 10 * 60 * 1000
+	}
+	return 250
+}
 
 func gapContentKey(e clievent.EventEntry) string {
 	return fmt.Sprintf("%s\x1f%s\x1f%v", e.Type, e.Detail, e.Images)
@@ -273,7 +278,7 @@ func TestPersistGapFill_NeverFewer(t *testing.T) {
 				dropped := map[string]int{}
 				for _, d := range c.drops {
 					tw := byUUID[c.twinOf[d.UUID]]
-					if tw.Time >= floor && (marked[d.UUID] || tw.Time <= lastGap+gapLeadMS) {
+					if tw.Time >= floor && (marked[d.UUID] || tw.Time <= lastGap+gapLeadMS(tw.Type)) {
 						dropped[gapContentKey(d)]++
 					}
 				}

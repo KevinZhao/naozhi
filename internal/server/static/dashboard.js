@@ -387,7 +387,7 @@ function toggleHistory() {
       key: '_history:' + r.session_id, node: 'local', source: 'recent',
       session_id: r.session_id, last_active: r.last_active || 0,
       retired_at: r.retired_at || 0,
-      prompt: r.last_prompt || r.summary || '',
+      prompt: r.last_prompt || '',
       project: r.project || matchProject(r.workspace), tool: '',
     }));
   // Newest first by when the session left the sidebar (retired_at, unix ms);
@@ -552,7 +552,7 @@ function hitTarget(el) {
 
 function liveHitHtml(h, query) {
   const s = sessionList.sessionsData[sid(h.key, 'local')];
-  const title = s.user_label || s.summary || s.last_prompt || '';
+  const title = s.user_label || s.last_prompt || '';
   return '<button type="button" class="history-popover-item" data-action="history-jump" data-key="' + escAttr(h.key) + '"' + hitAttrs(h) + '>' +
     (title ? '<div class="hp-prompt" title="' + escAttr(title) + '">' + esc(title) + '</div>' : '<div class="hp-prompt nz-dim">未命名</div>') +
     snippetHtml(h.snippet, query) +
@@ -702,7 +702,7 @@ function sessionCardKey(e) {
 // hit, scrolls to the reply (target: {time, uuid}).
 function resumeRecentSession(sessionId, target) {
   const found = sessionList.historySessionsData.find(r => r.session_id === sessionId);
-  resumeRecentById(sessionId, found ? found.workspace : '', found ? (found.last_prompt || found.summary || '') : '', target);
+  resumeRecentById(sessionId, found ? found.workspace : '', found ? (found.last_prompt || '') : '', target);
 }
 
 async function resumeRecentById(sessionId, workspace, lastPrompt, target) {
@@ -1251,7 +1251,7 @@ async function downloadSessionMarkdown() {
     }
     const s = sessionList.sessionsData[sid(key, node)] || {};
     const keyParts = (key || '').split(':');
-    const title = s.user_label || s.summary || s.last_prompt ||
+    const title = s.user_label || s.last_prompt ||
       keyTailDisplay(keyParts) || key || '';
     const md = formatSessionMarkdown({
       title: title,

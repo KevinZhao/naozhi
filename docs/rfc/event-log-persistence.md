@@ -561,6 +561,7 @@ type EventEntry struct {
 ```
 
 - `cli.EventLog.Append` 在入口处 `if e.UUID == "" { e.UUID = newUUID() }` 统一补齐
+- 本地发出的用户消息不用补齐的随机值:它的 UUID 就是随消息写给 CLI 的 `uuid`,transcript 那一行原样带着它,两份按 UUID 精确去重。此前写下的用户条目两边 UUID 不同,`internal/history/merged` 按同文、一对一、保序配对去重;naozhi 在发送时记时,CLI 在从排队里取走时才写 transcript,所以用户方向的时间窗是 10 分钟,助手方向仍是毫秒级。一页里有 transcript 行的本地副本可能落在更早的页时,两层都多往前读一段再判断
 - `Process.InjectHistory` 时对**缺 UUID 的历史 entry**(来自 Claude JSONL parser 的老 entry)走 `uuid5(namespace, time + summary)` 稳定派生 —— 保证同一条 Claude record 在两次 InjectHistory 里得到相同 UUID,不会因时间精度漂移被去重判异
 - `discovery.parseHistoryLine` 补一个 `deriveUUID(line)` 函数,把 JSONL 里的 `{ "uuid": "<claude-uuid>" }` 直接用上(claude 的 uuid 是其消息 record id,长期稳定);没有时用 uuid5 派生
 

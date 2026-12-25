@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -172,7 +173,7 @@ func TestListJSONLFiles_Basic(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A non-.jsonl file should be excluded.
-	if err := os.WriteFile(filepath.Join(dir, "sessions-index.json"), []byte("{}"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "notes.json"), []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -221,7 +222,7 @@ func TestExtractFirstPrompt(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// recentFromJSONLFiles / recentFromParsedIndex
+// recentFromJSONLFiles
 // ---------------------------------------------------------------------------
 
 // writeJSONLs writes a non-empty <sid>.jsonl per id into dir.
@@ -255,41 +256,6 @@ func TestRecentFromJSONLFiles(t *testing.T) {
 	results := recentFromJSONLFiles(listJSONLFiles(dir), workspace, map[string]bool{excluded: true})
 	if len(results) != 1 || results[0].SessionID != keep || results[0].Workspace != workspace {
 		t.Fatalf("results = %+v, want only %s in %s (invalid UUID and excluded skipped)", results, keep, workspace)
-	}
-}
-
-// TestRecentFromParsedIndex: an index entry yields a result only when its
-// .jsonl exists and it is not excluded; its prompt is the index's FirstPrompt,
-// else its Summary.
-func TestRecentFromParsedIndex(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	const workspace = "/tmp/index-project"
-	withPrompt := "dddddddd-0001-0001-0001-000000000001"
-	summaryOnly := "dddddddd-0001-0001-0001-000000000002"
-	noJSONL := "dddddddd-0001-0001-0001-000000000003"
-	excluded := "dddddddd-0001-0001-0001-000000000004"
-	writeJSONLs(t, dir, withPrompt, summaryOnly, excluded)
-
-	idx := &sessionsIndex{OriginalPath: workspace, Entries: []sessionsIndexEntry{
-		{SessionID: withPrompt, Summary: "index summary", FirstPrompt: "first prompt from index"},
-		{SessionID: summaryOnly, Summary: "fallback to summary"},
-		{SessionID: noJSONL, Summary: "ghost session"},
-		{SessionID: excluded, Summary: "excluded"},
-	}}
-	results := recentFromParsedIndex(idx, listJSONLFiles(dir), workspace, map[string]bool{excluded: true})
-	got := map[string]RecentSession{}
-	for _, r := range results {
-		got[r.SessionID] = r
-	}
-	if len(results) != 2 {
-		t.Fatalf("results = %v, want %s and %s", sessionIDs(results), withPrompt, summaryOnly)
-	}
-	if r := got[withPrompt]; r.Summary != "index summary" || r.LastPrompt != "first prompt from index" {
-		t.Errorf("with FirstPrompt: summary %q prompt %q", r.Summary, r.LastPrompt)
-	}
-	if r := got[summaryOnly]; r.LastPrompt != "fallback to summary" {
-		t.Errorf("without FirstPrompt: prompt %q, want the summary", r.LastPrompt)
 	}
 }
 
@@ -386,8 +352,8 @@ func TestRecentSessions_FallbackFromJSONL(t *testing.T) {
 // which was wrong twice over. It never exercised the hidden-path logic — the
 // name is unresolvable on any host, so the session was dropped one layer
 // earlier, and the test still passed with isHiddenToolWorkspace neutered (that
-// behaviour is covered by StillSkipsToolHiddenDirs,
-// RelativeHiddenWorkspaceStillSkipped and TestIsHiddenToolWorkspace). And the
+// behaviour is covered by StillSkipsToolHiddenDirs
+// and TestIsHiddenToolWorkspace). And the
 // "home" segment matched the real /home, which on macOS is an autofs trigger:
 // resolveByDirScan descended into it and paid ~2s per ReadDir, in a unit test.
 //
@@ -432,9 +398,9 @@ type stubFilter struct {
 func (s stubFilter) SkipWorkspace(ws string) bool  { return s.skipWorkspaces[ws] }
 func (s stubFilter) SkipSessionID(sid string) bool { return s.skipSessionIDs[sid] }
 
-// indexedProject is a workspace whose project dir holds a .jsonl per sid, the
-// later ones a second newer each, and a sessions-index naming them.
-func indexedProject(t *testing.T, sids ...string) (root, claudeDir, workspace, projDir string) {
+// projectWithSessions is a workspace whose project dir holds a .jsonl per sid,
+// the later ones a second newer each.
+func projectWithSessions(t *testing.T, sids ...string) (root, claudeDir, workspace, projDir string) {
 	t.Helper()
 	root, claudeDir, workspace, encodedDir := makeWorkspace(t)
 	projDir = filepath.Join(claudeDir, "projects", encodedDir)
@@ -442,27 +408,23 @@ func indexedProject(t *testing.T, sids ...string) (root, claudeDir, workspace, p
 		t.Fatal(err)
 	}
 	writeJSONLs(t, projDir, sids...)
-	var entries []sessionsIndexEntry
 	for i, sid := range sids {
 		mtime := time.Now().Add(time.Duration(i-len(sids)) * time.Second)
 		if err := os.Chtimes(filepath.Join(projDir, sid+".jsonl"), mtime, mtime); err != nil {
 			t.Fatal(err)
 		}
-		entries = append(entries, sessionsIndexEntry{SessionID: sid, Summary: "summary " + sid})
 	}
-	writeSessionsIndex(t, projDir, sessionsIndex{OriginalPath: workspace, Entries: entries})
 	return root, claudeDir, workspace, projDir
 }
 
-// TestRecentSessions_IndexedProject: sessions come from the index, newest
-// first; limit caps them (0 is no cap); excluded IDs, a filter's workspaces
+// TestRecentSessions_OrderAndFilters: sessions come newest first; limit caps them (0 is no cap); excluded IDs, a filter's workspaces
 // and session IDs, sessions older than maxAge and a cancelled context
 // (PERF-009, #2134: a hung home must not pin the singleflight leader) drop
 // them.
-func TestRecentSessions_IndexedProject(t *testing.T) {
+func TestRecentSessions_OrderAndFilters(t *testing.T) {
 	t.Parallel()
 	const older, newer = "ffffffff-0001-0001-0001-000000000041", "ffffffff-0001-0001-0001-000000000042"
-	root, claudeDir, workspace, projDir := indexedProject(t, older, newer)
+	root, claudeDir, workspace, projDir := projectWithSessions(t, older, newer)
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	year := 365 * 24 * time.Hour
@@ -490,8 +452,8 @@ func TestRecentSessions_IndexedProject(t *testing.T) {
 		}
 	}
 	for _, s := range recentSessionsUnder(context.Background(), root, claudeDir, 10, year, nil, nil) {
-		if s.Summary != "summary "+s.SessionID || s.Workspace != workspace {
-			t.Errorf("session %s: summary %q workspace %q", s.SessionID, s.Summary, s.Workspace)
+		if s.Workspace != workspace {
+			t.Errorf("session %s: workspace %q, want %q", s.SessionID, s.Workspace, workspace)
 		}
 	}
 
@@ -615,5 +577,28 @@ func TestRecentSessions_StaleDirNotResolved(t *testing.T) {
 	}
 	if hasJSONLSince(files, files[0].mtime+1) {
 		t.Error("a jsonl older than the cutoff must not count")
+	}
+}
+
+// TestRecentSessions_StaleIndexHidesNothing: a sessions-index.json left behind
+// by an older CLI lists only the sessions of its day. The history is what the
+// project directory holds, not what that file says.
+func TestRecentSessions_StaleIndexHidesNothing(t *testing.T) {
+	t.Parallel()
+	const indexed, later = "ffffffff-0001-0001-0001-000000000051", "ffffffff-0001-0001-0001-000000000052"
+	root, claudeDir, workspace, encodedDir := makeWorkspace(t)
+	projDir := filepath.Join(claudeDir, "projects", encodedDir)
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeJSONLs(t, projDir, indexed, later)
+	idx := fmt.Sprintf(`{"originalPath":%q,"entries":[{"sessionId":%q,"summary":"old"}]}`, workspace, indexed)
+	if err := os.WriteFile(filepath.Join(projDir, "sessions-index.json"), []byte(idx), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := sessionIDs(recentSessionsUnder(context.Background(), root, claudeDir, 10, time.Hour, nil, nil))
+	slices.Sort(got)
+	if want := []string{indexed, later}; !slices.Equal(got, want) {
+		t.Errorf("sessions = %v, want %v", got, want)
 	}
 }

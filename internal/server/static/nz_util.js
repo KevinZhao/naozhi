@@ -336,9 +336,9 @@ export const HEALTH_ERROR_CLASSES = {
 // counting 1 and any other 0.5: about 20 characters.
 const TITLE_WIDTH = 20;
 
-// autoTitle is a session's name made from its prompt (or the CLI's summary):
-// the first sentence — up to the first 。 or line break — without code, cut
-// to TITLE_WIDTH. A prompt that is all code keeps its first line.
+// autoTitle is a session's name made from its prompt: the first sentence
+// — up to the first 。 or line break — without code, cut to TITLE_WIDTH. A
+// prompt that is all code keeps its first line.
 export function autoTitle(text) {
   const raw = String(text || '').replace(/```[\s\S]*?(?:```|$)/g, ' ').replace(/`[^`\n]*`/g, ' ');
   const first = (s) => s.split(/[。\n]/).map((x) => x.replace(/\s+/g, ' ').trim()).find(Boolean) || '';
@@ -353,10 +353,10 @@ export function autoTitle(text) {
 }
 
 // sessionTitleText is a /api/sessions row's name: the one you gave it, else
-// autoTitle of the CLI's summary or the latest prompt; '' for none.
+// autoTitle of the latest prompt; '' for none.
 export function sessionTitleText(s) {
   if (!s) return '';
-  return s.user_label || autoTitle(s.summary || s.last_prompt || '');
+  return s.user_label || autoTitle(s.last_prompt || '');
 }
 
 // currentHealth is the health verdict on a /api/sessions row (s.health), or

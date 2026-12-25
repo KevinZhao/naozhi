@@ -53,9 +53,9 @@ type Protocol interface {
 	// WriteMessage writes a user message (with optional images) to the agent's stdin.
 	WriteMessage(w io.Writer, text string, images []clievent.Attachment) error
 
-	// WriteUserMessageLocked is the passthrough-aware writer; the caller MUST
-	// hold the shim link's write lock so Process.Send can append the sendSlot and write
-	// the NDJSON line under one mutex — otherwise concurrent Sends interleave
+	// WriteUserMessageLocked is WriteMessage with a uuid and a priority. A
+	// passthrough caller MUST hold the shim link's write lock so it can append the
+	// sendSlot and write the NDJSON line under one mutex — otherwise concurrent Sends interleave
 	// and break FIFO matching (docs/rfc/passthrough-mode.md §5.2.2).
 	WriteUserMessageLocked(w io.Writer, uuid, text string, images []clievent.Attachment, priority string) error
 

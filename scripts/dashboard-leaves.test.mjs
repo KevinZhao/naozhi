@@ -278,7 +278,6 @@ test('autoTitle takes the first sentence without code; sessionTitleText prefers 
     ['', ''],
   ]) assert.equal(nzu.autoTitle(text), want, JSON.stringify(text));
   assert.equal(nzu.sessionTitleText({ user_label: 'iso 我起的名。', last_prompt: '继续' }), 'iso 我起的名。');
-  assert.equal(nzu.sessionTitleText({ summary: 'Fix login', last_prompt: '继续' }), 'Fix login');
   assert.equal(nzu.sessionTitleText({ last_prompt: '继续。再看看' }), '继续');
   assert.equal(nzu.sessionTitleText(null), '');
 });

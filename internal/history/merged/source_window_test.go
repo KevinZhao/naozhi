@@ -72,8 +72,8 @@ func TestMerged_FallbackFloorOnlyWithAFullLocalPage(t *testing.T) {
 		read   func(*Source)
 		floors []int64
 	}{
-		{"full page", pageSource{entries: rows}, load(4), []int64{t0 + 50_000 - contentSkewLeadMS}},
-		{"exactly full", pageSource{entries: rows}, load(9), []int64{t0 - contentSkewLeadMS}},
+		{"full page", pageSource{entries: rows}, load(4), []int64{t0 + 50_000 - contentSkewLagMS}},
+		{"exactly full", pageSource{entries: rows}, load(9), []int64{t0 - contentSkewLagMS}},
 		{"short page", pageSource{entries: rows}, load(10), nil},
 		{"local error", pageSource{err: errors.New("disk")}, load(4), nil},
 		{"no local tier", nil, load(4), nil},
@@ -100,7 +100,7 @@ func TestMerged_FloorDoesNotChangeThePage(t *testing.T) {
 		var local, fallback []clievent.EventEntry
 		now := int64(1767225600000)
 		for i := 0; i < 60; i++ {
-			now += int64(rnd.Intn(1500))
+			now += int64(rnd.Intn([]int{1500, contentSkewLeadMS / 8}[rnd.Intn(2)]))
 			typ := []string{clievent.KindUser, clievent.KindText}[rnd.Intn(2)]
 			e := clievent.EventEntry{UUID: fmt.Sprint("t", i), Time: now, Type: typ, Detail: fmt.Sprint(rnd.Intn(4))}
 			if rnd.Intn(3) > 0 {
@@ -113,14 +113,14 @@ func TestMerged_FloorDoesNotChangeThePage(t *testing.T) {
 				}
 				skew := int64(rnd.Intn(700))
 				if typ == clievent.KindUser {
-					skew = -int64(rnd.Intn(3500))
+					skew = -int64(rnd.Intn([]int{3500, contentSkewLeadMS * 7 / 6}[rnd.Intn(2)]))
 				}
 				l.Time += skew
 				local = append(local, l)
 			}
 		}
 		slices.SortStableFunc(local, func(a, b clievent.EventEntry) int { return int(a.Time - b.Time) })
-		before, limit := now-int64(rnd.Intn(40_000)), 1+rnd.Intn(25)
+		before, limit := now-int64(rnd.Intn(contentSkewLeadMS*2)), 1+rnd.Intn(25)
 		want, _ := (&Source{Local: pageSource{entries: local}, Fallback: pageSource{entries: fallback}}).LoadBefore(context.Background(), before, limit)
 		fb := &flooredSource{pageSource: pageSource{entries: fallback}}
 		got, _ := (&Source{Local: pageSource{entries: local}, Fallback: fb}).LoadBefore(context.Background(), before, limit)

@@ -72,11 +72,11 @@ func TestMerged_ClockSkewDoesNotDuplicate(t *testing.T) {
 		// Assistant output (CLI → naozhi): measured 0-19 ms.
 		{"text", "I'll start by looking at today's uncommitted work.",
 			[]int64{0, 1, 2, 3, 19, contentSkewLagMS}},
-		// User messages (naozhi → CLI): measured 8-1391 ms, the upper end on
-		// a cold CLI spawn where naozhi stamps at stdin-write but the CLI
-		// only records once its boot completes.
+		// User messages (naozhi → CLI): 8-1391 ms when the CLI takes the
+		// message at once, the upper end on a cold spawn. One sent while a turn
+		// runs is recorded when that turn is over, seconds to minutes later.
 		{"user", "分析并整理归档",
-			[]int64{0, 8, 10, 20, 462, 911, 1191, 1277, 1374, 1391, contentSkewLeadMS}},
+			[]int64{0, 8, 10, 20, 462, 911, 1191, 1277, 1374, 1391, 4_400, 51_000, 94_000, contentSkewLeadMS}},
 	}
 	for _, tc := range cases {
 		for _, skew := range tc.skews {
@@ -104,8 +104,7 @@ func TestMerged_ClockSkewDoesNotDuplicate(t *testing.T) {
 
 // TestMerged_ClockSkewBeyondTolerance_NotCollapsed is the other side of the
 // contract: past contentSkewLeadMS the two entries are treated as
-// distinct turns. Guards against a future widening of the window silently
-// swallowing a genuinely repeated message sent minutes apart.
+// distinct turns.
 func TestMerged_ClockSkewBeyondTolerance_NotCollapsed(t *testing.T) {
 	local, fallback := skewedPair("user", "继续", 1785508722370, contentSkewLeadMS+1)
 	m := &Source{
@@ -339,7 +338,7 @@ func TestMerged_FallbackOnlyTurnOnCausalSide(t *testing.T) {
 		Local: &stubSource{entries: []clievent.EventEntry{mk("l", 10000)}},
 		Fallback: &stubSource{entries: []clievent.EventEntry{
 			mk("fTwin", 10001),     // the real twin (1 ms)
-			mk("fDistinct", 11391), // a distinct turn, still inside lead=3000
+			mk("fDistinct", 11391), // a distinct turn, still inside the lead
 		}},
 	}
 	got, _ := m.LoadBefore(context.Background(), 0, 100)
@@ -523,8 +522,8 @@ func TestMerged_TwoTiersTwoCopies_PairwiseMatched(t *testing.T) {
 
 // TestMerged_UUIDMatchAndDistinctLaterTurn: a fallback entry that dups local by
 // exact UUID is dropped, and that must not cost a genuinely distinct same-text
-// fallback turn further out. The distinct turn below sits far outside the skew
-// window, so the pairing cannot reach it.
+// fallback turn further out: a user message is one transcript line, so a local
+// row whose UUID the fallback carries has no other twin to pair with.
 func TestMerged_UUIDMatchAndDistinctLaterTurn(t *testing.T) {
 	const text = "重复文本"
 	m := &Source{
@@ -534,7 +533,8 @@ func TestMerged_UUIDMatchAndDistinctLaterTurn(t *testing.T) {
 		Fallback: &stubSource{entries: []clievent.EventEntry{
 			// Same record read twice (exact UUID match) — dropped.
 			{UUID: "shared", Time: 1000, Type: "user", Summary: text, Detail: text},
-			// A genuinely different turn far outside the window — must survive.
+			// A genuinely different turn inside the lead: it must survive, the
+			// local row's twin being the record above.
 			{UUID: "later", Time: 90000, Type: "user", Summary: text, Detail: text},
 		}},
 	}
