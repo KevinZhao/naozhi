@@ -134,10 +134,8 @@ func (h *Hub) completeSubscribe(c *wsClient, key string, msg node.ClientMsg, ses
 		h.subs.release(c, key, time.Now().UnixNano())
 		return
 	}
-	// Idempotent: the Linker's OnResolve list accumulates per re-subscribe, but
-	// ensureTailer is guarded by the (key, taskID) map so extra callbacks are
-	// cheap no-ops. Wiring here (not router.spawnSession) keeps server/cli
-	// layering clean.
+	// Wires once per linker, however often its session is subscribed to. Wiring
+	// here (not router.spawnSession) keeps server/cli layering clean.
 	h.maybeWireLinkerTailer(key, sess)
 	notify, unsub := sess.SubscribeEvents()
 

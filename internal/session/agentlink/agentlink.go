@@ -8,10 +8,10 @@ package agentlink
 import "github.com/naozhi/naozhi/internal/subagent"
 
 // Notifier is the subscribe facet: fn fires after every Resolve (success or
-// tombstone). Multiple subscribers compose; the server registers one per
-// linker to start the silent agent_tailer.
+// tombstone). The server registers one per linker to start the silent
+// agent_tailer; OnResolveOnce reports whether this call was the one.
 type Notifier interface {
-	OnResolve(fn func(taskID, toolUseID, internalAgentID string))
+	OnResolveOnce(fn func(taskID, toolUseID, internalAgentID string)) bool
 }
 
 // Resolver is the lookup facet returning cached link state for a taskID.
@@ -36,7 +36,7 @@ type PathProvider interface {
 // backend without a linker returns zero-valued subagent.LinkInfo and the server
 // treats it as tombstone. subagent.LinkInfo is reused rather than mirrored:
 // server already imports internal/cli, and the decoupling that matters is
-// the map-key identity and method set, not the value type.
+// the method set, not the value type.
 type AgentLinker interface {
 	Notifier
 	Resolver

@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -112,6 +113,9 @@ type Linker struct {
 
 	onResolveMu  sync.Mutex
 	onResolveFns []func(taskID, toolUseID, internalAgentID string)
+	// onceWired: OnResolveOnce has its callback. The mark is the linker's own so
+	// that nothing which outlives the process has to remember the linker.
+	onceWired atomic.Bool
 
 	// resolveSem is a counting semaphore bounding concurrent Resolve calls.
 	resolveSem chan struct{}
@@ -218,6 +222,16 @@ func (l *Linker) OnResolve(fn func(taskID, toolUseID, internalAgentID string)) {
 	l.onResolveMu.Lock()
 	l.onResolveFns = append(l.onResolveFns, fn)
 	l.onResolveMu.Unlock()
+}
+
+// OnResolveOnce is OnResolve for the first caller only; it reports whether fn
+// was added.
+func (l *Linker) OnResolveOnce(fn func(taskID, toolUseID, internalAgentID string)) bool {
+	if !l.onceWired.CompareAndSwap(false, true) {
+		return false
+	}
+	l.OnResolve(fn)
+	return true
 }
 
 // Query returns the cached mapping for taskID without scanning disk:

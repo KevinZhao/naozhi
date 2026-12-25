@@ -39,7 +39,7 @@ func (h *Hub) admitSend(owner string) bool {
 }
 
 // maybeWireLinkerTailer installs the server-side OnResolve handler onto
-// sess's linker exactly once per AgentLinker, and registers a task_done
+// sess's linker exactly once per linker, and registers a task_done
 // hook on the event log so tailers close promptly when the parent stream
 // signals completion. The handler kicks off a silent agentTailer on
 // successful resolution so the agent's live meta (tool count, duration) is
@@ -61,16 +61,12 @@ func (h *Hub) maybeWireLinkerTailer(key string, sess *session.ManagedSession) {
 	h.wireLinker(key, concrete, taskDone)
 }
 
-// wireLinker installs key's tailer callbacks on linker, once per linker
-// (identity is the interface key, so other AgentLinker implementations work
-// without churn). taskDone, when set, closes a task's tailer on the parent
+// wireLinker installs key's tailer callbacks on linker, once per linker: a
+// re-subscribe finds them there. taskDone, when set, closes a task's tailer on the parent
 // stream's task_done — firing agent_done to remaining subscribers and
 // flushing final meta.
 func (h *Hub) wireLinker(key string, linker agentlink.AgentLinker, taskDone agentTaskDoneSetter) {
-	if !h.tailers.wireOnce(linker) {
-		return
-	}
-	linker.OnResolve(func(taskID, toolUseID, internalAgentID string) {
+	first := linker.OnResolveOnce(func(taskID, toolUseID, internalAgentID string) {
 		if internalAgentID == "" {
 			// Tombstone — nothing to tail.
 			return
@@ -83,7 +79,7 @@ func (h *Hub) wireLinker(key string, linker agentlink.AgentLinker, taskDone agen
 		// WS agent_subscribe arrives; ensureTailer starts the ticker.
 		h.tailers.ensureTailer(key, taskID, toolUseID, info.JSONLPath, nil)
 	})
-	if taskDone != nil {
+	if first && taskDone != nil {
 		taskDone.SetOnAgentTaskDone(func(taskID, status string) {
 			h.tailers.closeTask(key, taskID, status)
 		})
