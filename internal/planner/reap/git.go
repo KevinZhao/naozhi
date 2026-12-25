@@ -115,9 +115,25 @@ func (Exec) PR(ctx context.Context, top, branch string) (PR, error) {
 }
 
 // Remove implements Git: without --force, so git refuses a worktree with
-// changes even if one appeared after the check.
+// changes even if one appeared after the check. A worktree checked out below
+// top (one of .claude/worktrees, ignored) is no change to git, which would
+// delete it with the rest, so it is looked for here.
 func (Exec) Remove(ctx context.Context, gitDir, top string) error {
-	_, err := run(ctx, filepath.Dir(top), "git", "--git-dir="+gitDir, "worktree", "remove", top)
+	out, err := run(ctx, filepath.Dir(top), "git", "--git-dir="+gitDir, "worktree", "list", "--porcelain")
+	if err != nil {
+		return err
+	}
+	below := abs("", top) + string(filepath.Separator)
+	for line := range strings.Lines(out) {
+		dir, ok := strings.CutPrefix(strings.TrimSpace(line), "worktree ")
+		if !ok || !strings.HasPrefix(abs("", dir), below) {
+			continue
+		}
+		if _, err := os.Stat(dir); err == nil {
+			return errors.New("里面还有别的 worktree：" + dir)
+		}
+	}
+	_, err = run(ctx, filepath.Dir(top), "git", "--git-dir="+gitDir, "worktree", "remove", top)
 	return err
 }
 

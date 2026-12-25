@@ -98,3 +98,39 @@ func TestExecLinkedStatusRemoveAdd(t *testing.T) {
 		t.Errorf("re-added worktree lacks the branch's commit: %v", err)
 	}
 }
+
+// TestExecRemoveKeepsNestedWorktree: a worktree with another checked out in
+// an ignored directory of it, uncommitted work and all, is not removed.
+func TestExecRemoveKeepsNestedWorktree(t *testing.T) {
+	ctx := context.Background()
+	main, wt := repo(t)
+	gitDir := filepath.Join(main, ".git")
+	if err := os.WriteFile(filepath.Join(gitDir, "info", "exclude"), []byte(".claude/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(wt, ".claude", "worktrees", "inner")
+	git(t, wt, "worktree", "add", "-q", "-b", "inner", nested, "origin/master")
+	work := filepath.Join(nested, "work")
+	if err := os.WriteFile(work, []byte("w"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var g Exec
+	if st, err := g.Status(ctx, wt); err != nil || st.Dirty {
+		t.Fatalf("Status = %+v, %v; want clean", st, err)
+	}
+	if err := g.Remove(ctx, gitDir, wt); err == nil {
+		t.Error("Remove removed a worktree with another inside")
+	}
+	if _, err := os.Stat(work); err != nil {
+		t.Fatalf("the nested worktree's work: %v", err)
+	}
+	if err := os.Remove(work); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Remove(ctx, gitDir, nested); err != nil {
+		t.Fatalf("Remove the nested one: %v", err)
+	}
+	if err := g.Remove(ctx, gitDir, wt); err != nil {
+		t.Errorf("Remove once nothing is inside: %v", err)
+	}
+}
