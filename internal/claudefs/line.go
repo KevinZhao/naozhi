@@ -25,11 +25,20 @@ type Line struct {
 	UUID      string          `json:"uuid"`
 	Message   json.RawMessage `json:"message"`
 
+	// The two marks of a user line the CLI wrote itself: a skill's body, an image
+	// note, a timer's prompt or a cross-session message, and the summary a
+	// compacted conversation goes on from.
+	IsMeta           bool `json:"isMeta"`
+	IsCompactSummary bool `json:"isCompactSummary"`
+
 	// ToolUseResult: tool_result events sometimes appear at top level here
 	// instead of inside a content block (varies by CLI version). Both shapes
 	// are tolerated by consumers.
 	ToolUseResult json.RawMessage `json:"toolUseResult"`
 }
+
+// Injected reports whether the CLI, not the user, wrote l's text.
+func (l *Line) Injected() bool { return l.IsMeta || l.IsCompactSummary }
 
 // ParseTimestamp parses a transcript line's timestamp. RFC3339Nano's layout
 // accepts an absent fractional second, so it covers plain RFC3339 too; one of

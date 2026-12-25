@@ -2,7 +2,6 @@ package discovery
 
 import (
 	"bufio"
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -300,14 +299,10 @@ func extractFirstPrompt(path string) (string, error) {
 	for {
 		line, oversized, rerr := history.ReadJSONLLine(r, maxJSONLLineBytes)
 		scanned += len(line)
-		// Cheap pre-filter before json.Unmarshal; the Unmarshal below is the
-		// authoritative check. Oversized lines carry no first-prompt text.
-		if len(line) > 0 && !oversized && bytes.Contains(line, []byte(`"type"`)) {
-			var hl claudefs.Line
-			if json.Unmarshal(line, &hl) == nil && hl.Type == "user" {
-				if text := extractUserText(hl.Message); text != "" {
-					return SanitizePromptForTransport(textutil.TruncateRunes(text, 120)), nil
-				}
+		// Oversized lines carry no first-prompt text.
+		if !oversized {
+			if text := userPromptText(line); text != "" {
+				return SanitizePromptForTransport(textutil.TruncateRunes(text, 120)), nil
 			}
 		}
 		if rerr != nil && !errors.Is(rerr, io.EOF) {

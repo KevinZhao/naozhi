@@ -562,11 +562,8 @@ func userPromptText(line []byte) string {
 	if !bytes.Contains(line, userTypeMarker) {
 		return ""
 	}
-	var hl struct {
-		Type    string          `json:"type"`
-		Message json.RawMessage `json:"message"`
-	}
-	if json.Unmarshal(line, &hl) != nil || hl.Type != "user" {
+	var hl claudefs.Line
+	if json.Unmarshal(line, &hl) != nil || hl.Type != "user" || hl.Injected() {
 		return ""
 	}
 	text := extractUserText(hl.Message)
