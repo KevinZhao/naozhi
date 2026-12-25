@@ -63,6 +63,7 @@
 ### 3.2 会议检测（S1）
 
 - 网关每 2 秒读一次 Core Audio 的进程列表（`kAudioHardwarePropertyProcessObjectList` / `kAudioProcessPropertyIsRunningInput`，读状态不需要授权），发现**会议软件**正在用麦克风就开始录，麦克风释放 2 分钟后结束（防止会中静音、切设备时断开）。
+- 读进程列表的辅助程序 2 分钟没有输出（正常至少每分钟一行）就结束它再起一个，否则之后的会议都检测不到。
 - 会议软件清单：Teams、Zoom、Chime、Webex、Slack 通话、飞书、腾讯会议；浏览器正在用麦克风时也算（Teams / Chime 网页版）。清单是常量，不做配置。
 - 开始时同时用日历（Outlook MCP，见 §5）找当前时段的会议，取标题与参会人用于命名与纪要；找不到就用"会议软件名 + 时间"。
 

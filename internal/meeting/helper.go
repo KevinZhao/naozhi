@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -92,15 +91,16 @@ type ExecHelper struct {
 const (
 	// stopGrace is how long a recorder told to stop may take to close its segment and exit.
 	stopGrace = 15 * time.Second
-	// stallAfter is how long a recorder may print nothing (it prints "started", then a segment
-	// every 30 seconds) before it counts as stuck. A meeting program that crashes with its own
-	// audio driver loaded can leave coreaudiod not answering: the helper then hangs in its first
-	// Core Audio call, before it watches stdin, and would never stop by itself.
+	// stallAfter is how long a recorder (it prints "started", then a segment every 30 seconds) or
+	// a watcher (a snapshot at least every minute) may print nothing before it counts as stuck. A
+	// meeting program that crashes with its own audio driver loaded can leave coreaudiod not
+	// answering: the helper then hangs in its first Core Audio call, before it watches stdin, and
+	// would never stop by itself.
 	stallAfter = 2 * time.Minute
 )
 
-// errRecorderHung is Record's error when the recorder was killed for not answering.
-var errRecorderHung = errors.New("naozhi-audio 没有响应，已结束")
+// errHelperHung is Record's and Watch's error when the helper was killed for not answering.
+var errHelperHung = errors.New("naozhi-audio 没有响应，已结束")
 
 // HelperPath is naozhi-audio beside the running executable.
 func HelperPath() string {
@@ -168,13 +168,19 @@ func lastJSON(out []byte, v any) error {
 	return json.Unmarshal(last, v)
 }
 
-// Watch keeps stdin open (the helper exits when it closes) and decodes each snapshot.
+// Watch keeps stdin open (the helper exits when it closes) and decodes each snapshot. A watcher
+// that prints nothing for StallAfter is killed: meetings would otherwise go unnoticed until the
+// gateway restarts.
 func (h ExecHelper) Watch(ctx context.Context, snap func([]Proc)) error {
 	c, err := h.cmd(ctx, "watch", "-interval", "2")
 	if err != nil {
 		return err
 	}
-	stdin, _ := c.StdinPipe()
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdin, err := c.StdinPipe()
+	if err != nil {
+		return err
+	}
 	defer stdin.Close()
 	out, err := c.StdoutPipe()
 	if err != nil {
@@ -183,9 +189,11 @@ func (h ExecHelper) Watch(ctx context.Context, snap func([]Proc)) error {
 	if err := c.Start(); err != nil {
 		return err
 	}
+	printed, end := h.watchdog(c, nil, nil)
 	sc := bufio.NewScanner(out)
 	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for sc.Scan() {
+		printed()
 		var line struct {
 			Event string `json:"event"`
 			Procs []Proc `json:"procs"`
@@ -194,7 +202,54 @@ func (h ExecHelper) Watch(ctx context.Context, snap func([]Proc)) error {
 			snap(line.Procs)
 		}
 	}
-	return c.Wait()
+	hung := end()
+	err = c.Wait()
+	if hung {
+		return errHelperHung
+	}
+	return err
+}
+
+// watchdog kills c's process group (c must lead one) once c prints nothing for StallAfter, or
+// does not exit within StopGrace of stop, on which it calls onStop. printed is to be called for
+// each line; end, before c.Wait, ends the watch and reports whether c was killed.
+func (h ExecHelper) watchdog(c *exec.Cmd, stop <-chan struct{}, onStop func()) (printed func(), end func() bool) {
+	grace, stall := cmp.Or(h.StopGrace, stopGrace), cmp.Or(h.StallAfter, stallAfter)
+	lines := make(chan struct{}, 1)
+	done, ended := make(chan struct{}), make(chan struct{})
+	hung := false
+	go func() {
+		defer close(ended)
+		stallT := time.NewTimer(stall)
+		defer stallT.Stop()
+		var graceC <-chan time.Time
+		for {
+			select {
+			case <-stop:
+				onStop()
+				stop, graceC = nil, time.After(grace)
+				continue
+			case <-lines:
+				stallT.Reset(stall)
+				continue
+			case <-done:
+				return
+			case <-stallT.C:
+			case <-graceC:
+			}
+			// The group is still unreaped (Wait has not run), so its ID is not reused yet.
+			hung = true
+			_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+			return
+		}
+	}()
+	printed = func() {
+		select {
+		case lines <- struct{}{}:
+		default:
+		}
+	}
+	return printed, func() bool { close(done); <-ended; return hung }
 }
 
 // Record closes the helper's stdin on stop: it finishes the current segment and exits 0. A
@@ -228,49 +283,18 @@ func (h ExecHelper) Record(ctx context.Context, dir string, bundles []string, op
 	}
 	var once sync.Once
 	closeIn := func() { once.Do(func() { stdin.Close() }) }
-	grace, stall := cmp.Or(h.StopGrace, stopGrace), cmp.Or(h.StallAfter, stallAfter)
-	done := make(chan struct{})
-	lines := make(chan struct{}, 1)
-	var hung atomic.Bool
-	go func() {
-		stallT := time.NewTimer(stall)
-		defer stallT.Stop()
-		stopC := stop
-		var graceC <-chan time.Time
-		for {
-			select {
-			case <-stopC:
-				closeIn()
-				stopC, graceC = nil, time.After(grace)
-				continue
-			case <-lines:
-				stallT.Reset(stall)
-				continue
-			case <-done:
-				return
-			case <-stallT.C:
-			case <-graceC:
-			}
-			// The group is still unreaped (Wait has not run), so its ID is not reused yet.
-			hung.Store(true)
-			_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
-			return
-		}
-	}()
+	printed, end := h.watchdog(c, stop, closeIn)
 	var last Event
 	sc := bufio.NewScanner(out)
 	for sc.Scan() {
-		select {
-		case lines <- struct{}{}:
-		default:
-		}
+		printed()
 		var ev Event
 		if json.Unmarshal(sc.Bytes(), &ev) == nil && ev.Event != "" {
 			last = ev
 			events(ev)
 		}
 	}
-	close(done)
+	hung := end()
 	closeIn()
 	err = c.Wait()
 	last.ExitCode = c.ProcessState.ExitCode()
@@ -278,9 +302,9 @@ func (h ExecHelper) Record(ctx context.Context, dir string, bundles []string, op
 	if errors.As(err, &ee) {
 		err = nil
 	}
-	if hung.Load() {
-		slog.Warn("meeting: naozhi-audio record killed", "err", errRecorderHung, "last_event", last.Event)
-		err = errRecorderHung
+	if hung {
+		slog.Warn("meeting: naozhi-audio record killed", "err", errHelperHung, "last_event", last.Event)
+		err = errHelperHung
 	}
 	return last, err
 }
