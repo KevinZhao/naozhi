@@ -30,7 +30,7 @@ func TestTranscriptReader_MapsAllShapes(t *testing.T) {
 		},
 		{
 			name:     "assistant_thinking",
-			line:     `{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","text":"pondering"}]},"sessionId":"s","timestamp":"2026-05-10T10:00:00Z"}`,
+			line:     `{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"pondering","signature":"c2ln"}]},"sessionId":"s","timestamp":"2026-05-10T10:00:00Z"}`,
 			wantType: "thinking",
 		},
 		{
@@ -223,7 +223,7 @@ func TestTranscriptReader_TeammateDetection_ContentString(t *testing.T) {
 	// This is a thinking block that happens to mention the word "<teammate".
 	// thinking content lives under assistant.content[].type=thinking, not
 	// user.content, so it should NOT be skipped.
-	line := `{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","text":"we mention <teammate-message marker> here"}]},"sessionId":"s","timestamp":"2026-05-10T10:00:00Z"}`
+	line := `{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"we mention <teammate-message marker> here","signature":"c2ln"}]},"sessionId":"s","timestamp":"2026-05-10T10:00:00Z"}`
 	path := tmpFile(t, line+"\n")
 	r := NewTranscriptReader(path)
 	ents, err := r.Read(0, 100)
@@ -233,8 +233,8 @@ func TestTranscriptReader_TeammateDetection_ContentString(t *testing.T) {
 	if len(ents) != 1 {
 		t.Fatalf("thinking should not be skipped: %+v", ents)
 	}
-	if !strings.Contains(ents[0].Summary, "teammate") {
-		t.Errorf("Summary=%q", ents[0].Summary)
+	if !strings.Contains(ents[0].Summary, "teammate") || !strings.Contains(ents[0].Detail, "teammate") {
+		t.Errorf("Summary=%q Detail=%q", ents[0].Summary, ents[0].Detail)
 	}
 }
 
