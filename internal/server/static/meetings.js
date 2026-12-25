@@ -276,12 +276,18 @@ function source(m) {
   return m.manual ? '<span class="mtg-manual">手动录音</span>' : esc(m.app || '');
 }
 
+// gapMinutes is how much of the meeting was not recorded (the Mac slept, or the recorder had
+// stopped taking audio in), in minutes; 0 for none.
+function gapMinutes(m) {
+  return Math.round((m.gaps || []).reduce((n, g) => n + g.seconds, 0) / 60);
+}
+
 function rowHtml(m) {
   const state = m.state === 'processing' && STAGES[m.stage] ? STAGES[m.stage] : (STATES[m.state] || m.state);
   const when = new Date(m.started).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   return '<button type="button" class="mtg-row" data-open="' + esc(m.id) + '">' +
     '<span class="mtg-row-title">' + esc(m.title) + '</span>' +
-    '<span class="mtg-row-meta">' + esc(when) + ' · ' + esc(clock(m.seconds || 0)) + ' · ' + source(m) + '</span>' +
+    '<span class="mtg-row-meta">' + esc(when) + ' · ' + esc(clock(m.seconds || 0)) + (gapMinutes(m) ? '（缺 ' + gapMinutes(m) + ' 分钟）' : '') + ' · ' + source(m) + '</span>' +
     '<span class="mtg-state mtg-' + esc(m.state) + '">' + esc(state) + '</span></button>';
 }
 
@@ -320,6 +326,10 @@ async function openMeeting(id) {
   if (m.error) html += '<div class="mtg-err">' + esc(m.error) + '</div>';
   // A manual recording with nothing playing has a silent far end by design.
   if (m.silent && !m.manual) html += '<div class="mtg-err">对方那一轨全是静音：多半没有「屏幕与系统录音」授权（设置 → 会议录音）。</div>';
+  if (gapMinutes(m)) {
+    html += '<div class="mtg-err">中间约 ' + gapMinutes(m) + ' 分钟没有录到（电脑睡眠或录音中断）：' +
+      m.gaps.map((g) => esc(clock(g.at)) + ' 处缺 ' + Math.round(g.seconds / 60) + ' 分钟').join('，') + '。</div>';
+  }
   if (actions) html += '<div class="mtg-actions">' + actions + '</div>';
   html += d.summary ? '<div class="mtg-summary md">' + renderMd(d.summary) + '</div>' :
     '<div class="files-empty">' + (m.state === 'failed' ? '纪要没有做成' : '纪要还在做') + '</div>';

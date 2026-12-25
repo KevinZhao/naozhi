@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -60,6 +62,8 @@ type fakeHelper struct {
 	// optional is each Record call's optionalTap; bundles the last call's bundles.
 	optional []bool
 	bundles  []string
+	// beforePart, when set, runs as the n-th part starts.
+	beforePart func(n int)
 	// tapped are the bundles the next part's "started" line reports.
 	tapped []string
 }
@@ -80,6 +84,9 @@ func (f *fakeHelper) Watch(ctx context.Context, snap func([]Proc)) error {
 func (f *fakeHelper) Record(_ context.Context, dir string, bundles []string, optional bool, start int, stop <-chan struct{}, events func(Event)) (Event, error) {
 	f.mu.Lock()
 	f.records++
+	if f.beforePart != nil {
+		f.beforePart(f.records)
+	}
 	f.starts = append(f.starts, start)
 	f.optional = append(f.optional, optional)
 	f.bundles = bundles
@@ -1314,6 +1321,106 @@ func TestRetranscribeKeepsTheLine(t *testing.T) {
 	defer x.mu.Unlock()
 	if td := x.only(t).Todos; len(x.promises) != 1 || len(td) != 1 || td[0].Promise != "p1" || td[0].Front != "cost" {
 		t.Fatalf("promises = %q under %q, todos = %+v; want the one promise still under cost", x.promises, x.lines, td)
+	}
+}
+
+// TestRetranscribeKnowsTheSameToDo: a re-recognised meeting's summary words a to-do its own way
+// and is told which are registered: one it says is the same keeps its promise, a new one gets
+// its own, and one it leaves out stays known, so a third summary naming it registers nothing.
+func TestRetranscribeKnowsTheSameToDo(t *testing.T) {
+	replies := []string{
+		`{"owner":"你","text":"对账","mine":true},{"owner":"你","text":"订机票","mine":true}`,
+		`{"owner":"你","text":"核对 11 月的账目","mine":true,"same":"p1"},{"owner":"你","text":"写周报","mine":true,"same":"p9"}`,
+		`{"owner":"你","text":"订机票","mine":true}`,
+	}
+	var prompts []string
+	var mu sync.Mutex
+	x := newHarness(t, func(c *Config, _ *fakeHelper) {
+		c.Summarize = func(_ context.Context, _, _, text string) (string, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			prompts = append(prompts, text)
+			return "纪要\n\n```json\n{\"todos\":[" + replies[len(prompts)-1] + "]}\n```\n", nil
+		}
+	})
+	x.record(t)
+	waitFor(t, "recording", func() bool { r := x.m.Status().Recording; return r != nil && r.Segments == 3 })
+	x.m.StopRecording("user")
+	waitFor(t, "done", func() bool { return x.only(t).State == StateDone })
+	for i, lang := range []string{"English", "Chinese"} {
+		if err := x.m.Retranscribe(context.Background(), x.only(t).ID, lang); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "done again", func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return len(prompts) == i+2 && x.only(t).State == StateDone
+		})
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Contains(prompts[0], "<registered>") || !strings.Contains(prompts[1], "p1：对账\np2：订机票\n</registered>") {
+		t.Errorf("second prompt does not list what is registered:\n%s", prompts[1])
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	got := map[string]string{}
+	for _, td := range x.only(t).Todos {
+		got[td.Promise] = td.Text
+		if td.Same != "" {
+			t.Errorf("to-do kept what the reply said it was: %+v", td)
+		}
+	}
+	want := map[string]string{"p1": "核对 11 月的账目", "p2": "订机票", "p3": "写周报"}
+	if len(x.promises) != 3 || !maps.Equal(got, want) {
+		t.Errorf("registered %q, to-dos %v; want three promises, %v", x.promises, got, want)
+	}
+}
+
+// TestGapIsTold: time that passed with nothing recorded — the Mac slept — is on the meeting,
+// where in the recording it is, in the summary's prompt and in the notice; a new part's few
+// seconds are not.
+func TestGapIsTold(t *testing.T) {
+	x := newHarness(t, func(_ *Config, h *fakeHelper) { h.exits = []int{ExitInputChanged, ExitInputChanged} })
+	x.h.beforePart = func(n int) {
+		switch n {
+		case 2:
+			x.clock.Add(20 * time.Second)
+		case 3:
+			x.clock.Add(44 * time.Minute)
+		}
+	}
+	x.record(t)
+	waitFor(t, "segments", func() bool { r := x.m.Status().Recording; return r != nil && r.Segments == 9 })
+	x.m.StopRecording("user")
+	waitFor(t, "done", func() bool { return x.only(t).State == StateDone })
+	mt := x.only(t)
+	if len(mt.Gaps) != 1 || mt.Gaps[0].At != 6 || math.Round(mt.Gaps[0].Seconds/60) != 44 {
+		t.Fatalf("gaps = %+v, want one of 44 minutes at 6s", mt.Gaps)
+	}
+	const want = "中间约 44 分钟没有录到（电脑睡眠或录音中断；00:06 处缺 44 分钟）"
+	waitFor(t, "notice", func() bool { x.mu.Lock(); defer x.mu.Unlock(); return len(x.notices) > 0 })
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if n := x.notices[len(x.notices)-1]; !strings.Contains(n, want) {
+		t.Errorf("notice = %q", n)
+	}
+	if !strings.Contains(x.prompts[len(x.prompts)-1], want) {
+		t.Errorf("prompt does not say the recording lacks a stretch")
+	}
+}
+
+// TestManualGapAtTheEnd: a manual recording runs until the user stops it, so what was not
+// recorded before they did is missing too; a meeting's end is only seen late, and is not.
+func TestManualGapAtTheEnd(t *testing.T) {
+	x := newHarness(t, func(c *Config, _ *fakeHelper) { c.Calendar = nil })
+	x.manual(t)
+	waitFor(t, "segments", func() bool { r := x.m.Status().Recording; return r != nil && r.Segments == 3 })
+	x.clock.Add(10 * time.Minute)
+	x.m.StopRecording("user")
+	waitFor(t, "done", func() bool { return x.only(t).State == StateDone })
+	if g := x.only(t).Gaps; len(g) != 1 || g[0].At != 3 {
+		t.Errorf("gaps = %+v, want one at the end", g)
 	}
 }
 

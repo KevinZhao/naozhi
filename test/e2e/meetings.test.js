@@ -146,7 +146,11 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['mob
     });
 
     test('a meeting shows its summary and transcript', async ({ browser }) => {
-      const mock = await startMockServer({ meetings: meetingsFixture({ microphone: 'authorized', audio_capture: 'authorized' }) });
+      const fx = meetingsFixture({ microphone: 'authorized', audio_capture: 'authorized' });
+      // The Mac slept through part of it.
+      const gaps = [{ at: 754, seconds: 2640 }, { at: 1200, seconds: 120 }];
+      fx.meetings[0].gaps = fx.details[ID].meeting.gaps = gaps;
+      const mock = await startMockServer({ meetings: fx });
       const ctx = await browser.newContext({ viewport });
       const page = await ctx.newPage();
       try {
@@ -155,8 +159,10 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['mob
         await page.evaluate(async () => { const m = await import('/static/meetings.js'); m.openMeetings(); });
         const panel = page.locator('#mtg-panel');
         await expect(panel.locator('.mtg-row')).toHaveCount(1);
+        await expect(panel.locator('.mtg-row-meta')).toContainText('30:30（缺 46 分钟）');
         await panel.locator('.mtg-row').click();
         await expect(panel.locator('#mtg-h')).toHaveText('客户 A 周会');
+        await expect(panel.locator('.mtg-err')).toHaveText('中间约 46 分钟没有录到（电脑睡眠或录音中断）：12:34 处缺 44 分钟，20:00 处缺 2 分钟。');
         await expect(panel.locator('.mtg-summary')).toContainText('上线定在下周');
         await expect(panel.locator('.mtg-line')).toHaveCount(2);
         await expect(panel.locator('.mtg-line').nth(1)).toContainText('说话人 A');
