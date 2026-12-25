@@ -26,6 +26,7 @@ import (
 	"github.com/naozhi/naozhi/internal/planner/agent"
 	"github.com/naozhi/naozhi/internal/session"
 	"github.com/naozhi/naozhi/internal/sessionkey"
+	"github.com/naozhi/naozhi/internal/textutil"
 	"github.com/naozhi/naozhi/internal/turn"
 )
 
@@ -510,6 +511,10 @@ func (o *plannerOrigin) Finish(_ context.Context, out turn.Outcome) {
 		o.done("", cmp.Or(err, errors.New(msg)))
 	case out.Result == nil:
 		o.done("", nil)
+	case out.Result.IsError:
+		// The CLI ended the turn on an error (the API not reached, credentials
+		// expired) and Send returns it as a result: nobody read the message.
+		o.done(out.Result.Text, fmt.Errorf("the turn ended in an error: %s", textutil.TruncateRunes(out.Result.Text, 200)))
 	default:
 		o.done(out.Result.Text, nil)
 	}

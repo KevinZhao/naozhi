@@ -668,6 +668,11 @@ const (
 // which closes its open item by the fact. A gh call failing leaves the
 // record as it is.
 //
+// One that is past the Planner but has no open item could not be filed when
+// it got there (the ledger was full): it is filed at the first round that can.
+// An item once filed is never taken off a record, so one the user struck is
+// not filed again.
+//
 // A medium or large finding that is with the Planner, or asked about or
 // filed as an open item with no word of the user's (unlisted), is listed as
 // the ones found so are (StateListed), its item closed.
@@ -706,6 +711,24 @@ func (p *Patrol) follow(ctx context.Context) {
 				continue
 			}
 			owner, name, n, ok := front.SourcePR(r.PR)
+			if r.Item == "" && slices.Contains([]string{StateItem, StatePR, StateDoing}, r.State) {
+				ref := Ref(st.Workspace, r.ID)
+				p.record(ref, func(st *deepState, r *Record) bool {
+					if r.Item != "" {
+						return false
+					}
+					text := ""
+					if r.State == StatePR {
+						text = readyText(n, r.Title)
+					}
+					// Warned of when it was first not filed.
+					if err := p.fileLocked(st, r, text, ""); err != nil {
+						slog.Debug("planner patrol: a finding still not filed", "finding", ref, "err", err)
+						return false
+					}
+					return true
+				})
+			}
 			if r.State != StatePR || !ok {
 				continue
 			}

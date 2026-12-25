@@ -108,9 +108,8 @@ const (
 	// The back's holds nothing that is not in a file (ledger, digests, logs,
 	// sidecars), so it starts over, with no summary, once it grew backGrowTokens
 	// or is a day old and nothing runs or waits (§15.24, D148). The growth is
-	// counted from the conversation's first call: with the tools of a few MCP
-	// servers defined, that one is past 100k tokens already, and a limit on the
-	// whole context would replace the conversation after every turn.
+	// counted from the conversation's first call, whose size is the prompt's and
+	// the tools' and says nothing of how much was talked since.
 	backGrowTokens = 60_000
 	backSizeIdle   = time.Minute
 	backSizeGap    = 15 * time.Minute
@@ -197,7 +196,8 @@ type Turns interface {
 	// SubmitPlanner runs text and images (nil for none) from src as a turn
 	// on key, spawning it with opts; said (nil for none) is the user's own
 	// words in it, recorded with the request; done (nil for none) gets the
-	// reply, or the error the turn ended with. queued is text waiting behind
+	// reply, or the error the turn ended with, the CLI's text of it as the
+	// reply when an API error ended it. queued is text waiting behind
 	// a turn already running.
 	SubmitPlanner(key string, src Source, said *Words, text string, images []clievent.Attachment, opts sessionview.AgentOpts, done func(reply string, err error)) (queued bool, err error)
 	// PlannerTurnSources is the sources of key's requests in flight,
@@ -1384,15 +1384,17 @@ func (a *Agent) askHandoff(ctx context.Context) (text string, res handoffResult)
 	case r := <-ch:
 		text := strings.TrimSpace(r.text)
 		switch {
-		case r.err != nil:
-			slog.Warn("planner: handoff turn failed", "err", r.err)
-		case text == "":
-			slog.Warn("planner: handoff turn answered with no summary")
+		// Before the error: a turn an API error ended carries both, and which
+		// one it was decides what becomes of the conversation.
 		case apierr.IsEnvelope(text):
 			if kind, _ := apierr.ClassifyError(text); kind == apierr.KindContextLength {
 				return "", handoffBroken
 			}
 			return "", handoffUnreachable
+		case r.err != nil:
+			slog.Warn("planner: handoff turn failed", "err", r.err)
+		case text == "":
+			slog.Warn("planner: handoff turn answered with no summary")
 		default:
 			return textutil.TruncateRunes(text, handoffMaxRunes), handoffWritten
 		}

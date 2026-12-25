@@ -489,7 +489,7 @@ func (p *Patrol) Reported(ref, task, state string, prs []string) {
 			r.Ready = p.cfg.Now()
 		}
 		r.State, r.PR, r.Pending = StatePR, link, false
-		text := clip(fmt.Sprintf("已备好 PR #%d：%s", n, r.Title), front.ItemRunes)
+		text := readyText(n, r.Title)
 		if r.Item != "" {
 			// One the user struck, or closed since, stays closed.
 			if _, err := p.cfg.Items.EditItem(r.Item, &text, nil, nil); err != nil {
@@ -505,6 +505,11 @@ func (p *Patrol) Reported(ref, task, state string, prs []string) {
 		r.Item = it.ID
 		return true
 	})
+}
+
+// readyText is the open item of a finding whose pull request n waits.
+func readyText(n int, title string) string {
+	return clip(fmt.Sprintf("已备好 PR #%d：%s", n, title), front.ItemRunes)
 }
 
 // Pass records that the Planner let the finding ref names be (action.Patrol):

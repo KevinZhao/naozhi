@@ -2,6 +2,7 @@ package patrol
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -176,16 +177,70 @@ func TestHandedLostToRestart(t *testing.T) {
 	}
 }
 
+// fillLedger files open items until the ledger takes no more.
+func (d *deepEnv) fillLedger() {
+	d.t.Helper()
+	for i := 0; ; i++ {
+		_, _, err := d.items.AddItem(front.Item{Text: "占位", Source: fmt.Sprintf("x:%d", i), From: front.FromUser})
+		if errors.Is(err, front.ErrItemsFull) {
+			return
+		}
+		if err != nil {
+			d.t.Fatalf("filling the ledger at %d: %v", i, err)
+		}
+	}
+}
+
+// TestLedgerFullFiledLater: findings that came to be open items while the
+// ledger was full — a task that ended without a fix, a pull request ready —
+// are filed once it has room; one the user struck stays struck.
+func TestLedgerFullFiledLater(t *testing.T) {
+	d := handedOver(t, "bug-task", "bug-pr", "bug-struck")
+	d.over(nil)
+	struck := d.filed("bug-struck")[0]
+	if _, err := d.items.CloseItem(struck, front.ByUser); err != nil {
+		t.Fatal(err)
+	}
+	d.atWork["task:t1"], d.atWork["task:t2"] = true, true
+	d.p.Dispatched(ref("bug-task"), "task:t1")
+	d.p.Dispatched(ref("bug-pr"), "task:t2")
+	d.fillLedger()
+	d.p.Reported(ref("bug-pr"), "task:t2", "done", []string{"https://github.com/owner/gateway/pull/31"})
+	delete(d.atWork, "task:t1")
+	d.later(time.Hour)
+	ofPatrol := func() string {
+		var out []string
+		for _, it := range d.items.Items() {
+			if it.From == front.FromPatrol && strings.HasPrefix(it.Source, "patrol:") {
+				out = append(out, it.Source+" "+it.Text)
+			}
+		}
+		slices.Sort(out)
+		return strings.Join(out, "\n")
+	}
+	if got := ofPatrol(); got != "" {
+		t.Fatalf("filed in a full ledger: %s", got)
+	}
+	for _, it := range d.items.Items()[:5] {
+		if _, err := d.items.CloseItem(it.ID, front.ByUser); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.later(time.Hour)
+	pr, _ := d.p.Finding(ref("bug-pr"))
+	task, _ := d.p.Finding(ref("bug-task"))
+	want := ItemSource(ref("bug-pr")) + " " + readyText(31, pr.Title) + "\n" + ItemSource(ref("bug-task")) + " " + task.Title
+	if got := ofPatrol(); got != want {
+		t.Errorf("once the ledger has room:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 // TestHandedFilingFails: the ledger full, a finding the Planner left stays
 // told and is filed at a later round, not dropped and not sent again.
 func TestHandedFilingFails(t *testing.T) {
 	d := handedOver(t, "bug-left")
 	d.over(nil)
-	for i := range front.MaxOpenItems {
-		if _, _, err := d.items.AddItem(front.Item{Text: "占位", Source: "x:" + string(rune('a'+i%26)) + string(rune('a'+i/26)), From: front.FromUser}); err != nil {
-			t.Fatalf("filling the ledger at %d: %v", i, err)
-		}
-	}
+	d.fillLedger()
 	d.later(time.Hour)
 	if got := states(d.state(wsA)); got != "bug-left=told" || len(d.blocks()) != 1 {
 		t.Fatalf("with the ledger full: %s, %d blocks", got, len(d.blocks()))

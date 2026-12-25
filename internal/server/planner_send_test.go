@@ -83,6 +83,23 @@ func TestPlannerTurnSources(t *testing.T) {
 	}
 }
 
+// TestPlannerTurnEndedOnAPIError: a turn the CLI ended on an API error is a
+// failed one to whoever submitted it — findings and snapshots go again — with
+// the error's text, by which a handoff tells what went wrong.
+func TestPlannerTurnEndedOnAPIError(t *testing.T) {
+	const text = "API Error: Can't reach the API server"
+	for _, isError := range []bool{true, false} {
+		var reply string
+		var got error
+		o := &plannerOrigin{key: sessionkey.PlannerBgKey, turns: &(&sendEngine{}).plannerTurns, notify: nopNotifier{},
+			done: func(r string, err error) { reply, got = r, err }}
+		o.Finish(context.Background(), turn.Outcome{Stage: turn.StageDone, Result: &clievent.SendResult{Text: text, IsError: isError}})
+		if reply != text || (got != nil) != isError {
+			t.Errorf("IsError %v: done(%q, %v)", isError, reply, got)
+		}
+	}
+}
+
 // TestPlannerTurnsCarriedOver: a request in flight when the engine shut
 // down stays on disk, and the next run counts it until a result answers it.
 // A watched session's turn end is carried by its own source, so the turn a

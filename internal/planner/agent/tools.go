@@ -19,7 +19,10 @@ import (
 // cross-session channel. Bash for gh's reads (ghRead) and the MCP servers'
 // read tools come on top (scope, docs/rfc/planner.md D129). The front has
 // what any session has (frontScope, D149).
-var Tools = []string{"Read", "Grep", "Glob", "ListAgents", "SendMessage"}
+//
+// ToolSearch is what lets the CLI defer the MCP tools' definitions: without it
+// every one of the servers' tools is defined in each call, some 100k tokens.
+var Tools = []string{"Read", "Grep", "Glob", "ListAgents", "SendMessage", "ToolSearch"}
 
 // The servers the back Planner reads the web and the internal pages through,
 // by their names in cli.mcp_config.
