@@ -726,6 +726,14 @@ import { sid } from './session_ident.js';
     nzBus.dispatchEvent(new CustomEvent('agent:view', { detail: { taskID: state.activeTaskID } }));
   }
 
+  // A fresh socket carries no agent subscription either. The tailer replays
+  // from the start, which pollCursor drops what is shown of; with none yet the
+  // first page is still out and subscribes when it lands. An agent that is
+  // over, or one followed by HTTP poll, needs none.
+  wsm.onReady(function () {
+    var over = state.activeStatus && state.activeStatus !== 'spawned' && state.activeStatus !== 'running';
+    if (state.activeTaskID && state.pollCursor && !state.pollTimer && !over) subscribeCurrent(state.activeTaskID);
+  });
   wsm.on(NZ_CONTRACT.WS.agent_event, (msg) => onAgentEvent(msg));
   wsm.on(NZ_CONTRACT.WS.agent_meta, (msg) => onAgentMeta(msg));
   wsm.on(NZ_CONTRACT.WS.agent_done, (msg) => onAgentDone(msg));

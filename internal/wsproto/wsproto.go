@@ -191,6 +191,10 @@ type SendError struct {
 	Key   string  `json:"key,omitempty"`
 	Error string  `json:"error,omitempty"`
 	Node  string  `json:"node,omitempty"`
+	// SendID is the failed request's send_id: the tab that made it finds its
+	// text and bubble by it, every other tab ignores the frame. Empty for a
+	// request that named none.
+	SendID string `json:"send_id,omitempty"`
 	// Status "unknown" with TurnID: a remote send's answer was lost, and the
 	// retry must reuse TurnID (as send_ack "unknown").
 	Status string `json:"status,omitempty"`

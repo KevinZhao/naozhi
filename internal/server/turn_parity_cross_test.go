@@ -257,7 +257,7 @@ func TestTurnParity21_Cross_OutcomeOrderAroundStateBroadcast(t *testing.T) {
 	})
 }
 
-// Row 22 flipped in D: HTTP sends on a key share one receiver, so a failed
+// Row 22 flipped in D: HTTP sends without a send_id on a key share one receiver, so a failed
 // turn is one send_error per subscriber however many HTTP sends it carried;
 // informational outcomes are not broadcast.
 func TestTurnParity22_Cross_HTTPFailureBroadcastOncePerTurn(t *testing.T) {

@@ -280,8 +280,8 @@ export const perSession = {
   midTurnSent: new Set(),
   // httpSendPending: sids this tab has an HTTP send in flight for (added before
   // the request leaves, cleared on sync rejection / send_error / the key's next
-  // ready|dead state). onSendError gates on it so a send_error fanned out to
-  // every subscriber of the key is acted on only by the tab that sent — and,
+  // ready|dead state). onSendError gates on it so a send_error that
+  // names no send_id is acted on only by a tab that sent on the key — and,
   // unlike sessionLastSent (which carries interrupt re-fill semantics and is
   // only set when there is text), it also covers image-only sends, the main
   // HTTP-send case.

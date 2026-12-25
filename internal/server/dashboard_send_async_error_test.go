@@ -100,13 +100,13 @@ func TestBroadcastSendError_Scoping(t *testing.T) {
 	other, otherOut := newCapturedClient(t, hub)
 	registerSub(hub, other, "feishu:p2p:bob")
 
-	hub.bcast.broadcastSendError("", "x")
-	hub.bcast.broadcastSendError("feishu:p2p:alice", "")
+	hub.bcast.broadcastSendError("", "", "x")
+	hub.bcast.broadcastSendError("feishu:p2p:alice", "", "")
 	if _, ok := recvMsg(t, subOut); ok {
 		t.Fatal("empty key/error must emit nothing")
 	}
 
-	hub.bcast.broadcastSendError("feishu:p2p:alice", "会话启动失败")
+	hub.bcast.broadcastSendError("feishu:p2p:alice", "", "会话启动失败")
 	msg, ok := recvMsg(t, subOut)
 	if !ok {
 		t.Fatal("subscriber received no frame")
@@ -119,8 +119,8 @@ func TestBroadcastSendError_Scoping(t *testing.T) {
 	}
 }
 
-// TestHTTPOrigin_SkipsInformationalErrors pins the M1 rule: the HTTP origin
-// fans a failed turn out to EVERY subscriber of the key, so outcomes the user
+// TestHTTPOrigin_SkipsInformationalErrors pins the M1 rule: an HTTP origin
+// without a send_id fans a failed turn out to EVERY subscriber of the key, so outcomes the user
 // already knows about (ErrSessionReset / ErrReconnectedUnknown —
 // session_state corrects the UI) must not become a
 // send_error that would tear down a second tab's own optimistic state. The WS
@@ -133,7 +133,7 @@ func TestHTTPOrigin_SkipsInformationalErrors(t *testing.T) {
 	sub, subOut := newCapturedClient(t, hub)
 	registerSub(hub, sub, key)
 
-	d := hub.engine.httpOrigin(key).Begin(context.Background(), turn.TurnInfo{Role: turn.RoleHead})
+	d := hub.engine.httpOrigin(key, "").Begin(context.Background(), turn.TurnInfo{Role: turn.RoleHead})
 	for _, e := range []error{
 		fmt.Errorf("passthrough: %w", clierr.ErrSessionReset), // wrapped — errors.Is, not ==
 		clierr.ErrReconnectedUnknown,

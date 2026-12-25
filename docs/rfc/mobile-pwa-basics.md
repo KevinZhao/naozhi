@@ -72,7 +72,7 @@
   - `wsm.wake()`（回前台、`online`、bfcache 的 `pageshow`、“重连”按钮）：已连接则 `check(4s)`；在等退避则清零退避并立即拨号；拨号已超过 3 秒则换一次，否则不打扰；
   - 鉴权限流窗口（`_authBlockUntil`）内 `wake` 不拨号，原定时器会在期限到时拨。
 - 转入后台走 `rest()`：停掉 ping、取消检查，回前台由 `wake` 重新开始；拨号的期限保留。此时若有发送在等结论，就先弃用这个没验证过的 socket，让它改走 HTTP——直接放行会把消息写进死连接。
-- `wsm.settled()`：回前台的检查未决时返回一个 promise，平时立即 resolve。检查的**每一种结局**都让它 resolve：收到帧、弃用、socket 关闭、`disconnect()`、转入后台取消。发送与中断先等它，再按 `isConnected()` 选 WS 或现有的 HTTP 路径。不在未决期间直接改走 HTTP：连接其实是活的时，用户回显可能先于 POST 响应到达，留下去不掉的重复气泡。
+- `wsm.settled()`：回前台的检查未决时返回一个 promise，平时立即 resolve。检查的**每一种结局**都让它 resolve：收到帧、弃用、socket 关闭、`disconnect()`、转入后台取消。发送与中断先等它，再按 `isConnected()` 选 WS 或现有的 HTTP 路径。不在未决期间直接改走 HTTP：连接其实是活的时，WS 有逐条的 `send_ack`，HTTP 没有。
 - 会话发送的 HTTP POST 限时 30 秒。超时不当作失败：文字放回输入框，新会话选过的目录、后端也放回，提示“没有等到回应，可能已经发出，请先看对话再发”。
 - 重连后的补拉用现有机制：`sessionStream` 从 `lastEventTimeWs` 续订，其余模块各有 `onReady`。
 
@@ -98,6 +98,7 @@
 - 发送时历史还没到（`after` 未知），相同的文字可能是更早的一条，只提示“可能已送达”。
 - 不自动重发。远程会话同样以数据保存、重画，按钮换成“重试”（节点按 `send_id` 去重，可安全重试）。
 - 另一个标签页接手并发出或改过的文字，本页放手；它没接手过的保留。
+- 走 HTTP 的发送（带附件的，或连接不在时的）同样在 POST 之前画气泡、登记文字并清空输入框；应答之前就到的回显或失败都按 `send_id` 找到它，应答不再补画气泡。202 之后才失败的（进程起不来、被挤出队列、节点没收下），服务端以 `send_error` 帧带上 `send_id` 发给所有已登录的标签页，只有发出它的那个处理：文字放回发送时的会话，只移除这一条气泡。附件不放回：服务端随请求取走了上传，旧 `file_id` 不能再用，提示里写明“附件需重新添加”。用户自己 `/new`、`/clear` 清掉的排队消息不提示（与 WS 发送一致）。没有连接时收不到这个帧，202 之后仍标“未确认送达”，到日志里出现为止，但不进草稿。旧节点的帧不带 `send_id`，只移除最早的一条气泡。
 - 已知不足：`/new`、`/clear` 送达而确认丢失时没有回显可核对，气泡要手动放回才消失。
 - 草稿的 `texts()` 带上 `unacked` 的文字并标 `maybe`；同一会话另有草稿时接在它前面。
 
@@ -113,7 +114,7 @@
 | B1 | e2e `mobile_viewport.test.js`：合成触摸事件（WebKit 也能跑）以 `touchcancel` 结束、第二根手指按下、手指下的元素被重绘换掉，页面都回到原位；正常右滑仍返回；`visualViewport` 缩小、上移时弹窗、面板与 Planner 面板都留在可视区内；键盘弹起时输入行贴底不超过 12px |
 | B2 | `ws-manager.test.mjs`（假时钟）：收到任意帧不换连接；第一个 ping 被丢、第二个有回应不换；超时换连接且旧 socket 的迟到事件无效；定时器迟到先复查；CONNECTING / AUTH 卡住按退避重拨；`wake` 跳过退避、换掉旧拨号、限流窗口内不拨号；后台取消检查。e2e `ws_wake.test.js`：mock 默认回 pong（可关），不回时切回后换连接并续订；未决期间的发送等到结论且只发一次；未决期间转后台再回来，输入框仍能发送；未决期间中断走活着的路径；POST 超时放回文字 |
 | B3 | `draft-store.test.mjs`：合并写、过期、上限、删除。e2e `resume_state.test.js`：reload 后回到会话且草稿在；发送后不复活；POST 未返回时 reload，草稿带提示；未发过消息的新会话可恢复；远程会话晚到仍恢复；碰过屏幕就不跳；返回键回列表；深链优先；桌面不恢复会话但恢复草稿；Planner 草稿（含输入框里的）；存储不可用时不自动更新；用节点选择器新建会话（以及取消）后，原会话的草稿与附件仍在原会话 |
-| B5 | `unacked-sends.test.mjs`：归一、合并、截断、同文两条。e2e `unconfirmed_send.test.js`：连接在 ack 前断开，气泡被标出；再发 V 并回显后 U 仍在；历史里有 U 则消失；整页重绘与切换会话后重画；放回输入框；reload 后以 `maybe` 恢复；超长消息、`/urgent`、手机时钟偏快、前缀相同的两条短消息都核对正确；切走后收到 `error`，文字进草稿 |
+| B5 | `unacked-sends.test.mjs`：归一、合并、截断、同文两条。e2e `unconfirmed_send.test.js`：连接在 ack 前断开，气泡被标出；再发 V 并回显后 U 仍在；历史里有 U 则消失；整页重绘与切换会话后重画；放回输入框；reload 后以 `maybe` 恢复；超长消息、`/urgent`、手机时钟偏快、前缀相同的两条短消息都核对正确；切走后收到 `error`，文字进草稿。e2e `http_send.test.js`：HTTP 发送在 202 之后失败、切走后失败、失败或回显先于应答、没有连接 |
 | B4 | e2e `mobile_enter.test.js`：四个输入框手机换行、Cmd+Enter 发、多行文字送达；桌面用例沿用 `ime_enter.test.js`。`planner_chat` / `planner_images` 里在手机上按 Enter 发送的步骤改为点发送按钮 |
 
 新 e2e 除 CI 的 Chromium 外，本地再用 Playwright 容器里的 WebKit（iPhone 配置）跑一遍；CI 不加 WebKit。
@@ -130,7 +131,7 @@
 换连接时 `console.warn('ws: no frame in Nms, redialing')`，状态走现有 `#conn-status`。服务端不加指标。
 
 ## 8. 兼容与发布
-无接口、协议、配置或服务端磁盘格式改动。`ping` / `pong` 是现有帧。无开关，随下一个版本整体发布。
+无接口、配置或服务端磁盘格式改动；`send_error` 帧多一个可省略的 `send_id`。`ping` / `pong` 是现有帧。无开关，随下一个版本整体发布。
 
 ## 9. 后续
 第二批（另立 RFC）：Web Push + 角标、按设备的长期登录。第三批：会话页与底栏的版面。

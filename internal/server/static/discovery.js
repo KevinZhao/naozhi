@@ -132,7 +132,7 @@ async function previewDiscovered(sessionId, cwd, pid, procStartTime, node, typeL
   // nulling it would strand the user on an empty list until their next
   // refresh.
   selection.key = null;
-  if (sessionStream.subscribedKey) sessionStream.unsubscribe();
+  sessionStream.unsubscribe();
   if (timers.events) { clearInterval(timers.events); timers.events = null; }
   mobileEnterChat();
 

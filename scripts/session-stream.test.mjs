@@ -47,11 +47,38 @@ test('a subscribe with a cursor resumes after it, and names a remote node', () =
   assert.equal(sessionStream._pendingSubscribeNode, 'n1');
 });
 
-test('unsubscribe tells the server, then clears the subscription, the pending subscribe and the cursor', () => {
+test('unsubscribe tells the server of the subscription and of the subscribe in flight, then clears both and the cursor', () => {
   Object.assign(sessionStream, { subscribedKey: 'k3', subscribedNode: 'n2', _pendingSubscribeKey: 'k4', _pendingSubscribeNode: 'local', lastEventTimeWs: 99 });
   sessionStream.unsubscribe();
-  assert.deepEqual(conn.sent, [{ type: 'unsubscribe', key: 'k3', node: 'n2' }]);
+  assert.deepEqual(conn.sent, [{ type: 'unsubscribe', key: 'k3', node: 'n2' }, { type: 'unsubscribe', key: 'k4' }]);
   assert.deepEqual([sessionStream.subscribedKey, sessionStream.subscribedNode, sessionStream._pendingSubscribeKey, sessionStream._pendingSubscribeNode, sessionStream.lastEventTimeWs], [null, null, null, null, 0]);
+});
+
+test('unsubscribe names a session being resubscribed once', () => {
+  Object.assign(sessionStream, { subscribedKey: 'k3', subscribedNode: 'n2', _pendingSubscribeKey: 'k3', _pendingSubscribeNode: 'n2' });
+  sessionStream.unsubscribe();
+  assert.deepEqual(conn.sent, [{ type: 'unsubscribe', key: 'k3', node: 'n2' }]);
+});
+
+const booked = () => [sessionStream.subscribedKey, sessionStream.subscribedNode, sessionStream._pendingSubscribeKey];
+
+test('a subscribed frame is booked for the subscribe it answers, by key and node', () => {
+  Object.assign(selection, { key: 'kC', node: 'n1' });
+  sessionStream.subscribe('kC', 'n1');
+  sessionStream.onSubscribed({ key: 'kB' });
+  sessionStream.onSubscribed({ key: 'kC' }); // the same key on this host
+  assert.deepEqual(booked(), [null, null, 'kC']);
+  sessionStream.onSubscribed({ key: 'kC', node: 'n1', reason: 'suspended' });
+  assert.deepEqual(booked(), ['kC', 'n1', null]);
+  assert.equal(sessionStream._subscriptionSuspended, true);
+});
+
+test('with no subscribe in flight, only the open session\'s frame is booked, under the node it names', () => {
+  Object.assign(selection, { key: 'kC', node: 'n1' });
+  sessionStream.onSubscribed({ key: 'kB', node: 'n1' });
+  assert.deepEqual(booked(), [null, null, null]);
+  sessionStream.onSubscribed({ key: 'kC', node: 'n1' });
+  assert.deepEqual(booked(), ['kC', 'n1', null]);
 });
 
 test('unsubscribe with nothing subscribed sends nothing', () => {

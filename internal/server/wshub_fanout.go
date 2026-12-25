@@ -7,15 +7,21 @@ import (
 	"github.com/naozhi/naozhi/internal/wsproto"
 )
 
-// broadcastSendError pushes a `send_error` frame to every dashboard subscribed
-// to key. The HTTP send path (which every file-bearing send takes) has no
-// per-connection back-channel like the WS send_ack, so its asynchronous
-// failures are reported over this subscriber-scoped frame instead (#2418).
+// broadcastSendError pushes a `send_error` frame about a send on key. The HTTP
+// send path (which every file-bearing send takes) has no per-connection
+// back-channel like the WS send_ack, so its asynchronous failures are reported
+// over this frame instead (#2418). With a sendID it goes to every
+// authenticated tab, as only the one that made that send acts on it and may
+// have moved to another session since; without one, to key's subscribers.
 //
 // errMsg must be the localised label from asyncErrorMessage — never the raw
 // error, which can embed workspace paths or session keys.
-func (b *wsBroadcaster) broadcastSendError(key, errMsg string) {
+func (b *wsBroadcaster) broadcastSendError(key, sendID, errMsg string) {
 	if key == "" || errMsg == "" {
+		return
+	}
+	if sendID != "" {
+		b.marshalBroadcastAuth(wsproto.NewSendError(wsproto.SendError{Key: key, SendID: sendID, Error: errMsg}))
 		return
 	}
 	b.fanOutToSubscribers(key, func() any {

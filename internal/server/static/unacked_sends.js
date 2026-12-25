@@ -1,4 +1,4 @@
-// unacked_sends.js — text sent over the socket and not yet acknowledged
+// unacked_sends.js — text sent and not yet acknowledged
 // (docs/rfc/mobile-pwa-basics.md B5). A frame written into a socket whose
 // network is gone leaves no trace, and its text already left the box: until
 // the ack comes the text is held here, as data, so a repaint or a session
@@ -18,17 +18,17 @@ const SEGMENT = /\n\[\d\d:\d\d\] /;
 // no echo), oldest dropped first.
 const MAX_ACKED = 64;
 
-// sends: send id -> {id, s, text, after, lost, maybe, acked}, oldest first. s
-// is the session's sid; after the server time of the last event the page had
+// sends: send id -> {id, s, text, files, after, lost, maybe, acked}, oldest
+// first. s is the session's sid; files says attachments went with it; after the server time of the last event the page had
 // by then, never the phone's clock, null when it had not seen the history yet;
 // maybe: the log cannot tell. An acked one is kept as the turn can still be
 // refused (no process to spawn): not at risk, so not among heldSends.
 const sends = new Map();
 
 // holdSend holds a send; one sent again keeps its place and its time.
-export function holdSend(id, s, text, after) {
+export function holdSend(id, s, text, after, files) {
   const was = sends.get(id);
-  sends.set(id, { id, s, text, after: was ? was.after : after, lost: false, maybe: false, acked: false });
+  sends.set(id, { id, s, text, files: !!files, after: was ? was.after : after, lost: false, maybe: false, acked: false });
 }
 
 // settleHeld forgets send id and returns it, undefined when not held.
@@ -38,13 +38,14 @@ export function settleHeld(id) {
   return d;
 }
 
-// ackHeld notes send id's ack and returns it, undefined when not held.
-export function ackHeld(id) {
+// ackHeld notes send id's ack and returns it, undefined when not held. deaf:
+// there is no socket to hear a refusal by, so it stays lost until logged.
+export function ackHeld(id, deaf = false) {
   const d = sends.get(id);
   if (!d) return d;
   // The log shows its text already.
   if (d.maybe) { sends.delete(id); return d; }
-  Object.assign(d, { acked: true, lost: false });
+  Object.assign(d, { acked: true, lost: deaf });
   const acked = [...sends.values()].filter((o) => o.acked);
   if (acked.length > MAX_ACKED) sends.delete(acked[0].id);
   return d;

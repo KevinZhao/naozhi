@@ -64,7 +64,7 @@ type sendNotifier interface {
 	BroadcastSessionReady(key string)
 	BroadcastSessionsUpdate()
 	broadcastState(key, state, deathReason string)
-	broadcastSendError(key, msg string)
+	broadcastSendError(key, sendID, msg string)
 	broadcastRemoteSendError(f wsproto.SendError)
 }
 

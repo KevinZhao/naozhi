@@ -1164,9 +1164,9 @@ function paintSessionCardState(msg, msgNode, sKey) {
 function resubscribeOnRunning(msg, msgNode, wasDead) {
   if (msg.key === selection.key && msgNode === selection.node && msg.state === 'running') {
     const needSub = (
-      (sessionStream.subscribedKey !== msg.key && sessionStream._pendingSubscribeKey !== msg.key) || // case 1: not subscribed and no pending subscribe
+      !sessionStream.covers(msg.key, msgNode) ||                    // case 1: not subscribed and no pending subscribe
       (wasDead && !msg.reason) ||                                   // case 2
-      (sessionStream.subscribedKey === msg.key && sessionStream._subscriptionSuspended) // case 3
+      (sessionStream.isSubscribed(msg.key, msgNode) && sessionStream._subscriptionSuspended) // case 3
     );
     if (needSub) {
       sessionStream.lastEventTimeWs = 0;
@@ -1178,22 +1178,11 @@ function resubscribeOnRunning(msg, msgNode, wasDead) {
 /* ===== Session frames: subscription acks, errors, state pushes, list updates ===== */
 
 wsm.on(NZ_CONTRACT.WS.subscribed, (msg) => {
-  // Server confirmed subscription — apply authoritative state
-  sessionStream.subscribedKey = sessionStream._pendingSubscribeKey || msg.key;
-  // 非 pending 时以帧自带的 node 为准，不退到 'local'：relay 重建远端订阅
-  // (remoteDropped) 或 reconnect 后，远端 subscribed 经 relay 扇出给该 key
-  // 下所有 tab（relay 每帧注入 node，reverseconn 也带 Node）。非 pending 的
-  // tab 若被改写成 'local'，之后 subscription_timeout 处理要求 node 匹配就
-  // 不再清簿记 → 不重订阅，原 bug 复现。
-  sessionStream.subscribedNode = sessionStream._pendingSubscribeNode || msg.node || 'local';
-  sessionStream._pendingSubscribeKey = null;
-  sessionStream._pendingSubscribeNode = null;
-  // Track whether the server started an eventPushLoop for this subscription.
-  // "suspended" means the session had no process — no live events will arrive
-  // until the process starts, at which point onSessionState triggers re-subscribe.
-  sessionStream._subscriptionSuspended = (msg.reason === 'suspended');
-  if (msg.state && msg.key === selection.key && sessionStream.subscribedNode === selection.node) {
-    const subSKey = sid(msg.key, sessionStream.subscribedNode);
+  sessionStream.onSubscribed(msg);
+  // Apply the state it carries, which is authoritative.
+  const node = msg.node || 'local';
+  if (msg.state && msg.key === selection.key && node === selection.node) {
+    const subSKey = sid(msg.key, node);
     if (sessionList.sessionsData[subSKey]) {
       sessionList.statePushes.at.set(subSKey, ++sessionList.statePushes.n);
       sessionList.sessionsData[subSKey].state = msg.state;
@@ -1203,7 +1192,7 @@ wsm.on(NZ_CONTRACT.WS.subscribed, (msg) => {
 });
 // Server ack for an explicit unsubscribe (wshub_subscribe.go, three
 // emit sites incl. the relayed remote ack). sessionStream.unsubscribe() already
-// cleared subscribedKey/Node synchronously and a relayed ack may name
+// cleared the bookkeeping synchronously and a relayed ack may name
 // a key this tab no longer tracks — nothing to reconcile. Registered so
 // the frame is a documented no-op rather than an unhandled type.
 wsm.on(NZ_CONTRACT.WS.unsubscribed, () => {});

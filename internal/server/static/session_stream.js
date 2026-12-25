@@ -41,12 +41,41 @@ export const sessionStream = {
     wsm.send(msg);
   },
 
+  isSubscribed(key, node) { return !!key && this.subscribedKey === key && (this.subscribedNode || 'local') === (node || 'local'); },
+  isPending(key, node) { return !!key && this._pendingSubscribeKey === key && (this._pendingSubscribeNode || 'local') === (node || 'local'); },
+  // covers says whether key on node is subscribed or about to be.
+  covers(key, node) { return this.isSubscribed(key, node) || this.isPending(key, node); },
+
+  // onSubscribed books the server's subscribed frame when it answers the
+  // subscribe in flight: a quick switch leaves the answer for the session left
+  // still to come, and it must not pass for the one opened. With none in
+  // flight, one about the open session counts too: a remote node's is fanned
+  // out to every tab on the key as its link is rebuilt.
+  onSubscribed(msg) {
+    const node = msg.node || 'local';
+    const answer = this.isPending(msg.key, node);
+    if (!answer && (this._pendingSubscribeKey || msg.key !== selection.key || node !== selection.node)) return;
+    this.subscribedKey = msg.key;
+    this.subscribedNode = node;
+    this._pendingSubscribeKey = null;
+    this._pendingSubscribeNode = null;
+    // Track whether the server started an eventPushLoop for this subscription.
+    // "suspended" means the session had no process — no live events will arrive
+    // until the process starts, at which point onSessionState triggers re-subscribe.
+    this._subscriptionSuspended = (msg.reason === 'suspended');
+  },
+
+  // unsubscribe drops the subscription and the subscribe in flight, which the
+  // server has taken or will: left alone it would stream to this tab unseen.
   unsubscribe() {
-    if (this.subscribedKey) {
-      const msg = { type: NZ_CONTRACT.WS.unsubscribe, key: this.subscribedKey };
-      if (this.subscribedNode && this.subscribedNode !== 'local') msg.node = this.subscribedNode;
+    const drop = (key, node) => {
+      if (!key) return;
+      const msg = { type: NZ_CONTRACT.WS.unsubscribe, key };
+      if (node && node !== 'local') msg.node = node;
       wsm.send(msg);
-    }
+    };
+    drop(this.subscribedKey, this.subscribedNode);
+    if (!this.isSubscribed(this._pendingSubscribeKey, this._pendingSubscribeNode)) drop(this._pendingSubscribeKey, this._pendingSubscribeNode);
     this.reset();
     this.lastEventTimeWs = 0;
   },

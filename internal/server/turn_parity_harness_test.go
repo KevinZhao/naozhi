@@ -269,6 +269,7 @@ type parityFrame struct {
 	Key    string `json:"key"`
 	State  string `json:"state"`
 	Error  string `json:"error"`
+	SendID string `json:"send_id"`
 }
 
 // parityWS is an authenticated dashboard connection subscribed to parityKey.
@@ -504,7 +505,13 @@ func (h *parityHarness) ws() *parityWS {
 // returns the response status field.
 func (h *parityHarness) httpSend(t *testing.T, text string) string {
 	t.Helper()
-	body, _ := json.Marshal(map[string]string{"key": parityKey, "text": text})
+	return h.httpSendID(t, "", text)
+}
+
+// httpSendID is httpSend as the dashboard makes it, naming its send_id.
+func (h *parityHarness) httpSendID(t *testing.T, id, text string) string {
+	t.Helper()
+	body, _ := json.Marshal(map[string]string{"key": parityKey, "text": text, "send_id": id})
 	req := httptest.NewRequest(http.MethodPost, "/api/sessions/send", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()

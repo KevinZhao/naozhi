@@ -627,7 +627,7 @@ function openCronPanel() {
     main.innerHTML = mainEmptyHtml();
     wireQuickAskInput();
   }
-  if (sessionStream.subscribedKey) sessionStream.unsubscribe();
+  sessionStream.unsubscribe();
   if (timers.events) { clearInterval(timers.events); timers.events = null; }
   setActiveSessionCard(null);
   // NOTE: no mobileEnterChat() here. Cron is a standalone view, not a chat

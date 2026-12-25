@@ -75,9 +75,9 @@ func (e *sendEngine) relaySendOnce(ctx context.Context, p sendParams) (string, e
 	}
 }
 
-// relayOrigin is a relayed send. Like httpOrigin, one receiver speaks for
-// every relayed send on the key in the batch, and informational outcomes are
-// dropped. A failure goes into the session's EventLog: the primary's tabs
+// relayOrigin is a relayed send. As for HTTP sends that name no send_id, one
+// receiver speaks for every relayed send on the key in the batch, and
+// informational outcomes are dropped. A failure goes into the session's EventLog: the primary's tabs
 // follow this node's sessions through it, and so do this node's own. A turn
 // cut short by the node shutting down is not reported: the shim may carry
 // it through the restart, and a persisted "retry" would invite a resend.

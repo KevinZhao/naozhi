@@ -203,13 +203,23 @@ function composerSendBlocked() {
   return filesBlockSend();
 }
 
-// newSendID returns a fresh send ID ('s' + 32 hex). getRandomValues, not
-// randomUUID: the dashboard is also served over plain-HTTP LAN addresses,
-// where randomUUID does not exist.
-function newSendID() {
+// sentTo maps this tab's latest sends, by ID, to their session: an ack or a
+// send_error is about the session it was sent to, whichever is open by now,
+// and a send_error naming none of these is another tab's.
+const sentTo = new Map();
+const MAX_SENT_TO = 64;
+export const sendTarget = (id) => sentTo.get(id);
+
+// newSendID returns a fresh ID ('s' + 32 hex) for a send to key on node.
+// getRandomValues, not randomUUID: the dashboard is also served over
+// plain-HTTP LAN addresses, where randomUUID does not exist.
+function newSendID(key, node) {
   const b = new Uint8Array(16);
   crypto.getRandomValues(b);
-  return 's' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  const id = 's' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  sentTo.set(id, { key, node: node || 'local' });
+  if (sentTo.size > MAX_SENT_TO) sentTo.delete(sentTo.keys().next().value);
+  return id;
 }
 
 // sentRemoteFrames holds each remote send as a WS frame until its answer
@@ -232,6 +242,10 @@ export function settleSend(id, accepted) {
   if (!id) return;
   sentRemoteFrames.delete(id);
   release(accepted ? ackHeld(id) : settleHeld(id));
+  dropUnknownChip(id);
+}
+
+function dropUnknownChip(id) {
   const b = bubbleFor(id);
   b?.classList.remove('unconfirmed');
   b?.querySelector('.msg-unknown-chip')?.remove();
@@ -298,6 +312,7 @@ export function paintLost() {
 // another session is open, holds by now, unless it is there: an interrupt puts
 // it back too.
 function giveBack(d) {
+  if (!d.text) return;
   const input = d.s === shownSid() && document.getElementById('msg-input');
   const now = (input ? getMsgValue(input) : perSession.drafts[d.s]) || '';
   if (says(now, d.text)) return;
@@ -307,12 +322,20 @@ function giveBack(d) {
 }
 
 function takeBack(id) {
+  if (recallSend(id)?.files) showToast('附件没有放回，请重新添加', 'warning');
+  document.getElementById('msg-input')?.focus();
+}
+
+// recallSend drops send id's bubble, gives its text back and returns the send,
+// undefined when the log showed it or it came back already.
+function recallSend(id) {
   bubbleFor(id)?.remove();
+  sentRemoteFrames.delete(id);
   const d = settleHeld(id);
-  if (!d) return;
+  if (!d) return undefined;
   giveBack(d);
   release(d);
-  document.getElementById('msg-input')?.focus();
+  return d;
 }
 
 // A socket gone before the ack: what was sent over it is unconfirmed, and may
@@ -349,10 +372,11 @@ export function takeBubble(e) {
 }
 
 // markSendUnknown offers a retry of remote send id, whose answer was lost. An
-// HTTP fallback send made while the socket was down is held from here on.
+// HTTP fallback send was acknowledged by its 202, so it is held anew.
 export function markSendUnknown(id) {
   const frame = sentRemoteFrames.get(id);
   if (frame) hold(id, frame.key, frame.node, frame.text);
+  if (sentTo.has(id)) sentTo.get(id).unknown = true;
   loseHeld(id);
   paintLost();
   saveDrafts();
@@ -361,11 +385,11 @@ export function markSendUnknown(id) {
 // hold keeps the text of a frame just sent until its ack (unacked_sends.js).
 // With the history of a listed session still to come, the page cannot tell an
 // older message of the same text from this one.
-function hold(id, key, node, text) {
+function hold(id, key, node, text, files) {
   const s = sid(key, node);
   const seen = s === shownSid() ? Math.max(sessionStream.lastEventTimeWs, transcript.lastEventTime) : 0;
   const blind = s !== shownSid() || (sessionStream._initialSubscribe && !!sessionList.sessionsData[s]);
-  holdSend(id, s, text, seen || (blind ? null : 0));
+  holdSend(id, s, text, seen || (blind ? null : 0), files);
 }
 
 // retryUnknownSend sends id's frame again. The node answers a send_id it has
@@ -403,7 +427,7 @@ function trySendViaWS(text, fileIDs, input) {
   if (!wsm.isConnected() || fileIDs.length > 0) return false;
   // One ID names the frame (send_ack echoes it), its bubble and, as send_id,
   // the message across retries: a remote node runs it once per ID.
-  const id = newSendID();
+  const id = newSendID(selection.key, selection.node);
   const sendMsg = { type: 'send', key: selection.key, text: text, id: id, send_id: id };
   const remote = selection.node && selection.node !== 'local';
   if (remote) sendMsg.node = selection.node;
@@ -475,16 +499,14 @@ function buildSendPayload(text, fileIDs, sendId) {
   return Object.assign(payload, spawn);
 }
 
-// handleSendRejected runs the !r.ok branch: restores the composer and the
+// handleSendRejected runs the !r.ok branch: gives the text back, undoes the
 // optimistic-running flip, then surfaces 401/403 (auth modal) or the
 // generic API error. files_consumed means the server already
 // took the pre-uploaded attachments out of the uploadStore before rejecting
 // (post-TakeAll 4xx/5xx) — drop the now-dead ids and ask for a re-attach;
 // pre-TakeAll rejections never set the flag, so unsent attachments stay put.
-async function handleSendRejected(r, sentSid, text, target, sentFiles) {
-  perSession.httpSendPending.delete(sentSid); // rejected synchronously — no async frame will follow
-  refillComposer(target, text);
-  rollbackOptimisticRunning(target.key, target.node);
+async function handleSendRejected(r, target, sentFiles, sendId) {
+  undoHttpSend(target, sendId);
   // Some error paths still write text/plain; fall back to text() so we
   // always surface the real message instead of a generic "send failed".
   const raw = await r.text().catch(() => '');
@@ -505,33 +527,45 @@ async function handleSendRejected(r, sentSid, text, target, sentFiles) {
   showAPIError('发送消息', r.status, detail);
 }
 
-// finishHttpSend runs the 2xx branch: clears the composer, then rolls the
-// pre-send optimistic flip back on ack:"reset" (/clear, /new — no turn
-// spawned) and otherwise mirrors the WS path's optimistic bubble while WS
-// is live (the WS-down fallback keeps its legacy no-bubble behaviour).
-async function finishHttpSend(r, sentSid, text, target, sentFiles, sendId) {
-  // Record the sent text BEFORE awaiting the body (interrupt re-fill
-  // source; also a secondary onSendError gate).
-  if (text) perSession.lastSent[sentSid] = text;
-  let ackStatus = '';
-  try { const j = await r.json(); if (j && j.status) ackStatus = j.status; } catch (_) {}
+// undoHttpSend takes back what sendComposerTurn did ahead of the POST, for a
+// send that starts no turn.
+function undoHttpSend(target, sendId) {
+  const s = sid(target.key, target.node);
+  recallSend(sendId);
+  perSession.httpSendPending.delete(s);
+  rollbackOptimisticRunning(target.key, target.node);
+  delete perSession.lastSent[s];
+}
 
-  // The composer on screen is the target's only while it is still selected:
-  // a switch during the POST saved the unsent text as its draft and rebuilt
-  // the composer for another session.
-  const onScreen = isSelected(target);
-  if (onScreen) clearMsg(document.getElementById('msg-input'));
-  delete perSession.drafts[sentSid];
+// FILES_GONE ends the word on a send that failed after the server took its
+// uploads: their ids are dead, so only its text can come back.
+export const FILES_GONE = '；附件需重新添加';
+
+// finishHttpSend runs the 2xx branch. The turn can still be refused, told by a
+// send_error frame that may even come first; with no socket to bring one the
+// send stays unconfirmed until the log shows it.
+async function finishHttpSend(r, target, sentFiles, sendId) {
+  let status = '';
+  try { const j = await r.json(); if (j && j.status) status = j.status; } catch (_) {}
   dropSentFiles(sentFiles, target.key, target.node);
   // Confirmed send: the pending maps were consumed in buildSendPayload;
   // rewrite the durable blob without this key, same as the WS path.
   persistPending();
-  if (ackStatus === 'reset') {
-    rollbackOptimisticRunning(target.key, target.node);
-    delete perSession.lastSent[sentSid]; // no turn ran, nothing to re-fill on interrupt
-    perSession.httpSendPending.delete(sentSid);
-  } else if (onScreen && wsm.isConnected()) {
-    renderOptimisticUserMsg(text, sendId);
+  if (status === 'busy') {
+    undoHttpSend(target, sendId);
+    showToast('会话正忙，消息未送达，请稍后重试' + (sentFiles.length ? FILES_GONE : ''), 'error');
+    return;
+  }
+  if (status === 'reset') {
+    // Consumed: no turn, no echo, and nothing to give back.
+    settleSend(sendId);
+    undoHttpSend(target, sendId);
+  } else if (!sendTarget(sendId)?.unknown) {
+    // A remote send keeps its frame: its answer may still be "unknown", or
+    // was, ahead of this one.
+    release(ackHeld(sendId, !wsm.isConnected()));
+    dropUnknownChip(sendId);
+    paintLost();
   }
   armFallbackEventPoll();
 }
@@ -595,7 +629,7 @@ async function sendComposerTurn(targetKey, targetNode) {
   // session switch while the POST is out, so everything after the await acts
   // on the target, never on the live selection.
   const target = { key: targetKey, node: targetNode };
-  const sendId = newSendID();
+  const sendId = newSendID(targetKey, targetNode);
   const ctrl = new AbortController();
   const deadline = setTimeout(() => ctrl.abort(), SEND_TIMEOUT_MS);
   try {
@@ -606,20 +640,26 @@ async function sendComposerTurn(targetKey, targetNode) {
     // image-only alike): a send_error for this turn can arrive over the WS
     // any time after the server has the request.
     perSession.httpSendPending.add(sentSid);
-    noteMaybe('chat', sentSid, text);
-    const r = await fetch(NZ_CONTRACT.API.sessions_send, {method:'POST', headers, body: JSON.stringify(payload), signal: ctrl.signal});
+    // Before it leaves as well, as over the socket: the echo and a send_error
+    // can both beat the answer, and each needs the bubble and the held text.
+    hold(sendId, targetKey, targetNode, text, sentFiles.length > 0);
+    renderOptimisticUserMsg(text, sendId);
+    if (input) clearMsg(input);
+    delete perSession.drafts[sentSid];
     takeMaybe('chat', sentSid);
+    if (text) perSession.lastSent[sentSid] = text;
+    const r = await fetch(NZ_CONTRACT.API.sessions_send, {method:'POST', headers, body: JSON.stringify(payload), signal: ctrl.signal});
     if (!r.ok) {
       restoreSpawnFields(targetKey, sendId);
-      await handleSendRejected(r, sentSid, text, target, sentFiles);
+      await handleSendRejected(r, target, sentFiles, sendId);
       return;
     }
-    await finishHttpSend(r, sentSid, text, target, sentFiles, sendId);
+    await finishHttpSend(r, target, sentFiles, sendId);
   } catch (e) {
-    perSession.httpSendPending.delete(sentSid);
     restoreSpawnFields(targetKey, sendId);
-    refillComposer(target, text);
-    rollbackOptimisticRunning(targetKey, targetNode);
+    undoHttpSend(target, sendId);
+    // It may have got through; a page going away aborts it here too.
+    noteMaybe('chat', sentSid, text);
     if (ctrl.signal.aborted) showToast('没有等到回应，消息可能已经发出，请先看对话再发', 'warning', 8000);
     else showNetworkError('发送消息', e);
   } finally {
@@ -627,42 +667,25 @@ async function sendComposerTurn(targetKey, targetNode) {
   }
 }
 
-function isSelected(target) {
-  return selection.key === target.key && selection.node === target.node;
-}
-
-// refillComposer puts text a send did not deliver back for the user: into the
-// composer when the target is still on screen and the composer is empty (never
-// over what was typed since), else into the target's draft unless it has one.
-function refillComposer(target, text) {
-  if (!text) return;
-  if (isSelected(target)) {
-    const input = document.getElementById('msg-input');
-    if (input && !getMsgValue(input)) setMsgValue(input, text);
-    return;
-  }
-  const s = sid(target.key, target.node);
-  if (!perSession.drafts[s]) perSession.drafts[s] = text;
-}
-
-// refillUnsent gives back the text of WS send id when the server turned it away
-// (send_ack busy / error, even after an accepted). The log of a session not on
+// refillUnsent gives back the text of send id when the server turned it away
+// (send_ack busy / error, even after an accepted, or send_error), and returns
+// the send if the log had not shown it. The log of a session not on
 // screen may show it all the same, so there it comes back with the warning.
 export function refillUnsent(id) {
   const d = settleHeld(id);
-  if (!d) return;
+  if (!d) return undefined;
   release(d);
   giveBack(d);
   if (d.acked && d.s !== shownSid()) noteMaybe('chat', d.s, d.text);
   saveDrafts();
+  return d;
 }
 
 // renderOptimisticUserMsg appends the just-sent text as an optimistic user
-// bubble; the server's real "user" event (onHistory/onEvent) removes the
-// `.optimistic-msg`, which is why both callers (WS sends, HTTP sends while WS
-// is live) need a live subscription. No-op without text (an image-only send's
-// thumbnails come with the real event). `sendId` (WS path) lets a busy/error
-// send_ack roll back exactly this send.
+// bubble; the server's real "user" event (a frame, or the event poll with no
+// socket) removes the `.optimistic-msg`. No-op without text (an image-only
+// send's thumbnails come with the real event). `sendId` lets a refusal roll
+// back exactly this send.
 function renderOptimisticUserMsg(text, sendId) {
   const el = document.getElementById('events-scroll');
   if (!el || !text) return;

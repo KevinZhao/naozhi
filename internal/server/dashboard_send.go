@@ -363,12 +363,12 @@ func (h *SendHandler) handleSend(w http.ResponseWriter, r *http.Request) {
 	var status sendAckStatus
 	var err error
 	if idemKey == "" {
-		reset, status, err = h.engine.sessionSend(p, h.engine.httpOrigin(key))
+		reset, status, err = h.engine.sessionSend(p, h.engine.httpOrigin(key, sendID))
 	} else {
 		p.TraceID = idemKey
 		var res node.SendResult
 		res, err = h.engine.dedup.do(r.Context(), key, idemKey, func() (string, error) {
-			reset, st, err := h.engine.sessionSend(p, h.engine.httpOrigin(key))
+			reset, st, err := h.engine.sessionSend(p, h.engine.httpOrigin(key, idemKey))
 			if reset {
 				return string(sendAckReset), err
 			}

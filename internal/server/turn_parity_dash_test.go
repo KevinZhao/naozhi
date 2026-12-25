@@ -338,9 +338,9 @@ func TestTurnParity13_Dash_ShutdownDrainDiscardsQueue(t *testing.T) {
 	}
 }
 
-// Row 14 flipped in D: a WS send pushed out of a full queue is told. An HTTP
-// one is not: it has no per-request channel, and a send_error would reach
-// every tab on the key.
+// Row 14 flipped in D: a WS send pushed out of a full queue is told, and so is
+// an HTTP one by its send_id. One without is not: every tab on the key would
+// take the send_error for its own.
 func TestTurnParity14_Dash_EvictedSendIsTold(t *testing.T) {
 	t.Run("ws", func(t *testing.T) {
 		h := newParityHarness(t, parityOpts{maxDepth: 1})
@@ -360,7 +360,22 @@ func TestTurnParity14_Dash_EvictedSendIsTold(t *testing.T) {
 		h.waitEngineIdle()
 		onlyErrorAck(t, ws.errorAcks(), "w2", evictedSendMsg)
 	})
-	t.Run("http is silent", func(t *testing.T) {
+	t.Run("http", func(t *testing.T) {
+		h := newParityHarness(t, parityOpts{maxDepth: 1})
+		turns := h.session(parityKey, false)
+		ws := h.ws()
+		h.httpSendID(t, "s1", "first")
+		turns.next(t, "owner turn")
+		h.httpSendID(t, "s2", "second")
+		h.httpSendID(t, "s3", "third")
+		turns.answer(okTurn("R1"))
+		turns.turn(t, "drain turn", okTurn("R2"))
+		h.waitEngineIdle()
+		if errs := ws.framesOfType("send_error"); len(errs) != 1 || errs[0].SendID != "s2" || errs[0].Error != evictedSendMsg {
+			t.Fatalf("send_error frames %+v, want one, for the evicted s2", errs)
+		}
+	})
+	t.Run("http without a send_id is silent", func(t *testing.T) {
 		h := newParityHarness(t, parityOpts{maxDepth: 1})
 		turns := h.session(parityKey, false)
 		ws := h.ws()
