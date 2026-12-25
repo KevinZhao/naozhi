@@ -58,3 +58,21 @@ test('an ack after the user moved on subscribes nothing', async ({ browser }) =>
     expect(subs(conn())).toEqual(['subscribe A', 'unsubscribe A', 'subscribe B']);
   });
 });
+
+test('an agent\'s transcript on screen follows it again over a new socket', async ({ browser }) => {
+  await run(browser, async (page, mock, conn) => {
+    const ev = (n) => ({ type: 'text', detail: 'iso agent ' + n, summary: 'iso agent ' + n, time: 1000 * n, uuid: 'ag-' + n });
+    await page.route('**/api/sessions/agent_events**', (route) => route.fulfill({ json: [ev(1)] }));
+    await card(page, A).click();
+    await page.evaluate(async () => (await import('/static/nz_util.js')).nzViews.agent.switchTo('t1'));
+    const asked = () => conn().messages.filter((m) => m.type === 'agent_subscribe').map((m) => m.key + ' ' + m.task_id);
+    await expect.poll(asked).toEqual([A + ' t1']);
+    const n = mock.wsConnections.length;
+    conn().close();
+    await expect.poll(() => mock.wsConnections.length, { timeout: 8000 }).toBe(n + 1);
+    await expect.poll(asked).toEqual([A + ' t1']);
+    for (const i of [1, 2]) conn().send({ type: 'agent_event', key: A, task_id: 't1', event: ev(i) });
+    await expect(page.locator('#events-scroll')).toContainText('iso agent 2');
+    await expect(page.locator('#events-scroll .event')).toHaveCount(2);
+  });
+});
