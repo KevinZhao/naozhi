@@ -10,7 +10,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -43,7 +45,8 @@ func writeSegment(t *testing.T, path string, n int, v int16) {
 }
 
 // fakeHelper stands in for naozhi-audio. Each Record call writes perPart segments, then either
-// waits for stop (exit 0) or, while exits is not empty, exits with the next code.
+// waits for stop (exit 0) or, while exits is not empty, exits with the next code. exitNoProcess is
+// decided before anything is recorded, as in the helper.
 type fakeHelper struct {
 	t       *testing.T
 	auth    Auth
@@ -80,6 +83,11 @@ func (f *fakeHelper) Record(_ context.Context, dir string, bundles []string, opt
 	f.starts = append(f.starts, start)
 	f.optional = append(f.optional, optional)
 	f.bundles = bundles
+	if len(f.exits) > 0 && f.exits[0] == exitNoProcess {
+		f.exits = f.exits[1:]
+		f.mu.Unlock()
+		return Event{Event: "error", Error: "no audio process", ExitCode: exitNoProcess}, nil
+	}
 	var procs []Proc
 	for _, b := range f.tapped {
 		procs = append(procs, Proc{Bundle: b, Output: true})
@@ -411,6 +419,111 @@ func TestHelperFailingWithoutSegmentsGivesUp(t *testing.T) {
 	}
 }
 
+// synced is a meeting being recorded in a synctest bubble, on the bubble's clock, whose helper
+// then exits with exits.
+func synced(t *testing.T, perPart int, exits ...int) *harness {
+	x := newHarness(t, func(c *Config, h *fakeHelper) {
+		c.Now, c.Calendar = time.Now, nil
+		h.perPart, h.exits = perPart, exits
+	})
+	x.record(t)
+	return x
+}
+
+// The program has no audio process for a while (it reconnects): the recording goes on, and when
+// it does not come back it ends as the detector says, not as a broken one.
+func TestNoProcessWaitsForTheDetector(t *testing.T) {
+	gone := slices.Repeat([]int{exitNoProcess}, 60)
+	t.Run("back", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			x := synced(t, 3, append([]int{ExitInputChanged}, gone...)...)
+			time.Sleep(90 * time.Second)
+			if r := x.m.Status().Recording; r == nil || r.Segments != 6 || r.Parts != 2 {
+				t.Fatalf("recording = %+v, meetings = %+v", r, x.m.Store().List())
+			}
+		})
+	})
+	t.Run("left", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			x := synced(t, 3, append([]int{ExitInputChanged}, slices.Repeat(gone, 5)...)...)
+			x.snap()
+			time.Sleep(Grace + time.Second)
+			x.snap()
+			time.Sleep(time.Minute)
+			if mt := x.only(t); mt.State != StateDone || mt.StopBy != "auto" || mt.Error != "" {
+				t.Fatalf("meeting = %+v", mt)
+			}
+		})
+	})
+}
+
+// A recording that broke off says so once processed, and after being recognised again.
+func TestBrokenRecordingKeepsItsError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// The detector says nothing, so the wait for the program runs out.
+		x := synced(t, 3, append([]int{ExitInputChanged}, slices.Repeat([]int{exitNoProcess}, 600)...)...)
+		time.Sleep(maxNoProcess + time.Minute)
+		check := func(when string) {
+			t.Helper()
+			mt := x.only(t)
+			x.mu.Lock()
+			last := x.notices[len(x.notices)-1]
+			x.mu.Unlock()
+			if mt.State != StateDone || mt.StopBy != "error" || !strings.Contains(mt.Error, "录音中途断了") {
+				t.Fatalf("%s: meeting = %+v", when, mt)
+			}
+			if !strings.Contains(last, "纪要好了") || !strings.Contains(last, "录音中途断了") {
+				t.Fatalf("%s: notice = %q", when, last)
+			}
+		}
+		check("processed")
+		if err := x.m.Retranscribe(t.Context(), x.only(t).ID, "English"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		check("recognised again")
+	})
+}
+
+// The microphone changing is no failure, however often it does before a segment is closed.
+func TestInputChangesDoNotEndTheRecording(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		x := synced(t, 0, slices.Repeat([]int{ExitInputChanged}, maxRestarts+3)...)
+		time.Sleep(time.Minute)
+		if x.m.Status().Recording == nil {
+			t.Fatalf("meetings = %+v", x.m.Store().List())
+		}
+	})
+}
+
+// Two starts at once make one recording: the second would be out of reach of 停止.
+func TestStartsAtOnceMakeOneRecording(t *testing.T) {
+	var x *harness
+	var nested atomic.Bool
+	var first Meeting
+	ready := make(chan struct{})
+	x = newHarness(t, func(c *Config, _ *fakeHelper) {
+		c.Calendar = func() []CalendarEvent {
+			<-ready
+			// Asked while the lock is released: another start goes through meanwhile.
+			if nested.CompareAndSwap(false, true) {
+				first, _ = x.m.startRecording(context.Background(), nil, "user")
+			}
+			return nil
+		}
+	})
+	close(ready)
+	second := x.manual(t)
+	if first.ID == "" || second.ID != first.ID || x.only(t).ID != first.ID {
+		t.Fatalf("first %q, second %q", first.ID, second.ID)
+	}
+	waitFor(t, "recorder", func() bool { return x.records() == 1 })
+	x.m.StopRecording("user")
+	if st := x.m.Status(); st.Recording != nil || x.records() != 1 {
+		t.Fatalf("recording = %+v, records = %d", st.Recording, x.records())
+	}
+}
+
 func TestUnauthorisedDoesNotRecord(t *testing.T) {
 	x := newHarness(t, func(_ *Config, h *fakeHelper) {
 		h.auth = Auth{Microphone: "authorized", AudioCapture: "not_determined"}
@@ -465,6 +578,76 @@ func TestShutdownResumesSameMeeting(t *testing.T) {
 	}
 	if n := len(y.m.Store().List()); n != 1 {
 		t.Fatalf("meetings = %d", n)
+	}
+}
+
+// What the first run heard counts after a restart: the far end that falls silent then is still
+// transcribed, and one silent throughout is still flagged.
+func TestRestartKeepsWhatWasHeard(t *testing.T) {
+	for _, silentBefore := range []bool{false, true} {
+		t.Run(fmt.Sprintf("silentBefore=%v", silentBefore), func(t *testing.T) {
+			root := t.TempDir()
+			x := newHarness(t, func(c *Config, h *fakeHelper) { c.Root = root; h.silent = silentBefore })
+			x.record(t)
+			waitFor(t, "recording", func() bool { r := x.m.Status().Recording; return r != nil && r.Segments == 3 })
+			x.stop()
+			y := newHarness(t, func(c *Config, h *fakeHelper) { c.Root = root; h.silent = true })
+			y.snap(teams)
+			waitFor(t, "resumed", func() bool { r := y.m.Status().Recording; return r != nil && r.Segments == 6 })
+			y.m.StopRecording("user")
+			waitFor(t, "processed", func() bool { return y.only(t).State == StateDone })
+			calls := y.asrCalls()
+			if heard := slices.ContainsFunc(calls, func(c string) bool { return strings.HasPrefix(c, "remote.wav|") }); y.only(t).Silent != silentBefore || heard == silentBefore {
+				t.Fatalf("silent=%v calls=%q", y.only(t).Silent, calls)
+			}
+		})
+	}
+}
+
+// A segment the helper closed after the gateway died is on disk but in no count: the resumed
+// recording's timeline includes it, and as nobody read its level, neither track is judged silent.
+func TestResumeCountsTheSegmentsOnDisk(t *testing.T) {
+	root := t.TempDir()
+	x := newHarness(t, func(c *Config, h *fakeHelper) { c.Root = root; h.silent = true })
+	x.record(t)
+	waitFor(t, "recording", func() bool { r := x.m.Status().Recording; return r != nil && r.Segments == 3 })
+	x.stop()
+	adir := filepath.Join(x.m.Store().Dir(x.only(t).ID), "audio")
+	writeSegment(t, filepath.Join(adir, "mic", "000004.wav"), 20*SampleRate, 500)
+	writeSegment(t, filepath.Join(adir, "remote", "000004.wav"), 20*SampleRate, 1000)
+	y := newHarness(t, func(c *Config, h *fakeHelper) { c.Root = root; h.silent = true })
+	y.snap(teams)
+	waitFor(t, "resumed", func() bool { r := y.m.Status().Recording; return r != nil && r.Segments == 7 })
+	mt, err := y.m.PauseMine(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mt.Seconds != 26 || mt.MinePaused[0].Start != 25.5 {
+		t.Fatalf("seconds=%v paused=%+v", mt.Seconds, mt.MinePaused)
+	}
+	y.m.StopRecording("user")
+	waitFor(t, "processed", func() bool { return y.only(t).State == StateDone })
+	if y.only(t).Silent {
+		t.Fatal("judged silent with a segment nobody read")
+	}
+}
+
+// The gateway died within the first segment: what the helper still wrote is a recording.
+func TestOrphanWithAnUncountedSegmentIsProcessed(t *testing.T) {
+	root := t.TempDir()
+	started := time.Date(2026, 11, 9, 9, 0, 0, 0, time.Local)
+	s := &Store{Root: root}
+	mt, err := s.Create(Meeting{Title: "周会", App: "Teams", Started: started, State: StateRecording})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, track := range []string{"mic", "remote"} {
+		writeSegment(t, filepath.Join(s.Dir(mt.ID), "audio", track, "000001.wav"), 2*SampleRate, 500)
+	}
+	x := newHarness(t, func(c *Config, _ *fakeHelper) { c.Root = root })
+	waitFor(t, "processed", func() bool { st := x.only(t).State; return st == StateDone || st == StateFailed })
+	if got := x.only(t); got.State != StateDone || got.Seconds != 2 {
+		t.Fatalf("meeting = %+v", got)
 	}
 }
 
@@ -712,6 +895,26 @@ func TestRetranscribeInAnotherLanguage(t *testing.T) {
 	// The same to-do keeps its promise; no second one is made.
 	if len(x.promises) != 1 || x.only(t).Todos[0].Promise != "p1" {
 		t.Fatalf("promises = %q todos = %+v", x.promises, x.only(t).Todos)
+	}
+}
+
+// A far end judged silent by mistake is listened to when the user asks for the meeting again.
+func TestRetranscribeIgnoresSilent(t *testing.T) {
+	x := newHarness(t, nil)
+	x.record(t)
+	waitFor(t, "recording", func() bool { r := x.m.Status().Recording; return r != nil && r.Segments == 3 })
+	x.m.StopRecording("user")
+	waitFor(t, "done", func() bool { return x.only(t).State == StateDone })
+	id := x.only(t).ID
+	if _, err := x.m.Store().Update(id, func(mt *Meeting) { mt.Silent = true }); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.m.Retranscribe(context.Background(), id, "English"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "done again", func() bool { mt := x.only(t); return mt.State == StateDone && mt.Language == "English" })
+	if calls := x.asrCalls(); len(calls) != 4 || x.only(t).Silent {
+		t.Fatalf("calls = %q silent=%v", calls, x.only(t).Silent)
 	}
 }
 

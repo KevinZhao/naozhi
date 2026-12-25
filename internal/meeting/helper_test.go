@@ -80,8 +80,8 @@ func TestRecordKillsRecorderIgnoringStop(t *testing.T) {
 	res, started := record(h, stop)
 	<-started
 	close(stop)
-	if r := wait(t, res); !errors.Is(r.err, errRecorderHung) {
-		t.Fatalf("got %+v, err %v, want errRecorderHung", r.ev, r.err)
+	if r := wait(t, res); !errors.Is(r.err, errHelperHung) {
+		t.Fatalf("got %+v, err %v, want errHelperHung", r.ev, r.err)
 	}
 }
 
@@ -90,8 +90,8 @@ func TestRecordKillsSilentRecorder(t *testing.T) {
 	h := script(t, `sleep 600 & wait`)
 	h.StallAfter = 300 * time.Millisecond
 	res, _ := record(h, make(chan struct{}))
-	if r := wait(t, res); !errors.Is(r.err, errRecorderHung) {
-		t.Fatalf("got %+v, err %v, want errRecorderHung", r.ev, r.err)
+	if r := wait(t, res); !errors.Is(r.err, errHelperHung) {
+		t.Fatalf("got %+v, err %v, want errHelperHung", r.ev, r.err)
 	}
 }
 
@@ -105,5 +105,17 @@ func TestRecordTalkingRecorderIsNotStalled(t *testing.T) {
 	r := wait(t, res)
 	if r.err != nil || r.ev.Event != "segment" {
 		t.Fatalf("got %+v, err %v", r.ev, r.err)
+	}
+}
+
+// A watcher stuck in Core Audio is killed, so that the manager starts another one.
+func TestWatchKillsSilentWatcher(t *testing.T) {
+	t.Parallel()
+	h := script(t, `echo '{"event":"procs","procs":[{"bundle":"b"}]}'; sleep 600 & wait`)
+	h.StallAfter = 300 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := h.Watch(ctx, func([]Proc) {}); !errors.Is(err, errHelperHung) {
+		t.Fatalf("err %v, want errHelperHung", err)
 	}
 }

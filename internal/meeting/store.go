@@ -50,8 +50,17 @@ type Meeting struct {
 	Attendees   []string  `json:"attendees,omitempty"`
 	// Silent is set when the far-end track never rose above silence: the usual sign of a missing
 	// system-audio grant, which Core Audio answers with zeros rather than an error.
-	Silent       bool      `json:"silent,omitempty"`
-	MicSilent    bool      `json:"mic_silent,omitempty"`
+	Silent    bool `json:"silent,omitempty"`
+	MicSilent bool `json:"mic_silent,omitempty"`
+	// QuietSoFar and MicQuietSoFar are the running form of the two while the meeting records: every
+	// segment so far was silent. They are kept so that a restarted gateway does not judge the
+	// whole recording by the part it made itself. Unset means heard or not known: a track is
+	// transcribed for nothing rather than left out.
+	QuietSoFar    bool `json:"quiet_so_far,omitempty"`
+	MicQuietSoFar bool `json:"mic_quiet_so_far,omitempty"`
+	// RecordError is set when the recorder gave up before the meeting ended. Error is about the
+	// last step and is cleared by a later one that goes through; this stays.
+	RecordError  string    `json:"record_error,omitempty"`
 	Todos        []Todo    `json:"todos,omitempty"`
 	KeepAudio    bool      `json:"keep_audio,omitempty"`
 	AudioDeleted bool      `json:"audio_deleted,omitempty"`
@@ -196,6 +205,28 @@ func (s *Store) segments(id, track string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// recount takes the length of a recording the last run of the gateway left from its segments (as
+// joinTracks will: one that a track lacks counts with the other's length). A segment written as
+// that run died — the helper closes it when its stdin does — was never counted, and what is
+// placed on the timeline from here on, the user's pauses, would sit too early by its length.
+func (s *Store) recount(m *Meeting) {
+	lens := map[string]float64{}
+	for _, track := range []string{"mic", "remote"} {
+		for _, p := range s.segments(m.ID, track) {
+			secs, _ := WAVSeconds(p)
+			lens[filepath.Base(p)] = max(lens[filepath.Base(p)], secs)
+		}
+	}
+	if len(lens) > m.Segments {
+		// Nobody read those segments' levels.
+		m.QuietSoFar, m.MicQuietSoFar = false, false
+	}
+	m.Segments, m.Seconds = len(lens), 0
+	for _, secs := range lens {
+		m.Seconds += secs
+	}
 }
 
 func writeJSON(path string, v any) error {
