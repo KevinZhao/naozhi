@@ -50,13 +50,19 @@ type Meeting struct {
 	Attendees   []string  `json:"attendees,omitempty"`
 	// Silent is set when the far-end track never rose above silence: the usual sign of a missing
 	// system-audio grant, which Core Audio answers with zeros rather than an error.
-	Silent       bool      `json:"silent,omitempty"`
-	MicSilent    bool      `json:"mic_silent,omitempty"`
-	Todos        []Todo    `json:"todos,omitempty"`
-	KeepAudio    bool      `json:"keep_audio,omitempty"`
-	AudioDeleted bool      `json:"audio_deleted,omitempty"`
-	AudioExpires time.Time `json:"audio_expires,omitzero"`
-	Speakers     int       `json:"speakers,omitempty"`
+	Silent    bool `json:"silent,omitempty"`
+	MicSilent bool `json:"mic_silent,omitempty"`
+	// QuietSoFar and MicQuietSoFar are the running form of the two while the meeting records: every
+	// segment so far was silent. They are kept so that a restarted gateway does not judge the
+	// whole recording by the part it made itself. Unset means heard or not known: a track is
+	// transcribed for nothing rather than left out.
+	QuietSoFar    bool      `json:"quiet_so_far,omitempty"`
+	MicQuietSoFar bool      `json:"mic_quiet_so_far,omitempty"`
+	Todos         []Todo    `json:"todos,omitempty"`
+	KeepAudio     bool      `json:"keep_audio,omitempty"`
+	AudioDeleted  bool      `json:"audio_deleted,omitempty"`
+	AudioExpires  time.Time `json:"audio_expires,omitzero"`
+	Speakers      int       `json:"speakers,omitempty"`
 	// MinePaused are the stretches of the recording (seconds into it) in which the user paused
 	// their own track: that audio is silenced before anything reads it, so it is neither
 	// transcribed nor kept. An open stretch (End 0) runs to the end.
@@ -209,6 +215,10 @@ func (s *Store) recount(m *Meeting) {
 			secs, _ := WAVSeconds(p)
 			lens[filepath.Base(p)] = max(lens[filepath.Base(p)], secs)
 		}
+	}
+	if len(lens) > m.Segments {
+		// Nobody read those segments' levels.
+		m.QuietSoFar, m.MicQuietSoFar = false, false
 	}
 	m.Segments, m.Seconds = len(lens), 0
 	for _, secs := range lens {

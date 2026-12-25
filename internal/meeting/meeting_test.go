@@ -497,8 +497,31 @@ func TestShutdownResumesSameMeeting(t *testing.T) {
 	}
 }
 
+// What the first run heard counts after a restart: the far end that falls silent then is still
+// transcribed, and one silent throughout is still flagged.
+func TestRestartKeepsWhatWasHeard(t *testing.T) {
+	for _, silentBefore := range []bool{false, true} {
+		t.Run(fmt.Sprintf("silentBefore=%v", silentBefore), func(t *testing.T) {
+			root := t.TempDir()
+			x := newHarness(t, func(c *Config, h *fakeHelper) { c.Root = root; h.silent = silentBefore })
+			x.record(t)
+			waitFor(t, "recording", func() bool { r := x.m.Status().Recording; return r != nil && r.Segments == 3 })
+			x.stop()
+			y := newHarness(t, func(c *Config, h *fakeHelper) { c.Root = root; h.silent = true })
+			y.snap(teams)
+			waitFor(t, "resumed", func() bool { r := y.m.Status().Recording; return r != nil && r.Segments == 6 })
+			y.m.StopRecording("user")
+			waitFor(t, "processed", func() bool { return y.only(t).State == StateDone })
+			calls := y.asrCalls()
+			if heard := slices.ContainsFunc(calls, func(c string) bool { return strings.HasPrefix(c, "remote.wav|") }); y.only(t).Silent != silentBefore || heard == silentBefore {
+				t.Fatalf("silent=%v calls=%q", y.only(t).Silent, calls)
+			}
+		})
+	}
+}
+
 // A segment the helper closed after the gateway died is on disk but in no count: the resumed
-// recording's timeline includes it.
+// recording's timeline includes it, and as nobody read its level, neither track is judged silent.
 func TestResumeCountsTheSegmentsOnDisk(t *testing.T) {
 	root := t.TempDir()
 	x := newHarness(t, func(c *Config, h *fakeHelper) { c.Root = root; h.silent = true })
@@ -517,6 +540,11 @@ func TestResumeCountsTheSegmentsOnDisk(t *testing.T) {
 	}
 	if mt.Seconds != 26 || mt.MinePaused[0].Start != 25.5 {
 		t.Fatalf("seconds=%v paused=%+v", mt.Seconds, mt.MinePaused)
+	}
+	y.m.StopRecording("user")
+	waitFor(t, "processed", func() bool { return y.only(t).State == StateDone })
+	if y.only(t).Silent {
+		t.Fatal("judged silent with a segment nobody read")
 	}
 }
 
@@ -783,6 +811,26 @@ func TestRetranscribeInAnotherLanguage(t *testing.T) {
 	// The same to-do keeps its promise; no second one is made.
 	if len(x.promises) != 1 || x.only(t).Todos[0].Promise != "p1" {
 		t.Fatalf("promises = %q todos = %+v", x.promises, x.only(t).Todos)
+	}
+}
+
+// A far end judged silent by mistake is listened to when the user asks for the meeting again.
+func TestRetranscribeIgnoresSilent(t *testing.T) {
+	x := newHarness(t, nil)
+	x.record(t)
+	waitFor(t, "recording", func() bool { r := x.m.Status().Recording; return r != nil && r.Segments == 3 })
+	x.m.StopRecording("user")
+	waitFor(t, "done", func() bool { return x.only(t).State == StateDone })
+	id := x.only(t).ID
+	if _, err := x.m.Store().Update(id, func(mt *Meeting) { mt.Silent = true }); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.m.Retranscribe(context.Background(), id, "English"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "done again", func() bool { mt := x.only(t); return mt.State == StateDone && mt.Language == "English" })
+	if calls := x.asrCalls(); len(calls) != 4 || x.only(t).Silent {
+		t.Fatalf("calls = %q silent=%v", calls, x.only(t).Silent)
 	}
 }
 

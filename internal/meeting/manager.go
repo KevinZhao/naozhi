@@ -157,8 +157,6 @@ type recording struct {
 	// tapped are the bundle IDs the current part's tap holds (its "started" line).
 	tapped []string
 	by     string
-	heard  bool
-	micOn  bool
 	// partStart is when the current helper run started: with the last segment's time it places
 	// "now" on the recording's timeline.
 	partStart time.Time
@@ -783,6 +781,8 @@ func (m *Manager) onEvent(r *recording, ev Event) {
 	micOn := ev.Mic != nil && ev.Mic.Peak > silentPeak
 	now := m.cfg.Now()
 	mt, err := m.store.Update(r.m.ID, func(mt *Meeting) {
+		mt.QuietSoFar = !heard && (mt.Segments == 0 || mt.QuietSoFar)
+		mt.MicQuietSoFar = !micOn && (mt.Segments == 0 || mt.MicQuietSoFar)
 		mt.Segments++
 		mt.Seconds += ev.Seconds
 		mt.LastSegment = now
@@ -792,8 +792,6 @@ func (m *Manager) onEvent(r *recording, ev Event) {
 	}
 	m.mu.Lock()
 	r.m = mt
-	r.heard = r.heard || heard
-	r.micOn = r.micOn || micOn
 	m.mu.Unlock()
 	m.changed()
 }
@@ -864,7 +862,7 @@ func (m *Manager) StopRecording(by string) bool {
 func (m *Manager) finishRecording(r *recording, errMsg string) {
 	now := m.cfg.Now()
 	m.mu.Lock()
-	heard, micOn, by := r.heard, r.micOn, cmp.Or(r.by, "error")
+	by := cmp.Or(r.by, "error")
 	if m.rec == r {
 		m.rec = nil
 	}
@@ -876,9 +874,11 @@ func (m *Manager) finishRecording(r *recording, errMsg string) {
 			return
 		}
 		mt.Ended, mt.StopBy = now, by
-		mt.Silent, mt.MicSilent = !heard, !micOn
+		none := mt.Segments == 0
+		mt.Silent, mt.MicSilent = none || mt.QuietSoFar, none || mt.MicQuietSoFar
+		mt.QuietSoFar, mt.MicQuietSoFar = false, false
 		mt.State, mt.Error = StateProcessing, errMsg
-		if mt.Segments == 0 {
+		if none {
 			mt.State = StateFailed
 			mt.Error = cmp.Or(errMsg, "没有录到任何音频")
 		}
@@ -1252,7 +1252,9 @@ func (m *Manager) transcribe(ctx context.Context, mt Meeting) ([]Line, error) {
 	}
 	var theirs []Segment
 	var turns []Turn
-	if !mt.Silent {
+	// Silent only spares a needless run. A language is there when the user asked for the meeting to
+	// be recognised again: something is missing, so the far end is listened to whatever was judged.
+	if !mt.Silent || mt.Language != "" {
 		if theirs, err = m.cfg.Recognizer.Transcribe(ctx, remote, hints); err != nil {
 			return nil, fmt.Errorf("识别（对方）：%w", err)
 		}
@@ -1270,7 +1272,10 @@ func (m *Manager) transcribe(ctx context.Context, mt Meeting) ([]Line, error) {
 	if err := writeFile(tpath, b); err != nil {
 		return nil, err
 	}
-	mt, _ = m.store.Update(mt.ID, func(x *Meeting) { x.Speakers, x.Engine = speakers, m.cfg.Recognizer.Name() })
+	mt, _ = m.store.Update(mt.ID, func(x *Meeting) {
+		x.Speakers, x.Engine = speakers, m.cfg.Recognizer.Name()
+		x.Silent = x.Silent && len(theirs) == 0
+	})
 	if err := writeFile(filepath.Join(dir, "transcript.md"), []byte(TranscriptMarkdown(mt, lines))); err != nil {
 		return nil, err
 	}
