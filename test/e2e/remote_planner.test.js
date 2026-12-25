@@ -806,3 +806,85 @@ test('a dispatched session\'s header is right again once the hidden page is show
     mock.server.close();
   }
 });
+
+// Reads of one node's Planner still out when the page switches to another's:
+// their answers are dropped, and the node now shown is read itself.
+test('reads out when the page switches Planner do not land on the other node\'s', async ({ page }) => {
+  const s = sessions();
+  const node = remote();
+  node.planner.stopped = true;
+  node.briefs = [{ day: '2026-12-01', at: iso(now - 7200000), sent: true, counts: {}, markdown: 'iso MBP 的早报' }];
+  node.health = { units: [{ id: 'cron:mbp', name: 'iso MBP 的定时任务', state: 'idle' }] };
+  node.custody = { paused: false, sessions: [{ key: OLD_TASK, on: true, state: 'stopped', by: 'auto', sent: 8, max: 8 }] };
+  const mock = await startMockServer({
+    ws: true, sessions: s, remote: { [NODE]: node },
+    planner: { enabled: true, stopped: false, key: PLANNER, alive: true },
+    plannerEvents: [{ type: 'text', detail: 'iso 本机的 Planner。', time: now - 5000, uuid: 'sw-t1' }],
+    plannerBriefs: [{ day: '2026-12-02', at: iso(now - 3600000), sent: true, counts: {}, markdown: 'iso 本机的早报' }],
+    custody: { paused: true, sessions: [] },
+    systemHealth: { units: [{ id: 'cron:ec2', name: 'iso 本机的定时任务', state: 'idle' }] },
+  });
+  // held keeps this node's own reads out once set; the node's go through.
+  let held = null;
+  let waiting = 0;
+  for (const p of ['custody', 'planner/briefs', 'planner', 'system/health']) {
+    await page.route('**' + '/api/' + p, async (route) => {
+      if (held && route.request().method() === 'GET' && !route.request().url().includes('/api/remote/')) { waiting++; await held; }
+      await route.continue().catch(() => {});
+    });
+  }
+  let release;
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await waitForWs(page, 'CONNECTED');
+    await page.click('#abnav-planner');
+    await expect(page.locator('#pl-stream')).toContainText('iso 本机的早报');
+    await page.waitForTimeout(500);
+    held = new Promise((r) => { release = r; });
+    // What the page's slow tick and a new socket read, asked at once.
+    await page.evaluate(async () => {
+      const [view, cust, cards, chat] = await Promise.all(['planner_view', 'custody', 'planner_cards', 'planner_chat'].map((m) => import('/static/' + m + '.js')));
+      window.__mods = { view, cust, cards, chat };
+      cust.refreshCustody();
+      cards.refreshHealth(document.getElementById('pl-center'), true);
+    });
+    // A new socket: planner_chat.js's own read of the switch.
+    const conns = mock.wsConnections.length;
+    mock.wsConnections.at(-1).close();
+    await expect.poll(() => mock.wsConnections.length, { timeout: 10000 }).toBeGreaterThan(conns);
+    await waitForWs(page, 'CONNECTED');
+    // The briefs go with the slow tick (30 s): shown again, the page asks.
+    await page.click('#abnav-chat');
+    await page.click('#abnav-planner');
+    await expect.poll(() => waiting).toBeGreaterThanOrEqual(4);
+
+    await page.locator('#pl-host select').selectOption(NODE);
+    // The node's own, with this one's reads still out.
+    const seen = () => page.evaluate((k) => ({
+      paused: window.__mods.cust.custody.paused,
+      state: window.__mods.cust.statusOf(k).state,
+      mbp: window.__mods.cards.unitName('cron:mbp'),
+      ec2: window.__mods.cards.unitName('cron:ec2'),
+    }), OLD_TASK);
+    // Each of the four reads is judged by itself, all before the held ones
+    // time out (8 s).
+    const soft = expect.configure({ soft: true });
+    const SOON = { timeout: 1500 };
+    const theNodes = async () => {
+      await soft.poll(async () => { const { paused, state } = await seen(); return { paused, state }; }, SOON).toEqual({ paused: false, state: 'stopped' });
+      await soft.poll(async () => { const { mbp, ec2 } = await seen(); return { mbp, ec2 }; }, SOON).toEqual({ mbp: 'iso MBP 的定时任务', ec2: '定时任务' });
+      await soft(page.locator('#pl-stream')).toContainText('iso MBP 的早报', SOON);
+      await soft(page.locator('#pl-stream')).not.toContainText('iso 本机的早报', SOON);
+      // The node's Planner is stopped: its box takes nothing.
+      await soft(page.locator('#pl-input')).toBeDisabled(SOON);
+    };
+    await theNodes();
+    held = null;
+    release();
+    await page.waitForTimeout(800);
+    await theNodes();
+  } finally {
+    if (release) release();
+    mock.server.close();
+  }
+});

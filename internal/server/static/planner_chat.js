@@ -72,7 +72,7 @@ const SESS_POLL_MS = 2000;
 const NOTE_MS = 8000;
 const st = {
   status: null, // GET /api/planner; null until read
-  statusLoading: false,
+  statusLoading: '', // the node whose switch is being read, '' for none
   sending: false,
   // posting: {target, text} of the box's send while it is out; its text left
   // the box already.
@@ -263,17 +263,15 @@ export function notePlannerStatus(s) {
 }
 
 async function fetchPlannerStatus() {
-  if (st.statusLoading) return;
-  st.statusLoading = true;
-  try {
-    st.status = await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner), { timeoutMs: 8000 });
-  } catch {
-    // An unreadable switch hides the button until the next connect.
-    st.status = st.status || { enabled: false };
-  } finally {
-    st.statusLoading = false;
-  }
-  notePlannerStatus();
+  const node = plannerHost.node;
+  if (st.statusLoading === node) return;
+  st.statusLoading = node;
+  const s = await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner), { timeoutMs: 8000 }).catch(() => null);
+  if (st.statusLoading === node) st.statusLoading = '';
+  // The page went to another node's Planner, which is read by itself.
+  if (node !== plannerHost.node) return;
+  // An unreadable switch hides the button until the next connect.
+  notePlannerStatus(s || st.status || { enabled: false });
 }
 
 async function sendToPlanner(text, ref, fileIDs) {

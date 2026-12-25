@@ -58,7 +58,7 @@ const TURN_START = '.user, .peer_message, .event-time-divider, .pl-back-turn';
 const pc = {
   health: new Map(), // unit id → health.Unit
   healthAt: 0,
-  healthLoading: false,
+  healthLoading: '', // the node whose table is being read, '' for none
   tasks: new Map(), // task id → title, as 任务 last listed them
   workspaces: {}, // workspace ID → name, GET /api/planner's
   // fronts are the lines of work in progress, id → name, as the ledger last
@@ -249,15 +249,16 @@ nzBus.addEventListener('tasks:list', (e) => {
 // refreshHealth refetches the health table (at most every HEALTH_MIN_MS
 // unless forced) and repaints the cards under root.
 export async function refreshHealth(root, force) {
-  if (pc.healthLoading || (!force && Date.now() - pc.healthAt < HEALTH_MIN_MS)) return;
-  pc.healthLoading = true;
-  try {
-    const res = await fetchJSON(plannerAPI(NZ_CONTRACT.API.system_health), { timeoutMs: 8000 });
-    pc.health = new Map(((res && res.units) || []).map((u) => [u.id, u]));
-  } catch { /* the listed state stands in */ } finally {
-    pc.healthAt = Date.now();
-    pc.healthLoading = false;
-  }
+  const node = plannerHost.node;
+  if (pc.healthLoading === node || (!force && Date.now() - pc.healthAt < HEALTH_MIN_MS)) return;
+  pc.healthLoading = node;
+  // Unread, the listed state stands in.
+  const res = await fetchJSON(plannerAPI(NZ_CONTRACT.API.system_health), { timeoutMs: 8000 }).catch(() => null);
+  if (pc.healthLoading === node) pc.healthLoading = '';
+  // The table is of a node the page shows no longer.
+  if (node !== plannerHost.node) return;
+  if (res) pc.health = new Map((res.units || []).map((u) => [u.id, u]));
+  pc.healthAt = Date.now();
   paintSessionCards(root);
   // The names it carries (a cron job's title) are the inbox cards' too.
   nzBus.dispatchEvent(new CustomEvent('planner:health'));

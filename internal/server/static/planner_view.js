@@ -1205,10 +1205,12 @@ function revealBrief() {
 // fetchBriefs takes the sent briefs; an unreadable list leaves the stream
 // as it was.
 async function fetchBriefs() {
+  const host = plannerHost.node;
   let res;
   try {
     res = await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner_briefs), { timeoutMs: 8000 });
   } catch { return; }
+  if (host !== plannerHost.node) return;
   const list = res && Array.isArray(res.briefs) ? res.briefs : [];
   pl.briefs = list.filter((b) => b && b.sent && b.markdown);
   if (pl.host) placeBriefs();
