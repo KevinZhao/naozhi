@@ -11,10 +11,10 @@ const B = 'dashboard:direct:2026-01-01-120002-3:myproject';
 const card = (page, key) => page.locator('.session-card[data-key="' + key + '"]');
 const subs = (conn) => conn.messages.filter((m) => /^(un)?subscribe$/.test(m.type)).map((m) => m.type + ' ' + (m.key === A ? 'A' : 'B'));
 
-async function run(browser, fn) {
+async function run(browser, fn, overrides) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
   const page = await ctx.newPage();
-  const mock = await startMockServer({ ws: true });
+  const mock = await startMockServer({ ws: true, ...overrides });
   try {
     await page.goto(mock.url + '/dashboard');
     await waitForWs(page, 'CONNECTED');
@@ -75,4 +75,64 @@ test('an agent\'s transcript on screen follows it again over a new socket', asyn
     await expect(page.locator('#events-scroll')).toContainText('iso agent 2');
     await expect(page.locator('#events-scroll .event')).toHaveCount(2);
   });
+});
+
+// A log that filled up while the tab was away answers the catch-up with its
+// 500 newest events; the ones before them are not in it, and nothing says so.
+const said = (n, from = 1) => Array.from({ length: n }, (_, i) => ({ type: 'text', detail: 'iso 第 ' + (from + i) + ' 条', summary: 'iso', time: 1000 * (from + i), uuid: 'cu-' + (from + i) }));
+
+test('back after more events than the log holds: the pane is read anew, with no hole in it', async ({ browser }) => {
+  await run(browser, async (page, mock, conn) => {
+    const pane = page.locator('#events-scroll');
+    const asked = () => conn().messages.filter((m) => m.type === 'subscribe').map((m) => ({ after: m.after || 0, limit: m.limit || 0 }));
+    const reconnect = async () => {
+      const n = mock.wsConnections.length;
+      conn().close();
+      await expect.poll(() => mock.wsConnections.length, { timeout: 8000 }).toBe(n + 1);
+      await expect.poll(() => asked().length).toBe(1);
+    };
+    await card(page, A).click();
+    conn().send({ type: 'subscribed', key: A, state: 'ready' });
+    conn().send({ type: 'history', key: A, events: said(3), initial: true, has_more: false });
+    await expect(pane).toContainText('iso 第 3 条');
+    // A catch-up that reaches back to the last event held is appended.
+    await reconnect();
+    expect(asked()).toEqual([{ after: 3000, limit: 0 }]);
+    conn().send({ type: 'subscribed', key: A, state: 'ready' });
+    conn().send({ type: 'history', key: A, events: said(500, 3), initial: true });
+    await expect(pane).toContainText('iso 第 502 条');
+    await expect(pane).toContainText('iso 第 3 条');
+    expect(asked().length).toBe(1);
+    // One that does not is not: an opening page is asked for and painted whole.
+    await reconnect();
+    conn().send({ type: 'subscribed', key: A, state: 'ready' });
+    conn().send({ type: 'history', key: A, events: said(500, 600), initial: true });
+    await expect.poll(asked).toEqual([{ after: 502000, limit: 0 }, { after: 0, limit: 100 }]);
+    conn().send({ type: 'subscribed', key: A, state: 'ready' });
+    conn().send({ type: 'history', key: A, events: said(100, 1000), initial: true, has_more: true });
+    await expect(pane).toContainText('iso 第 1099 条');
+    await expect(pane).not.toContainText('iso 第 502 条');
+    await expect(pane.locator('#earlier-events-btn')).toBeVisible();
+    // The poll while the socket is down brings nothing here.
+  }, { keyEvents: { [A]: [] } });
+});
+
+test('the poll that stands in for the socket reads the pane anew too', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+  const page = await ctx.newPage();
+  const events = said(3);
+  const mock = await startMockServer({ keyEvents: { [A]: events } });
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await card(page, A).click();
+    const pane = page.locator('#events-scroll');
+    await expect(pane).toContainText('iso 第 3 条');
+    events.push(...said(700, 4));
+    await expect(pane).toContainText('iso 第 703 条', { timeout: 10000 });
+    await expect(pane).not.toContainText('iso 第 3 条');
+    await expect(pane.locator('#earlier-events-btn')).toBeVisible();
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
 });

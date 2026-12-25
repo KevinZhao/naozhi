@@ -2,7 +2,7 @@
 // tail, "load earlier" paging, the full render, the live append and its DOM
 // cap, and the history / event / send-ack WS frames that feed them.
 import { NZ_CONTRACT } from './contract.js';
-import { INITIAL_HISTORY_LIMIT, sessionStream } from './session_stream.js';
+import { INITIAL_HISTORY_LIMIT, leavesGap, sessionStream } from './session_stream.js';
 import { wsm } from './ws_manager.js';
 import { perSession, selection, sessionList, transcript } from './state.js';
 import { fetchJSON, nzBus, nzViews, sessionTitleText, showToast } from './nz_util.js';
@@ -63,6 +63,7 @@ export async function fetchEvents(full) {
     // job at switch time, so we don't touch it here.
     if (stale()) return;
 
+    if (!full && leavesGap(events, transcript.lastEventTime)) return fetchEvents(true);
     if (full) renderEvents(events, hasMore);
     else appendEvents(events);
 
@@ -745,6 +746,13 @@ const sessionFrames = {
     // 真正消费了初始帧时才清，留给真正的初始帧。
     const isInitial = sessionStream._initialSubscribe && msg.initial === true;
     if (isInitial) sessionStream._initialSubscribe = false;
+    // The workbench refetches outputs off these (see below), painted or not.
+    else if (leavesGap(events, sessionStream.lastEventTimeWs)) {
+      events.forEach((ev) => nzBus.dispatchEvent(new CustomEvent('session:event', { detail: { ev } })));
+      sessionStream.lastEventTimeWs = 0;
+      sessionStream.subscribe(selection.key, selection.node);
+      return;
+    }
 
     // Rebuild the answered-set from history BEFORE rendering so card
     // re-renders show the correct locked state. The Set is in-memory so

@@ -1074,7 +1074,8 @@ function startMockServer(overrides = {}) {
       const headers = { 'Content-Type': 'application/json' };
       let out;
       if (after > 0) {
-        out = all.filter(e => !e?.time || e.time >= after);
+        // The in-memory ring only: what fell out of it is not said.
+        out = all.slice(-eventsRingSize).filter(e => !e?.time || e.time >= after);
         if (limit > 0 && out.length > limit) out = out.slice(-limit);
       } else if (before > 0) {
         // events.go `before` branch: strictly older, newest `limit` of them,
