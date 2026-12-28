@@ -93,7 +93,7 @@ import {
   toggleProjectCollapsed,
 } from './sidebar_project.js';
 import { backendDisplayName, backendDisplayVersion, createNewSession, doCreateSession, keyTailDisplay, saveToken, startWSAuthRetryCountdown } from './auth_modal.js';
-import { accessProfileChipInfo, fetchAccessProfiles, fetchCLIBackends } from './backend_catalog.js';
+import { accessProfileChipInfo, fetchAccessProfiles, fetchCLIBackends, soleAccessProfile } from './backend_catalog.js';
 import { pendingBackendID } from './features.js';
 import { handleKey, paintLost, sendMessage } from './send_message.js';
 import { collectWorkspaceSessionIDs, fetchSessions, onSessionsApplied, originBadgeHtml, refreshHeaderExitChip, renderSidebar, restorePending, toggleOnlyDispatched, toggleOnlyNeedsYou, updateCardUnreadChip, updateMainState } from './session_list.js';
@@ -1287,14 +1287,17 @@ async function downloadSessionMarkdown() {
 
 // headerAccessProfileHtml is the header's access-profile chip, the switch to
 // another profile: the profile's label and colour, or 全局默认 for none. Only
-// where there is something to switch to (profiles configured) and a session
-// this node runs; a pending session picks its profile in the new-session form.
+// where there is something to switch to (profiles configured, the session not
+// on the only one: soleAccessProfile) and a session this node runs; a pending
+// session picks its profile in the new-session form.
 function headerAccessProfileHtml(s) {
   const ap = serverInfo.accessProfiles;
   if (!ap || !Array.isArray(ap.profiles) || ap.profiles.length === 0) return '';
   if ((selection.node || 'local') !== 'local' || isDiscoveredKey(selection.key)) return '';
   if (!sessionList.sessionsData[sid(selection.key, selection.node)]) return '';
   const id = s.access_profile || '';
+  const sole = soleAccessProfile();
+  if (sole && (id === sole || (!id && s.state === 'new'))) return '';
   const info = accessProfileChipInfo(id);
   if (!info) {
     return '<button type="button" class="sc-access-profile-chip header-access-profile is-global" id="header-access-profile" ' +

@@ -8,7 +8,7 @@ import { perSession, selection, serverInfo, sessionList, transcript } from './st
 import { esc, escAttr, isComposingKey, nzBus, sendsOnEnter, showToast, touchTyping, trapFocus } from './nz_util.js';
 import { sessionStream } from './session_stream.js';
 import { wsm } from './ws_manager.js';
-import { accessProfileChipInfo, fetchAccessProfiles, fetchCLIBackends, renderAccessProfilePicker, renderBackendPicker } from './backend_catalog.js';
+import { accessProfileChipInfo, fetchAccessProfiles, fetchCLIBackends, renderAccessProfilePicker, renderBackendPicker, soleAccessProfile } from './backend_catalog.js';
 import { authModalCooldown, eagerBindWorkspace, mobileEnterChat, persistPending, setActiveSessionCard, setMsgValue, shortPath, showNetworkError, stopPreviewPolling } from './utilities.js';
 import { getNodeDisplayName, getNodeStatus, isMultiNode, nodeColor, projectDisplayLabel, projectDisplayPrefix, statusLabelForNode } from './session_ident.js';
 import { navRebuild } from './msg_nav.js';
@@ -167,6 +167,12 @@ function getSelectedAccessProfile() {
   return el && el.value ? el.value : '';
 }
 
+// newSessionProfilePicker is the access-profile picker of the new-session forms:
+// none when its two options, the sole profile and the default, are the same.
+function newSessionProfilePicker(profilesData, opts) {
+  return soleAccessProfile(profilesData) ? '' : renderAccessProfilePicker(profilesData, opts);
+}
+
 // syncAccessProfilePicker hides the access-profile picker while the connection
 // picker targets a remote node, which runs on its own credentials.
 function syncAccessProfilePicker() {
@@ -176,12 +182,12 @@ function syncAccessProfilePicker() {
 }
 
 // accessProfileChipHtml renders the per-session access-profile chip next to the
-// backend chip. Empty string when single-auth mode or global default (layout
-// unchanged for deployments that don't use profiles). Shows ONLY the display
+// backend chip. Empty string when single-auth mode, global default or the
+// profile every session is on (soleAccessProfile). Shows ONLY the display
 // label — never auth details (RFC §8.3 / §8.4).
 function accessProfileChipHtml(profileID) {
   const info = accessProfileChipInfo(profileID);
-  if (!info) return '';
+  if (!info || profileID === soleAccessProfile()) return '';
   return '<span class="sc-access-profile-chip" data-access-profile="' + escAttr(profileID || '') +
     '" data-nz-bg="' + escAttr(info.color) + '" title="' + escAttr(info.tooltip) +
     '">' + esc(info.label) + '</span>';
@@ -455,7 +461,7 @@ function createNewSession() {
     const isLocal = getSelectedNode() === 'local';
     const ws = isLocal ? (serverInfo.defaultWorkspace || '') : '';
     const backendPicker = renderBackendPicker(backendsData);
-    const accessProfilePicker = renderAccessProfilePicker(profilesData);
+    const accessProfilePicker = newSessionProfilePicker(profilesData);
 
     if (!nodeFilteredProjects().length) {
       const overlay = document.createElement('div');
@@ -537,7 +543,7 @@ function refreshBackendPicker(slotId) {
 
 function openProjectPalette(backendsData, profilesData) {
   const backendPicker = renderBackendPicker(backendsData);
-  const accessProfilePicker = renderAccessProfilePicker(profilesData || serverInfo.accessProfiles);
+  const accessProfilePicker = newSessionProfilePicker(profilesData || serverInfo.accessProfiles);
   const nodePicker = renderNodePicker();
   // The access-profile + backend + connection pickers sit inline above the
   // search box so the operator can pick them before choosing a project.
@@ -928,7 +934,7 @@ function pickPaletteCustom(initialValue) {
   // falling back to the local serverInfo.cliBackends for the boot window before the
   // per-node fetch resolves; refreshBackendPicker below repaints it against
   // the authoritative manifest and on every node switch.
-  const accessProfilePicker = renderAccessProfilePicker(serverInfo.accessProfiles, { selectedId: preselectedProfile });
+  const accessProfilePicker = newSessionProfilePicker(serverInfo.accessProfiles, { selectedId: preselectedProfile });
   const seedBackends = (!isLocal && serverInfo.cliBackendsByNode[node])
     ? serverInfo.cliBackendsByNode[node].data
     : serverInfo.cliBackends;

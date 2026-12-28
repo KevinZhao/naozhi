@@ -49,9 +49,10 @@ test.beforeEach(({ }, testInfo) => {
 });
 
 let mock;
+let sessions;
 
 test.beforeEach(async ({ page }) => {
-  const sessions = defaultSessions();
+  sessions = defaultSessions();
   sessions.sessions[0].model = 'claude-opus-5-5[1m]';
   mock = await startMockServer({ sessions });
   await page.route(url => url.pathname === '/api/cli/backends', route => route.fulfill(json(MANIFEST)));
@@ -115,6 +116,23 @@ test('no access profile configured draws no chip', async ({ page }) => {
   await page.unroute(url => url.pathname === '/api/access-profiles');
   await page.route(url => url.pathname === '/api/access-profiles', route => route.fulfill(json({ profiles: [], default: '' })));
   await page.goto(`${mock.url}/dashboard`);
+  await openSessionCard(page, page.locator(`.session-card[data-key="${KEY}"]`));
+  await expect(page.locator('#header-model')).toBeVisible();
+  await expect(page.locator('#header-access-profile')).toHaveCount(0);
+});
+
+test('the only profile, when it is the default one, is named on no card nor header; a session off it is', async ({ page }) => {
+  sessions.sessions.find(x => x.key === KEY).access_profile = 'corp';
+  sessions.sessions.find(x => x.key === RUNNING_KEY).access_profile = 'gone';
+  await page.unroute(url => url.pathname === '/api/access-profiles');
+  await page.route(url => url.pathname === '/api/access-profiles', route => route.fulfill(json({
+    profiles: [{ id: 'corp', display_name: '公司 Bedrock', secret_ok: true }], default: 'corp',
+  })));
+  await page.goto(`${mock.url}/dashboard`);
+  await openSessionCard(page, page.locator(`.session-card[data-key="${RUNNING_KEY}"]`));
+  await expect(page.locator('#header-access-profile')).toHaveText('gone');
+  await expect(page.locator('.session-card .sc-access-profile-chip')).toHaveText(['gone']);
+
   await openSessionCard(page, page.locator(`.session-card[data-key="${KEY}"]`));
   await expect(page.locator('#header-model')).toBeVisible();
   await expect(page.locator('#header-access-profile')).toHaveCount(0);

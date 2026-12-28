@@ -401,7 +401,7 @@ type AgentOpts struct {
 
 - 位置：new-session 模态 / project palette，紧邻 backend picker 上方。
 - 默认值：**该项目绑定的 access profile**（若从项目发起）> `localStorage.naozhi.lastAccessProfile`（仿 backend 的 last-picked 记忆）> 全局默认。
-- `access_profiles` 只有 0/1 个时**整体隐藏**（单档部署零变动，与 backend picker 同规则）。
+- 没有档，或唯一的档就是 `default_access_profile` 时**整体隐藏**（两个选项是同一条链路）；唯一的档不是默认档时仍显示，因为「（全局默认）」是另一个选择。唯一的档凭证缺失时照常显示。
 - 提交：随 session 创建 payload 携带（无独立 POST，与 backend 同路径，见 §1.2 报告的 `sessionBackends[key]` 模式）。
 
 ### 8.3 session 卡片 access-profile chip（扩展现有 backend chip）
@@ -409,7 +409,7 @@ type AgentOpts struct {
 `backendChipHtml`（`dashboard.js:1490-1518`）已渲染 backend 彩色 pill。**并排加一个 access-profile chip**：
 
 - 颜色取 `access_profile.chip_color`（config 定义），文本取 `display_name`（超 8 字符截断 + hover 全名，仿 backend chip 规则）。
-- 多档模式才显示；单档隐藏。
+- 会话在唯一的、且是 `default_access_profile` 的档上时不显示（卡片与会话头同规则）；会话在别处（钉在全局默认、已删的档）时照常显示。
 - SessionView 新增 `access_profile` 字段（id）+ `access_profile_label` / `access_profile_color`（server 侧从 config 解析，前端不碰 config）。
 - **chip 绝不显示认证细节**（无 key、无 token、无 base-URL），只显示档名——运维语义足够，避免肩窥泄漏。
 
