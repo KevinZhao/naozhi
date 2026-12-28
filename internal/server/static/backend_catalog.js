@@ -83,6 +83,16 @@ export async function fetchAccessProfiles() {
   }
 }
 
+// soleAccessProfile is the id of the one configured profile when it is also
+// default_access_profile, else ''. Every session is on it then, so naming it
+// tells nothing: the card and header chips and the new-session picker leave it
+// out. A profile missing its secret is still named, for the user to see why.
+export function soleAccessProfile(profilesData = serverInfo.accessProfiles) {
+  const list = profilesData && Array.isArray(profilesData.profiles) ? profilesData.profiles : [];
+  if (list.length !== 1 || !list[0].id || list[0].secret_ok === false) return '';
+  return list[0].id === profilesData.default ? list[0].id : '';
+}
+
 // renderAccessProfilePicker returns an HTML fragment for an access-profile
 // <select>, or empty string when no profile is configured (single-auth
 // deployments see no extra control). Unlike renderBackendPicker's ≤1 rule, one

@@ -13,7 +13,8 @@
 //     profile name and region, and no token.
 //   - One configured profile still draws the access-profile picker (the
 //     "（全局默认）" option makes it a choice) in the new-session flow and in
-//     project settings, whose preview names the profile; none draws no picker.
+//     project settings, whose preview names the profile; none draws no picker,
+//     nor does the new-session flow when that one profile is the default.
 //
 // 跑法：cd test/e2e && npx playwright test backend_catalog.test.js --project=desktop-chrome
 
@@ -150,6 +151,23 @@ test('one access profile is still a choice: the new-session picker offers it bes
   await expect(profile).toHaveValue('');
   await profile.selectOption('isengard');
   await expect(profile).toHaveValue('isengard');
+});
+
+test('the only access profile, when it is the default one, draws no new-session picker unless its secret is missing', async ({ page }) => {
+  let secretOK = true;
+  await page.route(url => url.pathname === '/api/cli/backends', route => route.fulfill(json(MANIFEST)));
+  await page.route(url => url.pathname === '/api/access-profiles', route => route.fulfill(json({
+    profiles: [{ ...ONE_PROFILE.profiles[0], secret_ok: secretOK }], default: 'isengard',
+  })));
+  await page.goto(`${mock.url}/dashboard`);
+  await page.locator('#btn-new-session').click();
+  await expect(page.locator('#new-backend')).toBeVisible();
+  await expect(page.locator('#new-access-profile')).toHaveCount(0);
+
+  secretOK = false;
+  await page.goto(`${mock.url}/dashboard`);
+  await page.locator('#btn-new-session').click();
+  await expect(page.locator('#new-access-profile')).toBeVisible();
 });
 
 test('one access profile shows in project settings and its preview names it', async ({ page }) => {
