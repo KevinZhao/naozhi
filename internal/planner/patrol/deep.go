@@ -479,6 +479,8 @@ func (p *Patrol) flush() {
 	now := p.cfg.Now()
 	p.deepMu.Lock()
 	states, _ := p.deepStatesLocked()
+	// Said once a round: a full ledger refuses every one of them, each hour.
+	unfiled, unfiledErr := 0, error(nil)
 	for _, st := range states {
 		var recs []Record
 		filed := false
@@ -498,7 +500,7 @@ func (p *Patrol) flush() {
 				// The Planner had its turn, or its chances, and said
 				// nothing of it.
 				if err := p.leaveLocked(&st, r); err != nil {
-					slog.Warn("planner patrol: a finding the Planner left not filed; tried again next round", "finding", ref, "err", err)
+					unfiled, unfiledErr = unfiled+1, err
 					continue
 				}
 				filed = true
@@ -519,6 +521,9 @@ func (p *Patrol) flush() {
 		}
 	}
 	p.deepMu.Unlock()
+	if unfiled > 0 {
+		slog.Warn("planner patrol: findings the Planner left not filed; tried again next round", "findings", unfiled, "err", unfiledErr)
+	}
 	for _, b := range todo {
 		ws := b.st.Workspace
 		free := p.openTasks(b.st) < MaxOpenTasks

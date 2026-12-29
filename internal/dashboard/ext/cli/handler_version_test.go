@@ -54,7 +54,7 @@ func routerWithWrapper(spawnVersion string) (*session.Router, *clipkg.Wrapper) {
 // must not leave a freshly-created card showing the pre-upgrade version.
 func TestHandle_Version_PrefersLiveObserved(t *testing.T) {
 	r, w := routerWithWrapper("2.1.100")
-	h := &Handler{router: r}
+	h := &Handler{router: r, detected: noDetected}
 
 	// Before any process reports: spawn-time version.
 	got, ok := findBackend(decodeBackends(t, h), "claude")
@@ -83,7 +83,7 @@ func TestHandle_Version_PrefersLiveObserved(t *testing.T) {
 // Available.
 func TestHandle_Version_AvailableTracksEffective(t *testing.T) {
 	r, w := routerWithWrapper("") // spawn-time detection failed
-	h := &Handler{router: r}
+	h := &Handler{router: r, detected: noDetected}
 
 	got, ok := findBackend(decodeBackends(t, h), "claude")
 	if !ok {
@@ -99,3 +99,5 @@ func TestHandle_Version_AvailableTracksEffective(t *testing.T) {
 		t.Fatalf("after live observe: Available=%v version=%q, want true/2.1.176", got.Available, got.Version)
 	}
 }
+
+func noDetected() []clipkg.BackendInfo { return nil }

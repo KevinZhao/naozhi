@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"sync"
 
 	clipkg "github.com/naozhi/naozhi/internal/cli"
 	"github.com/naozhi/naozhi/internal/dashboard/httputil"
@@ -21,32 +22,37 @@ type NodeAccessor interface {
 // Handler serves the read-only CLI-backends list behind the dashboard
 // "new session" picker.
 //
-// `detected` is probed once at construction (5s subprocess timeout per
-// backend); probing per request would let an authenticated user fork-storm
-// by polling. nodeAccess is optional: with a remote node selected, Handle
+// `detected` is probed once (5s subprocess timeout per backend), started at
+// construction and off its goroutine: a cold CLI takes seconds to print its
+// version, and nothing before the picker needs the answer. Probing per request
+// would let an authenticated user fork-storm by polling. nodeAccess is optional: with a remote node selected, Handle
 // proxies so the picker renders THAT node's backends and default.
 type Handler struct {
 	router     *session.Router
-	detected   []clipkg.BackendInfo // pre-computed at startup, immutable after
-	nodeAccess NodeAccessor         // nil in single-node / test deployments
+	detected   func() []clipkg.BackendInfo // waits for the one probe; the result is immutable
+	nodeAccess NodeAccessor                // nil in single-node / test deployments
 }
 
 // NewCLIBackendsHandlerCtx threads ctx into DetectBackendsCtx so SIGTERM
 // during startup aborts the --version probe instead of waiting 5s×N.
 func NewCLIBackendsHandlerCtx(ctx context.Context, router *session.Router, nodeAccess NodeAccessor) *Handler {
-	detected := clipkg.DetectBackendsCtx(ctx)
-	clipkg.SortBackendsAvailableFirst(detected)
-	// Redact Path and Version: binary paths leak host filesystem layout and
-	// versions of backends NOT enabled in config fingerprint host software.
-	// The UI only needs id+available for "installed but unconfigured".
-	for i := range detected {
-		detected[i].Path = ""
-		detected[i].Version = ""
-	}
+	detect := sync.OnceValue(func() []clipkg.BackendInfo {
+		detected := clipkg.DetectBackendsCtx(ctx)
+		clipkg.SortBackendsAvailableFirst(detected)
+		// Redact Path and Version: binary paths leak host filesystem layout and
+		// versions of backends NOT enabled in config fingerprint host software.
+		// The UI only needs id+available for "installed but unconfigured".
+		for i := range detected {
+			detected[i].Path = ""
+			detected[i].Version = ""
+		}
+		return detected
+	})
+	go detect()
 	// nodeAccess is taken here rather than through SetNodeAccess afterwards
 	// (#2552): /api/cli/backends?node=<id> needs it, and a handler that is
 	// reachable before the setter runs would 500 on the proxy path.
-	return &Handler{router: router, detected: detected, nodeAccess: nodeAccess}
+	return &Handler{router: router, detected: detect, nodeAccess: nodeAccess}
 }
 
 // Handle responds {"backends": [...], "default": "claude", "detected": [...]}:
@@ -78,5 +84,5 @@ func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 
 	// Local manifest assembled by session.Router so the reverse-RPC
 	// "fetch_backends" branch renders an identical shape.
-	httputil.WriteJSON(w, h.router.BackendsManifest(h.detected))
+	httputil.WriteJSON(w, h.router.BackendsManifest(h.detected()))
 }

@@ -3,6 +3,7 @@ package activity
 import (
 	"encoding/json"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -31,15 +32,22 @@ type Output struct {
 	Root string `json:"root,omitempty"`
 }
 
-// same reports whether o and n are the same product: one file, or one PR.
-func (o Output) same(n Output) bool {
-	if o.Key != n.Key {
-		return false
+// product is what an output is of: one file, or one PR, of one session.
+type product struct{ key, dir, path, url string }
+
+func (o Output) product() product {
+	if o.Path != "" {
+		return product{key: o.Key, dir: o.Dir, path: o.Path}
 	}
-	if n.Path != "" {
-		return o.Path == n.Path && o.Dir == n.Dir
+	return product{key: o.Key, url: o.URL}
+}
+
+// keepState takes over old's state and type when o, the same product
+// mentioned again, comes without a state.
+func (o *Output) keepState(old Output) {
+	if o.State == "" {
+		o.State, o.Type = old.State, old.Type
 	}
-	return n.URL != "" && o.URL == n.URL
 }
 
 // Recorder writes activities to the journal and keeps the outputs index.
@@ -58,12 +66,16 @@ func NewRecorder(j *journal.Journal, ws *workspace.Registry) *Recorder {
 }
 
 // Load rebuilds the outputs index from the journal's retained activity
-// entries.
+// entries, replacing what is indexed: it is called before the first Record.
 func (r *Recorder) Load(now time.Time) error {
 	if r.j == nil {
 		return nil
 	}
 	entries, err := r.j.Read(now.Add(-journal.Retention), now.Add(time.Hour), journal.KindActivity)
+	// As index does one by one, by a lookup: half a year of outputs is
+	// thousands, each a pass over the index and, once it is full, a copy of it.
+	var outs []Output
+	at := map[product]int{} // the entry of outs that holds a product
 	for _, e := range entries {
 		if e.Kind != journal.KindActivity {
 			continue
@@ -72,8 +84,22 @@ func (r *Recorder) Load(now time.Time) error {
 		if json.Unmarshal(e.Data, &a) != nil || !a.IsOutput() {
 			continue
 		}
-		r.index(Output{Key: e.Unit, WS: e.WS, Time: e.TS, Activity: a})
+		o := Output{Key: e.Unit, WS: e.WS, Time: e.TS, Activity: a}
+		if i, ok := at[o.product()]; ok {
+			o.keepState(outs[i])
+		}
+		at[o.product()] = len(outs)
+		outs = append(outs, o)
 	}
+	kept := outs[:0]
+	for i, o := range outs {
+		if at[o.product()] == i {
+			kept = append(kept, o)
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.outs = slices.Clone(kept[max(0, len(kept)-maxIndexed):])
 	return err
 }
 
@@ -148,12 +174,10 @@ func (r *Recorder) index(o Output) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for i, old := range r.outs {
-		if !old.same(o) {
+		if old.product() != o.product() {
 			continue
 		}
-		if o.State == "" {
-			o.State, o.Type = old.State, old.Type
-		}
+		o.keepState(old)
 		r.outs = append(r.outs[:i], r.outs[i+1:]...)
 		break
 	}
