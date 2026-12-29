@@ -134,8 +134,44 @@ func addStaticAsset(out map[string]staticAsset, name, key string, compress bool)
 	if err != nil {
 		return err
 	}
+	if compress {
+		b = stripComments(key, b)
+	}
 	out[key] = newStaticAsset(b, compress)
 	return nil
+}
+
+// stripComments drops what the browser downloads for nothing, over 40 % of the
+// modules' gzipped bytes: a script's lines that are only a // comment, left
+// blank so an error's line number is still the source's, and a stylesheet's
+// comments. A template literal with a line starting in // would lose it; the
+// eslint gate refuses one (eslint.config.mjs), and TestStripComments a
+// stylesheet with /* inside a string.
+func stripComments(key string, b []byte) []byte {
+	out := make([]byte, 0, len(b))
+	switch path.Ext(key) {
+	case ".js":
+		for line := range bytes.Lines(b) {
+			if bytes.HasPrefix(bytes.TrimLeft(line, " \t"), []byte("//")) {
+				if bytes.HasSuffix(line, []byte{'\n'}) {
+					out = append(out, '\n')
+				}
+				continue
+			}
+			out = append(out, line...)
+		}
+		return out
+	case ".css":
+		for {
+			head, rest, ok := bytes.Cut(b, []byte("/*"))
+			out = append(out, head...)
+			if !ok {
+				return out
+			}
+			_, b, _ = bytes.Cut(rest, []byte("*/"))
+		}
+	}
+	return b
 }
 
 // addVendorAsset registers a servable file under static/vendor by its path

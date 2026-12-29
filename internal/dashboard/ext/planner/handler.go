@@ -110,7 +110,7 @@ func (h *Handler) HandleBriefs(w http.ResponseWriter, r *http.Request) {
 	if h.briefs != nil {
 		out = h.briefs.Recent(limit)
 	}
-	httputil.WriteJSON(w, map[string]any{"briefs": out})
+	httputil.WriteJSONTagged(w, r, map[string]any{"briefs": out})
 }
 
 // HandleNotes lists the gateway's notes in the Planner conversation; the

@@ -36,8 +36,14 @@ export function escAttr(s) {
 // fetchJSON wraps fetch() with a hard timeout (default 10s) so spinners and
 // error paths fire deterministically. Returns parsed JSON on 2xx, throws
 // with the response body (and .status) on non-2xx.
+//
+// cond: true is for a list read again and again, of a route that tags its
+// answer (httputil.WriteJSONTagged): the last answer is kept in memory and
+// asked for by its ETag, and a 304 returns it, parsed afresh, so the caller
+// may keep or change what it gets.
+const tagged = new Map(); // url → { tag, text }
 export async function fetchJSON(url, opts = {}) {
-  const { timeoutMs = 10000, signal: parentSignal, onResponse, ...rest } = opts;
+  const { timeoutMs = 10000, signal: parentSignal, onResponse, cond, ...rest } = opts;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(new Error('timeout')), timeoutMs);
   // Chain caller-provided signal so e.g. component-unmount can abort too.
@@ -46,6 +52,8 @@ export async function fetchJSON(url, opts = {}) {
     else parentSignal.addEventListener('abort', () => ctrl.abort(parentSignal.reason), { once: true });
   }
   try {
+    const had = cond ? tagged.get(url) : undefined;
+    if (had) rest.headers = { ...rest.headers, 'If-None-Match': had.tag };
     const r = await fetch(url, { ...rest, signal: ctrl.signal });
     clearTimeout(timer);
     // onResponse lets callers inspect response headers/status before the
@@ -54,8 +62,11 @@ export async function fetchJSON(url, opts = {}) {
     if (typeof onResponse === 'function') {
       try { onResponse(r); } catch (_) { /* caller hook must not break the fetch */ }
     }
+    if (had && r.status === 304) return JSON.parse(had.text);
     const text = await r.text();
     if (!r.ok) { const err = new Error('HTTP ' + r.status + ': ' + text.slice(0, 500)); err.status = r.status; throw err; }
+    const tag = cond && text ? r.headers.get('ETag') : '';
+    if (tag) tagged.set(url, { tag, text });
     return text ? JSON.parse(text) : null;
   } catch (e) {
     clearTimeout(timer);

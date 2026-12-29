@@ -154,3 +154,30 @@ func TestRemoteSessionsLeaveNodesWithAPlanner(t *testing.T) {
 		t.Fatal("the cache itself lost pc")
 	}
 }
+
+// A list read again unchanged is a 304 to the page, whatever the node's
+// version; a refusal is never one.
+func TestHandleRemoteAPI_Tagged(t *testing.T) {
+	n := &apiNode{fakeCapNode: fakeCapNode{id: "pc", caps: map[string]bool{node.CapPlanner: true}}, status: "ok",
+		res: node.APIResponse{Status: 200, Body: []byte(`{"tasks":[]}`)}}
+	mux := remoteAPIMux(n)
+	get := func(inm string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/api/remote/pc/tasks", nil)
+		r.Header.Set("If-None-Match", inm)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w
+	}
+	tag := get("").Header().Get("ETag")
+	if w := get(tag); tag == "" || w.Code != http.StatusNotModified || w.Body.Len() != 0 {
+		t.Errorf("unchanged: tag %q, %d %q", tag, w.Code, w.Body)
+	}
+	n.res.Body = []byte(`{"tasks":[1]}`)
+	if w := get(tag); w.Code != 200 || w.Body.String() != `{"tasks":[1]}` {
+		t.Errorf("changed: %d %q", w.Code, w.Body)
+	}
+	n.res = node.APIResponse{Status: 409, Body: []byte(`{"tasks":[]}`)}
+	if w := get(tag); w.Code != 409 || w.Header().Get("ETag") != "" {
+		t.Errorf("refusal: %d, tag %q", w.Code, w.Header().Get("ETag"))
+	}
+}

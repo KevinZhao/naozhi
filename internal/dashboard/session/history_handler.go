@@ -31,7 +31,7 @@ func (h *Handlers) HandleHistory(w http.ResponseWriter, r *http.Request) {
 	if tag != "" {
 		etag := `"h` + tag + `"`
 		w.Header().Set("ETag", etag)
-		if etagListMatches(r.Header.Get("If-None-Match"), etag) {
+		if httputil.ETagListMatches(r.Header.Get("If-None-Match"), etag) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.WriteHeader(http.StatusNotModified)
 			return
