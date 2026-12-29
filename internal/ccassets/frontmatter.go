@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"io"
+	"regexp"
 	"strings"
 )
 
@@ -16,6 +17,9 @@ type fmMeta struct {
 // maxFrontmatterBytes bounds the search for the closing "---" so an unclosed
 // block does not read the whole file.
 const maxFrontmatterBytes = 16 << 10
+
+// blockScalarRe is what a "key:" line of a YAML block scalar has for a value.
+var blockScalarRe = regexp.MustCompile(`^[|>][-+0-9]*$`)
 
 // readFrontmatter reads only the leading YAML frontmatter block of path and
 // extracts name/description. No frontmatter → zero fmMeta, nil error; a path
@@ -43,17 +47,25 @@ func readFrontmatter(path string) (fmMeta, error) {
 	}
 
 	var meta fmMeta
+	inBlock := false // in the indented lines of a block description
 	for {
 		line, err := r.ReadString('\n')
 		trimmed := strings.TrimRight(line, "\r\n")
 		if trimmed == "---" {
 			break
 		}
-		if k, v, ok := splitYAMLScalar(trimmed); ok {
+		if inBlock && (trimmed == "" || trimmed[0] == ' ' || trimmed[0] == '\t') {
+			// Shown on one line, so both styles fold.
+			meta.description = strings.TrimSpace(meta.description + " " + strings.TrimSpace(trimmed))
+		} else if k, v, ok := splitYAMLScalar(trimmed); ok {
+			inBlock = false
 			switch k {
 			case "name":
 				meta.name = v
 			case "description":
+				if inBlock = blockScalarRe.MatchString(v); inBlock {
+					v = ""
+				}
 				meta.description = v
 			}
 		}

@@ -328,6 +328,7 @@ var (
 	imageTypeGate      = []byte(`"type":"image"`)
 	peerOriginGate     = []byte(`"kind":"peer"`)
 	peerOriginSpaced   = []byte(`"kind": "peer"`)
+	queuedCommandGate  = []byte(`"queued_command"`)
 )
 
 // historyPeerOrigin is the origin CC records on a cross-session message.
@@ -384,6 +385,39 @@ func peerHistoryEntry(line []byte, hl claudefs.Line, ts int64) (clievent.EventEn
 	return e, true
 }
 
+// queuedPrompt returns the content and the message uuid of a message the user
+// sent while a turn ran: the CLI took it into that turn, and this attachment is
+// the only line the transcript has of it. source_uuid is the uuid naozhi sent
+// it under, so the event log's copy dedups by it. ok is false for any other
+// line, one the CLI queued itself (a task notification, a cross-session
+// message) included.
+func queuedPrompt(line []byte) (prompt json.RawMessage, uuid string, ok bool) {
+	if !bytes.Contains(line, queuedCommandGate) {
+		return nil, "", false
+	}
+	var ql struct {
+		Type       string `json:"type"`
+		IsMeta     bool   `json:"isMeta"`
+		Attachment struct {
+			Type        string             `json:"type"`
+			CommandMode string             `json:"commandMode"`
+			Prompt      json.RawMessage    `json:"prompt"`
+			SourceUUID  string             `json:"source_uuid"`
+			IsMeta      bool               `json:"isMeta"`
+			Origin      *historyPeerOrigin `json:"origin"`
+		} `json:"attachment"`
+	}
+	if json.Unmarshal(line, &ql) != nil {
+		return nil, "", false
+	}
+	a := &ql.Attachment
+	if ql.Type != "attachment" || a.Type != "queued_command" || a.CommandMode != "prompt" ||
+		ql.IsMeta || a.IsMeta || a.Origin != nil {
+		return nil, "", false
+	}
+	return a.Prompt, a.SourceUUID, true
+}
+
 // parseHistoryLine decodes a single JSONL line into zero or more EventEntry
 // values. Returns ok=false for malformed lines so callers can skip them
 // silently (matches parseJSONL's tolerance for partially-flushed tails), and
@@ -410,7 +444,7 @@ func isPeerLine(line []byte) bool {
 // one and one without a usable timestamp.
 func decodeHistoryLine(line []byte) (hl claudefs.Line, ts int64, ok bool) {
 	// Fast-negative byte gate; see userTypeGate.
-	if !isPeerLine(line) && !bytes.Contains(line, userTypeGate) && !bytes.Contains(line, userTypeGateSpaced) &&
+	if !isPeerLine(line) && !bytes.Contains(line, queuedCommandGate) && !bytes.Contains(line, userTypeGate) && !bytes.Contains(line, userTypeGateSpaced) &&
 		!bytes.Contains(line, asstTypeGate) && !bytes.Contains(line, asstTypeGateSpaced) {
 		return claudefs.Line{}, 0, false
 	}
@@ -455,22 +489,18 @@ func historyLineEntries(line []byte, hl claudefs.Line, ts int64, toolImages bool
 		if hl.Injected() || (text == "" && len(images) == 0) || (text != "" && IsClaudeSystemInjectedText(text)) {
 			return toolImageEntries, len(toolImageEntries) > 0
 		}
-		summary := textutil.TruncateRunes(text, 120)
-		detail := textutil.TruncateRunes(text, 2000)
-		e := clievent.EventEntry{
-			UUID:    uuidFromClaudeLine(hl, ts, "user", summary, detail),
-			Time:    ts,
-			Type:    clievent.KindUser,
-			Summary: summary,
-			Detail:  detail,
+		return append([]clievent.EventEntry{userHistoryEntry(hl.UUID, ts, text, images)}, toolImageEntries...), true
+
+	case "attachment":
+		prompt, uuid, ok := queuedPrompt(line)
+		if !ok {
+			return nil, false
 		}
-		// ImagePaths stays empty: the Claude JSONL carries no workspace-relative
-		// path, so the lightbox falls back to the thumbnail data URI. Images are
-		// not part of the UUID key, so MergedSource still prefers the local copy.
-		if len(images) > 0 {
-			e.Images = images
+		text, images := extractTextAndImages(prompt)
+		if (text == "" && len(images) == 0) || IsClaudeSystemInjectedText(text) {
+			return nil, false
 		}
-		return append([]clievent.EventEntry{e}, toolImageEntries...), true
+		return []clievent.EventEntry{userHistoryEntry(uuid, ts, text, images)}, true
 
 	case "assistant":
 		var msg historyMessage
@@ -502,6 +532,24 @@ func historyLineEntries(line []byte, hl claudefs.Line, ts int64, toolImages bool
 		return out, true
 	}
 	return nil, false
+}
+
+// userHistoryEntry is the entry of a message the user sent, uuid being the
+// transcript's for it.
+func userHistoryEntry(uuid string, ts int64, text string, images []string) clievent.EventEntry {
+	summary := textutil.TruncateRunes(text, 120)
+	detail := textutil.TruncateRunes(text, 2000)
+	return clievent.EventEntry{
+		UUID:    uuidFromClaudeLine(uuid, ts, clievent.KindUser, summary, detail),
+		Time:    ts,
+		Type:    clievent.KindUser,
+		Summary: summary,
+		Detail:  detail,
+		// ImagePaths stays empty: the Claude JSONL carries no workspace-relative
+		// path, so the lightbox falls back to the thumbnail data URI. Images are
+		// not part of the UUID key, so MergedSource still prefers the local copy.
+		Images: images,
+	}
 }
 
 // LoadHistoryChainTailCtx walks a prev-session-ID chain (stored oldest →

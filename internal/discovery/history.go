@@ -239,8 +239,8 @@ const maxJSONLLineBytes = 4 * 1024 * 1024
 // line: Claude's own uuid (dashes stripped to match cli.newEventUUID's 32
 // hex chars, which MergedSource compares verbatim), or DeriveLegacyUUID over
 // (time + type + summary + detail) when it is missing.
-func uuidFromClaudeLine(hl claudefs.Line, ts int64, typ, summary, detail string) string {
-	if u := normalizeClaudeUUID(hl.UUID); u != "" {
+func uuidFromClaudeLine(uuid string, ts int64, typ, summary, detail string) string {
+	if u := normalizeClaudeUUID(uuid); u != "" {
 		return u
 	}
 	return textutil.DeriveLegacyUUID(ts, typ, summary, detail)

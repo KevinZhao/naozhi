@@ -98,6 +98,66 @@ func TestRedactSecrets_EnvAssignment(t *testing.T) {
 	}
 }
 
+// TestRedactSecrets_CodeKept: the dashboard shows and copies the redacted text,
+// so code that only looks like an assignment or a token must come out as written.
+func TestRedactSecrets_CodeKept(t *testing.T) {
+	for _, in := range []string{
+		"if token == nil {",
+		`if auth == "" || token == "x" {`,
+		"auth => go(auth)",
+		"const auth = useAuth();",
+		`token = os.Getenv("X")`,
+		"token = strings.TrimSpace(read(path))",
+		"credential = load(ctx, key)",
+		"GITHUB_TOKEN=$(gh auth token) go build",
+		"API_TOKEN=${MY_TOKEN} DB_PASSWORD=$PROD_DB_PASSWORD run",
+		"npm_config_registry_url",
+		"hf_hub_enable_hf_transfer=1",
+		"dapi_server_handler_name",
+		"feature/task-rework-the-session-list-and-its-filters-2",
+	} {
+		if got := RedactSecrets(in); got != in {
+			t.Errorf("RedactSecrets(%q) = %q, want it kept", in, got)
+		}
+	}
+}
+
+// TestRedactSecrets_LookalikesStillMasked: secrets written close to the code
+// forms above, and tokens with a letter right before them (a JSON escape, a
+// colour code, a URL escape).
+func TestRedactSecrets_LookalikesStillMasked(t *testing.T) {
+	const alnum, hex = "abcdefghij0123456789ABCDEFGHIJ012345", "0123456789abcdef"
+	for in, secret := range map[string]string{
+		`{"out":"x\nsk-` + alnum + alnum + `"}`:                      alnum,
+		`{"out":"x\nnpm_` + alnum + `"}`:                             alnum,
+		"\x1b[31msk-" + alnum + "-" + alnum:                          alnum,
+		"\x1b[31msk-my-own-proxy-key-for-the-whole-platform-team-1":  "proxy-key",
+		"key%3Dsk-" + alnum + alnum:                                  alnum,
+		"KEY=sk-" + alnum + alnum:                                    alnum,
+		"desk-" + alnum + "_" + alnum:                                alnum,
+		"use sk-my-own-proxy-key-for-the-whole-platform-team-1 here": "proxy-key",
+		"npm_" + alnum + "_old":                                      alnum,
+		"xhf_" + alnum:                                               alnum,
+		"dapi" + hex + hex + "-2":                                    "0123456789abcdef",
+		"TOKEN=$(echo ghp_" + alnum + ")":                            alnum,
+		"DB_PASSWORD=$ecretWord":                                     "ecretWord",
+		"DB_PASSWORD=$2b$12$abcdefgh":                                "12$abc",
+		"DB_PASSWORD=$PASSW0RD":                                      "PASSW0RD",
+		"DB_PASSWORD=${X:-hunter2}":                                  "hunter2",
+		"DB_PASSWORD==hunter2":                                       "hunter2",
+		"DB_PASSWORD=>hunter2":                                       "hunter2",
+		"DB_PASSWORD=hunter(two)":                                    "hunter",
+		"password = hunter2(x)":                                      "hunter2",
+		"password = hunter(two":                                      "hunter",
+		"password = correct.horse":                                   "horse",
+		"TOKEN=$(PASSWORD=hunter2 cmd)":                              "hunter2",
+	} {
+		if got := RedactSecrets(in); strings.Contains(got, secret) || !strings.Contains(got, "[REDACTED]") {
+			t.Errorf("RedactSecrets(%q) = %q leaks %q", in, got, secret)
+		}
+	}
+}
+
 // TestRedactSecrets_Negative ensures benign output is returned aliased (no
 // allocation, no spurious matches). R234-SEC-7 (#1006).
 func TestRedactSecrets_Negative(t *testing.T) {
