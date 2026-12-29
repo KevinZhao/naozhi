@@ -238,7 +238,7 @@ test('an image pasted into a discovered session preview goes out with the takeov
 // takeoverPage opens the preview of a discovered session, writes a message with
 // an image and sends it. The takeover stays pending until state is set.
 const DKEY = '_discovered:4242:local';
-async function takeoverPage(browser, { refuse = false, ...mockOpts } = {}) {
+async function takeoverPage(browser, { refuse = false, before, ...mockOpts } = {}) {
   const ctx = await browser.newContext(desktop);
   const page = await ctx.newPage();
   const mock = await startMockServer({ uploads: true, ...mockOpts });
@@ -253,6 +253,7 @@ async function takeoverPage(browser, { refuse = false, ...mockOpts } = {}) {
   });
   await page.route('**/api/discovered/takeover/status*', (route) => route.fulfill(json({ state: t.state, class: t.class })));
   await page.goto(mock.url + '/dashboard');
+  if (before) await before(page);
   await card(page, DKEY).click();
   await expect(page.locator('#msg-input')).toHaveAttribute('data-placeholder', '发消息接管这个会话…');
   await attach(page);
@@ -381,6 +382,26 @@ test('a page reloaded during a takeover: the text is the draft of the session th
     await page.reload();
     await open(page, B);
     expect(await inputText(page)).toBe('take over text');
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+// The key is the directory's: an earlier takeover's session may be on it.
+test('a takeover onto a key with an unsent draft: the message goes out alone, the draft stays', async ({ browser }) => {
+  const { ctx, page, mock, t } = await takeoverPage(browser, { before: async (page) => {
+    await open(page, B);
+    await attach(page);
+    await page.locator('#msg-input').click();
+    await page.keyboard.type('earlier draft');
+  } });
+  try {
+    t.state = 'ready';
+    await expect.poll(() => mock.sendCalls.length, { timeout: 10000 }).toBe(1);
+    expect(JSON.parse(mock.sendCalls[0])).toMatchObject({ key: B, text: 'take over text', file_ids: [mock.uploadCalls[1].id] });
+    await expect.poll(() => inputText(page)).toBe('earlier draft');
+    await expect(page.locator('#file-preview .file-thumb.ready')).toHaveCount(1);
   } finally {
     await ctx.close();
     mock.server.close();

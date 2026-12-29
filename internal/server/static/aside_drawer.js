@@ -6,7 +6,7 @@
 // initAsideDrawer().
 import { NZ_CONTRACT } from './contract.js';
 import { selection, sessionList } from './state.js';
-import { fitInput, sendsOnEnter, showToast } from './nz_util.js';
+import { fitInput, isComposingKey, sendsOnEnter, showToast } from './nz_util.js';
 import { eventHtml } from './event_render.js';
 import { collapseSidebarForDrawer, mobileLayer, restoreSidebarAfterDrawer } from './mobile_nav.js';
 import { splitDock } from './split_view.js';
@@ -635,6 +635,6 @@ export function initAsideDrawer() {
 
   // ESC closes when drawer has focus.
   drawer.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { e.preventDefault(); closeScratch(true); }
+    if (e.key === 'Escape' && !isComposingKey(e)) { e.preventDefault(); closeScratch(true); }
   });
 }

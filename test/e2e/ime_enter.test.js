@@ -111,6 +111,9 @@ test('the chat input and the 追问 drawer: a candidate Enter keeps the text, a 
       await imeEnter(page, '#ad-input', b);
       expect(mock.sendCalls.length, b).toBe(0);
       await expect(page.locator('#ad-input')).toHaveValue('再说说 xi');
+      // An Escape there would close the drawer, and drop its conversation.
+      await imeKey(page, '#ad-input', b, 'Escape');
+      await expect(page.locator('#ad-input'), b).toHaveValue('再说说 xi');
     }
     await page.press('#ad-input', 'Enter');
     await expect.poll(() => mock.sendCalls.length).toBe(1);

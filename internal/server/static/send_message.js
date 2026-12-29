@@ -170,10 +170,16 @@ async function takeoverThenSend(input, text) {
     composer.owner = null;
     delete perSession.drafts[held];
     shell.selectSession(takenKey, takenNode);
-    composer.pendingFiles = composer.pendingFiles.concat(files);
+    // The key is its directory's: what the session there before left unsent is
+    // no part of this message. It waits its turn where the preview's did.
+    const next = document.getElementById('msg-input');
+    perSession.drafts[held] = getMsgValue(next);
+    perSession.files[held] = composer.pendingFiles;
+    composer.pendingFiles = files;
     renderFilePreviews();
-    setMsgValue(document.getElementById('msg-input'), msg);
+    setMsgValue(next, msg);
     await sendMessage();
+    moveHeld(held, sid(takenKey, takenNode));
   } catch (e) {
     showNetworkError('接管进程', e);
     endTakeover(input, btn, pd.taken ? TAKEN_PROMPT : TAKEOVER_PROMPT);
