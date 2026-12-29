@@ -288,11 +288,15 @@ type Related struct {
 	Note   string `json:"note"`
 }
 
-// parseMeeting reads a brief session's reply as strictly as parseOutput:
+// parseMeeting reads a brief session's reply the way parseOutput does:
 // every related item names email, slack or asana and has a title.
 func parseMeeting(reply string) (Meeting, error) {
+	return lastValid(reply, "why", parseMeetingObject)
+}
+
+func parseMeetingObject(obj []byte) (Meeting, error) {
 	var m Meeting
-	if err := decodeReply(reply, &m); err != nil {
+	if err := json.Unmarshal(obj, &m); err != nil {
 		return Meeting{}, err
 	}
 	if len(m.Related) > maxRelated {

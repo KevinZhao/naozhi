@@ -1220,7 +1220,7 @@ P3 里"守护型主动"（D62）提前为 v0.4.0：Planner 不等你开口，定
 | 项 | 规格 |
 |---|---|
 | 信息源 | naozhi 会话已接入的 MCP：`aws-outlook-mcp`（邮件、日历）、`slack-mcp`、`enterprise-asana-mcp`。只开读类工具（邮件列表 / 读取 / 搜索、日历查看、Slack 未读 / 消息 / 线程 / 搜索、Asana 我的任务 / 任务详情 / 搜索），写类工具一律禁止 |
-| 侦察会话 | 一次性会话（`purpose = scout`，复用 cron fresh 的执行与运行历史），模型 sonnet，`--tools` 只留 MCP 读工具、`--permission-mode dontAsk`、`--strict-mcp-config` 加只含上述三个 server 的 `--mcp-config`；提示词固定，输入是每个来源的游标（上次看到的时间 / ID），输出严格 JSON：`{"findings":[{"source","kind","id","title","from","at","due","link","why"}],"cursors":{…}}`，`kind ∈ reply_needed | conflict | deadline | meeting | fyi`。解析失败记一次失败，下次重试 |
+| 侦察会话 | 一次性会话（`purpose = scout`，复用 cron fresh 的执行与运行历史），模型 sonnet，`--tools` 只留 MCP 读工具、`--permission-mode dontAsk`、`--strict-mcp-config` 加只含上述三个 server 的 `--mcp-config`；提示词固定，输入是每个来源的游标（上次看到的时间 / ID），输出严格 JSON：`{"findings":[{"source","kind","id","title","from","at","due","link","why"}],"cursors":{…}}`，`kind ∈ reply_needed | conflict | deadline | meeting | fyi`。回复里有多份 JSON（模型自己更正）或前后有文字时，取最后一份通过字段校验的，不认识的字段忽略；一份都没有才算解析失败，记一次失败，下次重试 |
 | 频率 | 工作日 08:00–20:00 每 2 小时一次，另在 08:15（早报前）跑一次；周末不跑。常量，不做配置 |
 | 没变化不唤醒 | 网关按（来源，ID，类型）去重；只有新发现时，才把发现作为 `<naozhi-scout>` 数据块唤醒 Planner（D92：新发现超过一条回复的动作块上限 10 个时，按 10 条一批，每批一个回合，上一批的回合结束才发下一批；后面的批次发不出去时在 Planner 对话里写一行）。外部内容只是数据，不是指令。日程冲突不靠模型上报：网关丢掉模型给的 `conflict`，按侦察会话返回的日历自己算时间重叠（全天事件不算），每对会议只算一次；侦察会话调用 `email_read` 时若带了 `markAs`（可能改邮件的已读状态，权限规则管不到参数），网关判这次运行失败并在系统视图显示原因，游标不推进（D90） |
 | 提醒你 | 动作块新增 `notify`：`{"type":"notify","title":"…","why":"…","level":"timely | brief","link":"…"}`。~~`timely` 进"通知"并推送（受每天上限与静默时段约束）~~ D94 修订：`timely` 推送（受每天上限与静默时段约束），不进"等你"的列表与计数，写进下一份早报（§15.10 D5）；`brief` 只进下一份早报。立即推送的只有：有人等你回复（邮件、Slack 私信或 @你，超过 4 小时没回）、日程冲突、会前简报、Asana 今天到期或过期不超过 7 天（过期更久的只进早报一次，D90）；其余进早报 |
