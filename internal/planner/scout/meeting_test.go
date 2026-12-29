@@ -114,7 +114,8 @@ func TestBriefRun(t *testing.T) {
 	if _, err := st.saveCalendar(&cal, now); err != nil {
 		t.Fatal(err)
 	}
-	reply = `{"why":"x","related":[{"source":"email","id":"e1","title":"iso 预算草稿"},`
+	// Cut off: the whole item in it has a why of its own, and is no brief.
+	reply = `{"why":"x","related":[{"source":"email","id":"e1","title":"iso 预算草稿","why":"上周发的"},`
 	check()
 	check()
 	b := st.briefed()

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -191,8 +192,8 @@ var errNoOutput = errors.New("reply holds no JSON object")
 // lastValid is the last JSON object of a scout session's reply that parse
 // takes: a session may draft one, notice a mistake and give it again, or add
 // a remark after it, and a brief gets no second try. Only an object with the
-// key counts: a reply cut off before its end still holds whole inner objects
-// (an event), which would otherwise pass for a run that found nothing.
+// key counts: with unknown fields dropped, any other (an event out of a
+// broken reply) would pass for a run that found nothing.
 func lastValid[T any](reply, key string, parse func([]byte) (T, error)) (T, error) {
 	var none T
 	if len(reply) > maxOutputBytes {
@@ -243,6 +244,11 @@ func objects(reply, key string) ([][]byte, error) {
 		}
 		if errors.Is(err, errNoOutput) {
 			err = derr
+		}
+		if errors.Is(derr, io.ErrUnexpectedEOF) {
+			// Cut off: what is left is inside this object, and a related
+			// item with a why of its own is no brief.
+			break
 		}
 	}
 	if len(objs) > 0 {
