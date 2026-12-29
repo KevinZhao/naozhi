@@ -166,8 +166,8 @@ func main() {
 	// Only a warning hangs on this walk of every state file; startup must not
 	// wait for it.
 	go warnIfStateDirLarge(sessionLayout.Root())
-	// An isolated instance reads no outside source on a schedule and
-	// installs no update unless isolation.run_schedules says so.
+	// An isolated instance reads no outside source on a schedule, installs
+	// no update and pushes only to its own dashboard unless isolation.run_schedules says so.
 	isolated := schedulesOff(cfg, sessionLayout.Root())
 
 	// What the CLIs say about their model API calls (retries, turn timings,
@@ -527,6 +527,8 @@ func main() {
 		Link:    wireup.DashboardLink(cfg.Server.Addr),
 		Start:   notify.Start{Version: version, Shims: shimSessions, Reattached: reattached},
 		Midway:  wireup.MidwayExpiry,
+
+		Isolated: isolated,
 	})
 	pushes := webpush.New(sessionLayout.WebPushRoot())
 	notifier.SetWebPush(pushes.Push)
