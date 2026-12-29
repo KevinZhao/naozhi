@@ -2,12 +2,12 @@
 // thumbnail drag-reorder and the HEIC/orientation pre-pass.
 // Layering: never import dashboard.js back.
 import { NZ_CONTRACT } from './contract.js';
-import { composer, perSession, selection, ui } from './state.js';
+import { composer, perSession, selection, sessionList, ui } from './state.js';
 import { esc, escAttr, showToast } from './nz_util.js';
 import { featureForCurrent } from './features.js';
 import { ICONS } from './icons.js';
 import { formatFileSize, getMsgValue, setMsgValue, showAuthModal } from './utilities.js';
-import { sid } from './session_ident.js';
+import { previewKey, sid } from './session_ident.js';
 import { forgetHeld, heldSends, settleHeld } from './unacked_sends.js';
 import { MAYBE_SENT, noteMaybe, registerDrafts, says, takeMaybe } from './draft_store.js';
 
@@ -527,7 +527,11 @@ function renderFilePreviews(tray = mainTray) {
 // with another session's send.
 
 // ownerSid is the session the composer on screen belongs to, '' for none.
-const ownerSid = () => (selection.key && composer.owner?.key === selection.key ? sid(composer.owner.key, composer.owner.node) : '');
+function ownerSid() {
+  const o = composer.owner;
+  const shown = o && (selection.key ? o.key === selection.key : !!o.pd && o.pd === selection.pendingDiscovered);
+  return shown ? sid(o.key, o.node) : '';
+}
 
 // saveDraft keeps the shown session's unsent text for its return. It reads
 // the composer only while the chat view shows it: innerText of an element that
@@ -559,11 +563,31 @@ function stashComposer() {
   else delete perSession.files[s];
 }
 
-// restoreComposer puts the now-selected session's draft and attachments back
-// into the composer renderMainShell just built.
-function restoreComposer() {
-  const s = sid(selection.key, selection.node);
-  composer.owner = { key: selection.key, node: selection.node };
+// moveHeld gives session to the draft and attachments kept for from, ahead of
+// its own, and reports whether there were any.
+function moveHeld(from, to) {
+  const text = perSession.drafts[from] || '';
+  const files = perSession.files[from] || [];
+  delete perSession.drafts[from];
+  delete perSession.files[from];
+  if (!text && !files.length) return false;
+  const onScreen = to === ownerSid();
+  if (onScreen) stashComposer();
+  if (text) perSession.drafts[to] = [text, perSession.drafts[to]].filter(Boolean).join('\n');
+  if (files.length) perSession.files[to] = files.concat(perSession.files[to] || []);
+  if (onScreen) restoreComposer();
+  return true;
+}
+
+// restoreComposer puts owner's draft and attachments, the now-selected
+// session's by default, back into the composer just built. What was written in
+// the preview of the CLI session it runs comes along.
+function restoreComposer(owner = { key: selection.key, node: selection.node }) {
+  const s = sid(owner.key, owner.node);
+  const cliSession = sessionList.sessionsData[s]?.session_id;
+  composer.owner = null;
+  if (cliSession) moveHeld(sid(previewKey(cliSession), owner.node), s);
+  composer.owner = owner;
   composer.pendingFiles = perSession.files[s] || [];
   delete perSession.files[s];
   const inp = document.getElementById('msg-input');
@@ -585,7 +609,7 @@ for (const [s, text] of registerDrafts('chat', {
     }
     return all;
   },
-  holds: () => composer.sending || !!composer.pendingFiles.length || !!Object.keys(perSession.files).length,
+  holds: () => composer.sending || !!composer.takeovers.size || !!composer.pendingFiles.length || !!Object.keys(perSession.files).length,
   adopt(s, text, was) {
     if (s === ownerSid()) return false;
     // Held text the other tab has in its draft, or had and sent, is that tab's
@@ -628,6 +652,7 @@ export {
   filesBlockSend,
   handleFiles,
   maybeAutoOrient,
+  moveHeld,
   onThumbDragEnd,
   onThumbDragLeave,
   onThumbDragOver,

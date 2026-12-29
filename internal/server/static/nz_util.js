@@ -165,7 +165,7 @@ export function trapFocus(overlay) {
     if (topTrapped() !== overlay) return;
     if (e.key === 'Escape') {
       // Let inner handlers pre-empt; otherwise dismiss the overlay.
-      if (!e.defaultPrevented && !e.isComposing) { overlay.remove(); }
+      if (!e.defaultPrevented && !isComposingKey(e)) { overlay.remove(); }
       return;
     }
     if (e.key === 'Tab') tab(e);

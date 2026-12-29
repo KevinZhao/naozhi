@@ -190,3 +190,75 @@ test('voice mode hides the send button and keyboard mode brings it back', async 
 
   await ctx.close();
 });
+
+// recognising holds to talk to SESSION and lifts, by the mouse as the click
+// that ends such a hold must not count as the tap that cancels. The
+// transcription waits for the release returned.
+async function recognising(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  await page.addInitScript(stubMedia);
+  mock.resetCalls();
+  let release = () => {};
+  const gate = new Promise((r) => { release = r; });
+  await page.route('**/api/transcribe', async (route) => {
+    await gate;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ text: '说给甲的话' }) }).catch(() => {});
+  });
+  await page.goto(mock.url + '/dashboard');
+  await page.click(`.session-card[data-key="${SESSION}"]`);
+  await page.waitForSelector('#btn-mic');
+  await page.click('#btn-mic');
+  await page.locator('#btn-hold-talk').hover();
+  await page.mouse.down();
+  await expect.poll(() => page.evaluate(() => voiceState)).toBe('recording');
+  await page.mouse.up();
+  await expect(page.locator('#voice-overlay')).toHaveClass(/transcribing/);
+  await expect(page.locator('#voice-overlay')).toHaveClass(/show/);
+  return { ctx, page, release };
+}
+const boxText = (page) => page.locator('#msg-input').evaluate((el) => el.textContent.trim());
+
+for (const [how, cancel] of [
+  ['a tap on the overlay', (page) => page.click('#voice-overlay', { position: { x: 5, y: 5 } })],
+  ['Esc', (page) => page.keyboard.press('Escape')],
+  ['switching to the keyboard', (page) => page.evaluate(() => document.getElementById('btn-mic').click())],
+]) {
+  test('while recognising, ' + how + ' cancels: nothing is sent', async ({ browser }) => {
+    const { ctx, page, release } = await recognising(browser);
+    await cancel(page);
+    await expect(page.locator('#voice-overlay')).not.toHaveClass(/show/);
+    await expect(page.locator('#toast')).toHaveText('已取消');
+    release();
+    await page.waitForTimeout(400);
+    expect(mock.sendCalls.length).toBe(0);
+    expect(await boxText(page)).toBe('');
+    await expect(page.locator('#toast')).toHaveText('已取消');
+    await ctx.close();
+  });
+}
+
+test('a session switch while recognising: the words become the draft of the session spoken to', async ({ browser }) => {
+  const OTHER = 'dashboard:direct:2026-01-01-120002-3:myproject';
+  const { ctx, page, release } = await recognising(browser);
+  // A notification or a link opens another session under the overlay.
+  await page.evaluate((k) => selectSession(k, 'local'), OTHER);
+  await page.evaluate(() => setMsgValue(document.getElementById('msg-input'), '乙的草稿'));
+  release();
+  await expect(page.locator('#voice-overlay')).not.toHaveClass(/show/);
+  await expect(page.locator('#toast')).toHaveText(/草稿/);
+  await page.waitForTimeout(300);
+  expect(mock.sendCalls.length).toBe(0);
+  expect(await boxText(page)).toBe('乙的草稿');
+  await page.click(`.session-card[data-key="${SESSION}"]`);
+  expect(await boxText(page)).toBe('说给甲的话');
+  await ctx.close();
+});
+
+test('nothing in the way: what was said by the mouse is sent', async ({ browser }) => {
+  const { ctx, page, release } = await recognising(browser);
+  release();
+  await expect.poll(() => mock.sendCalls.length).toBe(1);
+  expect(JSON.parse(mock.sendCalls[0])).toMatchObject({ key: SESSION, text: '说给甲的话' });
+  await ctx.close();
+});

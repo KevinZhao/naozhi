@@ -7,6 +7,7 @@
 //   #3 时区：浏览器时区 ≠ 服务端时区时 schedule chip 带 (CST) 标注；相同则不带。
 //   #6 需关注 chip：rail 红点有 N，面板内必须有可点的「需关注 N」chip。
 //   #7 新建弹窗的「完成后通知我」提示列表响应下发的默认通知目标。
+//   #8 编辑弹窗的自定义通知目标：两个字段一起提交，打码的 chat_id 不回写。
 //
 // 跑法：cd test/e2e && npx playwright test cron_view_display.test.js --project=desktop-chrome
 
@@ -277,5 +278,46 @@ test('#7 新建弹窗提示列表响应里的默认通知目标，未配置时�
       await ctx.close();
       mock.server.close();
     }
+  }
+});
+
+// #8：后端要求 notify_platform / notify_chat_id 同时出现，而列表里的 chat_id 是打过码的。
+test('编辑自定义通知目标：只改 chat_id 两个字段都提交，只改平台要求重填，没改就不提交', async ({ browser }) => {
+  const mock = await startMockServer({ cronJobs: [{
+    id: 'cj-notify', schedule: '0 6 * * *', prompt: 'p1', work_dir: '/w', created_at: Date.now(), recent_runs: [],
+    notify: true, notify_platform: 'feishu', notify_chat_id: 'oc_s…e123',
+  }] });
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 1100 } });
+  const page = await ctx.newPage();
+  const patches = [];
+  await page.route('**/api/cron?id=*', (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    patches.push(route.request().postDataJSON());
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+  });
+  const edit = async (fields) => {
+    await page.locator('.cj-row[data-cron-id="cj-notify"] .cj-schedule').click();
+    for (const [sel, v] of Object.entries(fields)) await page.fill(sel, v);
+    await page.click('[data-action="cron-edit-save"]');
+  };
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await page.click('#abnav-cron');
+    await edit({ '#cron-notify-chat-id': 'oc_new', '#edit-cron-prompt': 'p2' });
+    await expect.poll(() => patches).toEqual([{ prompt: 'p2', notify_platform: 'feishu', notify_chat_id: 'oc_new' }]);
+    await expect(page.locator('.cron-modal')).toHaveCount(0);
+
+    await edit({ '#edit-cron-prompt': 'p3' });
+    await expect.poll(() => patches.length).toBe(2);
+    expect(patches[1]).toEqual({ prompt: 'p3' });
+    await expect(page.locator('.cron-modal')).toHaveCount(0);
+
+    await edit({ '#cron-notify-platform': 'slack', '#edit-cron-prompt': 'p4' });
+    await expect(page.locator('#toast')).toHaveText('换平台要重新填写 chat_id');
+    await expect(page.locator('#edit-cron-prompt')).toHaveValue('p4');
+    expect(patches).toHaveLength(2);
+  } finally {
+    await ctx.close();
+    mock.server.close();
   }
 });

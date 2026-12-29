@@ -50,8 +50,11 @@ export const composer = {
   sending: false,
   // owner: {key, node} of the session the box on screen was built for. The
   // new-session dialog's node picker writes selection.node while the box still
-  // shows the session left.
+  // shows the session left. A discovered session's preview has no session key:
+  // its key is previewKey's, and pd its selection.pendingDiscovered.
   owner: null,
+  // takeovers: the sids of the previews whose takeover is under way.
+  takeovers: new Set(),
   // voiceInputMode: the composer shows the hold-to-talk mic instead of the
   // textarea (toggled by voice.js, read by the composer render).
   voiceInputMode: false,

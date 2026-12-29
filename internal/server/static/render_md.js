@@ -16,8 +16,17 @@ import { FILE_REF_HAS_EXT, fencedPathList, fileRefCode, isFileRefCandidate, spli
 // feeding KaTeX an environment it doesn't support just emits an error span
 // and pollutes the block flow.
 const KATEX_ENVS = 'equation|align|aligned|gather|multline|cases|array|pmatrix|bmatrix|vmatrix|Vmatrix|matrix|split|alignat|CD';
+// fenceEnd is where a fence opened by ticks closes: at ticks that end a line,
+// or that start one with no word after them ("``` 说明"). An inner ```bash or
+// a "```" string in the code is neither. No ^ on the opening: a fence may sit
+// in a list item or a quote.
+const fenceEnd = (ticks) => '(?:' + ticks + '(?=[ \\t]*(?:\\n|$))|\\n[ \\t>]*' + ticks + '(?![\\w`]))';
+// Four and more ticks come first, so they can wrap a three-tick example; the
+// last fence branch takes what has no such end, a one-line fence for one.
 const BLOCK_SPLIT_RE = new RegExp(
-  '(```[\\s\\S]*?```' +
+  '(`{4,20}[^`\\n]*\\n[\\s\\S]*?' + fenceEnd('````') +
+  '|```[^`\\n]*\\n[\\s\\S]*?' + fenceEnd('```') +
+  '|```[\\s\\S]*?```' +
   '|\\$\\$[\\s\\S]*?\\$\\$' +
   '|\\\\\\[[\\s\\S]*?\\\\\\]' +
   '|\\\\begin\\{(?:' + KATEX_ENVS + ')\\*?\\}[\\s\\S]*?\\\\end\\{(?:' + KATEX_ENVS + ')\\*?\\})',
@@ -90,27 +99,40 @@ function parseListItem(line, baselineCols) {
   return { kind: 'ol', depth, cols, startNum, content: m[4] };
 }
 
-// mergeProseDollarBlocks — post-process `s.split(BLOCK_SPLIT_RE)`. The split
+// mergeProseBlocks — post-process `s.split(BLOCK_SPLIT_RE)`. The split
 // with a capturing group alternates text / block / text / ...; odd indexes
 // are matched blocks. A `$$...$$` block whose content fails isMathDisplay
 // (shell `echo $$ then kill $$`, #2428) is folded back into the surrounding
 // text so the line keeps flowing as one prose part. Rendering it as its own
 // part would inject a spurious <br> mid-sentence and re-run the block
-// heuristics on the fragment. Fenced code / \[ \] / \begin{} blocks are
-// untouched.
-function mergeProseDollarBlocks(parts) {
+// heuristics on the fragment. So is any math block that starts inside an
+// inline code span (`\[(.*?)\]`): the split runs before inlineMd knows of
+// spans. Fenced code and other math blocks are untouched.
+function mergeProseBlocks(parts) {
   if (parts.length < 3) return parts;
   const out = [parts[0]];
+  // inCode: the last line so far leaves a backtick open.
+  let inCode = oddTicks(parts[0]);
   for (let i = 1; i < parts.length; i += 2) {
     const block = parts[i];
     const text = parts[i + 1] || '';
-    if (block.startsWith('$$') && !isMathDisplay(block.slice(2, -2))) {
-      out[out.length - 1] += block + text;
+    const rest = block + text;
+    const isProse = !block.startsWith('```') &&
+      ((inCode && rest.split('\n', 1)[0].includes('`')) || (block.startsWith('$$') && !isMathDisplay(block.slice(2, -2))));
+    if (isProse) {
+      out[out.length - 1] += rest;
+      inCode = rest.includes('\n') ? oddTicks(rest) : inCode !== oddTicks(rest);
     } else {
       out.push(block, text);
+      inCode = oddTicks(text);
     }
   }
   return out;
+}
+
+// oddTicks reports whether s's last line holds an odd number of backticks.
+function oddTicks(s) {
+  return s.slice(s.lastIndexOf('\n') + 1).split('`').length % 2 === 0;
 }
 
 // replaceNul turns U+0000 into U+FFFD (CommonMark 2.3): the inline passes
@@ -128,14 +150,14 @@ function renderMdUncached(s) {
   s = replaceNul(s);
   // Split by fenced code blocks and display math blocks (including LaTeX
   // environments like \begin{aligned}...\end{aligned}).
-  const parts = mergeProseDollarBlocks(s.split(BLOCK_SPLIT_RE));
+  const parts = mergeProseBlocks(s.split(BLOCK_SPLIT_RE));
   return parts.map(renderBlockPart).join('');
 }
 
 // BLOCK_RENDERERS — ordered dispatch for one `BLOCK_SPLIT_RE` part: first
 // matching `test` wins. `prose` is a catch-all (test always true) and MUST
 // stay last — fence/math parts never reach it, and nothing after it would
-// ever run. isMathDisplay is re-checked for `$$`: mergeProseDollarBlocks
+// ever run. isMathDisplay is re-checked for `$$`: mergeProseBlocks
 // folds a rejected `$$...$$` back into its neighbouring text, and when both
 // neighbours are empty the merged prose part itself still starts/ends with
 // `$$`.
@@ -173,7 +195,7 @@ function renderFence(part) {
   // between the backticks is code. Skip the info-string match for it,
   // otherwise the greedy `[^\n]*` below would swallow the body as "lang".
   const oneLine = part.indexOf('\n') === -1;
-  const m = oneLine ? null : part.match(/^```([^\n]*)\n?([\s\S]*?)```$/);
+  const m = oneLine ? null : part.match(/^`{3,}([^\n]*)\n?([\s\S]*?)```$/);
   // Info string → lang: first word, cut at whitespace / `:` / `{` so
   // `python:main.py` and `js {1,3}` yield `python` / `js`; restricted to a
   // safe charset so `c++` / `c#` / `objective-c` survive intact while stray
@@ -184,7 +206,7 @@ function renderFence(part) {
   // strip only the opening ```lang line, never the tail of live output.
   const code = oneLine
     ? part.replace(/^```/, '').replace(/```$/, '')
-    : m ? m[2].replace(/\n$/, '') : part.replace(/^```[^\n]*\n?/, '');
+    : m ? m[2].replace(/\n`*$/, '') : part.replace(/^```[^\n]*\n?/, '');
   // FENCE_RENDERERS is a Map, so a fence lang such as `constructor` or
   // `__proto__` cannot resolve to an inherited Object.prototype member.
   const fenceRenderer = FENCE_RENDERERS.get(lang);

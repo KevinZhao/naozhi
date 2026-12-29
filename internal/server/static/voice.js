@@ -2,7 +2,7 @@
 // persistent mic stream, the touch/mouse hold gesture, the 30 s cap timer and
 // the transcription round-trip. Layering: never import dashboard.js back.
 import { NZ_CONTRACT } from './contract.js';
-import { composer, selection, sessionList } from './state.js';
+import { composer, perSession, selection, sessionList } from './state.js';
 import { showToast } from './nz_util.js';
 import { iconFor } from './icons.js';
 import { sid } from './session_ident.js';
@@ -19,6 +19,9 @@ const MAX_REC_SECS = 30;
 let pendingMic = false;
 let voiceTouchStartY = 0;
 let voiceActive = false; // true while hold gesture is in progress
+// transcribing is the {ac, to} of the recognition under way, null for none; to
+// is the {key, node} it was spoken to.
+let transcribing = null;
 // voiceRec is the recording's state, exported for the e2e suite
 // (test/e2e/e2e-shim.js); this module is its only writer.
 export const voiceRec = {
@@ -73,6 +76,7 @@ function toggleInputMode() {
     voiceRec.cancelled = true;
     mediaRecorder.stop();
   }
+  cancelTranscribe();
   hideVoiceOverlay();
   composer.voiceInputMode = !composer.voiceInputMode;
   const ia = document.getElementById('input-area');
@@ -199,6 +203,7 @@ function startVoiceRecording() {
   // recording's pending "cancel" into "send".
   voiceRec.cancelled = false;
   pendingMic = true;
+  const to = composer.owner || { key: selection.key, node: selection.node };
   const holdBtn = document.getElementById('btn-hold-talk');
   if (holdBtn) holdBtn.classList.add('active');
 
@@ -241,7 +246,7 @@ function startVoiceRecording() {
       if (overlay) overlay.classList.add('transcribing');
       const hint = document.getElementById('vo-hint');
       if (hint) hint.textContent = '\u6b63\u5728\u8bc6\u522b...';
-      transcribeAudio(blob, true);
+      transcribeAudio(blob, to);
     };
     mediaRecorder.start();
     voiceRec.state = 'recording';
@@ -311,6 +316,18 @@ function hideVoiceOverlay() {
   if (overlay) overlay.classList.remove('show', 'cancel', 'transcribing');
 }
 
+// cancelTranscribe drops the recognition under way, or the one a recorder just
+// stopped is about to start.
+function cancelTranscribe() {
+  if (voiceRec.state !== 'finalizing') return;
+  voiceRec.cancelled = true;
+  if (!transcribing) return;
+  const { ac } = transcribing;
+  transcribing = null;
+  ac.abort();
+  showToast('\u5df2\u53d6\u6d88');
+}
+
 // Tap overlay to cancel (escape hatch for stuck states)
 document.getElementById('voice-overlay')?.addEventListener('click', function(e) {
   // Normal flow: touchend/mouseup already stopped recording before click fires.
@@ -321,6 +338,7 @@ document.getElementById('voice-overlay')?.addEventListener('click', function(e) 
     stopVoiceRecording(false);
   } else if (this.classList.contains('show')) {
     // Stuck in transcribing state or overlay didn't dismiss
+    cancelTranscribe();
     hideVoiceOverlay();
   }
 });
@@ -342,11 +360,14 @@ function updateVoiceTimer() {
 // left the overlay in "正在识别" and voiceRec.state in finalizing forever.
 const TRANSCRIBE_TIMEOUT_MS = 30000;
 
-function transcribeAudio(blob, autoSend) {
+// transcribeAudio sends what was said to the session to, or keeps it as that
+// session's draft when another one is open by the time it is recognised.
+function transcribeAudio(blob, to) {
   const fd = new FormData();
   fd.append('audio', blob, 'recording.' + (blob.type.includes('webm') ? 'webm' : blob.type.includes('ogg') ? 'ogg' : 'mp4'));
   const headers = {};
   const ac = new AbortController();
+  const job = transcribing = { ac, to };
   const timeoutId = setTimeout(() => ac.abort(), TRANSCRIBE_TIMEOUT_MS);
   // Tag fetch-level failures so .catch can distinguish network from server.
   fetch(NZ_CONTRACT.API.transcribe, {
@@ -365,20 +386,22 @@ function transcribeAudio(blob, autoSend) {
     });
     return r.json();
   }).then(data => {
+    if (transcribing !== job) return;
+    transcribing = null;
     hideVoiceOverlay();
     const input = document.getElementById('msg-input');
-    if (input && data.text) {
+    const s = sid(to.key, to.node);
+    const here = input && selection.key === to.key && composer.owner && sid(composer.owner.key, composer.owner.node) === s;
+    if (data.text && !here) {
+      perSession.drafts[s] = [perSession.drafts[s], data.text].filter(Boolean).join(' ');
+      showToast('\u5df2\u5207\u6362\u4f1a\u8bdd\uff0c\u8bed\u97f3\u5185\u5bb9\u653e\u8fdb\u4e86\u539f\u4f1a\u8bdd\u7684\u8349\u7a3f', 'warning', 5000);
+    } else if (data.text) {
       // Append to (never replace) whatever is in the composer: in voice mode
       // the textarea is hidden, so an auto-sent transcript used to silently
       // overwrite a typed draft.
       const cur = getMsgValue(input);
       setMsgValue(input, cur ? cur + ' ' + data.text : data.text);
-      if (autoSend) {
-        sendMessage();
-      } else {
-        input.focus();
-        showToast('\u8f6c\u5199: ' + data.text.substring(0, 50) + (data.text.length > 50 ? '...' : ''), 'success', 5000);
-      }
+      sendMessage();
     } else {
       // Empty transcription — compute recorded duration so the user knows
       // whether the issue is "no speech detected" vs "too quiet" vs "silence".
@@ -390,6 +413,8 @@ function transcribeAudio(blob, autoSend) {
     }
   }).catch(err => {
     clearTimeout(timeoutId);
+    if (transcribing !== job) return;
+    transcribing = null;
     hideVoiceOverlay();
     showToast(describeTranscribeError(err), 'error', 5000);
   });
@@ -439,6 +464,7 @@ export function escCloseVoiceOverlay() {
     cleanupVoiceTouchListeners();
     stopVoiceRecording(false);
   } else {
+    cancelTranscribe();
     hideVoiceOverlay();
   }
   return true;
