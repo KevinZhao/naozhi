@@ -97,7 +97,8 @@ async function fetchSessionsPayload() {
 // machine's sessions, but under WS-fallback polling REST is the only state
 // source, so the short-circuit applies only while connected; idempotent
 // renderSidebar runs every 5 s. Another node's session_state reaches only a
-// page subscribed to that session, so its rows' state is compared here.
+// page subscribed to that session, and its renames move no version here, so
+// its rows' state and label are compared.
 // Health verdicts (the status dot) arrive only by poll, so they are compared
 // too, and so is the last reply: a turn the CLI started on its own (a
 // background task's end) pushes no session_state.
@@ -105,7 +106,7 @@ let lastHealthSig = '';
 function sessionsUnchanged(data, wsConnected) {
   const version = (data.stats && data.stats.version) || 0;
   const nodesHash = JSON.stringify(data.nodes || {});
-  const remoteState = s => s.node && s.node !== 'local' ? '\t' + s.state + '\t' + (s.death_reason || '') : '';
+  const remoteState = s => s.node && s.node !== 'local' ? '\t' + s.state + '\t' + (s.death_reason || '') + '\t' + (s.user_label || '') : '';
   const healthSig = (data.sessions || []).map(s => s.key + remoteState(s) + '\t' + (s.health ? s.health.state + '\t' + s.health.since + '\t' + (s.health.background_since || '') + '\t' + (s.health.background_n || '') + '\t' + (s.health.background_tasks || []).join('|') + '\t' + (s.health.background_progress || '') : '') + '\t' + (s.last_response || '')).join('\n');
   if (wsConnected && version === sessionList.lastVersion && version > 0 && nodesHash === sessionList.lastNodesJSON && healthSig === lastHealthSig) return true;
   sessionList.lastVersion = version;

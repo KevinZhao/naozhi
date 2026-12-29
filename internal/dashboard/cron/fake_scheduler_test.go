@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -136,6 +137,34 @@ func TestHandleList_RunningJobIsNotMissed(t *testing.T) {
 		if want := j.ID == idle; j.Missed != want || (j.CurrentRun == nil) != want {
 			t.Errorf("job %s: missed = %v, current_run = %s; want missed = %v", j.ID[:1], j.Missed, j.CurrentRun, want)
 		}
+	}
+}
+
+// A schedule's hours are read in the scheduler's zone: in the host's, a day's
+// ticks that are over there would still be coming due here.
+func TestHandleList_MissedInSchedulerZone(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	_, offset := now.Zone()
+	loc := time.FixedZone("cron", offset+6*3600)
+	// Hourly in loc from nine hours ago to four hours ago: the last tick ran.
+	last := now.In(loc).Add(-4 * time.Hour).Truncate(time.Hour)
+	hours := make([]string, 6)
+	for i := range hours {
+		hours[i] = strconv.Itoa(last.Add(-time.Duration(i) * time.Hour).Hour())
+	}
+	h := New(Deps{Scheduler: &fakeScheduler{
+		startedAt: now.Add(-10 * 24 * time.Hour),
+		loc:       loc,
+		jobs: []cronpkg.JobWithNextRun{{Job: cronpkg.Job{
+			ID: strings.Repeat("a", 16), Schedule: "0 " + strings.Join(hours, ",") + " * * *",
+			CreatedAt: now.Add(-10 * 24 * time.Hour), LastRunAt: last.Add(3 * time.Minute),
+		}}},
+	}})
+	w := httptest.NewRecorder()
+	h.HandleList(w, httptest.NewRequest(http.MethodGet, "/api/cron", nil))
+	if strings.Contains(w.Body.String(), `"missed":true`) {
+		t.Errorf("missed after the day's last tick ran: %s", w.Body)
 	}
 }
 

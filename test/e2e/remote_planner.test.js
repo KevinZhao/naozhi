@@ -1038,6 +1038,10 @@ test('the row of a node\'s session not open here follows its state', async ({ pa
       mock.wsConnections[mock.wsConnections.length - 1].send({ type: 'sessions_update' });
       await expect(card).toHaveAttribute('aria-label', label);
     }
+    // A title the node gave it moves no version here either.
+    row.user_label = 'renamed on the node';
+    mock.wsConnections[mock.wsConnections.length - 1].send({ type: 'sessions_update' });
+    await expect(card).toHaveAttribute('aria-label', /^renamed on the node/);
   } finally {
     mock.server.close();
   }

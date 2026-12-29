@@ -23,7 +23,9 @@ func (h *Handlers) HandleList(w http.ResponseWriter, r *http.Request) {
 
 	jobs := h.deps.Scheduler.ListAllJobsWithNextRun()
 	// Capture once; each job would otherwise pay time.Now() + an atomic load.
-	now := time.Now()
+	// In the scheduler's zone, where missedScheduleVerdict reads the schedule.
+	loc := h.deps.Scheduler.Location()
+	now := time.Now().In(loc)
 	startedAt := h.deps.Scheduler.StartedAt()
 
 	// Pre-fetch RecentRuns with bounded parallelism so the 1 Hz poll does not
@@ -129,9 +131,8 @@ func (h *Handlers) HandleList(w http.ResponseWriter, r *http.Request) {
 		views = append(views, v)
 	}
 
-	loc := h.deps.Scheduler.Location()
 	// Reuse `now` so the tz label and missed-schedule check share one instant.
-	name, offset := now.In(loc).Zone()
+	name, offset := now.Zone()
 	locName := loc.String()
 	tzLabel := h.cachedTZLabel(locName, offset)
 

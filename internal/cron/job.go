@@ -576,6 +576,8 @@ func previousTickBeforeFromSched(sched robfigcron.Schedule, period time.Duration
 //     （paused 除外）。
 //  6. 跑过：prevExpectedAt - base > period × 1.5 且 due 早于 prevExpectedAt
 //     则判 missed（裕量应对 jitter + 轻微延迟）。
+//
+// 时间表按 now 的时区解读，调用方须传调度器时区（Scheduler.Location）下的 now。
 func HasMissedSchedule(j *Job, now, startedAt time.Time) (bool, time.Time) {
 	if j == nil {
 		return false, time.Time{}
