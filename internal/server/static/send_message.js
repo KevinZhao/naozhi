@@ -15,6 +15,7 @@ import { eventHtml } from './event_render.js';
 import { awaitPendingOrients, dropSentFiles, filesBlockSend, renderFilePreviews } from './composer_files.js';
 import { noteMaybe, saveDrafts, says, takeMaybe } from './draft_store.js';
 import { ackHeld, confirmHeld, echoes, heldSends, holdSend, loseHeld, lostOf, settleHeld } from './unacked_sends.js';
+import { randomSendID } from './late_failure.js';
 import { navSync } from './msg_nav.js';
 import { sessionStream } from './session_stream.js';
 import { shell } from './shell.js';
@@ -210,13 +211,9 @@ const sentTo = new Map();
 const MAX_SENT_TO = 64;
 export const sendTarget = (id) => sentTo.get(id);
 
-// newSendID returns a fresh ID ('s' + 32 hex) for a send to key on node.
-// getRandomValues, not randomUUID: the dashboard is also served over
-// plain-HTTP LAN addresses, where randomUUID does not exist.
+// newSendID returns a fresh ID for a send to key on node.
 function newSendID(key, node) {
-  const b = new Uint8Array(16);
-  crypto.getRandomValues(b);
-  const id = 's' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  const id = randomSendID();
   sentTo.set(id, { key, node: node || 'local' });
   if (sentTo.size > MAX_SENT_TO) sentTo.delete(sentTo.keys().next().value);
   return id;

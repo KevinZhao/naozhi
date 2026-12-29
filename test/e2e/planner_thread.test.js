@@ -21,6 +21,9 @@ const { startMockServer } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
 const { openPanel } = require('./planner_left');
 
+// Every message sent names itself, for the gateway to say if it fails later.
+const SEND_ID = expect.stringMatching(/^s[0-9a-f]{32}$/);
+
 const PLANNER = 'planner:main';
 const now = Date.now();
 const M = 60000;
@@ -309,7 +312,7 @@ test('what you say to a line: sent to its session, handed to the Planner, refuse
     await expect(stream(page).locator('.pl-pending')).toHaveCount(0, { timeout: 10000 });
     await expect(stream(page).locator('.event.user .event-content').last()).toHaveText('月底前把那三台测试机关掉');
     await expect(stream(page).locator('.tt-e')).toHaveCount(10);
-    expect(mock.frontSendCalls).toEqual([{ id: 'cost', text: '月底前把那三台测试机关掉' }]);
+    expect(mock.frontSendCalls).toEqual([{ id: 'cost', text: '月底前把那三台测试机关掉', send_id: SEND_ID }]);
     // Not to a session by key, and not to the Planner.
     expect(mock.sendCalls).toEqual([]);
     expect(mock.plannerSendCalls).toEqual([]);
@@ -336,7 +339,7 @@ test('what you say to a line: sent to its session, handed to the Planner, refuse
     await expect(handed.locator('.tt-sys')).toContainText('这件事没有能接着聊的会话，这句话已交给 Planner 续派');
     await expect(stream(page).locator('.pl-pending')).toHaveCount(0);
     await expect(handed).toHaveCount(1);
-    expect(mock.frontSendCalls.at(-1)).toEqual({ id: 'cost', text: '再核一遍九月的' });
+    expect(mock.frontSendCalls.at(-1)).toEqual({ id: 'cost', text: '再核一遍九月的', send_id: SEND_ID });
     expect(mock.plannerSendCalls).toEqual([]);
     // Another line and back: it is there, where it was said.
     await pick(page, 'dev');
@@ -368,7 +371,7 @@ test('what you say to a line: sent to its session, handed to the Planner, refuse
     await expect(stream(page).locator('.tt-handed .event.user .event-content')).toHaveText('订下周三的票');
     await expect(stream(page).locator('.pl-pending')).toHaveCount(0);
     await expect(stream(page).locator('.pl-empty')).toHaveCount(0);
-    expect(mock.frontSendCalls.at(-1)).toEqual({ id: 'trip', text: '订下周三的票' });
+    expect(mock.frontSendCalls.at(-1)).toEqual({ id: 'trip', text: '订下周三的票', send_id: SEND_ID });
     // Loaded anew, the line with no session shows what was said to it,
     // not "还没有会话".
     await page.reload();
@@ -404,7 +407,7 @@ test('a message whose first read comes with the whole page shows once: the stand
     await expect(stream(page).locator('.tt-e')).toHaveCount(10);
     await expect(stream(page).locator('.pl-pending')).toHaveCount(0);
     await expect(stream(page).getByText('九月的也一起核一遍', { exact: true })).toHaveCount(1);
-    expect(mock.frontSendCalls).toEqual([{ id: 'cost', text: '九月的也一起核一遍' }]);
+    expect(mock.frontSendCalls).toEqual([{ id: 'cost', text: '九月的也一起核一遍', send_id: SEND_ID }]);
   } finally {
     await ctx.close();
     mock.server.close();
@@ -450,7 +453,7 @@ test('the same words said twice: the first, already shown, is not taken for the 
     release();
     await expect(stream(page).locator('.pl-pending')).toHaveCount(0, { timeout: 10000 });
     await expect(stream(page).locator('.event.user', { hasText: '继续' })).toHaveCount(2);
-    expect(mock.frontSendCalls).toEqual([{ id: 'cost', text: '继续' }, { id: 'cost', text: '继续' }]);
+    expect(mock.frontSendCalls).toEqual([{ id: 'cost', text: '继续', send_id: SEND_ID }, { id: 'cost', text: '继续', send_id: SEND_ID }]);
   } finally {
     await ctx.close();
     mock.server.close();
@@ -501,14 +504,14 @@ test('a question card belongs to its session: another session\'s message does no
     await card('toolu_a').locator('.ask-submit').click();
     await expect(card('toolu_a')).toHaveClass(/ask-done/);
     await expect(card('toolu_a').locator('.ask-status')).toContainText('按账单');
-    await expect.poll(() => mock.sendCalls.map((b) => JSON.parse(b))).toEqual([{ key: A, text: '口径: 按账单.' }]);
+    await expect.poll(() => mock.sendCalls.map((b) => JSON.parse(b))).toEqual([{ key: A, text: '口径: 按账单.', send_id: SEND_ID }]);
     expect(mock.frontSendCalls).toEqual([]);
 
     // The card of a session put away goes the line's way, by its key: the
     // gateway reopens it first (a session send would start a new one).
     await card('toolu_z').locator('.ask-opt', { hasText: '按台账' }).click();
     await card('toolu_z').locator('.ask-submit').click();
-    await expect.poll(() => mock.frontSendCalls).toEqual([{ key: GONE, text: '口径: 按台账.' }]);
+    await expect.poll(() => mock.frontSendCalls).toEqual([{ key: GONE, text: '口径: 按台账.', send_id: SEND_ID }]);
     expect(mock.sendCalls).toHaveLength(1);
 
     // A card still open locks once its own session gets a message.

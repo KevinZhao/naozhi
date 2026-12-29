@@ -74,8 +74,11 @@ func (f frontSessions) Reach(key string) error { return f.s.RelayTarget(key) }
 
 // Deliver mirrors handleSend's local branch for a key the caller picked:
 // the uploads taken and persisted into the session's workspace, then the
-// send, its text plain (sendParams.Plain).
-func (f frontSessions) Deliver(w http.ResponseWriter, r *http.Request, key, text string, fileIDs []string) (string, bool) {
+// send, its text plain (sendParams.Plain). One a primary's page made is run
+// as a relayed send (relaySendOnce): a send_error reaches this node's own
+// pages only, so the session is started before the answer, its failure to
+// start being the refusal, and a turn that fails is written in its record.
+func (f frontSessions) Deliver(w http.ResponseWriter, r *http.Request, key, text string, fileIDs []string, sendID string) (string, bool) {
 	s := f.s
 	if s.hub == nil || s.hub.engine == nil {
 		writeJSONStatus(w, http.StatusServiceUnavailable, map[string]string{"error": errPlannerNoEngine.Error()})
@@ -117,7 +120,16 @@ func (f frontSessions) Deliver(w http.ResponseWriter, r *http.Request, key, text
 	}
 	p := sendParams{Key: key, Text: text, Images: images, Plain: true,
 		TraceID: osutil.SanitizeForLog(ctxutil.TraceID(r.Context()), 128)}
-	_, status, err := e.sessionSend(p, e.httpOrigin(key, ""))
+	origin := e.httpOrigin(key, sendID)
+	var err error
+	if overLink(r.Context()) {
+		origin = &relayOrigin{dashOrigin: dashOrigin{key: key, opts: e.sessionOptsFor}, sessions: e.router}
+		_, _, err = e.router.GetOrCreate(r.Context(), key, e.sessionOptsFor(key))
+	}
+	var status sendAckStatus
+	if err == nil {
+		_, status, err = e.sessionSend(p, origin)
+	}
 	switch {
 	case err != nil:
 		rollback()

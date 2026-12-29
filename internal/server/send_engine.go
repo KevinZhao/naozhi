@@ -21,6 +21,7 @@ import (
 
 	"github.com/naozhi/naozhi/internal/node"
 	"github.com/naozhi/naozhi/internal/osutil"
+	"github.com/naozhi/naozhi/internal/planner/task"
 	"github.com/naozhi/naozhi/internal/project"
 	"github.com/naozhi/naozhi/internal/session"
 	"github.com/naozhi/naozhi/internal/sessionkey"
@@ -70,6 +71,8 @@ type sendEngine struct {
 	allowedRoot string
 	// taskOpts is ServerOptions.TaskOpts; nil when not wired.
 	taskOpts func(key string) (session.AgentOpts, bool)
+	// tasks is ServerOptions.Tasks; nil when not wired.
+	tasks *task.Board
 
 	// notify is the only way out to the dashboard; never nil after
 	// newSendEngine (a nil interface would panic inside a turn goroutine,
@@ -91,6 +94,7 @@ type sendEngineOpts struct {
 	ScratchPool *session.ScratchPool
 	AllowedRoot string
 	TaskOpts    func(key string) (session.AgentOpts, bool)
+	Tasks       *task.Board
 	Notify      sendNotifier
 	// PlannerTurnsPath is the Planner turn ledger's file; "" keeps it in
 	// memory only.
@@ -131,6 +135,7 @@ func newSendEngine(o sendEngineOpts) *sendEngine {
 		scratchPool: o.ScratchPool,
 		allowedRoot: o.AllowedRoot,
 		taskOpts:    o.TaskOpts,
+		tasks:       o.Tasks,
 		notify:      notify,
 	}
 	e.plannerTurns.load(ctx, o.PlannerTurnsPath)

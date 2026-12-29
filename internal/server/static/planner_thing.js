@@ -247,6 +247,10 @@ function reportHtml(r, withSummary) {
     (left.length ? '<ul aria-label="还剩下的">' + left.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') + '</div>';
 }
 
+// wordsOf is what you said in entry e: a session's record holds it, or the
+// line's own for one handed to the Planner.
+const wordsOf = (e) => (e.kind === HANDED ? e.text || '' : said(e.event));
+
 // cutHtml says an entry is only the head of what was said: the record keeps
 // no more of a long text, so nothing on the page has the rest. The session
 // itself, opened on its raw record, is where what it went on to do shows.
@@ -588,8 +592,9 @@ async function load(keep) {
   const sentAt = pending ? Number(pending.dataset.at) || 0 : 0;
   const sent = pending ? (pending.querySelector('.event-content')?.textContent || '').trim() : '';
   const isSent = (e) => e && (e.kind === 'user' || e.kind === HANDED) && !shown.has(entryId(e)) &&
-    (e.time >= sentAt || (e.time >= sentAt - SKEW_MS && (e.kind === HANDED ? e.text || '' : said(e.event)).trim() === sent));
-  if (pending && !entries.some(isSent)) box.append(pending);
+    (e.time >= sentAt || (e.time >= sentAt - SKEW_MS && wordsOf(e).trim() === sent));
+  if (pending && entries.some(isSent)) pending.dataset.logged = '1';
+  else if (pending) box.append(pending);
   paintEmpty(Array.isArray(res.sessions) ? res.sessions.length > 0 : members().length > 0);
   if (fromEnd) {
     pane.scrollTop = Math.max(0, pane.scrollHeight - fromEnd);
@@ -632,7 +637,8 @@ async function poll() {
       box.querySelector(':scope > .pl-empty')?.remove();
       // Your message is in the record now (a session's, or the line's own
       // for one handed to the Planner): its stand-in goes.
-      if (fresh.some((e) => e.kind === 'user' || e.kind === HANDED)) clearPending(box);
+      const mine = fresh.filter((e) => e.kind === 'user' || e.kind === HANDED);
+      if (mine.length) clearPending(box, mine.map(wordsOf));
       render(fresh);
       settlePane(pane);
       // A turn that ended may have written something.
@@ -799,8 +805,9 @@ function blocked() {
 // session's record soon holds it; handed to the Planner, the line's own
 // does (the gateway journals the words with the line). Either way the news
 // brings it, and takes the stand-in bubble away.
-async function send(id, node, text, fileIDs) {
+async function send(id, node, text, fileIDs, sendID) {
   const body = { id, text };
+  if (sendID) body.send_id = sendID;
   if (fileIDs.length) body.file_ids = fileIDs;
   await fetchJSON(nodeAPI(node, NZ_CONTRACT.API.planner_fronts_send), {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeoutMs: SEND_MS,
@@ -1129,7 +1136,7 @@ function open(id, name, key) {
   const node = plannerHost.node;
   th.target = {
     id, name: th.name, box: stream, blocked, close,
-    send: (text, fileIDs) => send(id, node, text, fileIDs),
+    send: (text, fileIDs, sendID) => send(id, node, text, fileIDs, sendID),
     has: (k) => members().some((m) => m.key === k),
   };
   setThingTarget(th.target);
