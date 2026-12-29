@@ -62,9 +62,11 @@ func (h HealthSources) Collect(since time.Time) []health.Fact {
 	now := time.Now()
 	if h.Cron != nil {
 		started := h.Cron.StartedAt()
+		// A schedule's hours are the scheduler's zone's, not the host's.
+		cronNow := now.In(h.Cron.Location())
 		for _, jw := range h.Cron.ListAllJobsWithNextRun() {
 			_, running := h.Cron.CurrentRun(jw.Job.ID)
-			out = append(out, cronFact(jw.Job, running, now, started, since))
+			out = append(out, cronFact(jw.Job, running, cronNow, started, since))
 		}
 	}
 	if h.Sysession != nil {

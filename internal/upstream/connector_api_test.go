@@ -74,6 +74,11 @@ func TestFetchSessionsPurpose(t *testing.T) {
 			return "task", "README 追加一行"
 		}
 		return "", ""
+	}, Stamp: func(snaps []sessionview.SessionSnapshot) {
+		for i := range snaps {
+			snaps[i].Project = "demo"
+			snaps[i].Health = &sessionview.SessionHealth{State: "failed"}
+		}
 	}})
 	raw, err := c.handleRequest(context.Background(), context.Background(), node.ReverseMsg{Method: "fetch_sessions"}, &sync.WaitGroup{})
 	if err != nil {
@@ -86,6 +91,9 @@ func TestFetchSessionsPurpose(t *testing.T) {
 	got := map[string]string{}
 	for _, s := range snaps {
 		got[s.Key] = s.Purpose + "|" + s.PurposeTitle
+		if s.Project != "demo" || s.Health == nil || s.Health.State != "failed" {
+			t.Errorf("%s: project %q health %+v, want what Stamp wrote", s.Key, s.Project, s.Health)
+		}
 	}
 	if got["task:abc"] != "task|README 追加一行" || got["feishu:direct:alice:general"] != "|" {
 		t.Fatalf("purposes %v", got)

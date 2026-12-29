@@ -154,6 +154,7 @@ func (t *jobTable) update(id string, upd JobUpdate) (updateResult, error) {
 	var r updateResult
 	if upd.Schedule != nil && *upd.Schedule != j.Schedule {
 		j.Schedule = *upd.Schedule
+		j.scheduleSince = time.Now()
 		if !j.Paused {
 			r.resched = &reschedule{removeEntry: j.entryID, oldSchedule: preUpdate.Schedule, newSchedule: j.Schedule}
 			j.entryID = 0

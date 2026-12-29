@@ -90,7 +90,7 @@
 
 **健康台账不收跑着 Planner 的节点**：primary 的健康台账（以及由它而来的 `index.json`、"等你"、早报、单元名字）不再收能力位为 `planner` 的节点的会话与节点状态（`Server.RemoteSessions`）。那些会话由它们自己的 Planner 负责；没跑 Planner 的节点照旧由 primary 覆盖。系统视图的"全会话健康"随之只列本机单元；要看 Mac 的，切到 Mac 的 Planner 页面看。
 
-**远程会话的用途与分组**：节点在 `fetch_sessions` 的快照里补上 `purpose` / `purpose_title`（与本机 `/api/sessions` 同一个来源：旁路文件），远程的 `task:` 会话就能进"Planner 派出"分组。primary 合并远程会话时，按与本机相同的规则（`hiddenFromList`）隐去 `planner:main`、`cron:`、`sys:`、`scout:`、`scratch:`（修 E2；订阅与事件读取按 key 走，不受影响）。
+**远程会话的用途与分组**：节点在 `fetch_sessions` 的快照里补上 `purpose` / `purpose_title`（与本机 `/api/sessions` 同一个来源：旁路文件），远程的 `task:` 会话就能进"Planner 派出"分组。`project` 与 `health` 也由节点补上（与本机同一处代码），工作区分组和状态点才与本机一致。已收起的任务会话不在节点的会话表里，`fetch_events` 改读它留下的事件日志，与本机点开已完成任务相同。primary 合并远程会话时，按与本机相同的规则（`hiddenFromList`）隐去 `planner:main`、`cron:`、`sys:`、`scout:`、`scratch:`（修 E2；订阅与事件读取按 key 走，不受影响）。
 
 ## 5. 会话列表分组与手机端（D96 ⑤）
 
