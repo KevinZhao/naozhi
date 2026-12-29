@@ -8,7 +8,7 @@ import { sid } from './session_ident.js';
 // featureForBackend resolves a backend feature flag. Missing/unknown
 // backend/no cache yet all default to false (spec: "missing key == false").
 // Each recognized name (askuser, passthrough, embedded_context, image_input,
-// audio_input, mcp_http, mcp_sse) needs its own hard-coded caller.
+// audio_input, mcp_http, mcp_sse, effort_tier) needs its own hard-coded caller.
 export function featureForBackend(backendID, name) {
   if (!serverInfo.cliBackends || !Array.isArray(serverInfo.cliBackends.backends)) return false;
   if (!backendID) backendID = serverInfo.cliBackends.default || '';

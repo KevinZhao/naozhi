@@ -247,7 +247,7 @@ func TestProcess_SeedFromSpawnArgs_Settings(t *testing.T) {
 	writeSettings(t, path, `{"availableModels":["claude-sonnet-5-5[1m]"]}`)
 	p, srv := shimTestPair(&ClaudeProtocol{})
 	defer srv.conn.Close()
-	p.SeedFromSpawnArgs([]string{"--setting-sources", "", "--settings", path}, "")
+	p.SeedFromSpawnArgs([]string{"--setting-sources", "", "--settings", path}, "", "")
 	if got := p.AvailableModels(); len(got) != 1 || got[0].ID != "claude-sonnet-5-5[1m]" {
 		t.Errorf("AvailableModels() = %+v, want the argv file's list", got)
 	}
@@ -257,7 +257,7 @@ func TestProcess_SeedFromSpawnArgs_Settings(t *testing.T) {
 	q, srv2 := shimTestPair(acp)
 	defer srv2.conn.Close()
 	before := acp.AvailableModels()
-	q.SeedFromSpawnArgs([]string{"--settings", path}, "")
+	q.SeedFromSpawnArgs([]string{"--settings", path}, "", "")
 	if got := q.AvailableModels(); !reflect.DeepEqual(got, before) {
 		t.Errorf("ACP AvailableModels() = %+v after seeding, want unchanged %+v", got, before)
 	}

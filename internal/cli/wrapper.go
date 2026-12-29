@@ -516,9 +516,10 @@ func (w *Wrapper) Spawn(ctx context.Context, opts SpawnOptions) (*Process, error
 	// Spawn-time model for the dashboard header; opts.Model is resolved at
 	// SpawnOptions assembly (cli.backends[].model, then cli.model), "" = unset.
 	proc.setModel(opts.Model)
-	// `--effort` is a spawn pin, so argv is the truth for the process. Seeded
-	// before readLoop so a kiro metadata report can only overwrite, never race.
-	proc.seedEffort(opts.Effort)
+	// The launch-time tier: argv's `--effort`, else the settings files argv
+	// names. Seeded before readLoop so a kiro metadata report can only
+	// overwrite, never race.
+	proc.seedEffort(effortFromSpawn(cliArgs, cwd))
 	proc.setSpawnDiags(spawnDiags)
 	// Push the self-reported binary version (init frame) up for the global banner.
 	proc.SetOnLiveVersion(w.ObserveLiveVersion)

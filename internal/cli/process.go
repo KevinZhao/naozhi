@@ -503,9 +503,9 @@ func (p *Process) ContextUsagePercent() float64 { return p.meter.ContextUsagePer
 // 0 before any turn completes. Lock-free.
 func (p *Process) TurnDurationMs() int64 { return p.meter.TurnDurationMs() }
 
-// Effort is the thinking-effort tier in force (kiro: low…max): the
-// backend-reported tier, or the spawn pin until one is reported; "" when
-// neither is known (codex). Lock-free.
+// Effort is the thinking-effort tier in force (low…max): the backend-reported
+// tier, or the launch-time one (effortFromSpawn) until one is reported; ""
+// when neither is known. Lock-free.
 func (p *Process) Effort() string { return p.meter.Effort() }
 
 // MeteringUsage returns a copy of the backend-reported billing rows; nil for
@@ -525,9 +525,9 @@ func (p *Process) ProtocolName() string {
 	return p.protocol.Name()
 }
 
-// seedEffort pre-fills the effort tier from the spawn pin: `--effort <tier>` is
-// launch-time state on every EffortTier protocol and claude never reports it in
-// a metadata frame (RFC dashboard-model-effort-control §4.1). Fill-if-unset
+// seedEffort pre-fills the effort tier the process was launched with
+// (effortFromSpawn): claude never reports it in a metadata frame
+// (RFC dashboard-model-effort-control §4.1). Fill-if-unset
 // (CAS from nil) so a backend-reported tier — possibly already replayed on
 // reconnect — is never clobbered by the static pin. No-op without
 // Caps.EffortTier (codex): BuildArgs dropped the tier, so claiming it would lie.
@@ -541,10 +541,11 @@ func (p *Process) seedEffort(tier string) {
 // SeedFromSpawnArgs restores the launch-time state a reattached process cannot
 // get from SpawnOptions (SpawnReconnect has none) out of the shim-recorded
 // spawn argv: the effort tier, and for claude the settings file its model list
-// comes from (baseSettings: the naozhi-owned settings file, "" for none).
+// comes from (baseSettings: the naozhi-owned settings file, "" for none). cwd is
+// the session's workspace, whose project settings may name the tier.
 // Fill-if-unset on both, so state already reported wins.
-func (p *Process) SeedFromSpawnArgs(args []string, baseSettings string) {
-	p.seedEffort(effortFromArgs(args))
+func (p *Process) SeedFromSpawnArgs(args []string, baseSettings, cwd string) {
+	p.seedEffort(effortFromSpawn(args, cwd))
 	if s, ok := p.protocol.(interface{ seedSettingsFromArgs([]string, string) }); ok {
 		s.seedSettingsFromArgs(args, baseSettings)
 	}

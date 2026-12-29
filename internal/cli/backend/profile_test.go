@@ -234,6 +234,17 @@ func TestRegisterDefaults_RegistersClaudeAndKiro(t *testing.T) {
 			t.Error("codex askuser/passthrough must stay false (phase-2 pipelines not built)")
 		}
 	})
+
+	// The header offers the tier picker by the feature; SetSessionTuning
+	// refuses by the protocol's capability.
+	t.Run("effort_tier matches the protocol", func(t *testing.T) {
+		for _, p := range All() {
+			want := cli.ProtocolCaps(p.NewProtocol(ProtocolDeps{})).EffortTier
+			if got := p.Features["effort_tier"]; got != want {
+				t.Errorf("%s Features[effort_tier] = %v, protocol EffortTier = %v", p.ID, got, want)
+			}
+		}
+	})
 }
 
 // TestEnsureDefaults_IdempotentAndConcurrent pins the contract added by

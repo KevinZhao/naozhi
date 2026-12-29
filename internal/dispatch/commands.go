@@ -216,7 +216,7 @@ func (d *Dispatcher) handleHelpCommand(ctx context.Context, msg platform.Incomin
 		"  /cd <路径> — 切换工作目录\n" +
 		"  /pwd — 显示当前工作目录\n" +
 		"  /model [名称|reset] [agent] — 查看/切换模型\n" +
-		"  /effort [档位|reset] [agent] — 查看/切换思考强度（kiro）\n" +
+		"  /effort [档位|reset] [agent] — 查看/切换思考强度（claude、kiro）\n" +
 		"  /backend [id|reset] [agent] — 查看/切换 CLI backend（/new 后生效）\n" +
 		"  /project [name|off|list] — 项目绑定\n" +
 		"  /cron <add|list|del|pause|resume|mode> — 定时任务"

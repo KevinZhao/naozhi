@@ -61,6 +61,7 @@ func claudeProfile() Profile {
 			"audio_input":      true,
 			"mcp_http":         true,
 			"mcp_sse":          true,
+			"effort_tier":      true,
 		},
 	}
 }
