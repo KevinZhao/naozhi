@@ -5,7 +5,8 @@ import { NZ_CONTRACT } from './contract.js';
 import { perSession, selection, sessionList } from './state.js';
 import { esc, escAttr, formatCostUSD, formatDurationShort, formatRunDuration, nzBus, runStateDot, runStateLabel, sessionDot } from './nz_util.js';
 import { PHONE_ICONS } from './icons.js';
-import { sid } from './session_ident.js';
+import { featureForBackend, pendingBackendID } from './features.js';
+import { isDiscoveredKey, sid } from './session_ident.js';
 import { costBudgetChipHtml, fetchCostBudget, formatAbsTime } from './utilities.js';
 
 // ---- Session run-history timeline (docs/rfc/session-run-metrics.md §8) ----
@@ -260,20 +261,34 @@ function setHeaderGitChip(html) {
   if (el) el.innerHTML = html || '';
 }
 
-// EFFORT_LABELS maps kiro's thinking-effort tiers to a Chinese gloss for the
-// tooltip. The tag itself keeps kiro's raw lowercase token so what the
-// dashboard shows matches what `/effort`, `kiro-cli acp --effort` and
-// ~/.kiro/settings/cli.json use — translating the tier names would break that
+// EFFORT_LABELS maps the thinking-effort tiers to a Chinese gloss for the
+// tooltip. The tag itself keeps the CLI's raw lowercase token so what the
+// dashboard shows matches what `/effort`, the CLIs' `--effort` and their
+// settings files use — translating the tier names would break that
 // mapping for the operator. Unlisted tiers still render (see effortTagHtml).
 const EFFORT_LABELS = {
   low: '低 — 最快、最省，质量最弱',
-  medium: '中 — kiro 默认档',
+  medium: '中',
   high: '高',
   xhigh: '极高 — 更慢、更贵',
   max: '最高 — 最慢、最贵',
 };
 
-// effortTagHtml renders the backend-reported thinking-effort tier as a bare
+// sessionEffort is a session row's tier: the running process's, else the one
+// picked for its next start.
+function sessionEffort(s) {
+  return (s && (s.effort || s.tuning_effort)) || '';
+}
+
+// canPickEffort: the selected session's tier can be switched here. s is its
+// row, undefined before the server lists it. False until the backends
+// manifest lands, whose arrival repaints the tag.
+function canPickEffort(s) {
+  if ((selection.node || 'local') !== 'local' || isDiscoveredKey(selection.key)) return false;
+  return featureForBackend((s && s.backend) || pendingBackendID(selection.key, selection.node), 'effort_tier');
+}
+
+// effortTagHtml renders the thinking-effort tier as a bare
 // inline tag. Visually it joins the .model-label / .detail-turn-timer family
 // (no border, no fill): the header's .detail row already carries two bordered
 // chips (.sc-origin, .git-chip) and a third would outweigh the primary
@@ -284,11 +299,16 @@ const EFFORT_LABELS = {
 // misreport the session as having no effort at all (same reasoning as
 // backendChipInfo's orphan-backend handling).
 //
-// s.effort is a string the kiro process controls via _kiro.dev/metadata, so
+// s.effort can be a string the kiro process controls (_kiro.dev/metadata), so
 // it is escaped on both the text and attribute paths.
-function effortTagHtml(effort) {
+//
+// With no tier known (nothing sets one, or the process is gone) the tag reads
+// 默认档位 where one can be picked: it is the only way to the picker.
+function effortTagHtml(effort, canPick) {
   const raw = effort || '';
-  if (!raw) return '';
+  if (!raw) {
+    return canPick ? '<button type="button" class="effort-tag" title="未指定档位，由 CLI 与其配置决定 — 点击指定" data-action="tuning-effort">默认档位</button>' : '';
+  }
   const gloss = EFFORT_LABELS[raw];
   const tip = 'thinking effort: ' + raw + (gloss ? ' — ' + gloss : '');
   // Only the two top tiers get emphasis: they are the first thing to check
@@ -318,22 +338,15 @@ function setHeaderEffortChip(sessions) {
   if (!sessions) sessionList.lastETag = null;
   const el = document.getElementById('header-effort');
   if (!el) return;
-  let effort = '';
+  let html = '';
   if (selection.key) {
-    if (sessions) {
-      const node = selection.node || 'local';
-      const row = sessions.find(s => s && s.key === selection.key && (s.node || 'local') === node);
-      // A poll that no longer lists the session (deleted / filtered) clears
-      // the tag rather than leaving the previous session's tier behind.
-      effort = row ? row.effort : '';
-    } else {
-      effort = (sessionList.sessionsData[sid(selection.key, selection.node)] || {}).effort;
-    }
-    if (!effort && !sessionList.sessionsData[sid(selection.key, selection.node)] && perSession.pendingTuning[selection.key]) {
-      effort = perSession.pendingTuning[selection.key].effort || '';
-    }
+    const cached = sessionList.sessionsData[sid(selection.key, selection.node)];
+    const node = selection.node || 'local';
+    // A poll that no longer lists the session (deleted / filtered) drops its
+    // tier rather than leaving the previous session's behind.
+    const row = sessions ? sessions.find(s => s && s.key === selection.key && (s.node || 'local') === node) : cached;
+    html = effortTagHtml(sessionEffort(row || (cached ? null : perSession.pendingTuning[selection.key])), canPickEffort(row));
   }
-  const html = effortTagHtml(effort);
   if (el.innerHTML !== html) el.innerHTML = html;
 }
 
@@ -480,6 +493,7 @@ export {
   gitChipHtml,
   gitStateCache,
   renderSessionRunsPanel,
+  sessionEffort,
   setHeaderEffortChip,
   setHeaderGitChip,
   setHeaderOverlayDriftChip,

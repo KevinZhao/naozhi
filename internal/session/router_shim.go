@@ -452,7 +452,7 @@ func (r *Router) ReconnectShimsCtx(parentCtx context.Context) (reconnected, sess
 
 		// SpawnReconnect has no SpawnOptions, so launch-time state (effort tier,
 		// settings file) is recovered from the argv the shim recorded.
-		proc.SeedFromSpawnArgs(state.CLIArgs, r.spawn.naozhiSettingsFile)
+		proc.SeedFromSpawnArgs(state.CLIArgs, r.spawn.naozhiSettingsFile, sess.Workspace())
 
 		// SpawnReconnect has no cwd (shim owns it), so the SubagentLinker has an
 		// empty projectDir and Resolve bails on every team agent task_id. Replay

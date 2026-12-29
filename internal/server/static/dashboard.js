@@ -1406,10 +1406,10 @@ function mainHeaderHtml(s) {
         // stays empty (collapses via :empty) for non-repo workspaces and
         // remote-node sessions.
         '<span class="detail-git" id="header-git"></span><span class="detail-pr" id="header-pr"></span>' +
-        // kiro thinking-effort tier. Built empty and filled by
+        // Thinking-effort tier. Built empty and filled by
         // setHeaderEffortChip (called below and from fetchSessions) so a tier
         // change lands without waiting for a header rebuild; collapses via
-        // :empty for backends that report no effort.
+        // :empty for backends without tiers.
         '<span class="detail-effort" id="header-effort"></span>' +
         // Spawn-gate warnings. Built empty and filled by
         // setHeaderSpawnDiagChip (same lifecycle as the effort chip);

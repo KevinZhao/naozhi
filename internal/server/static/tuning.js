@@ -9,7 +9,7 @@ import { esc, escAttr, fetchJSON, isComposingKey, isCronSessionKey, nzBus, sessi
 import { sessionStream } from './session_stream.js';
 import { dropSidebarRow, isMobile, mainEmptyHtml, promptDialog, removePendingSession, repaintSidebar, restoreSidebarRow, setPendingLabel, showAPIError, showNetworkError, stopPreviewPolling } from './utilities.js';
 import { dropDiscovered, findDiscovered, isDiscoveredKey, parseDiscoveredPid, sameDiscovered, sid } from './session_ident.js';
-import { gitChipHtml, gitStateCache, setHeaderGitChip } from './session_header.js';
+import { gitChipHtml, gitStateCache, sessionEffort, setHeaderGitChip } from './session_header.js';
 import { wireQuickAskInput } from './auth_modal.js';
 import { forgetDrafts } from './draft_store.js';
 import { shell } from './shell.js';
@@ -156,7 +156,7 @@ function openTuningPopover(kind) {
     (perSession.pendingTuning[selection.key] || {});
   const running = s.state === 'running';
   const rows = [];
-  const current = kind === 'model' ? (s.model || '') : (s.effort || '');
+  const current = kind === 'model' ? (s.model || '') : sessionEffort(s);
 
   if (kind === 'model') {
     const { models, protocol } = tuningModelsForSession(s);

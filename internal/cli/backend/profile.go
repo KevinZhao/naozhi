@@ -92,7 +92,7 @@ type Profile struct {
 	// Features is the user-facing capability map the dashboard reads to gray
 	// out controls. Distinct from protocol-level cli.Caps. Keys the frontend
 	// hard-codes: "askuser", "passthrough", "embedded_context", "image_input",
-	// "audio_input", "mcp_http", "mcp_sse". Missing key == false. Adding a
+	// "audio_input", "mcp_http", "mcp_sse", "effort_tier". Missing key == false. Adding a
 	// feature: extend features.js featureForCurrent + every supporting Profile.
 	Features map[string]bool
 

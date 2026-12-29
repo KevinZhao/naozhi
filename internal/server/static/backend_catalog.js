@@ -8,6 +8,7 @@ import { serverInfo } from './state.js';
 import { esc, escAttr, fetchJSON } from './nz_util.js';
 import { applyFeatureGates } from './utilities.js';
 import { autoBackendID } from './features.js';
+import { setHeaderEffortChip } from './session_header.js';
 
 // fetchCLIBackends retrieves the enabled CLI backends from the server.
 // Cached for 60 seconds — the set only changes across naozhi restarts.
@@ -51,6 +52,7 @@ export async function fetchCLIBackends(node) {
       // must NOT drive feature gates (the input controls operate on the
       // locally-selected session), so this stays inside the isLocal branch.
       applyFeatureGates();
+      setHeaderEffortChip();
     } else if (manifest) {
       serverInfo.cliBackendsByNode[node] = { data: manifest, at: Date.now() };
     } else {

@@ -15,6 +15,9 @@
 //     "（全局默认）" option makes it a choice) in the new-session flow and in
 //     project settings, whose preview names the profile; none draws no picker,
 //     nor does the new-session flow when that one profile is the default.
+//   - The header's effort tag stays the way to the tier picker when no tier is
+//     known: it reads 默认档位 on a backend with tiers, shows the tier picked
+//     for the next start, and is absent on a backend without tiers.
 //
 // 跑法：cd test/e2e && npx playwright test backend_catalog.test.js --project=desktop-chrome
 
@@ -197,4 +200,48 @@ test('no access profile configured draws no picker', async ({ page }) => {
   await page.locator('[data-action="project-settings"][data-name="myproject"]').click();
   await expect(page.locator('#ps-backend')).toBeVisible();
   await expect(page.locator('#ps-access-profile')).toHaveCount(0);
+});
+
+test('a session with no known effort tier still offers the picker, unless its backend has none', async ({ page }) => {
+  const CLAUDE_KEY = 'dashboard:direct:2026-01-01-120000-1:myproject';
+  const sessions = defaultSessions();
+  Object.assign(sessions.sessions[0], { backend: 'claude', cli_name: 'claude-code' });
+  const manifest = (tiers) => ({
+    backends: [{ id: 'claude', display_name: 'claude-code', protocol: 'stream-json', available: true, features: { effort_tier: tiers } }],
+    default: 'claude',
+    detected: [],
+  });
+  const own = await startMockServer({ sessions });
+  try {
+    let tiers = true;
+    await page.route(url => url.pathname === '/api/cli/backends', route => route.fulfill(json(manifest(tiers))));
+    let posted = null;
+    await page.route(url => url.pathname === '/api/sessions/override', route => {
+      posted = route.request().postDataJSON();
+      sessions.sessions[0].tuning_effort = posted.effort;
+      return route.fulfill(json({ applied_via: 'respawn' }));
+    });
+    const open = async () => {
+      await page.goto(`${own.url}/dashboard`);
+      await openSessionCard(page, page.locator(`.session-card[data-key="${CLAUDE_KEY}"]`));
+      await expect(page.locator('#header-model')).toBeVisible();
+    };
+    await open();
+    const tag = page.locator('#header-effort .effort-tag');
+    await expect(tag).toHaveText('默认档位');
+    await tag.click();
+    await page.locator('#tuning-popover .nz-tuning-opt[data-value="xhigh"]').click();
+    await expect.poll(() => posted).toEqual({ key: CLAUDE_KEY, effort: 'xhigh' });
+    // The process is gone until the next message; the pick shows meanwhile.
+    await expect(tag).toHaveText('xhigh');
+
+    tiers = false;
+    delete sessions.sessions[0].tuning_effort;
+    const landed = page.waitForResponse(r => new URL(r.url()).pathname === '/api/cli/backends');
+    await open();
+    await landed;
+    await expect(page.locator('#header-effort')).toBeEmpty();
+  } finally {
+    await new Promise(r => own.server.close(r));
+  }
 });

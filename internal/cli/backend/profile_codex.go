@@ -48,6 +48,7 @@ func codexProfile() Profile {
 			"audio_input":      false,
 			"mcp_http":         true,
 			"mcp_sse":          false,
+			"effort_tier":      false,
 		},
 	}
 }
