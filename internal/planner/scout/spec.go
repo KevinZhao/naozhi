@@ -40,7 +40,7 @@ var readTools = map[string][]string{
 	ServerSlack: {"get_unread_counts", "get_messages", "batch_get_messages", "get_thread",
 		"batch_get_threads", "search", "list_dms", "get_channel", "get_conversation_details", "lookup_user"},
 	ServerAsana: {"asana___GetCurrentUser", "asana___GetUserTasks", "asana___GetTaskDetails",
-		"asana___SearchTasksInWorkspace", "asana___GetTaskStories", "asana___GetStoriesForTask"},
+		"asana___SearchTasksInWorkspace", "asana___AsanaSearch", "asana___GetTaskStories", "asana___GetStoriesForTask"},
 }
 
 // writeTools are the servers' tools that send, change, delete or create

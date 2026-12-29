@@ -94,7 +94,7 @@ const (
 	// are the primary limit; this global cap is the relief valve so a future
 	// exempt namespace added without sub-quota wiring still has a hard ceiling.
 	// Sum of sub-quotas must stay ≤ maxExemptSessions (TestExemptSubQuotasFitGlobalCeiling asserts it).
-	maxExemptSessions = 25
+	maxExemptSessions = 26
 
 	// maxCronExempt caps alive cron exempt sessions so a noisy chat with
 	// DefaultMaxJobsPerChat cron jobs cannot push planner / sys sessions out.
@@ -113,11 +113,12 @@ const (
 	// planner:bg).
 	maxPlannerExempt = 2
 
-	// maxScoutExempt caps the scout sessions (scout:<run>): one run at a
-	// time. 12 + 5 + 3 + 2 + 1 + 1 + 1 = 25 = maxExemptSessions: sub-quotas
+	// maxScoutExempt caps the scout sessions (scout:<run>): one run and one
+	// pre-meeting brief beside it, which come due at the same minute.
+	// 12 + 5 + 3 + 2 + 2 + 1 + 1 = 26 = maxExemptSessions: sub-quotas
 	// fully partition the pool, so adding a new exempt namespace MUST shrink
 	// an existing quota or bump maxExemptSessions.
-	maxScoutExempt = 1
+	maxScoutExempt = 2
 
 	// maxMeetingExempt caps the meeting summary sessions (meeting:<id>):
 	// meetings are summarised one at a time.

@@ -45,7 +45,7 @@ var mcpServers = []string{scout.ServerOutlook, scout.ServerSlack, scout.ServerAs
 var moreRead = map[string][]string{
 	scout.ServerOutlook: {"calendar_availability"},
 	scout.ServerSlack:   {"get_canvas_content"},
-	scout.ServerAsana:   {"asana___AsanaSearch", "asana___GetProject", "asana___GetTasksFromProject", "asana___GetSubtasksForTask"},
+	scout.ServerAsana:   {"asana___GetProject", "asana___GetTasksFromProject", "asana___GetSubtasksForTask"},
 	serverExa:           {"web_search_exa", "web_fetch_exa"},
 	serverAgentCore:     {"web-search-tool___WebSearch"},
 	serverBuilder:       {"ReadInternalWebsites", "InternalSearch", "InternalCodeSearch", "TicketingReadActions", "SearchAcronymCentral"},
