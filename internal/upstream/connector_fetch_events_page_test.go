@@ -162,3 +162,60 @@ func TestEventsPage_ClampsLimit(t *testing.T) {
 		}
 	}
 }
+
+// A dispatched session put away has left the router; its record is read in
+// the shape one in the router gets, a catch-up being empty. A key that is no
+// such session stays an error.
+func TestHandleRequest_FetchEvents_PutAway(t *testing.T) {
+	const key = "task:aaaaaaaaaaaa"
+	log := []clievent.EventEntry{{Time: 1000, UUID: "1", Type: "text"}, {Time: 2000, UUID: "2", Type: "text"}, {Time: 3000, UUID: "3", Type: "text"}}
+	c := New(&Config{URL: "wss://x", NodeID: "n", Token: "t"}, testRouter(makeRouter()), nil, Discovery{}, nil)
+	fetch := func(params map[string]any) (json.RawMessage, error) {
+		raw, _ := json.Marshal(params)
+		return c.handleRequest(context.Background(), context.Background(), node.ReverseMsg{Method: "fetch_events", Params: raw}, &sync.WaitGroup{})
+	}
+	if _, err := fetch(map[string]any{"key": key, "limit": 50}); err == nil {
+		t.Error("no record source: want session not found")
+	}
+	c.ServePlanner(Planner{PutAway: func(_ context.Context, k string, before int64, limit int) ([]clievent.EventEntry, bool, bool) {
+		if k != key {
+			return nil, false, false
+		}
+		es := log
+		for before > 0 && len(es) > 0 && es[len(es)-1].Time >= before {
+			es = es[:len(es)-1]
+		}
+		if len(es) > limit {
+			return es[len(es)-limit:], true, true
+		}
+		return es, false, true
+	}})
+	for _, tc := range []struct {
+		params  map[string]any
+		want    []int64
+		hasMore bool
+	}{
+		{map[string]any{"limit": 2}, []int64{2000, 3000}, true},
+		{map[string]any{"before": 2000, "limit": 2}, []int64{1000}, false},
+		{map[string]any{"before": 1000, "limit": 2}, []int64{}, false},
+	} {
+		tc.params["key"] = key
+		raw, err := fetch(tc.params)
+		if err != nil {
+			t.Fatalf("%v: %v", tc.params, err)
+		}
+		if page := decodePage(t, raw); !sameTimes(pageTimes(page.Events), tc.want) || page.HasMore != tc.hasMore {
+			t.Errorf("%v: got %v has_more=%v, want %v has_more=%v", tc.params, pageTimes(page.Events), page.HasMore, tc.want, tc.hasMore)
+		}
+	}
+	if raw, err := fetch(map[string]any{"key": key, "after": 2000}); err != nil || string(raw) != "[]" {
+		t.Errorf("catch-up = %s, %v; want []", raw, err)
+	}
+	var all []clievent.EventEntry
+	if raw, err := fetch(map[string]any{"key": key}); err != nil || json.Unmarshal(raw, &all) != nil || len(all) != 3 {
+		t.Errorf("full log = %s, %v; want a bare array of 3", raw, err)
+	}
+	if _, err := fetch(map[string]any{"key": "task:bbbbbbbbbbbb", "limit": 50}); err == nil {
+		t.Error("a key never put away: want session not found")
+	}
+}

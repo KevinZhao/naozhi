@@ -1021,3 +1021,24 @@ test('a session open when its node drops is still open once it is back, with wha
     mock.server.close();
   }
 });
+
+// A node's session_state reaches only a page subscribed to that session, so
+// its row follows the poll: a turn cut short leaves the last reply as it was.
+test('the row of a node\'s session not open here follows its state', async ({ page }) => {
+  const data = sessions();
+  const mock = await startMockServer({ ws: true, sessions: data, remote: { [NODE]: remote() } });
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await waitForWs(page);
+    const card = page.locator(`#session-list .session-card[data-key="${OLD_TASK}"]`);
+    await expect(card).toHaveAttribute('aria-label', /在跑$/);
+    const row = data.sessions.find((s) => s.key === OLD_TASK);
+    for (const [state, label] of [['ready', /空闲$/], ['running', /在跑$/]]) {
+      row.state = state;
+      mock.wsConnections[mock.wsConnections.length - 1].send({ type: 'sessions_update' });
+      await expect(card).toHaveAttribute('aria-label', label);
+    }
+  } finally {
+    mock.server.close();
+  }
+});

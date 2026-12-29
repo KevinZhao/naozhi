@@ -21,7 +21,7 @@ import (
 )
 
 // HandleList serves GET /api/sessions. It orchestrates focused helpers —
-// filterAndCountSnapshots, fillProject, buildSessionStats,
+// filterAndCountSnapshots, StampRows, buildSessionStats,
 // buildLocalResp / buildMultiNodeResp — each of which documents its own
 // mutation contract (#736). Every response carries a content ETag
 // (sessionsBodyETag); an If-None-Match naming it gets a bodyless 304.
@@ -51,8 +51,7 @@ func (h *Handlers) HandleList(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	h.fillProject(snapshots)
-	h.fillHealth(snapshots, now)
+	h.StampRows(snapshots, now)
 
 	stats := h.buildSessionStats(now, version, running, ready)
 
@@ -138,6 +137,14 @@ func filterAndCountSnapshots(snapshots []sessionpkg.SessionSnapshot, now time.Ti
 func hiddenFromList(key string) bool {
 	return sessionkey.IsScratchKey(key) || sessionkey.IsCronKey(key) || sessionkey.IsSysKey(key) ||
 		sessionkey.IsPlannerNSKey(key) || sessionkey.IsOneShotKey(key)
+}
+
+// StampRows stamps each snapshot with its project and health, in place. A
+// reverse node stamps its fetch_sessions rows with it too: the primary knows
+// neither for another node's sessions.
+func (h *Handlers) StampRows(snapshots []sessionpkg.SessionSnapshot, now time.Time) {
+	h.fillProject(snapshots)
+	h.fillHealth(snapshots, now)
 }
 
 // fillProject stamps each snapshot with its project name (from ProjectManager +
