@@ -18,6 +18,9 @@
 //   - The header's effort tag stays the way to the tier picker when no tier is
 //     known: it reads 默认档位 on a backend with tiers, shows the tier picked
 //     for the next start, and is absent on a backend without tiers.
+//   - A model pick that restarts a running session's CLI (恢复默认 over an
+//     override, any model while a tier is in force) is confirmed first; one
+//     that does not is sent as is.
 //
 // 跑法：cd test/e2e && npx playwright test backend_catalog.test.js --project=desktop-chrome
 
@@ -241,6 +244,56 @@ test('a session with no known effort tier still offers the picker, unless its ba
     await open();
     await landed;
     await expect(page.locator('#header-effort')).toBeEmpty();
+  } finally {
+    await new Promise(r => own.server.close(r));
+  }
+});
+
+test('a model pick that would cut off a running turn is confirmed first', async ({ page }) => {
+  const KEY = 'dashboard:direct:2026-01-01-120001-2:otherproject';
+  const sessions = defaultSessions();
+  const row = sessions.sessions.find(x => x.key === KEY);
+  row.backend = 'claude';
+  const own = await startMockServer({ sessions });
+  try {
+    await page.route(url => url.pathname === '/api/cli/backends', route => route.fulfill(json({
+      backends: [{ id: 'claude', display_name: 'claude-code', protocol: 'stream-json', available: true, models: [{ id: 'claude-opus-5-5[1m]' }] }],
+      default: 'claude',
+      detected: [],
+    })));
+    const asked = [];
+    let accept = false;
+    page.on('dialog', d => { asked.push(d.message()); return accept ? d.accept() : d.dismiss(); });
+    // Opens the page on row as fields leave it, then picks value.
+    const pick = async (fields, value) => {
+      for (const f of ['tuning_model', 'tuning_effort']) delete row[f];
+      Object.assign(row, { state: 'running', model: 'claude-sonnet-5-5[1m]' }, fields);
+      await page.goto(`${own.url}/dashboard`);
+      await openSessionCard(page, page.locator(`.session-card[data-key="${KEY}"]`));
+      await page.locator('#header-model').click();
+      await page.locator(`#tuning-popover .nz-tuning-opt[data-value="${value}"]`).click();
+      await expect(page.locator('#tuning-popover')).toHaveCount(0);
+    };
+
+    await pick({ tuning_model: 'claude-sonnet-5-5[1m]' }, '');
+    await expect.poll(() => asked).toEqual([expect.stringContaining('切换模型将中断当前回合')]);
+    await pick({ tuning_effort: 'high' }, 'claude-opus-5-5[1m]');
+    await expect.poll(() => asked.length).toBe(2);
+    expect(own.overrideCalls).toHaveLength(0);
+
+    accept = true;
+    await pick({ tuning_model: 'claude-sonnet-5-5[1m]' }, '');
+    await expect.poll(() => own.overrideCalls).toEqual([{ key: KEY, model: '' }]);
+    expect(asked).toHaveLength(3);
+
+    // No restart: nothing to clear, a switch over the live CLI, no turn.
+    await pick({}, '');
+    await expect.poll(() => own.overrideCalls.length).toBe(2);
+    await pick({}, 'claude-opus-5-5[1m]');
+    await expect.poll(() => own.overrideCalls.length).toBe(3);
+    await pick({ tuning_model: 'claude-sonnet-5-5[1m]', state: 'ready' }, '');
+    await expect.poll(() => own.overrideCalls.length).toBe(4);
+    expect(asked).toHaveLength(3);
   } finally {
     await new Promise(r => own.server.close(r));
   }

@@ -181,7 +181,7 @@ claude-code · sonnet-4.6 ▾    [git]    xhigh ▾    3.2s
   生效（F13）；claude = **可及当前回合**——ack 与切换发生在 turn 进行中，
   剩余输出直接换模型，turn 不中断（F14）。菜单项 hover 提示相应区分
   （kiro "下一轮生效" / claude "立即生效，可能影响当前回合"）。走 respawn
-  路径的切换（effort、带 effort 的 kiro model）点击弹确认"将中断当前回合并
+  路径的切换（effort、模型恢复默认、带 effort 时换模型）点击弹确认"将中断当前回合并
   重启会话进程（上下文保留）"。这正面回应 effort-control RFC 否决方案 C 时
   的担忧（"误以为当前这轮就会变"）——现在两端的真实时机都写在 UI 上。
 - **pending 时长预期**：claude 的 ack 在 mid-turn 场景实测 7.5s 才返回
@@ -346,7 +346,7 @@ RFC §4.5.1 末段"drift 是正确的而非误判"）。
 | R3 | ~~claude set_model wire 格式与静态证据不符~~ **已解除**：2026-09-01 真 CLI 实测通过（F6/F7/F8） | — |
 | R4 | 模型清单陈旧（kiro 升级后新模型不在缓存） | 清单随每次 session/new / session/load 刷新（F12）；popover 手动输入兜底；未命中放行 + Warn（4.3） |
 | R5 | 操作者在 IM 端与 dashboard 并发操作同一会话 | override 写入走 r.mu，last-write-wins；确认回路让最终态可见 |
-| R6 | effort respawn 与消息队列竞争（respawn 期间新消息到达） | 复用现有 suspended→spawn 路径：respawn 期间消息进 per-session 队列，spawn 完成后 drain——机制已存在，加一条测试 |
+| R6 | effort respawn 与消息队列竞争（respawn 期间新消息到达） | 关闭旧进程期间该 key 占着启动占位、旧进程不再算可用，新到的消息等关闭结束后按新参数恢复（`closeForRespawn`） |
 | R7 | F9 的"有无生效 effort"判定与 spawn 实际行为漂移（两处各算一遍） | 判定复用 resolveSpawnParamsLocked 的同一解析（4.4），表驱动测试锁 parity |
 | R8 | claude 组织策略拒绝后 override 半落盘（记了 override 但 CLI 拒了） | 顺序约束：先发 control_request 等 ack，success 才落 override（4.4）；respawn/suspended 路径无此问题（spawn 失败即整体失败） |
 

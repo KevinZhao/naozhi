@@ -55,12 +55,12 @@ func (r *Router) SwitchAccessProfile(ctx context.Context, key, profile string, m
 
 	var (
 		proc    processIface
-		alive   bool
+		guard   chan struct{}
 		pending bool
 		noop    bool
 		err     error
 	)
-	r.ss.Update(func(tx sessTx) {
+	waitErr := r.updatePastSpawn(ctx, func(tx sessTx) (wait chan struct{}) {
 		sess := tx.Get(key)
 		if sess == nil {
 			pending = true
@@ -97,6 +97,12 @@ func (r *Router) SwitchAccessProfile(ctx context.Context, key, profile string, m
 			noop = true
 			return
 		}
+		if sess.takesTurns() {
+			if guard, wait = beginCloseForRespawn(tx, key, sess, "access_profile_switch"); wait != nil {
+				return
+			}
+			proc = sess.loadProcess()
+		}
 		sess.SetAccessProfile(profile)
 		sess.SetAccessProfilePinned(true)
 		if modelChanged {
@@ -107,13 +113,12 @@ func (r *Router) SwitchAccessProfile(ctx context.Context, key, profile string, m
 		if m := sess.TuningModel(); m != "" {
 			sess.SetModel(m)
 		}
-		proc = sess.loadProcess()
-		alive = proc != nil && proc.Alive()
-		if alive {
-			storeAtomicString(&sess.deathReason, "access_profile_switch")
-		}
 		tx.MarkChanged()
+		return
 	})
+	if waitErr != nil {
+		return "", waitErr
+	}
 	switch {
 	case err != nil:
 		return "", err
@@ -122,19 +127,13 @@ func (r *Router) SwitchAccessProfile(ctx context.Context, key, profile string, m
 	}
 
 	logKey := osutil.SanitizeForLog(key, 64)
-	if alive {
-		proc.Close()
-		// Same bookkeeping as a tuning respawn: recount the slot and wake
-		// Shutdown's wait in one transaction.
-		r.ss.Update(func(tx sessTx) {
-			tx.Broadcast()
-			r.countActive(tx)
-		})
+	if guard != nil {
+		r.closeForRespawn(key, proc, guard)
 	}
 	r.notifyChange()
 	slog.InfoContext(ctx, "session access profile switched", "key", logKey,
-		"access_profile", profile, "model_set", model != nil, "respawn", alive)
-	if alive {
+		"access_profile", profile, "model_set", model != nil, "respawn", guard != nil)
+	if guard != nil {
 		return TuningAppliedRespawn, nil
 	}
 	return TuningAppliedDeferred, nil

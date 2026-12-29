@@ -44,6 +44,13 @@ func (s *ManagedSession) isAlive() bool {
 	return p != nil && p.Alive()
 }
 
+// takesTurns is isAlive minus a process being closed for a respawn: that one
+// reads alive until its CLI exits, but its shim no longer reads what is sent.
+func (s *ManagedSession) takesTurns() bool {
+	box := s.process.Load()
+	return box != nil && !box.closing.Load() && box.p.Alive()
+}
+
 // ReattachProcessNoCallback injects a reconnected shim process into this
 // session without invoking the onSessionID callback; for callers that already
 // hold the table lock (onSessionID acquires it).
