@@ -127,6 +127,9 @@ func (f *fakeHelper) Record(_ context.Context, dir string, bundles []string, opt
 
 func (f *fakeHelper) Encode(_ context.Context, in, out string) error {
 	if strings.HasSuffix(out, ".wav") {
+		if b, err := os.ReadFile(in); err != nil || string(b) != "aac" {
+			return fmt.Errorf("AudioFileOpenURL failed: %v", err)
+		}
 		writeSegment(f.t, out, 3*SampleRate, 700)
 		return nil
 	}
@@ -902,6 +905,129 @@ func TestRetranscribeInAnotherLanguage(t *testing.T) {
 	// The same to-do keeps its promise; no second one is made.
 	if len(x.promises) != 1 || x.only(t).Todos[0].Promise != "p1" {
 		t.Fatalf("promises = %q todos = %+v", x.promises, x.only(t).Todos)
+	}
+}
+
+// flaky is a helper whose next Encode is taken over by fault, once.
+type flaky struct {
+	*fakeHelper
+	fault func(out string) error
+}
+
+func (f *flaky) Encode(ctx context.Context, in, out string) error {
+	if fault := f.fault; fault != nil {
+		f.fault = nil
+		return fault(out)
+	}
+	return f.fakeHelper.Encode(ctx, in, out)
+}
+
+// A decode that stopped half way (disk full, request gone), said so or not, leaves nothing the
+// next attempt would take for the recording.
+func TestRetranscribeAfterHalfDecode(t *testing.T) {
+	for name, exit := range map[string]error{"reported": errors.New("exit status 73"), "unreported": nil} {
+		t.Run(name, func(t *testing.T) {
+			h := &flaky{fakeHelper: &fakeHelper{t: t}, fault: func(out string) error {
+				writeSegment(t, out, SampleRate, 700)
+				return exit
+			}}
+			m, id := idle(t, StateDone, h)
+			if _, err := m.store.Update(id, func(mt *Meeting) { mt.Seconds = 3 }); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.Retranscribe(context.Background(), id, "English"); err == nil {
+				t.Fatal("a half decode was accepted")
+			}
+			audio := filepath.Join(m.store.Dir(id), "audio")
+			if left, _ := filepath.Glob(filepath.Join(audio, "*.wav")); len(left) != 0 {
+				t.Fatalf("left behind: %q", left)
+			}
+			if err := m.Retranscribe(context.Background(), id, "English"); err != nil {
+				t.Fatal(err)
+			}
+			for _, track := range []string{"mic", "remote"} {
+				if secs, err := WAVSeconds(filepath.Join(audio, track+".wav")); err != nil || secs != 3 {
+					t.Errorf("%s = %v s, %v; want the whole 3", track, secs, err)
+				}
+			}
+		})
+	}
+}
+
+// Asked for twice at once (a double click), a meeting is recognised once: the second call does
+// not write over the file the first is still decoding into.
+func TestRetranscribeTwiceAtOnce(t *testing.T) {
+	h := &flaky{fakeHelper: &fakeHelper{t: t}}
+	m, id := idle(t, StateDone, h)
+	again := func() error { return m.Retranscribe(context.Background(), id, "English") }
+	overlaps, first, second := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	h.fault = func(out string) error {
+		writeSegment(t, out, 3*SampleRate, 700)
+		h.fault = func(out string) error {
+			os.Remove(out)
+			close(overlaps)
+			<-first
+			writeSegment(t, out, 3*SampleRate, 700)
+			return nil
+		}
+		go func() { second <- again() }()
+		select {
+		case <-overlaps:
+		case <-time.After(100 * time.Millisecond):
+			h.fault = nil // it waits its turn
+		}
+		return nil
+	}
+	if err := again(); err != nil {
+		t.Errorf("first call: %v", err)
+	}
+	close(first)
+	if err := <-second; err == nil {
+		t.Error("second call was accepted too")
+	}
+	if n := len(m.queue); n != 1 {
+		t.Errorf("queued %d times, want 1", n)
+	}
+}
+
+// A copy that failed, or that the helper wrongly called done (the disk filled up as it closed
+// the file), costs neither the WAVs nor the copy already there.
+func TestCompressKeepsAudioWhenCopyFails(t *testing.T) {
+	broken := func(exit error) func(out string) error {
+		return func(out string) error {
+			os.WriteFile(out, []byte("half"), 0o600)
+			return exit
+		}
+	}
+	for name, exit := range map[string]error{"reported": errors.New("exit status 73"), "unreported": nil} {
+		t.Run(name, func(t *testing.T) {
+			h := &flaky{fakeHelper: &fakeHelper{t: t}, fault: broken(exit)}
+			m, id := idle(t, StateProcessing, h)
+			audio := filepath.Join(m.store.Dir(id), "audio")
+			for _, track := range []string{"mic", "remote"} {
+				writeSegment(t, filepath.Join(audio, track+".wav"), 3*SampleRate, 700)
+			}
+			mt, _ := m.store.Get(id)
+			m.compressAudio(context.Background(), mt)
+			if b, _ := os.ReadFile(filepath.Join(audio, "mic.m4a")); string(b) != "aac" {
+				t.Errorf("mic.m4a = %q, want the earlier copy", b)
+			}
+			for _, track := range []string{"mic", "remote"} {
+				if _, err := os.Stat(filepath.Join(audio, track+".wav")); err != nil {
+					t.Error(err)
+				}
+			}
+			// With room again both tracks are compressed and nothing else stays.
+			m.compressAudio(context.Background(), mt)
+			var names []string
+			ents, _ := os.ReadDir(audio)
+			for _, e := range ents {
+				names = append(names, e.Name())
+			}
+			if !slices.Equal(names, []string{"mic.m4a", "remote.m4a"}) {
+				t.Errorf("audio = %q", names)
+			}
+		})
 	}
 }
 

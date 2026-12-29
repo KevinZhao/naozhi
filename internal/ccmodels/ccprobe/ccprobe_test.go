@@ -1,11 +1,15 @@
 package ccprobe
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/naozhi/naozhi/internal/ccmodels"
 )
@@ -234,5 +238,26 @@ func TestDescribe_CarriesStatusWindowAndDetail(t *testing.T) {
 	}
 	if got := Describe(ccmodels.Verdict{Alias: "x", Status: ccmodels.StatusDenied, Detail: "nope"}); !strings.Contains(got, "nope") {
 		t.Errorf("Describe() = %q, missing the detail", got)
+	}
+}
+
+// A launcher's child survives the kill with the pipe open; the probe returns
+// all the same.
+func TestProbeAlias_LauncherChildHoldsPipe(t *testing.T) {
+	t.Parallel()
+	bin := filepath.Join(t.TempDir(), "launcher")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nsleep 15 &\nwait\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Long enough for the script to have started its child.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	start := time.Now()
+	v := ProbeAlias(ctx, bin, []byte("{}"), ccmodels.Alias{Name: "a", Profile: "p"})
+	if v.Status != ccmodels.StatusUnknown || !strings.Contains(v.Detail, "timed out") {
+		t.Errorf("verdict = %+v, want unknown, timed out", v)
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Errorf("returned after %v", d)
 	}
 }

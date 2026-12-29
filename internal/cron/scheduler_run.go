@@ -783,11 +783,13 @@ func (s *Scheduler) execSendError(a execSendArgs, abort abortResult, err error, 
 func (s *Scheduler) execFinishSuccess(rc runCtx, result SendResult, costInc costledger.Increment) {
 	// The eight identity parameters this used to take are rc (Epic H #2546).
 	snap, key, lg, notifyTo := rc.snap, rc.key, rc.lg, rc.notifyTo
-	// successEndedAt is read once from the injectable clock and shared by
-	// observeSuccessLatency and finishRun so elapsed and DurationMS come from
-	// the same reading (step-based test clocks stay deterministic).
+	// successEndedAt is read once from the injectable clock and shared by the
+	// log and finishRun so elapsed and DurationMS come from the same reading
+	// (step-based test clocks stay deterministic).
 	successEndedAt := s.now()
-	s.observeSuccessLatency(successEndedAt.Sub(rc.startedAt), result, snap, lg)
+	lg.Info("cron job completed",
+		"result_len", len(result.Text),
+		"elapsed_ms", successEndedAt.Sub(rc.startedAt).Milliseconds())
 	// Cron sessions are Exempt from TTL cleanup, so the finished CLI (+ MCP,
 	// ~1.6 GB) is released here (#1829): fresh drops the session, persistent
 	// keeps it for the next tick to resume. MUST precede finishRun (CAS
@@ -859,29 +861,6 @@ func (s *Scheduler) releasePersistentProcess(key string, lg *slog.Logger) {
 	}
 	if rel.ReleaseProcess(key) {
 		lg.Info("cron persistent context: process released after run; the next run resumes the session")
-	}
-}
-
-// observeSuccessLatency emits the three success-path latency signals for a
-// completed cron run: the "cron job completed" info log, the execution-duration
-// histogram, and the slow-tail counter + warn when elapsed exceeds
-// defaultCronSlowThreshold.
-//
-// Observed here (not in finishRun) because only the success path carries a
-// meaningful end-to-end latency — error / timeout / canceled paths are counted
-// by the CronRun*Total state counters, and folding their (often
-// deadline-clamped) durations into the histogram would skew the distribution
-// operators alert on (#392). elapsed is passed in so the caller's single
-// s.now() read is shared with finishRun (no extra clock tick in tests).
-func (s *Scheduler) observeSuccessLatency(elapsed time.Duration, result SendResult, snap jobSnapshot, lg *slog.Logger) {
-	lg.Info("cron job completed",
-		"result_len", len(result.Text),
-		"elapsed_ms", elapsed.Milliseconds())
-	if elapsed > defaultCronSlowThreshold {
-		lg.Warn("cron execution slow",
-			"job_id", snap.jobID,
-			"elapsed_ms", elapsed.Milliseconds(),
-			"threshold_ms", defaultCronSlowThreshold.Milliseconds())
 	}
 }
 
