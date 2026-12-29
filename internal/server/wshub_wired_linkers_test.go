@@ -34,6 +34,9 @@ func TestTailerRegistry_RefusesPathsOutsideAllowedRoot(t *testing.T) {
 func TestBuildServer_TailerRootIsProjectsRoot(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	// No CLI to find: the build probes installed ones in the background, and a
+	// launcher logging under HOME races the removal of the temp dir.
+	t.Setenv("PATH", "")
 	workspace := t.TempDir()
 	transcript := filepath.Join(home, ".claude", "projects", "-ws", "11111111-2222-4333-8444-555555555555",
 		"subagents", "agent-a0123456789abcdef.jsonl")
