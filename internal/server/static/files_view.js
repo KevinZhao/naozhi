@@ -170,8 +170,13 @@ import { renderRich, runPendingAsync } from './render_md.js';
     return t.length > 24 ? t.slice(0, 23) + '…' : t;
   }
 
+  // listSeq names the latest listing asked for (a directory or the 成品库):
+  // an answer to an earlier one must not paint under the current breadcrumb.
+  var listSeq = 0;
+
   // openLibrary lists every session's outputs, newest first.
   function openLibrary() {
+    var seq = ++listSeq;
     state.library = true;
     syncUploadBtn();
     buildQuickJump();
@@ -179,13 +184,13 @@ import { renderRich, runPendingAsync } from './render_md.js';
     var box = $('files-list');
     if (box) box.innerHTML = '<div class="files-empty">加载中…</div>';
     fetchJSON(NZ_CONTRACT.API.sessions_outputs).then(function (res) {
-      if (!state.library) return;
+      if (seq !== listSeq) return;
       state.outputs = (res && Array.isArray(res.outputs)) ? res.outputs : [];
       if (box) box.innerHTML = outputRowsHtml(state.outputs, sessionLabel) || '<div class="files-empty">会话还没有产出：写出的文档、网页、图片和 PR 会出现在这里</div>';
       // meetings.js puts its "会议纪要" row on top.
       if (box) nzBus.dispatchEvent(new CustomEvent('library:rendered', { detail: { box } }));
     }).catch(function (e) {
-      if (state.library && box) box.innerHTML = '<div class="files-empty">加载失败：' + esc(e.message) + '</div>';
+      if (seq === listSeq && box) box.innerHTML = '<div class="files-empty">加载失败：' + esc(e.message) + '</div>';
     });
   }
 
@@ -209,6 +214,7 @@ import { renderRich, runPendingAsync } from './render_md.js';
     if (!state.root) return;
     var sess = activeSessionRoot();
     if (sess && sess.ref === state.root && sess.node === state.rootNode) return;
+    listSeq++; // a listing still out is the old root's
     state.root = sess ? sess.ref : '';
     state.rootNode = sess ? sess.node : 'local';
     state.rootLabel = sess ? sess.label : '';
@@ -246,6 +252,7 @@ import { renderRich, runPendingAsync } from './render_md.js';
 
   // ---- directory listing ----
   function loadDir(dir) {
+    var seq = ++listSeq;
     if (state.library) { state.library = false; syncUploadBtn(); buildQuickJump(); }
     if (!cur()) { renderEmpty('没有可浏览的工作区'); return; }
     state.dir = dir || '';
@@ -257,6 +264,7 @@ import { renderRich, runPendingAsync } from './render_md.js';
       (state.dir ? '&dir=' + encodeURIComponent(state.dir) : '') +
       (node !== 'local' ? '&node=' + encodeURIComponent(node) : '');
     fetchJSON(NZ_CONTRACT.API.projects_files_list + '?' + qs).then(function (res) {
+      if (seq !== listSeq) return;
       state.loaded = true;
       // The server names the tree a session root resolved to (its git root
       // can sit above the session's cwd).
@@ -264,6 +272,7 @@ import { renderRich, runPendingAsync } from './render_md.js';
       renderCrumbs();
       renderList(res);
     }).catch(function (e) {
+      if (seq !== listSeq) return;
       renderEmpty(e.status === 501 ? REMOTE_FILES_UNSUPPORTED : '加载失败：' + e.message);
     });
   }
@@ -408,6 +417,7 @@ import { renderRich, runPendingAsync } from './render_md.js';
       if (follow) keep(rel);
     }).catch(function (e) {
       if (follow) return; // keep what is shown
+      if (state.previewRel !== rel || state.previewRoot !== root || state.previewNode !== node) return;
       body.innerHTML = '<div class="files-empty">' + (e.status === 501 ? REMOTE_FILES_UNSUPPORTED : '不可预览（' + esc(e.message) + '），可尝试下载。') + '</div>';
     });
   }
@@ -420,19 +430,24 @@ import { renderRich, runPendingAsync } from './render_md.js';
     if (!state.project) { toast('没有可浏览的工作区'); return; }
     var files = Array.prototype.slice.call(fileList || []);
     if (!files.length) return;
+    // The batch goes where it was dropped, however the view moves meanwhile.
+    var project = state.project, dir = state.dir;
     var i = 0;
     function next() {
-      if (i >= files.length) { loadDir(state.dir); return; }
+      if (i >= files.length) {
+        if (!state.root && !state.library && state.project === project && state.dir === dir) loadDir(dir);
+        return;
+      }
       var f = files[i++];
-      uploadOne(f, false, next);
+      uploadOne(f, project, dir, false, next);
     }
     next();
   }
 
-  function uploadOne(file, overwrite, done) {
+  function uploadOne(file, project, dir, overwrite, done) {
     var fd = new FormData();
-    fd.append('project', state.project);
-    if (state.dir) fd.append('dir', state.dir);
+    fd.append('project', project);
+    if (dir) fd.append('dir', dir);
     fd.append('file', file, file.name);
     var url = NZ_CONTRACT.API.projects_files_upload + (overwrite ? '?overwrite=1' : '');
     var bar = showProgress(file.name);
@@ -452,8 +467,8 @@ import { renderRich, runPendingAsync } from './render_md.js';
         return;
       }
       if (xhr.status === 409) {
-        if (window.confirm('“' + file.name + '” 已存在，覆盖？')) {
-          uploadOne(file, true, done);
+        if (window.confirm('“' + (dir ? dir + '/' : '') + file.name + '” 已存在，覆盖？')) {
+          uploadOne(file, project, dir, true, done);
           return;
         }
         done();
