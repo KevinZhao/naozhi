@@ -638,7 +638,7 @@ async function poll() {
       // Your message is in the record now (a session's, or the line's own
       // for one handed to the Planner): its stand-in goes.
       const mine = fresh.filter((e) => e.kind === 'user' || e.kind === HANDED);
-      if (mine.length) clearPending(box, mine.map(wordsOf));
+      if (mine.length) clearPending(box, mine.map((e) => ({ text: wordsOf(e), time: e.time })));
       render(fresh);
       settlePane(pane);
       // A turn that ended may have written something.

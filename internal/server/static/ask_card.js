@@ -15,7 +15,8 @@ import { nodeAPI } from './planner_host.js';
 import { unwatchSend, watchSend } from './late_failure.js';
 
 // answers holds what answered each card (tool_use_id → {text, custody, id,
-// header: a single question's header, which its line leaves out}),
+// header: a single question's header, which its line leaves out, logged: the
+// session got a message since}),
 // folded the custody answers shown on their card instead of a bubble (by
 // the bubble id custody.js's 撤回 names).
 const answers = new Map();
@@ -147,6 +148,7 @@ export function lockRenderedAskCards(scrollEl, ev, only) {
     if (!tuid || (only && !only(card))) return;
     const fresh = !card.classList.contains('ask-done');
     transcript.askAnswered.add(tuid);
+    if (answers.has(tuid)) answers.get(tuid).logged = true;
     const heads = card.querySelectorAll('.ask-q-group');
     if (fresh && !answers.has(tuid)) noteAnswer(tuid, ev, heads.length === 1 ? (heads[0].querySelector('.ask-q-header')?.textContent || '') : '');
     card.querySelectorAll('.ask-opt, .ask-submit').forEach(b => { b.disabled = true; });
@@ -326,7 +328,8 @@ export function onAskSubmit(btn) {
   if (!answer) return;
   // Lock the card so re-clicks or slow network can't duplicate the send.
   transcript.askAnswered.add(tuid);
-  answers.set(tuid, { text: answer, custody: false, id: '', header: groups.length === 1 ? groups[0].header : '' });
+  const mine = { text: answer, custody: false, id: '', header: groups.length === 1 ? groups[0].header : '' };
+  answers.set(tuid, mine);
   card.querySelectorAll('button').forEach(b => { b.disabled = true; });
   foldCard(card, tuid);
   // Route through the regular session send endpoint so queue / passthrough /
@@ -345,8 +348,12 @@ export function onAskSubmit(btn) {
   // A failure after the answer was taken also says so aside: the reader has
   // moved on from the card, or a repaint put another in its place.
   sendAskAnswerViaAPI(answer, card, (why, unknown) => {
-    if (!unknown) unlock(why);
-    showToast('回答' + (unknown ? '' : '没有发出') + '：' + why, unknown ? 'warning' : 'error', 8000);
+    if (unknown) { showToast('回答：' + why, 'warning', 8000); return; }
+    // The session has the answer (a history read since put its own record of
+    // it in place of mine): only its turn failed.
+    if (mine.logged || answers.get(tuid) !== mine) { showToast('这一轮失败了：' + why, 'error', 8000); return; }
+    unlock(why);
+    showToast('回答没有发出：' + why, 'error', 8000);
   }).catch(err => unlock(err && err.message || err));
 }
 

@@ -20,17 +20,10 @@ import (
 func (s *Server) NodePlanner() upstream.Planner {
 	p := upstream.Planner{Purpose: s.purpose}
 	if s.nodeAPI != nil {
-		p.API = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			s.nodeAPI.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), overLinkKey{}, true)))
-		})
+		p.API = s.nodeAPI
 	}
 	return p
 }
-
-// overLinkKey marks the context of a call a primary made over the link.
-type overLinkKey struct{}
-
-func overLink(ctx context.Context) bool { return ctx.Value(overLinkKey{}) != nil }
 
 // remoteAPITimeout bounds a forwarded call: a node that froze leaves a
 // reverse RPC hanging well past a minute before the link is declared dead,

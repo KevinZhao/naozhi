@@ -52,6 +52,7 @@ import { closePlannerScratch } from './aside_drawer.js';
 import { wsm } from './ws_manager.js';
 import { shell } from './shell.js';
 import { unwatchSend, watchSend } from './late_failure.js';
+import { asLogged, logged } from './unacked_sends.js';
 import { followPane, notePane, settlePane } from './scroll_follow.js';
 import { getMsgValue, isMobile, pushView, replaceView, setMsgValue } from './utilities.js';
 import { MAYBE_SENT, noteMaybe, registerDrafts, saveDrafts, takeMaybe } from './draft_store.js';
@@ -186,11 +187,17 @@ function giveBack(target, text) {
   }
 }
 
-// keepUnsent is giveBack for words said to session key elsewhere on the page.
-export function keepUnsent(node, key, text) {
-  giveBack(draftKey(node, key), text);
+// giveBackMaybe is giveBack for words whose record is not on screen: it may
+// hold them, only their turn having failed.
+function giveBackMaybe(target, text) {
+  giveBack(target, text);
+  noteMaybe('planner', target, text);
   saveDrafts();
 }
+
+// keepUnsent is giveBackMaybe for words said to session key elsewhere on the
+// page.
+export const keepUnsent = (node, key, text) => giveBackMaybe(draftKey(node, key), text);
 
 // dropDraftFiles takes files a send took out of every stashed draft: the
 // box may have moved to another target while it was out.
@@ -322,18 +329,26 @@ function addPending(box, text) {
   return bubble;
 }
 
-// clearPending takes away the bubbles of the messages just logged, said
-// being their texts: messages merged into one turn come in one event. Those
-// whose words were logged say so (dataset.logged). With none of them waiting
-// (a record keeps only the head of a long one) the oldest goes.
+// clearPending takes away the bubbles of the messages just logged: said is
+// their events, each {text, time, parts: the messages in it when the caller
+// read them out of text}. Messages merged into one turn come in one event,
+// and one the record cut short holds, unseen, all sent by its time (the
+// Planner's carry a snapshot each, which two of fill it). Those logged say so
+// (dataset.logged). With none of them waiting the oldest goes.
 export function clearPending(box, said) {
   const waiting = [...(box?.querySelectorAll('.pl-pending') || [])];
   const gone = [];
-  for (const t of said) {
-    const i = waiting.findIndex((b) => b.querySelector('.event-content').textContent.trim() === t.trim());
-    if (i < 0) continue;
+  const take = (i) => {
     waiting[i].dataset.logged = '1';
     gone.push(...waiting.splice(i, 1));
+  };
+  for (const { text, time, parts } of said) {
+    const { texts, short } = logged(text);
+    for (const t of parts || texts) {
+      const i = waiting.findIndex((b) => asLogged(b.querySelector('.event-content').textContent) === t.trim());
+      if (i >= 0) take(i);
+    }
+    while (short && waiting.length && Number(waiting[0].dataset.at) <= time) take(0);
   }
   for (const b of gone.length ? gone : waiting.slice(0, 1)) b.remove();
 }
@@ -531,7 +546,14 @@ async function sendFromComposer() {
     if (unknown) { showToast(why, 'warning', 8000); return; }
     // Logged, the words are in the conversation: only its turn failed.
     if (bubble && bubble.dataset.logged) { showToast('这一轮失败了：' + why, 'error', 8000); return; }
+    // The bubble tells only while its stream is on screen and read.
+    const seen = !text || (boxTarget() === target && !!bubble?.isConnected && !document.hidden && ui.activeView === 'planner');
     bubble?.remove();
+    if (!seen) {
+      giveBackMaybe(target, text);
+      showToast('有一条消息没有处理完：' + why + '；原话放回了它的输入框，请先看对话再发', 'error', 8000);
+      return;
+    }
     giveBack(target, text);
     saveDrafts();
     showToast('没有发出：' + why + (files.length ? '；附件没有放回，请重新添加' : ''), 'error', 8000);
@@ -638,7 +660,7 @@ function paintSessionPane(reset, fresh) {
       box.querySelector(':scope > .pl-empty')?.remove();
       const mine = fresh.filter((e) => e.type === 'user');
       if (mine.length) {
-        clearPending(box, mine.map((e) => e.detail || e.summary || ''));
+        clearPending(box, mine.map((e) => ({ text: e.detail || e.summary || '', time: e.time })));
         lockRenderedAskCards(box);
       }
       box.insertAdjacentHTML('beforeend', html);

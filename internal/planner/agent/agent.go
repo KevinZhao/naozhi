@@ -1506,11 +1506,14 @@ func (a *Agent) send(text string, images []clievent.Attachment, lead func() (blo
 		// The page was told it was received; the note is journaled, so it is
 		// there after the restart that emptied the queue.
 		if errors.Is(err, ErrDropped) {
-			what := "你发的图片"
-			if text != "" {
-				what = "你说的「" + textutil.TruncateRunes(text, droppedQuoteRunes) + "」"
+			switch {
+			case text != "":
+				a.Note("你说的「" + textutil.TruncateRunes(text, droppedQuoteRunes) + "」没有被处理，请再说一次。")
+			case len(images) > 0:
+				a.Note("你发的图片没有被处理，请再说一次。")
+			default:
+				a.Note("你交给 Planner 的会话没有被处理，请再交一次。")
 			}
-			a.Note(what + "没有被处理，请再说一次。")
 		}
 	}
 	if _, err := turns.SubmitPlanner(a.key, src, said, strings.TrimSpace(head+snap+"\n\n"+text), images, opts, done); err != nil {

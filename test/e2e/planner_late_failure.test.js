@@ -52,6 +52,7 @@ test('a session opened by itself: the words come back, to its own draft once the
   try {
     const sent = await taken(page, '/api/sessions/send');
     await page.locator('#pl-stream .pl-scard').first().click();
+    await expect(page.locator('#pl-sess-stream .event.text')).toHaveCount(1);
     await input(page).fill('请改一下按钮');
     await input(page).press('Enter');
     const pending = page.locator('#pl-sess-stream .pl-pending');
@@ -72,11 +73,51 @@ test('a session opened by itself: the words come back, to its own draft once the
     await expect(page.locator('#pl-send')).toBeEnabled();
     await page.click('.pl-crumb [data-action="planner-close-session"]');
     await input(page).fill('给 Planner 的话');
-    push({ type: 'send_error', key: A, send_id: sent[1].send_id, error: '进程数还是满' });
-    await expect(toast(page)).toHaveText('没有发出：进程数还是满');
+    // Whether the record holds it by now cannot be seen from here.
+    push({ type: 'send_error', key: A, send_id: sent[1].send_id, error: '进程数还是满。' });
+    await expect(toast(page)).toHaveText('有一条消息没有处理完：进程数还是满；原话放回了它的输入框，请先看对话再发');
     await expect(input(page)).toHaveValue('给 Planner 的话');
     await page.locator('#pl-stream .pl-scard').first().click();
     await expect(input(page)).toHaveValue('请改一下按钮');
+    await expect(toast(page)).toContainText('可能已经发出，请先看对话再发');
+  } finally {
+    mock.server.close();
+  }
+});
+
+test('a session opened by itself: messages merged, or too long for the record, are known as logged', async ({ page }) => {
+  const log = [{ type: 'text', detail: '登录页改好了。', time: now - 50000, uuid: 's1' }];
+  const { mock, push } = await open(page, { keyEvents: { [A]: log } });
+  try {
+    const sent = await taken(page, '/api/sessions/send');
+    await page.locator('#pl-stream .pl-scard').first().click();
+    await expect(page.locator('#pl-sess-stream .event.text')).toHaveCount(1);
+    const pending = page.locator('#pl-sess-stream .pl-pending');
+    const say = async (text, n) => {
+      await input(page).fill(text);
+      await input(page).press('Enter');
+      await expect.poll(() => sent.length).toBe(n);
+      await expect(page.locator('#pl-send')).toBeEnabled();
+    };
+    await say('第一句甲', 1);
+    await say('第二句乙', 2);
+    await expect(pending).toHaveCount(2);
+    log.push({ type: 'user', detail: MERGED + '\n[10:01] 第一句甲\n\n[10:02] 第二句乙\n', time: Date.now(), uuid: 'u1' });
+    await expect(pending).toHaveCount(0, { timeout: 10000 });
+
+    const long = '长'.repeat(2500);
+    await say(long, 3);
+    log.push({ type: 'user', detail: '长'.repeat(2000) + '...', time: Date.now(), uuid: 'u2' });
+    await expect(pending).toHaveCount(0, { timeout: 10000 });
+    push({ type: 'send_error', key: A, send_id: sent[2].send_id, error: 'CLI 退出了' });
+    await expect(toast(page)).toHaveText('这一轮失败了：CLI 退出了');
+    await expect(input(page)).toHaveValue('');
+
+    // Another view is open: the stream is not read, so the bubble tells nothing.
+    await say('再看一眼', 4);
+    await page.click('#abnav-chat');
+    push({ type: 'send_error', key: A, send_id: sent[3].send_id, error: 'CLI 又退出了' });
+    await expect(toast(page)).toHaveText('有一条消息没有处理完：CLI 又退出了；原话放回了它的输入框，请先看对话再发');
   } finally {
     mock.server.close();
   }
@@ -137,7 +178,7 @@ test('a reply on a card: back in its box, or in the session\'s once the card clo
     push({ type: 'inbox_count', open: 0, badge: 0 });
     await expect(card).toHaveCount(0);
     push({ type: 'send_error', key: A, send_id: sent[1].send_id, error: '进程数已满' });
-    await expect(toast(page)).toHaveText('没有发出：进程数已满；原话放回了这个会话的输入框');
+    await expect(toast(page)).toHaveText('这条回复没有处理完：进程数已满；原话放回了这个会话的输入框，请先看对话再发');
     await page.locator('#pl-stream .pl-scard').first().click();
     await expect(input(page)).toHaveValue('用第二个');
   } finally {
@@ -145,8 +186,9 @@ test('a reply on a card: back in its box, or in the session\'s once the card clo
   }
 });
 
-test('a question card: open again when the answer did not run', async ({ page }) => {
-  const { mock, push } = await open(page);
+test('a question card: open again when the answer did not run, not once the record holds it', async ({ page }) => {
+  const log = [{ type: 'ask_question', time: now - 49000, uuid: 's2', summary: '要不要发版？', ask_question: { tool_use_id: 'aq1', items: [{ header: '发版', question: '要不要发版？', options: [{ label: '发' }, { label: '先别发' }] }] } }];
+  const { mock, push } = await open(page, { keyEvents: { [A]: log } });
   try {
     const sent = await taken(page, '/api/sessions/send');
     await page.locator('#pl-stream .pl-scard').first().click();
@@ -160,6 +202,14 @@ test('a question card: open again when the answer did not run', async ({ page })
     await expect(card).not.toHaveClass(/ask-done/);
     await expect(card.locator('.ask-status')).toHaveText('发送失败：进程数已满');
     await expect(card.locator('.ask-submit')).toBeEnabled();
+
+    await card.locator('.ask-submit').click();
+    await expect.poll(() => sent.length).toBe(2);
+    log.push({ type: 'user', detail: '发版: 先别发.', time: Date.now(), uuid: 'u1' });
+    await expect(page.locator('#pl-sess-stream .event.user')).toHaveCount(1, { timeout: 10000 });
+    push({ type: 'send_error', key: A, send_id: sent[1].send_id, error: 'CLI 退出了' });
+    await expect(toast(page)).toHaveText('这一轮失败了：CLI 退出了');
+    await expect(card).toHaveClass(/ask-done/);
   } finally {
     mock.server.close();
   }
@@ -188,8 +238,14 @@ test('two messages merged into one turn take both bubbles away; one not in it st
     // On its own it goes too, and one logged in other words takes the oldest.
     push({ type: 'event', key: PLANNER, event: { type: 'user', time: t + 2, uuid: 'm3', detail: '第二句' } });
     await expect(pending).toHaveCount(0);
-    await say('很长的一句', 4);
-    push({ type: 'event', key: PLANNER, event: { type: 'user', time: t + 3, uuid: 'm4', detail: '很长…' } });
+    // Two snapshots fill the record: the second one's words are cut off it.
+    await say('第三句丙', 4);
+    await say('第四句丁', 5);
+    const cut = MERGED + '\n[10:03] <naozhi-snapshot at="x">\n' + '- 任务\n'.repeat(240) + '</naozhi-snapshot>\n\n第三句丙\n[10:04] <naozhi-snapshot at="x">\n' + '- 任务\n'.repeat(240);
+    push({ type: 'event', key: PLANNER, event: { type: 'user', time: Date.now(), uuid: 'm5', detail: cut.slice(0, 2000) + '...' } });
+    await expect(pending).toHaveCount(0);
+    await say('很长的一句', 6);
+    push({ type: 'event', key: PLANNER, event: { type: 'user', time: Date.now(), uuid: 'm4', detail: '很长…' } });
     await expect(pending).toHaveCount(0);
   } finally {
     mock.server.close();

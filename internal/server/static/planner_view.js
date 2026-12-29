@@ -559,7 +559,7 @@ async function sendReply(form) {
     body.send_id = watchSend((why) => {
       const inCard = back();
       if (!inCard) keepUnsent(node, it.unit, text);
-      showToast('没有发出：' + why + (inCard ? '' : '；原话放回了这个会话的输入框'), 'error', 8000);
+      showToast(inCard ? '没有发出：' + why : '这条回复没有处理完：' + why + '；原话放回了这个会话的输入框，请先看对话再发', 'error', 8000);
     });
   }
   replies.set(ref, mark);
@@ -1524,7 +1524,12 @@ function appendEvents(events, reset) {
   else if (fresh.length) {
     box.querySelector(':scope > .pl-empty')?.remove();
     const mine = fresh.filter((e) => e.type === 'user');
-    if (mine.length) clearPending(box, mine.flatMap(partsOf).filter((p) => p.type === 'user').map((p) => p.detail || p.summary || ''));
+    if (mine.length) {
+      clearPending(box, mine.map((e) => ({
+        text: e.detail || e.summary || '', time: e.time,
+        parts: partsOf(e).filter((p) => p.type === 'user').map((p) => p.detail || p.summary || ''),
+      })));
+    }
     if (fresh.some((e) => e.type === 'result')) setTimeout(() => { refreshTasks(); refreshFronts(); }, TASK_REFRESH_MS);
     box.insertAdjacentHTML('beforeend', html);
     // The workbench follows planner:main on the page only; beside the

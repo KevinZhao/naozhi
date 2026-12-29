@@ -22,7 +22,8 @@ export function randomSendID() {
 
 // watchSend returns the send_id of a send about to leave. failed(why, unknown)
 // runs once if it fails after being taken; unknown says only the answer of the
-// node was lost, which may be running it.
+// node was lost, which may be running it. why has no full stop, as more may
+// be said after it.
 export function watchSend(failed) {
   const id = randomSendID();
   watched.set(id, failed);
@@ -36,5 +37,5 @@ export const unwatchSend = (id) => watched.delete(id);
 wsm.on(NZ_CONTRACT.WS.send_error, (msg) => {
   const failed = watched.get(msg.send_id);
   watched.delete(msg.send_id);
-  failed(msg.error || '', msg.status === 'unknown');
+  failed((msg.error || '').replace(/。$/, ''), msg.status === 'unknown');
 }, (msg) => watched.has(msg.send_id));

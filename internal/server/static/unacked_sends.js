@@ -63,16 +63,20 @@ const plain = (t) => t.trim().replace(/^\/urgent /i, '').trim();
 
 // logged splits a logged user message into the texts sent; short says the log
 // cut some of them off.
-function logged(detail) {
+export function logged(detail) {
   const d = String(detail || '');
   if (!d.startsWith(COALESCED)) return { texts: [d.trim()], short: false };
   const texts = d.split(SEGMENT).slice(1).map((t) => t.replace(/\n\[系统\] [^\n]*\n?$/, '').trim());
   return { texts, short: Array.from(d).length > MAX_RUNES && d.endsWith('...') };
 }
 
+// asLogged is how the log writes text: what was sent is found by it among the
+// texts of logged.
+export const asLogged = (text) => cut(plain(text)).trim();
+
 // echoes says whether text is among what a logged user message holds. Equal,
 // not contained: a later "继续做第二步" is not a lost "继续".
-export const echoes = (detail, text) => logged(detail).texts.includes(cut(plain(text)).trim());
+export const echoes = (detail, text) => logged(detail).texts.includes(asLogged(text));
 
 // confirmHeld takes session s's events and forgets the held sends its logged
 // user messages show, returning those: an echo can come before its ack, and

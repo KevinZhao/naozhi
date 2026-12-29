@@ -215,19 +215,15 @@ func TestFrontDeliverFailureIsTold(t *testing.T) {
 	}
 }
 
-// TestFrontDeliverOverLink: no frame of this node reaches a primary's page,
-// so a message made there is refused when its session cannot start, and a
-// turn that fails is written in the session's record.
-func TestFrontDeliverOverLink(t *testing.T) {
+// TestFrontDeliverUnnamed: a message with no send_id (a primary's page made
+// it, over the link or HTTP) cannot be told of later, so it is refused when
+// its session cannot start, and a turn that fails is written in the session's
+// record.
+func TestFrontDeliverUnnamed(t *testing.T) {
 	call := func(t *testing.T, h *parityHarness, text string) (string, *httptest.ResponseRecorder) {
 		t.Helper()
-		var status string
-		h.srv.nodeAPI = http.NewServeMux()
-		h.srv.nodeAPI.HandleFunc("POST /api/planner/fronts/send", func(w http.ResponseWriter, r *http.Request) {
-			status, _ = frontSessions{s: h.srv}.Deliver(w, r, parityKey, text, nil, "")
-		})
 		w := httptest.NewRecorder()
-		h.srv.NodePlanner().API.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/planner/fronts/send", nil))
+		status, _ := frontSessions{s: h.srv}.Deliver(w, httptest.NewRequest(http.MethodPost, "/api/planner/fronts/send", nil), parityKey, text, nil, "")
 		return status, w
 	}
 	t.Run("session does not start", func(t *testing.T) {

@@ -1915,6 +1915,13 @@ func TestDroppedMessageIsSaid(t *testing.T) {
 	if got := say("", []clievent.Attachment{{}}, ErrDropped); !slices.Equal(got, []string{"你发的图片没有被处理，请再说一次。"}) {
 		t.Errorf("dropped pictures: notes %q", got)
 	}
+	turns.notes, turns.turnErr = nil, ErrDropped
+	if err := a.Send("", "dashboard:direct:a:general", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := turns.notes; !slices.Equal(got, []string{"你交给 Planner 的会话没有被处理，请再交一次。"}) {
+		t.Errorf("a session handed over with no words, dropped: notes %q", got)
+	}
 	if got := say("失败的", nil, errors.New("turn failed")); len(got) != 0 {
 		t.Errorf("a turn that failed: notes %q", got)
 	}
