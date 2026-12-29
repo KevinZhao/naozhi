@@ -71,7 +71,7 @@ import { inbox, isLit, light, notifySupported, onInboxCount, onNotify, revealFoc
 import { allowNotifications, preparePush } from './push.js';
 import { followWorkbenchSubject, noteWorkbenchEvent } from './workbench_panes.js';
 import { decisionActsHtml, decorateEvents, noteWorkspaces, paintSessionCards, refreshHealth, tidyEmpty, unitName, webLinkHtml, workspaceName } from './planner_cards.js';
-import { clearAck, clearPending, mountComposer, noteAck, notePlannerStatus, openPlannerSession, showPlannerHome, showPlannerLeft } from './planner_chat.js';
+import { clearAck, clearPending, keepUnsent, mountComposer, noteAck, notePlannerStatus, openPlannerSession, showPlannerHome, showPlannerLeft } from './planner_chat.js';
 import './planner_thing.js';
 import { onSessionsApplied } from './session_list.js';
 import { countHeadHtml, ensureTasks, mountTasks, newResultIds, newResults, refreshTasks, revealTask, taskCounts, taskOf } from './tasks.js';
@@ -81,6 +81,7 @@ import { custody, holdCustodyPaused, refreshCustody, setCustodyPaused } from './
 import { workbench } from './workbench.js';
 import { choosePlannerNode, eventsURL, hostName, hostOnline, hostRemote, isLocalNode, nodeAPI, notePlannerNodes, plannerAPI, plannerHost, plannerNodes, readLocalPlanner } from './planner_host.js';
 import { WS_STATES, wsm } from './ws_manager.js';
+import { unwatchSend, watchSend } from './late_failure.js';
 import { shell } from './shell.js';
 import { followPane, notePane, placedPane, settlePane } from './scroll_follow.js';
 import { EARLIER_PAGE_LIMIT, EVENT_DIVIDER_GAP_MS, formatAbsTime, formatMonthDayTime, lastDividerTime, timeAgo, timeDividerHtml } from './utilities.js';
@@ -542,6 +543,25 @@ async function sendReply(form) {
     return;
   }
   const mark = { text, title: it.title || '', at: Date.now() };
+  const node = plannerHost.node;
+  // back puts the words back in the card's box; false once the card is gone.
+  const back = () => {
+    if (replies.get(ref) !== mark) return false;
+    replies.delete(ref);
+    if (!replyDrafts.has(ref)) replyDrafts.set(ref, text);
+    paintWaiting(true);
+    return true;
+  };
+  const body = { key: it.unit, text };
+  // Another node's gateway says in its answer whether the session started,
+  // and one of an older version takes no send_id.
+  if (isLocalNode(node)) {
+    body.send_id = watchSend((why) => {
+      const inCard = back();
+      if (!inCard) keepUnsent(node, it.unit, text);
+      showToast(inCard ? '没有发出：' + why : '这条回复没有处理完：' + why + '；原话放回了这个会话的输入框，请先看对话再发', 'error', 8000);
+    });
+  }
   replies.set(ref, mark);
   replyDrafts.delete(ref);
   paintWaiting(true);
@@ -549,13 +569,11 @@ async function sendReply(form) {
     // Reopening a session put away waits its turn at the gateway: well past
     // fetchJSON's default.
     await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner_fronts_send), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: it.unit, text }), timeoutMs: 60000,
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeoutMs: 60000,
     });
   } catch (e) {
-    if (replies.get(ref) === mark) {
-      replies.delete(ref);
-      if (!replyDrafts.has(ref)) replyDrafts.set(ref, text);
-      paintWaiting(true);
+    unwatchSend(body.send_id);
+    if (back()) {
       $('pl-wait')?.querySelector('.pl-reply[data-id="' + CSS.escape(ref) + '"] input')?.focus();
     }
     showToast('没有发出：' + errorText(e), 'error');
@@ -1341,19 +1359,21 @@ const PATROL_RE = /^<naozhi-patrol workspace="[^"]*" name="([^"]*)" run="[^"]*" 
 // joined into one bubble.
 const COALESCE_HEAD = '[以下是用户在你处理上一条消息期间追加发送的内容]\n';
 const COALESCE_SPLIT_RE = /\n\[\d\d:\d\d\] /;
+const isMerged = (e) => e.type === 'user' && (e.detail || e.summary || '').startsWith(COALESCE_HEAD);
+
+// partsOf is the requests event e carries, each as the conversation takes it.
+function partsOf(e) {
+  if (!isMerged(e)) return [withoutSnapshot(e)].filter(Boolean);
+  return (e.detail || e.summary).slice(COALESCE_HEAD.length).split(COALESCE_SPLIT_RE).map((part) => part.trim()).filter(Boolean)
+    .map((t) => withoutSnapshot(Object.assign({}, e, { detail: t, summary: t }))).filter(Boolean);
+}
+
 function plannerEvents(e) {
-  const text = e.type === 'user' ? e.detail || e.summary || '' : '';
-  if (!text.startsWith(COALESCE_HEAD)) {
-    const p = withoutSnapshot(e);
-    return p ? [p] : [];
-  }
+  const parts = partsOf(e);
+  if (!isMerged(e)) return parts;
   const out = [];
   let mine = null;
-  for (const part of text.slice(COALESCE_HEAD.length).split(COALESCE_SPLIT_RE)) {
-    const t = part.trim();
-    if (!t) continue;
-    const p = withoutSnapshot(Object.assign({}, e, { detail: t, summary: t }));
-    if (!p) continue;
+  for (const p of parts) {
     // The turn's images are yours: they stay on your bubble.
     if (p.type !== 'user') { delete p.uuid; delete p.images; delete p.image_paths; out.push(p); continue; }
     if (!mine) { mine = p; out.push(mine); continue; }
@@ -1503,7 +1523,13 @@ function appendEvents(events, reset) {
   if (reset) box.innerHTML = html;
   else if (fresh.length) {
     box.querySelector(':scope > .pl-empty')?.remove();
-    if (fresh.some((e) => e.type === 'user')) clearPending(box);
+    const mine = fresh.filter((e) => e.type === 'user');
+    if (mine.length) {
+      clearPending(box, mine.map((e) => ({
+        text: e.detail || e.summary || '', time: e.time,
+        parts: partsOf(e).filter((p) => p.type === 'user').map((p) => p.detail || p.summary || ''),
+      })));
+    }
     if (fresh.some((e) => e.type === 'result')) setTimeout(() => { refreshTasks(); refreshFronts(); }, TASK_REFRESH_MS);
     box.insertAdjacentHTML('beforeend', html);
     // The workbench follows planner:main on the page only; beside the

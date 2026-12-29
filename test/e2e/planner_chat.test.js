@@ -14,6 +14,9 @@ const { test, expect } = require('@playwright/test');
 const { startMockServer, defaultSessions } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
 
+// Every message sent names itself, for the gateway to say if it fails later.
+const SEND_ID = expect.stringMatching(/^s[0-9a-f]{32}$/);
+
 const SESSION = 'dashboard:direct:2026-01-01-120000-1:myproject';
 const PLANNER = 'planner:main';
 const now = Date.now();
@@ -204,11 +207,11 @@ test('desktop: send to the Planner, cards, and a session opened in the middle co
     const newAsk = sess.locator('.event.ask_question[data-tool-use-id="aq-new"]');
     await newAsk.locator('.ask-opt', { hasText: '先别发' }).click();
     await newAsk.locator('.ask-submit').click();
-    await expect.poll(() => mock.sendCalls.map((b) => JSON.parse(b))).toContainEqual({ key: SESSION, text: '发版: 先别发.' });
+    await expect.poll(() => mock.sendCalls.map((b) => JSON.parse(b))).toContainEqual({ key: SESSION, text: '发版: 先别发.', send_id: SEND_ID });
 
     await page.fill('#pl-input', 'iso 先别发版');
     await page.click('#pl-send');
-    await expect.poll(() => mock.sendCalls.map((b) => JSON.parse(b))).toContainEqual({ key: SESSION, text: 'iso 先别发版' });
+    await expect.poll(() => mock.sendCalls.map((b) => JSON.parse(b))).toContainEqual({ key: SESSION, text: 'iso 先别发版', send_id: SEND_ID });
     expect(mock.plannerSendCalls).toHaveLength(1);
 
     // Back to the conversation.

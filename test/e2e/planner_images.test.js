@@ -11,6 +11,9 @@ const { test, expect } = require('@playwright/test');
 const { startMockServer, defaultSessions } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
 
+// Every message sent names itself, for the gateway to say if it fails later.
+const SEND_ID = expect.stringMatching(/^s[0-9a-f]{32}$/);
+
 const SESSION = 'dashboard:direct:2026-01-01-120000-1:myproject';
 const PLANNER = 'planner:main';
 // A 1x1 PNG, so the image path's decode and re-encode both succeed.
@@ -237,7 +240,7 @@ test('another line chosen while a message to a line waits: it goes to that line 
     await page.click('#pl-send');
     await pickLine(page, 'trip');
     orient.go();
-    await expect.poll(() => mock.frontSendCalls).toEqual([{ id: 'cost', text: 'iso 对一下这张账单', file_ids: ['up-1'] }]);
+    await expect.poll(() => mock.frontSendCalls).toEqual([{ id: 'cost', text: 'iso 对一下这张账单', file_ids: ['up-1'], send_id: SEND_ID }]);
     await pickLine(page, 'cost');
     await expect(thumbs(page)).toHaveCount(0);
   } finally {
@@ -260,7 +263,7 @@ test('a session closed while a message to it waits: it goes to that session with
     await pickLine(page, '');
     await expect(page.locator('#pl-sess')).toBeHidden();
     orient.go();
-    expect((await sent).postDataJSON()).toEqual({ key: SESSION, text: 'iso 按这张图改', file_ids: ['up-1'] });
+    expect((await sent).postDataJSON()).toEqual({ key: SESSION, text: 'iso 按这张图改', file_ids: ['up-1'], send_id: SEND_ID });
     expect(mock.plannerSendCalls).toEqual([]);
   } finally {
     mock.server.close();

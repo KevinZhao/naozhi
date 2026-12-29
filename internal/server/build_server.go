@@ -115,6 +115,7 @@ func buildServerWithHandlers(opts ServerOptions) (*Server, *handlerSet) {
 		agentCommands: agentCommands,
 		allowedRoot:   opts.AllowedRoot,
 		taskOpts:      opts.TaskOpts,
+		tasks:         opts.Tasks,
 		projectsRoot:  claudefs.ResolvedProjectsRoot(claudeDir),
 		imAccess:      opts.IMAccess,
 		imRateLimit:   opts.IMRateLimit,

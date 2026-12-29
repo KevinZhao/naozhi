@@ -15,6 +15,9 @@ const { waitForWs } = require('./shim_wait');
 const { openOther, openPanel } = require('./planner_left');
 const { openSessionCard } = require('./session_nav');
 
+// Every message sent names itself, for the gateway to say if it fails later.
+const SEND_ID = expect.stringMatching(/^s[0-9a-f]{32}$/);
+
 const PLANNER = 'planner:main';
 const now = Date.now();
 const M = 60000;
@@ -365,7 +368,7 @@ test('a dispatched session\'s question takes a reply on its card, sent to that s
     await expect(input).toHaveValue('保留第二版');
     await expect(input).toBeFocused();
     await expect(card.locator('.pl-replied')).toHaveCount(0);
-    expect(mock.frontSendCalls).toEqual([{ key: COST_A, text: '保留第二版' }]);
+    expect(mock.frontSendCalls).toEqual([{ key: COST_A, text: '保留第二版', send_id: SEND_ID }]);
 
     // Sent: to that session by its key, the words as typed; the card says
     // so at once and stays until the gateway closes it.
@@ -373,7 +376,7 @@ test('a dispatched session\'s question takes a reply on its card, sent to that s
     await card.locator('.pl-reply [type="submit"]').click();
     await expect(card.locator('.pl-replied')).toHaveText('已回复保留第二版');
     await expect(card.locator('.pl-reply')).toHaveCount(0);
-    expect(mock.frontSendCalls.at(-1)).toEqual({ key: COST_A, text: '保留第二版' });
+    expect(mock.frontSendCalls.at(-1)).toEqual({ key: COST_A, text: '保留第二版', send_id: SEND_ID });
     expect(mock.frontSendCalls).toHaveLength(2);
     expect(mock.sendCalls).toEqual([]);
     expect(mock.plannerSendCalls).toEqual([]);

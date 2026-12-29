@@ -89,6 +89,28 @@ func TestFrontSendToLiveSession(t *testing.T) {
 	}
 }
 
+// send_id goes to the session send as it is, by line or by session; one that
+// is no ID is refused before anything is sent.
+func TestFrontSendNamesTheSend(t *testing.T) {
+	r := newLineRig(t)
+	for _, body := range []map[string]any{{"id": "cost", "text": "接着做", "send_id": "s0a1b"}, {"key": kLive, "text": "接着做", "send_id": "s0a1b"}, {"id": "cost", "text": "接着做"}} {
+		if a, code := r.say(t, local, nil, body); code != http.StatusAccepted {
+			t.Fatalf("%v: %d %+v", body, code, a)
+		}
+	}
+	if !slices.Equal(r.router.sendIDs, []string{"s0a1b", "s0a1b", ""}) {
+		t.Errorf("send ids = %q", r.router.sendIDs)
+	}
+	for _, id := range []string{"a b", "a\nb", strings.Repeat("a", 200)} {
+		if a, code := r.say(t, local, nil, map[string]any{"id": "cost", "text": "接着做", "send_id": id}); code != http.StatusBadRequest || a.Error != "invalid send_id" {
+			t.Errorf("send_id %q: %d %+v, want 400", id, code, a)
+		}
+	}
+	if len(r.router.sendIDs) != 3 {
+		t.Errorf("a refused message was sent: %q", r.router.delivered)
+	}
+}
+
 // A session marked done that the user speaks to is in progress again, as
 // theirs.
 func TestFrontSendSetsDoneBackToDoing(t *testing.T) {

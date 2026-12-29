@@ -8,6 +8,7 @@ import (
 
 	"github.com/naozhi/naozhi/internal/cli/clievent"
 	"github.com/naozhi/naozhi/internal/dashboard/httputil"
+	"github.com/naozhi/naozhi/internal/node"
 	"github.com/naozhi/naozhi/internal/planner/agent"
 	"github.com/naozhi/naozhi/internal/planner/front"
 	"github.com/naozhi/naozhi/internal/planner/task"
@@ -20,6 +21,9 @@ import (
 //	                                "file_ids": [...]}
 //	                               {"key": "<session>", "text": "...",
 //	                                "file_ids": [...]}
+//
+// send_id, with either, names the message in the send_error frame that
+// tells of its failing once it was taken.
 //
 // With id the gateway picks the session, with no model in between: the
 // line's sessions the most recently active first, the first one a message
@@ -68,6 +72,7 @@ func (h *Handler) HandleFrontSend(w http.ResponseWriter, r *http.Request) {
 		Key     string   `json:"key"`
 		Text    string   `json:"text"`
 		FileIDs []string `json:"file_ids"`
+		SendID  string   `json:"send_id"`
 	}
 	if err := httputil.DecodeJSONBody(r, &req); err != nil {
 		httputil.WriteJSONStatus(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
@@ -82,6 +87,9 @@ func (h *Handler) HandleFrontSend(w http.ResponseWriter, r *http.Request) {
 		return
 	case req.Key != "" && sessionkey.ValidateSessionKey(req.Key) != nil:
 		httputil.WriteJSONStatus(w, http.StatusBadRequest, map[string]string{"error": "invalid key"})
+		return
+	case req.SendID != "" && !node.ValidTurnID(req.SendID):
+		httputil.WriteJSONStatus(w, http.StatusBadRequest, map[string]string{"error": "invalid send_id"})
 		return
 	case strings.TrimSpace(req.Text) == "" && len(req.FileIDs) == 0:
 		httputil.WriteJSONStatus(w, http.StatusBadRequest, map[string]string{"error": "text or files required"})
@@ -102,7 +110,7 @@ func (h *Handler) HandleFrontSend(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteJSONStatus(w, http.StatusConflict, map[string]string{"error": "这个会话已经不在了，消息送不到"})
 			return
 		}
-		h.deliver(w, r, board, key, route, req.Text, req.FileIDs)
+		h.deliver(w, r, board, key, route, req.Text, req.FileIDs, req.SendID)
 		return
 	}
 
@@ -116,7 +124,7 @@ func (h *Handler) HandleFrontSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if key, route := h.reach(r.Context(), board.FrontReach(f)); key != "" {
-		h.deliver(w, r, board, key, route, req.Text, req.FileIDs)
+		h.deliver(w, r, board, key, route, req.Text, req.FileIDs, req.SendID)
 		return
 	}
 	// None of its sessions takes a message: the Planner does, with the
@@ -184,8 +192,8 @@ func (h *Handler) reach(ctx context.Context, sessions []task.FrontSession) (key,
 // task marked done goes back to 进行中 once the send is taken, not before:
 // a send refused (uploads that expired, a session too busy) leaves the task
 // as it was.
-func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, board *task.Board, key, route, text string, fileIDs []string) {
-	status, ok := h.sessions.Deliver(w, r, key, text, fileIDs)
+func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, board *task.Board, key, route, text string, fileIDs []string, sendID string) {
+	status, ok := h.sessions.Deliver(w, r, key, text, fileIDs, sendID)
 	if !ok {
 		return
 	}

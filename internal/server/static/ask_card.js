@@ -6,15 +6,17 @@
 // imports the renderer; dashboard.js registers the two data-action handlers.
 import { NZ_CONTRACT } from './contract.js';
 import { selection, sessionList, transcript } from './state.js';
-import { esc, escAttr } from './nz_util.js';
+import { esc, escAttr, showToast } from './nz_util.js';
 import { featureForCurrent } from './features.js';
 import { formatTimeFull } from './utilities.js';
 import { custodyMessage, isSuggestedMessage, optionText, suggestedChoice, undoHtml } from './custody.js';
 import { sid } from './session_ident.js';
 import { nodeAPI } from './planner_host.js';
+import { unwatchSend, watchSend } from './late_failure.js';
 
 // answers holds what answered each card (tool_use_id → {text, custody, id,
-// header: a single question's header, which its line leaves out}),
+// header: a single question's header, which its line leaves out, logged: the
+// session got a message since}),
 // folded the custody answers shown on their card instead of a bubble (by
 // the bubble id custody.js's 撤回 names).
 const answers = new Map();
@@ -146,6 +148,7 @@ export function lockRenderedAskCards(scrollEl, ev, only) {
     if (!tuid || (only && !only(card))) return;
     const fresh = !card.classList.contains('ask-done');
     transcript.askAnswered.add(tuid);
+    if (answers.has(tuid)) answers.get(tuid).logged = true;
     const heads = card.querySelectorAll('.ask-q-group');
     if (fresh && !answers.has(tuid)) noteAnswer(tuid, ev, heads.length === 1 ? (heads[0].querySelector('.ask-q-header')?.textContent || '') : '');
     card.querySelectorAll('.ask-opt, .ask-submit').forEach(b => { b.disabled = true; });
@@ -325,22 +328,33 @@ export function onAskSubmit(btn) {
   if (!answer) return;
   // Lock the card so re-clicks or slow network can't duplicate the send.
   transcript.askAnswered.add(tuid);
-  answers.set(tuid, { text: answer, custody: false, id: '', header: groups.length === 1 ? groups[0].header : '' });
+  const mine = { text: answer, custody: false, id: '', header: groups.length === 1 ? groups[0].header : '' };
+  answers.set(tuid, mine);
   card.querySelectorAll('button').forEach(b => { b.disabled = true; });
   foldCard(card, tuid);
   // Route through the regular session send endpoint so queue / passthrough /
   // broadcast semantics all apply; we do NOT call sendMessage() because that
   // path reads from the input box and manages optimistic rendering — the card
   // already shows "已回答", so duplicating would clash.
-  sendAskAnswerViaAPI(answer, card).catch(err => {
+  const unlock = (why) => {
     transcript.askAnswered.delete(tuid);
     answers.delete(tuid);
     card.classList.remove('ask-done');
     card.querySelectorAll('button').forEach(b => { b.disabled = false; });
     updateAskSubmitState(card);
     const status = card.querySelector('.ask-status');
-    if (status) status.textContent = '发送失败：' + (err && err.message || err);
-  });
+    if (status) status.textContent = '发送失败：' + why;
+  };
+  // A failure after the answer was taken also says so aside: the reader has
+  // moved on from the card, or a repaint put another in its place.
+  sendAskAnswerViaAPI(answer, card, (why, unknown) => {
+    if (unknown) { showToast('回答：' + why, 'warning', 8000); return; }
+    // The session has the answer (a history read since put its own record of
+    // it in place of mine): only its turn failed.
+    if (mine.logged || answers.get(tuid) !== mine) { showToast('这一轮失败了：' + why, 'error', 8000); return; }
+    unlock(why);
+    showToast('回答没有发出：' + why, 'error', 8000);
+  }).catch(err => unlock(err && err.message || err));
 }
 
 // sendAskAnswerViaAPI routes the composed answer text to the session that
@@ -351,7 +365,8 @@ export function onAskSubmit(btn) {
 // ancestry (cardSession) rather than the global selectedKey — otherwise an
 // answer chosen inside the drawer would land in the parent session and
 // silently bypass the scratch CLI process.
-async function sendAskAnswerViaAPI(text, card) {
+// failed hears of a send that fails after it was taken (watchSend).
+async function sendAskAnswerViaAPI(text, card, failed) {
   const inScratch = !!(card && card.closest && card.closest('#aside-drawer'));
   // Scratch sessions are always local — never forward to a remote node.
   const { key, node } = cardSession(card);
@@ -363,9 +378,14 @@ async function sendAskAnswerViaAPI(text, card) {
   // the line's messages do, which reopens it first (POST
   // /api/planner/fronts/send by key, on the node the line is of).
   const viaLine = !!(card && card.closest && card.closest('[data-ask-key]')) && !sessionList.sessionsData[sid(key, node || 'local')];
-  if (!viaLine && node && node !== 'local') payload.node = node;
+  const remote = !!node && node !== 'local';
+  if (!viaLine && remote) payload.node = node;
+  // Another node's gateway says in its answer whether the session of a line
+  // started, and one of an older version takes no send_id.
+  if (!viaLine || !remote) payload.send_id = watchSend(failed);
   const r = await fetch(viaLine ? nodeAPI(node, NZ_CONTRACT.API.planner_fronts_send) : NZ_CONTRACT.API.sessions_send, { method: 'POST', headers, body: JSON.stringify(payload) });
   if (!r.ok) {
+    unwatchSend(payload.send_id);
     const raw = await r.text().catch(() => '');
     throw new Error('send failed: ' + r.status + ' ' + raw.slice(0, 200));
   }
