@@ -98,9 +98,12 @@ func newSynthTranscript(seed int64, rounds int) *synthTranscript {
 		}
 		if s.rnd.Intn(6) == 0 {
 			queued := roundStart + s.rnd.Int63n(s.now-roundStart+1)
-			s.add("attachment", queued, map[string]any{"attachment": map[string]any{
-				"type": "queued_command", "source_uuid": fmt.Sprintf("%08x-1111-4000-8000-000000000000", r),
-				"origin": map[string]any{"kind": "peer", "name": "peer", "body": fmt.Sprintf("queued %d", r)}}})
+			msg := map[string]any{"type": "queued_command", "commandMode": "prompt", "prompt": fmt.Sprintf("queued %d", r),
+				"source_uuid": fmt.Sprintf("%08x-1111-4000-8000-000000000000", r)}
+			if s.rnd.Intn(2) == 0 {
+				msg["origin"] = map[string]any{"kind": "peer", "name": "peer", "body": fmt.Sprintf("queued %d", r)}
+			}
+			s.add("attachment", queued, map[string]any{"attachment": msg})
 		}
 		for s.rnd.Intn(3) == 0 {
 			s.add("file-history-snapshot", 0, map[string]any{"snapshot": s.pad()})
@@ -149,7 +152,7 @@ func TestTailBefore_SeekMatchesForwardRead(t *testing.T) {
 				cursors = append(cursors, s.times[s.rnd.Intn(len(s.times))]+int64(s.rnd.Intn(3)-1)*int64(s.rnd.Intn(70_000)))
 			}
 			for _, e := range all {
-				if e.Type == clievent.KindPeerMessage {
+				if e.Type == clievent.KindPeerMessage || strings.HasPrefix(e.Summary, "queued") {
 					cursors = append(cursors, e.Time+1)
 				}
 			}

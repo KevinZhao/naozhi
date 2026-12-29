@@ -101,23 +101,22 @@ func TestTranscriptReader_MapsAllShapes(t *testing.T) {
 
 func TestTranscriptReader_PersistedPathExtracted(t *testing.T) {
 	t.Parallel()
-	line := `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"<persisted-output>\nOutput too large (86.9KB). Full output saved at: /home/ec2-user/.claude/projects/-foo/sessionUUID/tool-results/abc12.txt\n"}]},"sessionId":"s","timestamp":"2026-05-10T10:00:00Z"}`
-	path := tmpFile(t, line+"\n")
-	r := NewTranscriptReader(path)
-	ents, err := r.Read(0, 10)
-	if err != nil {
-		t.Fatalf("Read: %v", err)
-	}
-	if len(ents) != 1 {
-		t.Fatalf("len=%d", len(ents))
-	}
-	// PersistedPath rides in Detail prefix for now — the RFC §3.4.2 design
-	// uses a dedicated field but we keep the schema change out of EventEntry
-	// for this phase. Reader exposes it via extractPersistedPath helper
-	// directly.
-	got := extractPersistedPath("<persisted-output>\nOutput too large saved at: /home/ec2-user/.claude/projects/-foo/sessionUUID/tool-results/abc12.txt\n")
-	if got != "tool-results/abc12.txt" {
-		t.Errorf("extractPersistedPath=%q", got)
+	// saved at: is the wording of older CLI versions.
+	for saved, want := range map[string]string{
+		"saved at: /home/u/.claude/projects/-foo/sid/tool-results/abc12.txt":           "persisted:tool-results/abc12.txt",
+		"saved to: /home/u/.claude/projects/-foo/sid/tool-results/b1ks2f1ob.txt":       "persisted:tool-results/b1ks2f1ob.txt",
+		"saved to: /home/u/.claude/projects/-foo/sid/tool-results/toolu_bdrk_01ab.txt": "persisted:tool-results/toolu_bdrk_01ab.txt",
+		"saved to: /home/u/.claude/projects/-foo/sid/tool-results/mcp-x-17.json":       "persisted:tool-results/mcp-x-17.json",
+		"saved to: /home/u/.claude/projects/-foo/sid/tool-results/run.sh":              "",
+	} {
+		line := `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"<persisted-output>\nOutput too large (86.9KB). Full output ` + saved + `\n\nPreview (first 2KB):\nx"}]},"sessionId":"s","timestamp":"2026-05-10T10:00:00Z"}`
+		ents, err := NewTranscriptReader(tmpFile(t, line+"\n")).Read(0, 10)
+		if err != nil || len(ents) != 1 {
+			t.Fatalf("Read: %+v, %v", ents, err)
+		}
+		if ents[0].Tool != want {
+			t.Errorf("%s: Tool=%q, want %q", saved, ents[0].Tool, want)
+		}
 	}
 }
 

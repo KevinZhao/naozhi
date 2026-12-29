@@ -3,10 +3,14 @@ package merged
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/naozhi/naozhi/internal/claudefs"
 	"github.com/naozhi/naozhi/internal/cli/clievent"
+	"github.com/naozhi/naozhi/internal/history/claudejsonl"
 )
 
 // A message sent while a turn runs waits in the CLI's queue: the event log has
@@ -107,5 +111,38 @@ func TestMerged_RepeatedSentenceKeepsItsCount(t *testing.T) {
 				t.Errorf("got %v, %v, want %v", uuids(got), err, tc.want)
 			}
 		})
+	}
+}
+
+// TestMerged_QueuedAttachmentShownOnce: the transcript has a queued message as
+// a queued_command attachment. With the event log's copy it shows once, whether
+// that copy has the uuid sent to the CLI or, logged by an older version, one of
+// its own; without an event log the transcript's shows.
+func TestMerged_QueuedAttachmentShownOnce(t *testing.T) {
+	const cwd, sid = "/tmp/queued-once", "00000000-0000-0000-0000-000000004003"
+	const t0 = int64(1767225600000) // 2026-01-01T00:00:00Z
+	claudeDir := t.TempDir()
+	path := claudefs.SessionJSONL(claudeDir, cwd, sid)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"继续","source_uuid":"8bd2fc7b-a013-49d9-8152-22b5a1bdcc9b"},"uuid":"aaf266c9-af6e-4188-9e13-451bd145d56d","timestamp":"2026-01-01T00:00:00.005Z"}`
+	if err := os.WriteFile(path, []byte(line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const sent = "8bd2fc7ba01349d9815222b5a1bdcc9b"
+	for name, tc := range map[string]struct {
+		local []clievent.EventEntry
+		want  string
+	}{
+		"same uuid":    {[]clievent.EventEntry{userRow(sent, t0, "继续")}, sent},
+		"own uuid":     {[]clievent.EventEntry{userRow("l1", t0, "继续")}, "l1"},
+		"no event log": {nil, sent},
+	} {
+		src := &Source{Local: pageSource{entries: tc.local}, Fallback: claudejsonl.New(claudeDir, cwd, func() []string { return []string{sid} })}
+		got, err := src.LoadBefore(context.Background(), 0, 100)
+		if err != nil || !slices.Equal(uuids(got), []string{tc.want}) {
+			t.Errorf("%s: %v, %v, want %s once", name, uuids(got), err, tc.want)
+		}
 	}
 }

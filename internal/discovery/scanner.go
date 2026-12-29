@@ -499,14 +499,19 @@ func scanUserPrompt(r io.Reader) string {
 // userPromptText returns the text of a JSONL line that is a user's own prompt,
 // "" for any other line.
 func userPromptText(line []byte) string {
-	if !bytes.Contains(line, userTypeMarker) {
-		return ""
+	var text string
+	if prompt, _, ok := queuedPrompt(line); ok {
+		text = contentText(prompt)
+	} else {
+		if !bytes.Contains(line, userTypeMarker) {
+			return ""
+		}
+		var hl claudefs.Line
+		if json.Unmarshal(line, &hl) != nil || hl.Type != "user" || hl.Injected() {
+			return ""
+		}
+		text = extractUserText(hl.Message)
 	}
-	var hl claudefs.Line
-	if json.Unmarshal(line, &hl) != nil || hl.Type != "user" || hl.Injected() {
-		return ""
-	}
-	text := extractUserText(hl.Message)
 	if IsClaudeSystemInjectedText(text) {
 		return ""
 	}
@@ -604,18 +609,27 @@ func extractUserText(raw json.RawMessage) string {
 	var msg struct {
 		Content json.RawMessage `json:"content"`
 	}
-	if json.Unmarshal(raw, &msg) != nil || len(msg.Content) == 0 {
+	if json.Unmarshal(raw, &msg) != nil {
+		return ""
+	}
+	return contentText(msg.Content)
+}
+
+// contentText is the text of message content: a plain string, or the first
+// text block with any.
+func contentText(content json.RawMessage) string {
+	if len(content) == 0 {
 		return ""
 	}
 	var s string
-	if json.Unmarshal(msg.Content, &s) == nil {
+	if json.Unmarshal(content, &s) == nil {
 		return strings.TrimSpace(s)
 	}
 	var blocks []struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	}
-	if json.Unmarshal(msg.Content, &blocks) == nil {
+	if json.Unmarshal(content, &blocks) == nil {
 		for _, b := range blocks {
 			if b.Type == "text" && strings.TrimSpace(b.Text) != "" {
 				return strings.TrimSpace(b.Text)

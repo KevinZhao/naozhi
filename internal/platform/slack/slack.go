@@ -464,6 +464,10 @@ func (s *Slack) maybeHealBotID() {
 	})
 }
 
+// entityUnescaper undoes the escaping of the three characters Slack escapes in
+// message text. One pass, so a typed "&lt;" (sent as "&amp;lt;") stays as typed.
+var entityUnescaper = strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&")
+
 func (s *Slack) handleMessage(ev *slackevents.MessageEvent) {
 	if ev.BotID != "" || (ev.SubType != "" && ev.SubType != subtypeFileShare) {
 		return
@@ -504,7 +508,8 @@ func (s *Slack) handleMessage(ev *slackevents.MessageEvent) {
 		mentionMe = true
 		s.maybeHealBotID()
 	}
-	text = strings.TrimSpace(text)
+	// After the mention check, so a typed "<@…>" is not taken for a mention.
+	text = strings.TrimSpace(entityUnescaper.Replace(text))
 	if text == "" && len(files) == 0 {
 		return
 	}
