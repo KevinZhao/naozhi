@@ -471,9 +471,12 @@ func (s *shimServer) clearClient(conn net.Conn) {
 	}
 }
 
-// enqueueWrite sends data to the current client's write channel.
-// Safe against closed channels: uses clientDone to detect stale state.
-// Non-blocking: drops the message if the channel is full.
+// enqueueWrite sends data to the current client's write channel, waiting for
+// room when it is full: a burst holds the CLI back through its pipe. Nothing is
+// dropped on a client that stays, since the client has no way to ask for a
+// missing line and one that was the turn's result would leave the session
+// running for good. A client that stops reading is let go by the writer
+// goroutine at its write deadline, which closes clientDone and ends the wait.
 func (s *shimServer) enqueueWrite(data []byte) {
 	s.mu.Lock()
 	ch := s.writeCh
@@ -486,7 +489,5 @@ func (s *shimServer) enqueueWrite(data []byte) {
 	case ch <- data:
 	case <-done:
 		// Client was replaced or disconnected; don't send
-	default:
-		slog.Debug("client write channel full, dropping message")
 	}
 }

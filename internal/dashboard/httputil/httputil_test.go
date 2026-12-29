@@ -1,6 +1,7 @@
 package httputil
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -119,4 +120,33 @@ func TestJSONEncPoolHTMLEscapingDisabled(t *testing.T) {
 		t.Fatalf("MarshalPooled: %v", err)
 	}
 	check("MarshalPooled body", string(raw))
+}
+
+func TestWriteJSONTagged(t *testing.T) {
+	get := func(v any, inm string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/x", nil)
+		if inm != "" {
+			r.Header.Set("If-None-Match", inm)
+		}
+		w := httptest.NewRecorder()
+		WriteJSONTagged(w, r, v)
+		return w
+	}
+	v := map[string]string{"a": "<b>"}
+	first := get(v, "")
+	plain := httptest.NewRecorder()
+	WriteJSON(plain, v)
+	tag := first.Header().Get("ETag")
+	if first.Code != 200 || tag == "" || first.Body.String() != plain.Body.String() {
+		t.Fatalf("first: %d %q %q, want WriteJSON's body %q", first.Code, tag, first.Body, plain.Body)
+	}
+	if w := get(v, tag); w.Code != http.StatusNotModified || w.Body.Len() != 0 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("unchanged: %d %q %v", w.Code, w.Body, w.Header())
+	}
+	if w := get(map[string]string{"a": "c"}, tag); w.Code != 200 || w.Body.Len() == 0 || w.Header().Get("ETag") == tag {
+		t.Errorf("changed: %d %q", w.Code, w.Body)
+	}
+	if w := get(func() {}, tag); w.Code != http.StatusInternalServerError {
+		t.Errorf("a value that does not encode: %d", w.Code)
+	}
 }

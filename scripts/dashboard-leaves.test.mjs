@@ -521,3 +521,26 @@ test('backgroundTasksText counts the open tasks and names the first two', () => 
   assert.equal(nzu.backgroundTasksText(2, []), '2 个任务');
   assert.equal(nzu.backgroundTasksText(1, ['x'.repeat(50)]), '1 个任务 · ' + 'x'.repeat(40) + '…');
 });
+
+test('fetchJSON: cond asks by the last tag and a 304 gives the last answer afresh', async () => {
+  const real = globalThis.fetch;
+  const asked = [];
+  let body = '{"items":[1]}', tag = 'W/"a"';
+  globalThis.fetch = async (url, opts) => {
+    const inm = (opts.headers || {})['If-None-Match'];
+    asked.push([url, inm]);
+    return inm === tag ? new Response(null, { status: 304 }) : new Response(body, { headers: { ETag: tag } });
+  };
+  try {
+    const first = await nzu.fetchJSON('/x', { cond: true });
+    first.items.push(2); // the caller's own copy
+    assert.deepEqual(await nzu.fetchJSON('/x', { cond: true }), { items: [1] });
+    await nzu.fetchJSON('/other', { cond: true });
+    await nzu.fetchJSON('/x');
+    assert.deepEqual(asked, [['/x', undefined], ['/x', 'W/"a"'], ['/other', undefined], ['/x', undefined]]);
+    body = '{"items":[]}';
+    tag = 'W/"b"';
+    assert.deepEqual(await nzu.fetchJSON('/x', { cond: true }), { items: [] });
+    assert.equal((await nzu.fetchJSON('/x', { cond: true })).items.length, 0);
+  } finally { globalThis.fetch = real; }
+});

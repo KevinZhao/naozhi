@@ -49,7 +49,7 @@ func sweepOrphanEventLogs(dir string, knownKeys map[string]struct{}, now time.Ti
 	}
 
 	cutoff := now.Add(-orphanSweepAge)
-	removed := 0
+	removed, recent := 0, 0
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -69,9 +69,8 @@ func sweepOrphanEventLogs(dir string, knownKeys map[string]struct{}, now time.Ti
 			continue
 		}
 		if info.ModTime().After(cutoff) {
-			// Recent unknown stem — operator may be mid-migration; log, keep.
-			slog.Info("eventlog orphan sweep: unknown stem is recent, keeping",
-				"file", name, "mtime", info.ModTime().UTC().Format(time.RFC3339))
+			// Recent unknown stem — operator may be mid-migration; keep.
+			recent++
 			continue
 		}
 		fullPath := filepath.Join(dir, name)
@@ -81,6 +80,12 @@ func sweepOrphanEventLogs(dir string, knownKeys map[string]struct{}, now time.Ti
 			continue
 		}
 		removed++
+	}
+	// One line for them all: every session deleted in the last orphanSweepAge
+	// has files here, and each start would list them again.
+	if recent > 0 {
+		slog.Info("eventlog orphan sweep: files of unknown sessions kept, still recent",
+			"dir", dir, "files", recent)
 	}
 	return removed, nil
 }

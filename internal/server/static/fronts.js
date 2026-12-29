@@ -812,7 +812,7 @@ async function readFronts() {
   const g = ++gen;
   const host = plannerHost.node;
   try {
-    const data = await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner_fronts), { timeoutMs: 8000 });
+    const data = await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner_fronts), { cond: true, timeoutMs: 8000 });
     // An answer for the node shown before is not this one's ledger.
     if (g !== gen || host !== plannerHost.node) return;
     let list = Array.isArray(data.fronts) ? data.fronts : [];

@@ -350,7 +350,7 @@ func (m *Machine) seed(now time.Time) {
 	if m.cfg.Journal == nil {
 		return
 	}
-	entries, err := m.cfg.Journal.Read(now.Add(-seedLookback), now.Add(time.Minute))
+	entries, err := m.cfg.Journal.Read(now.Add(-seedLookback), now.Add(time.Minute), journal.KindHealth)
 	if err != nil {
 		slog.Warn("health: read journal for last states", "err", err)
 	}

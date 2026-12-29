@@ -1038,9 +1038,14 @@ func (m *Manager) Retranscribe(ctx context.Context, id, language string) error {
 func (m *Manager) housekeeping(ctx context.Context) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
+	var swept time.Time
 	for {
 		m.sweepOrphans()
-		m.sweepAudio()
+		// It reads every meeting ever kept, for audio that expires in days.
+		if now := m.cfg.Now(); now.Sub(swept) >= time.Hour {
+			m.sweepAudio()
+			swept = now
+		}
 		m.mu.Lock()
 		stale := m.cfg.Now().Sub(m.authAt) > authEvery
 		m.mu.Unlock()

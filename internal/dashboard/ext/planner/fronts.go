@@ -112,7 +112,7 @@ func (h *Handler) HandleFronts(w http.ResponseWriter, r *http.Request) {
 	if loose != nil {
 		resp.Loose = loose
 	}
-	httputil.WriteJSON(w, resp)
+	httputil.WriteJSONTagged(w, r, resp)
 }
 
 // frontEdit is the user's edit of one line: what a front block may write,

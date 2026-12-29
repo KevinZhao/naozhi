@@ -112,6 +112,11 @@ export default [
         // dereference at the call site (`window.fn(...)`, `window.x` inline).
         selector: "Program > VariableDeclaration > VariableDeclarator[init.type='MemberExpression'][init.object.name='window']",
         message: 'no top-level window.* snapshots — dereference window.<name> at the use site (D3 bridge rule)',
+      }, {
+        // The server strips the lines that are only a // comment
+        // (stripComments in internal/server/static_assets.go), by line.
+        selector: 'TemplateElement[value.raw=/\\n[ \\t]*\\u002F\\u002F/]',
+        message: 'a line of a template literal must not start with // — the server serves scripts without such lines',
       }],
     },
   },

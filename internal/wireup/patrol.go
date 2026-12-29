@@ -161,7 +161,7 @@ func PatrolSelf(j *journal.Journal) func(since, until time.Time) patrol.Self {
 		return nil
 	}
 	return func(since, until time.Time) patrol.Self {
-		entries, err := j.Read(since, until)
+		entries, err := j.Read(since, until, journal.KindActivity, journal.KindDialog, journal.KindCustody, journal.KindNotify)
 		if err != nil {
 			slog.Warn("planner patrol: journal partly read; the week's counts may be short", "err", err)
 		}

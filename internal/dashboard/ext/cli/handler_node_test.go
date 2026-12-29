@@ -104,7 +104,7 @@ func TestHandle_NodeProxy_RelaysRemoteManifest(t *testing.T) {
 	// DIFFERENT default (kiro) so a leak of the local manifest is detectable.
 	r, _ := routerWithWrapper("2.1.100")
 	remoteBody := `{"backends":[{"id":"kiro","available":true}],"default":"kiro","detected":[]}`
-	h := &Handler{router: r}
+	h := &Handler{router: r, detected: noDetected}
 	h.nodeAccess = &fakeNodeAccess{wantID: "remote", conn: &fakeConn{raw: json.RawMessage(remoteBody)}}
 
 	rec := httptest.NewRecorder()
@@ -135,7 +135,7 @@ func TestHandle_NodeProxy_RelaysRemoteManifest(t *testing.T) {
 // bypasses the proxy and serves the local router manifest.
 func TestHandle_NodeProxy_LocalFallsThrough(t *testing.T) {
 	r, _ := routerWithWrapper("2.1.100")
-	h := &Handler{router: r}
+	h := &Handler{router: r, detected: noDetected}
 	// nodeAccess deliberately resolves nothing — a local request must never
 	// consult it.
 	h.nodeAccess = &fakeNodeAccess{wantID: "never", conn: nil}
@@ -171,7 +171,7 @@ func TestHandle_NodeProxy_Errors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		r, _ := routerWithWrapper("2.1.100")
-		h := &Handler{router: r}
+		h := &Handler{router: r, detected: noDetected}
 		if tc.access != nil {
 			h.nodeAccess = tc.access
 		}

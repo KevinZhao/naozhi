@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/naozhi/naozhi/internal/dashboard/httputil"
 	"github.com/naozhi/naozhi/internal/node"
 	"github.com/naozhi/naozhi/internal/upstream"
 )
@@ -99,6 +100,10 @@ func (s *Server) handleRemoteAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if res.Status < 100 || res.Status > 599 {
 		errResp(w, http.StatusBadGateway, "node_error", "节点出错")
+		return
+	}
+	// Tagged here, whatever the node's version: the call carries no headers.
+	if r.Method == http.MethodGet && res.Status == http.StatusOK && httputil.NotModified(w, r, res.Body) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

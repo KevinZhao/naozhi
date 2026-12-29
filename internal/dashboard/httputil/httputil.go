@@ -19,11 +19,14 @@ package httputil
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 )
 
@@ -81,6 +84,50 @@ func putJSONEnc(e *jsonEncBuf) {
 // helper or the CSP `sandbox` iframe path instead of relaxing this rule.
 func WriteJSON(w http.ResponseWriter, v any) {
 	WriteJSONStatus(w, http.StatusOK, v)
+}
+
+// WriteJSONTagged is WriteJSON for a list the page reads again and again: the
+// response carries a content ETag, and a request naming it in If-None-Match
+// gets a bodyless 304. It saves the transfer, not the work of building v.
+func WriteJSONTagged(w http.ResponseWriter, r *http.Request, v any) {
+	e := getJSONEnc()
+	defer putJSONEnc(e)
+	if err := e.enc.Encode(v); err != nil {
+		WriteJSON(w, v) // serves, and logs, the failure
+		return
+	}
+	if NotModified(w, r, e.buf.Bytes()) {
+		return
+	}
+	WriteJSONRaw(w, e.buf.Bytes())
+}
+
+// NotModified sets the content ETag of body and, when r names it in
+// If-None-Match, answers 304 and reports true: there is nothing left to write.
+// Weak, since the gzip middleware may send another encoding of body.
+func NotModified(w http.ResponseWriter, r *http.Request, body []byte) bool {
+	sum := sha256.Sum256(body)
+	etag := `W/"` + hex.EncodeToString(sum[:16]) + `"`
+	w.Header().Set("ETag", etag)
+	if !ETagListMatches(r.Header.Get("If-None-Match"), etag) {
+		return false
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNotModified)
+	return true
+}
+
+// ETagListMatches applies RFC 9110 §13.1.2 If-None-Match: `*`, or any entry
+// of the comma list equal to etag under weak comparison (W/ ignored).
+func ETagListMatches(header, etag string) bool {
+	etag = strings.TrimPrefix(etag, "W/")
+	for _, tag := range strings.Split(header, ",") {
+		tag = strings.TrimSpace(tag)
+		if tag == "*" || strings.TrimPrefix(tag, "W/") == etag {
+			return true
+		}
+	}
+	return false
 }
 
 // encodeFailureBody is the fixed 500 envelope served when the handler's value

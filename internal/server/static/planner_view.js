@@ -734,7 +734,7 @@ export async function fetchInbox() {
   if (!local && !hostOnline()) { failed(); return; }
   let res;
   try {
-    res = await fetchJSON(plannerAPI(NZ_CONTRACT.API.inbox), { timeoutMs: 8000 });
+    res = await fetchJSON(plannerAPI(NZ_CONTRACT.API.inbox), { cond: true, timeoutMs: 8000 });
   } catch { failed(); return; }
   // An answer older than one shown already says less than it.
   if (host !== plannerHost.node || seq < inboxShown) return;
@@ -1225,7 +1225,7 @@ async function fetchBriefs() {
   const host = plannerHost.node;
   let res;
   try {
-    res = await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner_briefs), { timeoutMs: 8000 });
+    res = await fetchJSON(plannerAPI(NZ_CONTRACT.API.planner_briefs), { cond: true, timeoutMs: 8000 });
   } catch { return; }
   if (host !== plannerHost.node) return;
   const list = res && Array.isArray(res.briefs) ? res.briefs : [];
@@ -1943,7 +1943,9 @@ wsm.onReady(() => {
   readLocalPlanner(true);
   fetchInbox();
   pl.sub = '';
-  if (pl.timer) subscribe();
+  // The first page still on its way subscribes as it lands (startConversation),
+  // from its end; subscribed now, the whole page would come a second time.
+  if (pl.timer && (pl.lastTime || !pl.loading)) subscribe();
 });
 
 // planner:main's frames are all claimed, so the session stream's bookkeeping

@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/naozhi/naozhi/internal/cli"
@@ -249,6 +250,13 @@ func initBackendWrappers(
 		Runtimes: make(map[string]session.BackendRuntime, len(backendsCfg)),
 	}
 
+	type enabled struct {
+		cfg config.CLIBackendConfig
+		w   *cli.Wrapper
+		p   cli.Protocol
+	}
+	var wrappers []enabled
+	var probes sync.WaitGroup
 	for _, b := range backendsCfg {
 		profile, ok := backend.Get(b.ID)
 		if !ok {
@@ -267,7 +275,14 @@ func initBackendWrappers(
 		w := cli.NewWrapperLazy(b.Path, proto, b.ID)
 		w.ShimManager = shimMgr
 		w.StateDir = stateDir
-		w.Probe(ctx)
+		// At once: a CLI not run since boot takes seconds to answer.
+		probes.Go(func() { w.Probe(ctx) })
+		wrappers = append(wrappers, enabled{b, w, proto})
+	}
+	probes.Wait()
+
+	for _, e := range wrappers {
+		b, w, proto := e.cfg, e.w, e.p
 		rt := session.BackendRuntime{Wrapper: w}
 		if b.Model != "" {
 			rt.Model = b.Model

@@ -106,9 +106,73 @@ func NewStore(runsRoot string, keepCount int, keepWindow time.Duration) *Store {
 // worker performs the blocking disk writes off the caller's goroutine.
 func (s *Store) worker() {
 	defer s.wg.Done()
-	for run := range s.asyncCh {
-		s.Append(run)
+	t := time.NewTicker(sweepEvery)
+	defer t.Stop()
+	s.sweepStale(time.Now())
+	for {
+		select {
+		case run, ok := <-s.asyncCh:
+			if !ok {
+				return
+			}
+			s.Append(run)
+		case now := <-t.C:
+			s.sweepStale(now)
+		}
 	}
+}
+
+// sweepEvery is how often the sessions gone quiet are swept.
+const sweepEvery = 24 * time.Hour
+
+// sweepStale removes the directories of sessions with no run in the last
+// keepWindow. The warm-time pass drops the same records, but only of a session
+// someone looks at again; a deleted one's would stay for good, and each start
+// walks them. Runs on the worker, which makes every write, so no record lands
+// in a directory being removed.
+func (s *Store) sweepStale(now time.Time) {
+	ents, err := os.ReadDir(s.layout.Root())
+	if err != nil {
+		if !os.IsNotExist(err) {
+			slog.Warn("session run: sweep readdir failed", "dir", s.layout.Root(), "err", err)
+		}
+		return
+	}
+	cutoff := now.Add(-s.keepWindow)
+	stale := func(ent os.DirEntry) bool {
+		info, err := ent.Info()
+		return err == nil && info.ModTime().Before(cutoff)
+	}
+	removed := 0
+	for _, ent := range ents {
+		// A write renames its record into the directory, which dates it.
+		if !ent.IsDir() || !isDirHash(ent.Name()) || !stale(ent) {
+			continue
+		}
+		dir := s.dirPath(ent.Name())
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, f := range files {
+			if f.Type().IsRegular() && (filepath.Ext(f.Name()) == ".json" || isCorruptSibling(f.Name())) && stale(f) {
+				_ = os.Remove(filepath.Join(dir, f.Name()))
+			}
+		}
+		// Fails, as it should, with anything left in it.
+		if os.Remove(dir) == nil {
+			removed++
+		}
+	}
+	if removed > 0 {
+		slog.Info("session run: records past retention removed", "sessions", removed)
+	}
+}
+
+// isDirHash reports whether name is one dirHashFor gives.
+func isDirHash(name string) bool {
+	b, err := hex.DecodeString(name)
+	return err == nil && len(b) == 8
 }
 
 // AppendAsync enqueues a run for background persistence. Non-blocking: a

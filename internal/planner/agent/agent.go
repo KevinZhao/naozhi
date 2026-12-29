@@ -1808,7 +1808,7 @@ func (a *Agent) Notes() ([]Note, error) {
 		return out, nil
 	}
 	now := a.cfg.Now()
-	entries, err := a.cfg.Journal.Read(now.Add(-notesLookback), now.Add(time.Minute))
+	entries, err := a.cfg.Journal.Read(now.Add(-notesLookback), now.Add(time.Minute), journal.KindDialog)
 	for _, e := range entries {
 		var d noteData
 		if e.Kind != journal.KindDialog || e.Unit != a.key || json.Unmarshal(e.Data, &d) != nil || d.Text == "" {

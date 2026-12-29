@@ -52,7 +52,7 @@ type listResp struct {
 }
 
 // HandleList serves GET /api/inbox.
-func (h *Handler) HandleList(w http.ResponseWriter, _ *http.Request) {
+func (h *Handler) HandleList(w http.ResponseWriter, r *http.Request) {
 	resp := listResp{Open: []notify.Item{}, Closed: []notify.Item{}}
 	if h.src != nil {
 		open, closed := h.src.List(recentClosed)
@@ -65,7 +65,7 @@ func (h *Handler) HandleList(w http.ResponseWriter, _ *http.Request) {
 		resp.Counts = h.src.Counts()
 		resp.PausedUntil = h.src.PausedUntil()
 	}
-	httputil.WriteJSON(w, resp)
+	httputil.WriteJSONTagged(w, r, resp)
 }
 
 // HandleClose serves POST /api/inbox/close.

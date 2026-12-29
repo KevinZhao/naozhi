@@ -641,7 +641,7 @@ function fetchTasks(fresh = false) {
   const p = (async () => {
     let data;
     try {
-      data = await fetchJSON(plannerAPI(NZ_CONTRACT.API.tasks));
+      data = await fetchJSON(plannerAPI(NZ_CONTRACT.API.tasks), { cond: true });
     } catch (e) {
       if (load && load.p === p) load = null;
       if (g !== gen) return fetchTasks();

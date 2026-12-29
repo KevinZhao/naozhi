@@ -39,14 +39,14 @@ type listResp struct {
 }
 
 // HandleList serves GET /api/tasks.
-func (h *Handler) HandleList(w http.ResponseWriter, _ *http.Request) {
+func (h *Handler) HandleList(w http.ResponseWriter, r *http.Request) {
 	resp := listResp{Tasks: []task.Task{}}
 	if h.src != nil {
 		if l := h.src.List(); l != nil {
 			resp.Tasks = l
 		}
 	}
-	httputil.WriteJSON(w, resp)
+	httputil.WriteJSONTagged(w, r, resp)
 }
 
 // HandleState serves POST /api/tasks/state: the user's state menu offers

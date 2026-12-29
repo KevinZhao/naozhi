@@ -79,7 +79,7 @@ func (h *Handlers) HandleList(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(node.CapsHeader, caps)
 	if etag := sessionsBodyETag(hashed); etag != "" {
 		w.Header().Set("ETag", etag)
-		if etagListMatches(r.Header.Get("If-None-Match"), etag) {
+		if httputil.ETagListMatches(r.Header.Get("If-None-Match"), etag) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.WriteHeader(http.StatusNotModified)
 			return
@@ -100,19 +100,6 @@ func sessionsBodyETag(v any) string {
 	}
 	var b [sha256.Size]byte
 	return node.SessionsContentETagPrefix + hex.EncodeToString(sum.Sum(b[:0])[:16]) + `"`
-}
-
-// etagListMatches applies RFC 9110 §13.1.2 If-None-Match: `*`, or any entry
-// of the comma list equal to etag under weak comparison (W/ ignored).
-func etagListMatches(header, etag string) bool {
-	etag = strings.TrimPrefix(etag, "W/")
-	for _, tag := range strings.Split(header, ",") {
-		tag = strings.TrimSpace(tag)
-		if tag == "*" || strings.TrimPrefix(tag, "W/") == etag {
-			return true
-		}
-	}
-	return false
 }
 
 // filterAndCountSnapshots walks the router snapshot once: it counts running /
