@@ -256,6 +256,39 @@ test('ordinary markdown still renders its links, code and math', () => {
   assert.match(renderMd('$x+1$ and `y`'), /<span id="ktx-\d+" class="katex-pending">x\+1<\/span> and <code class="md-code">y<\/code>/);
 });
 
+// The block split runs before inlineMd finds code spans.
+test('math delimiters inside inline code stay code', () => {
+  assert.equal(renderMd('用 `\\[(.*?)\\]` 匹配方括号，再用 `x`。'),
+    '用 <code class="md-code">\\[(.*?)\\]</code> 匹配方括号，再用 <code class="md-code">x</code>。<br>');
+  assert.equal(renderMd("`grep '\\[ERROR\\]' a.log` 与 `$$x^2$$`"),
+    "<code class=\"md-code\">grep '\\[ERROR\\]' a.log</code> 与 <code class=\"md-code\">$$x^2$$</code><br>");
+  for (const s of ['见 `a`：\\[x+y\\] 与 `b`', '`a` 是\n\\[x\n+y\\]\n`b`', '只有一个 ` 号 \\[x+y\\]']) {
+    assert.match(renderMd(s), /<div class="md-math-display">/, s);
+  }
+});
+
+const codeBlocks = s => [...renderMd(s).matchAll(/<pre class="md-pre"><code[^>]*>([\s\S]*?)<\/code><\/pre>/g)].map(m => m[1]);
+const F = '```';
+
+test('a fence closes at a line of its own ticks, not at the first three', () => {
+  const cases = [
+    ['````markdown\n# t\n' + F + 'bash\nls\n' + F + '\nend\n````\nafter', ['# t\n' + F + 'bash\nls\n' + F + '\nend']],
+    [F + 'js\nconst s = "' + F + '";\nlet b = 1;\n' + F + '\nafter', ['const s = "' + F + '";\nlet b = 1;']],
+    // As before: one line, two in a row, in a list item, in a quote, closed
+    // at the end of a code line, and with text after the closing ticks.
+    [F + 'ls' + F, ['ls']],
+    [F + 'js\na\n' + F + '\n\n' + F + 'py\nb\n' + F, ['a', 'b']],
+    ['- item\n  ' + F + 'js\n  a\n  ' + F + '\n- next\n\n' + F + '\nb\n' + F, ['  a\n  ', 'b']],
+    ['> ' + F + 'js\n> a\n> ' + F + '\n\n' + F + '\nb\n' + F, ['&gt; a\n&gt; ', 'b']],
+    [F + 'js\na' + F + '\ntext\n' + F + 'py\nb\n' + F, ['a', 'b']],
+    [F + 'js\na\n' + F + ' 说明\n' + F + 'py\nb\n' + F, ['a', 'b']],
+    // Still streaming.
+    ['x\n' + F + 'js\na', []],
+    [F + 'js\na\n' + F + '\n' + F + 'py\nb', ['a']],
+  ];
+  for (const [s, want] of cases) assert.deepEqual(codeBlocks(s), want, s);
+});
+
 // A fresh module instance (the query string defeats the ESM cache) whose
 // KaTeX stylesheet and script have both loaded, so renderKatex calls
 // renderToString. The stub mirrors katex-error, which copies the TeX source

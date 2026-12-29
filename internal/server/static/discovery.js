@@ -6,11 +6,12 @@ import { NZ_CONTRACT } from './contract.js';
 import { selection, sessionList, timers, transcript } from './state.js';
 import { esc, fetchJSON } from './nz_util.js';
 import { sessionStream } from './session_stream.js';
-import { discoveredKey, isInternalEvent, sessionTypeTag } from './session_ident.js';
+import { discoveredKey, isInternalEvent, previewKey, sessionTypeTag } from './session_ident.js';
 import { EVENT_DIVIDER_GAP_MS, lastDividerTime, mobileEnterChat, setActiveSessionCard, showAPIError, showNetworkError, stickEventsBottom, stopPreviewPolling, timeDividerHtml } from './utilities.js';
 import { ICONS } from './icons.js';
 import { eventHtml, renderEventsWithDividers } from './event_render.js';
 import { navRebuild, navSync } from './msg_nav.js';
+import { restoreComposer } from './composer_files.js';
 import { processEventsForDisplay } from './file_refs.js';
 import { headerBackHtml } from './session_header.js';
 import { shell } from './shell.js';
@@ -144,6 +145,7 @@ async function previewDiscovered(sessionId, cwd, pid, procStartTime, node, typeL
   main.innerHTML = discoveredPreviewHtml(base, typeLabel);
   navRebuild(); // clear stale nav state before async preview fetch
   selection.pendingDiscovered = {pid: pid, sessionId: sessionId, cwd: cwd, procStartTime: procStartTime, node: node};
+  restoreComposer({ key: previewKey(sessionId, pid), node: node || 'local', pd: selection.pendingDiscovered });
 
   try {
     const nodeParam = node ? '&node=' + encodeURIComponent(node) : '';

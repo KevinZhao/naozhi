@@ -5,7 +5,8 @@
 // a send. Each input that sends on Enter gets both sequences and keeps the
 // half-written text, then a plain Enter still sends; so do the boxes that
 // submit on Enter: the palette, the workspace and token boxes, rename and the
-// manual model ids.
+// manual model ids. An Escape that drops the candidates likewise leaves the
+// cron dialogs open.
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
@@ -19,12 +20,12 @@ function json(body) {
   return { status: 200, contentType: 'application/json', body: JSON.stringify(body) };
 }
 
-// imeEnter plays the events an IME's candidate Enter produces on the
-// focused element, the way the named browser orders them.
-async function imeEnter(page, selector, browser) {
-  await page.locator(selector).evaluate((el, safari) => {
+// imeKey plays the events an IME's own key (the candidate Enter) produces on
+// the focused element, the way the named browser orders them.
+async function imeKey(page, selector, browser, key) {
+  await page.locator(selector).evaluate((el, { safari, key }) => {
     const enter = () => {
-      const ev = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true, isComposing: !safari });
+      const ev = new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true, isComposing: !safari });
       Object.defineProperty(ev, 'keyCode', { get: () => 229 });
       Object.defineProperty(ev, 'which', { get: () => 229 });
       el.dispatchEvent(ev);
@@ -32,10 +33,11 @@ async function imeEnter(page, selector, browser) {
     const end = () => el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '词' }));
     el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }));
     if (safari) { end(); enter(); } else { enter(); end(); }
-  }, browser === 'safari');
+  }, { safari: browser === 'safari', key });
   // Long enough for a send that slipped through to reach the mock.
   await page.waitForTimeout(300);
 }
+const imeEnter = (page, selector, browser) => imeKey(page, selector, browser, 'Enter');
 
 test('the Planner box: a candidate Enter keeps the text, a plain Enter sends', async ({ browser }) => {
   const ctx = await browser.newContext(desktop);
@@ -232,6 +234,30 @@ test('rename and the model boxes: a candidate Enter does not apply the half-writ
     await page.press('#ap-model-input', 'Enter');
     await expect.poll(() => mock.overrideCalls.length).toBe(2);
     expect(mock.overrideCalls[1]).toEqual({ key: SESSION, access_profile: 'isengard', model: 'claude-fa' });
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('the cron dialogs: an Escape that drops the candidates keeps the dialog, a plain Escape closes it', async ({ browser }) => {
+  const ctx = await browser.newContext(desktop);
+  const page = await ctx.newPage();
+  const mock = await startMockServer();
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await page.click('#abnav-cron');
+    for (const [open, box] of [['[data-action="cron-new"]', '#cron-prompt'], ['.cj-schedule', '#edit-cron-prompt']]) {
+      await page.locator(open).first().click();
+      await page.fill(box, '一大段提示词 zi');
+      await page.focus(box);
+      for (const b of ['chrome', 'safari']) {
+        await imeKey(page, box, b, 'Escape');
+        await expect(page.locator(box), b).toHaveValue('一大段提示词 zi');
+      }
+      await page.press(box, 'Escape');
+      await expect(page.locator('.cron-modal')).toHaveCount(0);
+    }
   } finally {
     await ctx.close();
     mock.server.close();

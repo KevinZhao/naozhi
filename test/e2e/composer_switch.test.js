@@ -235,6 +235,158 @@ test('an image pasted into a discovered session preview goes out with the takeov
   }
 });
 
+// takeoverPage opens the preview of a discovered session, writes a message with
+// an image and sends it. The takeover stays pending until state is set.
+const DKEY = '_discovered:4242:local';
+async function takeoverPage(browser, { refuse = false, ...mockOpts } = {}) {
+  const ctx = await browser.newContext(desktop);
+  const page = await ctx.newPage();
+  const mock = await startMockServer({ uploads: true, ...mockOpts });
+  const t = { state: 'pending', class: '', starts: 0, refuse };
+  const json = (body) => ({ contentType: 'application/json', body: JSON.stringify(body) });
+  const D = { pid: 4242, session_id: 'hist-001', cwd: '/home/user/myproject', proc_start_time: 1, node: 'local', state: 'ready', cli_name: 'claude', started_at: Date.now() };
+  await page.route('**/api/discovered', (route) => route.fulfill(json(t.starts ? [] : [D])));
+  await page.route('**/api/discovered/takeover', (route) => {
+    if (t.refuse) return route.fulfill({ status: 503, body: 'takeover refused: max concurrent processes reached' });
+    t.starts++;
+    return route.fulfill(json({ key: B, takeover_id: 'a'.repeat(32) }));
+  });
+  await page.route('**/api/discovered/takeover/status*', (route) => route.fulfill(json({ state: t.state, class: t.class })));
+  await page.goto(mock.url + '/dashboard');
+  await card(page, DKEY).click();
+  await expect(page.locator('#msg-input')).toHaveAttribute('data-placeholder', '发消息接管这个会话…');
+  await attach(page);
+  await page.locator('#msg-input').click();
+  await page.keyboard.type('take over text');
+  await page.keyboard.press('Enter');
+  return { ctx, page, mock, t };
+}
+
+async function attach(page) {
+  // The preview has no file input of its own.
+  await page.evaluate((b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    nz.test.handleFiles([new File([bytes], 'x.png', { type: 'image/png' })]);
+  }, PNG_1X1);
+  await expect(page.locator('#file-preview .file-thumb.ready')).toHaveCount(1);
+}
+
+test('leaving during a takeover: the other session sends its own, the message waits as the taken session\'s draft', async ({ browser }) => {
+  const { ctx, page, mock, t } = await takeoverPage(browser);
+  try {
+    await expect.poll(() => t.starts).toBe(1);
+    await open(page, A);
+    await attach(page);
+    await page.locator('#msg-input').click();
+    await page.keyboard.type('text for A');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => mock.sendCalls.length).toBe(1);
+    const sent = JSON.parse(mock.sendCalls[0]);
+    expect([sent.key, sent.text, sent.file_ids]).toEqual([A, 'text for A', [mock.uploadCalls[1].id]]);
+    await expect(page.locator('#file-preview .file-thumb')).toHaveCount(0);
+    await attach(page);
+    await page.keyboard.type('next for A');
+
+    t.state = 'ready';
+    await expect(page.locator('#toast')).toHaveText('接管完成，消息已放进该会话的草稿');
+    await expect(card(page, A)).toHaveClass(/\bactive\b/);
+    expect(await inputText(page)).toBe('next for A');
+    await expect(page.locator('#file-preview .file-thumb.ready')).toHaveCount(1);
+    expect(mock.sendCalls).toHaveLength(1);
+
+    await open(page, B);
+    expect(await inputText(page)).toBe('take over text');
+    await expect(page.locator('#file-preview .file-thumb.ready')).toHaveCount(1);
+    await page.locator('#msg-input').click();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => mock.sendCalls.length).toBe(2);
+    expect(JSON.parse(mock.sendCalls[1])).toMatchObject({ key: B, text: 'take over text', file_ids: [mock.uploadCalls[0].id] });
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('a takeover done behind another view does not pull the user back to the chat', async ({ browser }) => {
+  const { ctx, page, mock, t } = await takeoverPage(browser);
+  try {
+    await expect.poll(() => t.starts).toBe(1);
+    await page.locator('#abnav-cron').click();
+    t.state = 'ready';
+    await expect(page.locator('#toast')).toHaveText('接管完成，消息已放进该会话的草稿');
+    await expect(page.locator('body')).toHaveClass(/nz-view-cron/);
+    expect(mock.sendCalls).toHaveLength(0);
+    await page.locator('#abnav-chat').click();
+    await expect(page.locator('#quick-ask-form')).toBeVisible();
+    await open(page, B);
+    expect(await inputText(page)).toBe('take over text');
+    await expect(page.locator('#file-preview .file-thumb.ready')).toHaveCount(1);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('a refused takeover: the preview keeps the message across a switch, and sends it again', async ({ browser }) => {
+  const { ctx, page, mock, t } = await takeoverPage(browser, { refuse: true });
+  try {
+    await expect(page.locator('#toast')).toHaveText(/^接管进程失败/);
+    expect(await inputText(page)).toBe('take over text');
+    await open(page, A);
+    expect(await inputText(page)).toBe('');
+    await card(page, DKEY).click();
+    expect(await inputText(page)).toBe('take over text');
+    await expect(page.locator('#file-preview .file-thumb.ready')).toHaveCount(1);
+
+    Object.assign(t, { refuse: false, state: 'ready' });
+    await page.locator('#msg-input').click();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => mock.sendCalls.length, { timeout: 10000 }).toBe(1);
+    expect(JSON.parse(mock.sendCalls[0])).toMatchObject({ key: B, text: 'take over text', file_ids: [mock.uploadCalls[0].id] });
+    await open(page, A);
+    await open(page, B);
+    expect(await inputText(page)).toBe('');
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('a takeover that failed after the CLI ended: the message comes back with the session resumed from history', async ({ browser }) => {
+  const { ctx, page, mock, t } = await takeoverPage(browser);
+  try {
+    await expect.poll(() => t.starts).toBe(1);
+    await open(page, A);
+    Object.assign(t, { state: 'failed', class: 'spawn_failed' });
+    await expect(page.locator('#toast')).toHaveText(/^接管失败/);
+    await expect(card(page, A)).toHaveClass(/\bactive\b/);
+    expect(await inputText(page)).toBe('');
+
+    await page.click('#btn-history');
+    await page.click('.history-popover-item[data-sid="hist-001"]');
+    await expect(page.locator('#file-preview .file-thumb.ready')).toHaveCount(1);
+    expect(await inputText(page)).toBe('take over text');
+    expect(mock.sendCalls).toHaveLength(0);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('a page reloaded during a takeover: the text is the draft of the session that came of it', async ({ browser }) => {
+  const sessions = { sessions: [{ key: B, node: 'local', state: 'ready', session_id: 'hist-001', workspace: '/home/user/myproject', last_active: Date.now() }], stats: { total: 1 } };
+  const { ctx, page, mock, t } = await takeoverPage(browser, { sessions });
+  try {
+    await expect.poll(() => t.starts).toBe(1);
+    await page.reload();
+    await open(page, B);
+    expect(await inputText(page)).toBe('take over text');
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
 test('a dismissed session leaves no stashed attachments behind', async ({ browser }) => {
   const ctx = await browser.newContext(desktop);
   const page = await ctx.newPage();

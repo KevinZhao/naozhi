@@ -252,7 +252,6 @@ function openCronCreateModal(backendHtml) {
   document.body.appendChild(overlay);
   trapFocus(overlay);
   overlay.addEventListener('keydown', function(e) {
-    if (e.key === 'Escape') overlay.remove();
     // Ctrl/Cmd+Enter submits from anywhere inside the modal.
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault();
@@ -1707,7 +1706,6 @@ function openCronEditModal(id, job, backendHtml) {
   if (titleEl) titleEl.value = job.title || '';
 
   overlay.addEventListener('keydown', function(e) {
-    if (e.key === 'Escape') overlay.remove();
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault();
       doEditCronJob(id);
@@ -1786,11 +1784,15 @@ async function doEditCronJob(id) {
   // Per-job target override: any change (including clearing) is a PATCH.
   const origPlat = job.notify_platform || '';
   const origChat = job.notify_chat_id || '';
-  if (notifyVals.notify_platform !== null && notifyVals.notify_platform !== origPlat) {
+  // The server takes the pair only together, and origChat is masked: it must
+  // not be sent back as if it were the real ID.
+  const chatChanged = notifyVals.notify_chat_id !== null && notifyVals.notify_chat_id !== origChat;
+  if (chatChanged) {
     body.notify_platform = notifyVals.notify_platform;
-  }
-  if (notifyVals.notify_chat_id !== null && notifyVals.notify_chat_id !== origChat) {
     body.notify_chat_id = notifyVals.notify_chat_id;
+  } else if (notifyVals.notify_platform !== null && notifyVals.notify_platform !== origPlat) {
+    showToast('换平台要重新填写 chat_id', 'warning');
+    return;
   }
   // If user unchecked the override, explicitly clear both fields (server
   // accepts "" to mean "clear").

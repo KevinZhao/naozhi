@@ -28,6 +28,12 @@ export function nodeColor(id) {
 export function discoveredKey(pid, node) {
   return '_discovered:' + pid + ':' + (node || 'local');
 }
+// previewKey names the composer of a discovered session's preview by the CLI
+// session, so what is written there is found again whichever way that session
+// comes back: its preview, the takeover's session or one resumed from history.
+export function previewKey(sessionId, pid) {
+  return '_preview:' + (sessionId || pid);
+}
 export function isDiscoveredKey(key) {
   return typeof key === 'string' && key.startsWith('_discovered:');
 }

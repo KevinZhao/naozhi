@@ -4,15 +4,15 @@
 // session_list.js import this module, so fetchEvents and fetchSessions are
 // shell slots, as is dashboard's selectSession.
 import { NZ_CONTRACT } from './contract.js';
-import { composer, perSession, selection, sessionList, timers, transcript } from './state.js';
+import { composer, perSession, selection, sessionList, timers, transcript, ui } from './state.js';
 import { interruptSession, startTurnTimer, turnState, updateSendButton } from './running_banner.js';
 import { fetchJSON, nzViews, sendsOnEnter, showToast, patchCardHealth } from './nz_util.js';
 import { WS_STATES, wsm } from './ws_manager.js';
 import { featureForCurrent } from './features.js';
-import { EVENT_DIVIDER_GAP_MS, getMsgValue, lastDividerTime, persistPending, removeSidebarCard, setMsgValue, showAPIError, showAuthModal, showNetworkError, stickEventsBottom, timeDividerHtml } from './utilities.js';
-import { discoveredKey, dropDiscovered, sid } from './session_ident.js';
+import { EVENT_DIVIDER_GAP_MS, getMsgValue, lastDividerTime, persistPending, removeSidebarCard, setMsgValue, showAPIError, showAuthModal, showNetworkError, stickEventsBottom, stopPreviewPolling, timeDividerHtml } from './utilities.js';
+import { discoveredKey, dropDiscovered, previewKey, sid } from './session_ident.js';
 import { eventHtml } from './event_render.js';
-import { awaitPendingOrients, dropSentFiles, filesBlockSend, renderFilePreviews } from './composer_files.js';
+import { awaitPendingOrients, dropSentFiles, filesBlockSend, moveHeld, renderFilePreviews, stashComposer } from './composer_files.js';
 import { noteMaybe, saveDrafts, says, takeMaybe } from './draft_store.js';
 import { ackHeld, confirmHeld, echoes, heldSends, holdSend, loseHeld, lostOf, settleHeld } from './unacked_sends.js';
 import { navSync } from './msg_nav.js';
@@ -93,24 +93,29 @@ function takeoverFailText(cls) {
   return '接管失败：' + (TAKEOVER_FAIL_TEXT[cls] || TAKEOVER_FAIL_TEXT.spawn_failed) + '，外部 CLI 已终止；'
     + (cls === 'max_procs' ? '请关闭一个空闲会话后' : '请稍后') + '从历史记录重新打开该会话（对话记录仍在）';
 }
+const TAKEN_PROMPT = '外部会话已终止，请从历史记录重新打开';
 const TAKEOVER_PROMPT = 'send a message to take over...';
 function endTakeover(input, btn, placeholder) {
   if (input) { input.dataset.placeholder = placeholder; input.contentEditable = 'true'; }
-  composer.sending = false;
   if (btn) btn.classList.remove('sending');
 }
 
 // takeoverThenSend takes over the discovered session the composer shows, waits
-// for it to appear among the managed sessions, then sends text to it.
+// for it to appear among the managed sessions, then sends text to it. The user
+// may go elsewhere meanwhile: only this preview refuses a send, and what was
+// written in it then waits as the session's draft (stashComposer keeps it).
 async function takeoverThenSend(input, text) {
-  composer.sending = true;
+  const pd = selection.pendingDiscovered;
+  const held = previewSid(pd);
+  composer.takeovers.add(held);
   const btn = document.getElementById('btn-send');
   if (btn) btn.classList.add('sending');
   if (input) { input.dataset.placeholder = '正在接管会话…'; input.contentEditable = 'false'; }
-  const pd = selection.pendingDiscovered;
+  const ctrl = new AbortController();
+  const deadline = setTimeout(() => ctrl.abort(), SEND_TIMEOUT_MS);
   try {
     const r = await fetch(NZ_CONTRACT.API.discovered_takeover, {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
+      method: 'POST', headers: {'Content-Type': 'application/json'}, signal: ctrl.signal,
       body: JSON.stringify({pid: pd.pid, session_id: pd.sessionId, cwd: pd.cwd, proc_start_time: pd.procStartTime || 0, node: pd.node || ''})
     });
     if (!r.ok) {
@@ -125,7 +130,7 @@ async function takeoverThenSend(input, text) {
     // Remove from discoveredItems so renderSidebar won't re-create the card
     dropDiscovered(pd.pid, pd.node);
     removeSidebarCard(discoveredKey(pd.pid, pd.node));
-    selection.pendingDiscovered = null;
+    pd.taken = true;
     // Poll up to 10s. A local takeover waits for its own attempt to report ready,
     // so it never sends into a session another actor put on the key; any failure
     // ends the wait. A remote takeover or an expired outcome ("unknown") goes by the key alone.
@@ -143,29 +148,50 @@ async function takeoverThenSend(input, text) {
     }
     if (!ready) {
       showToast(own.state === 'failed' ? takeoverFailText(own.class) : '接管超时：外部 CLI 已终止，但新会话未就绪。对话记录仍在，可稍后从历史记录重新打开', 'error', 8000);
-      return endTakeover(input, btn, 'send a message...');
+      return endTakeover(input, btn, TAKEN_PROMPT);
     }
-    composer.sending = false;
-    // The preview has no session key, so selectSession would drop its
-    // attachments (stashComposer); they belong to this first message.
+    const shown = selection.key ? null : selection.pendingDiscovered;
+    const box = shown && previewSid(shown) === held ? document.getElementById('msg-input') : null;
+    if (!box || ui.activeView !== 'chat' || document.body.classList.contains('mobile-list-view')) {
+      if (box) {
+        // Still behind another view, with nothing left to preview.
+        stashComposer();
+        selection.pendingDiscovered = null;
+        stopPreviewPolling();
+        shell.showMainEmpty();
+      }
+      if (moveHeld(held, sid(takenKey, takenNode))) showToast('接管完成，消息已放进该会话的草稿', 'success', 5000);
+      return;
+    }
+    // The text and attachments are this first message, not a draft.
+    const msg = getMsgValue(box) || text;
     const files = composer.pendingFiles;
     composer.pendingFiles = [];
+    composer.owner = null;
+    delete perSession.drafts[held];
     shell.selectSession(takenKey, takenNode);
     composer.pendingFiles = composer.pendingFiles.concat(files);
     renderFilePreviews();
-    setMsgValue(document.getElementById('msg-input'), text);
+    setMsgValue(document.getElementById('msg-input'), msg);
     await sendMessage();
   } catch (e) {
     showNetworkError('接管进程', e);
-    endTakeover(input, btn, TAKEOVER_PROMPT);
+    endTakeover(input, btn, pd.taken ? TAKEN_PROMPT : TAKEOVER_PROMPT);
+  } finally {
+    clearTimeout(deadline);
+    composer.takeovers.delete(held);
   }
 }
+
+const previewSid = (pd) => sid(previewKey(pd.sessionId, pd.pid), pd.node);
 
 async function sendMessage() {
   if (composer.sending) return;
 
   // Auto-takeover: if viewing a discovered session, takeover first then send
   if (selection.pendingDiscovered && !selection.key) {
+    if (composer.takeovers.has(previewSid(selection.pendingDiscovered))) { showToast('正在接管这个会话，请稍候', 'warning'); return; }
+    if (selection.pendingDiscovered.taken) { showToast(TAKEN_PROMPT, 'warning'); return; }
     const input = document.getElementById('msg-input');
     const text = getMsgValue(input);
     if (text) await takeoverThenSend(input, text);

@@ -8,11 +8,11 @@ import { perSession, selection, serverInfo, sessionList } from './state.js';
 import { esc, escAttr, fetchJSON, isComposingKey, isCronSessionKey, nzBus, sessionTitleText, showToast } from './nz_util.js';
 import { sessionStream } from './session_stream.js';
 import { dropSidebarRow, isMobile, mainEmptyHtml, promptDialog, removePendingSession, repaintSidebar, restoreSidebarRow, setPendingLabel, showAPIError, showNetworkError, stopPreviewPolling } from './utilities.js';
-import { dropDiscovered, findDiscovered, isDiscoveredKey, parseDiscoveredPid, sameDiscovered, sid } from './session_ident.js';
+import { dropDiscovered, findDiscovered, isDiscoveredKey, parseDiscoveredPid, previewKey, sameDiscovered, sid } from './session_ident.js';
 import { gitChipHtml, gitStateCache, sessionEffort, setHeaderGitChip } from './session_header.js';
 import { wireQuickAskInput } from './auth_modal.js';
 import { forgetDrafts } from './draft_store.js';
-import { shell } from './shell.js';
+import { registerShell, shell } from './shell.js';
 import { closeSheet, openSheet, sheetBox, sheetHolds } from './phone_sheet.js';
 import { pendingBackendID } from './features.js';
 import { fetchAccessProfiles } from './backend_catalog.js';
@@ -489,6 +489,8 @@ function showMainEmpty() {
   wireQuickAskInput();
 }
 
+registerShell({ showMainEmpty });
+
 function resyncSidebar() {
   sessionList.lastVersion = 0;
   shell.debouncedFetchSessions();
@@ -530,6 +532,7 @@ async function dismissDiscovered(key, node) {
     stopPreviewPolling();
     showMainEmpty();
   }
+  forgetSession(previewKey(d.session_id, d.pid), d.node);
   repaintSidebar();
   resyncSidebar();
 }
