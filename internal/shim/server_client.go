@@ -163,55 +163,16 @@ func (s *shimServer) handleClient(conn net.Conn, idleTimeout time.Duration) {
 	s.mu.Unlock()
 
 	// Writer goroutine: drains writeCh to the socket, exits on clientDone.
-	// A per-flush write deadline bounds a stuck reader to 10s.
 	writerDone := make(chan struct{})
 	go func() {
 		defer close(writerDone)
-		w := bufio.NewWriter(conn)
-		// Without a deadline bufio.Flush can block until keepalive expires and
-		// starve the defer that signals clientDone; if the deadline can't be
-		// set, skip the Flush. Clearing it afterwards is best-effort.
-		flushWithDeadline := func() error {
-			if err := conn.SetWriteDeadline(time.Now().Add(10 * time.Second)); err != nil {
-				return fmt.Errorf("set write deadline: %w", err)
-			}
-			err := w.Flush()
-			_ = conn.SetWriteDeadline(time.Time{})
-			return err
-		}
-		for {
-			select {
-			case data, ok := <-writeCh:
-				if !ok {
-					_ = flushWithDeadline()
-					return
-				}
-				if _, err := w.Write(data); err != nil {
-					return
-				}
-				// Batch flush: drain available buffered messages
-				flush := true
-				for flush {
-					select {
-					case more, ok := <-writeCh:
-						if !ok {
-							_ = flushWithDeadline()
-							return
-						}
-						if _, err := w.Write(more); err != nil {
-							return
-						}
-					default:
-						flush = false
-					}
-				}
-				if err := flushWithDeadline(); err != nil {
-					return
-				}
-			case <-clientDone:
-				_ = flushWithDeadline()
-				return
-			}
+		if err := writeQueued(conn, writeCh, clientDone); err != nil {
+			slog.Warn("client write failed, disconnecting client", "err", err)
+			// clientDone first, to release whoever waits for room in writeCh
+			// (the command loop answering a ping may be one); the closed conn
+			// then ends that loop.
+			s.clearClient(conn)
+			conn.Close()
 		}
 	}()
 
@@ -250,6 +211,57 @@ func (s *shimServer) handleClient(conn net.Conn, idleTimeout time.Duration) {
 	s.saveState()
 
 	sendCliExited, cliExitCode = s.runCommandLoop(reader, postAuthLR, clientDone, cliWasAlive)
+}
+
+// clientWriteTimeout bounds one write to a client that does not read. A var so
+// tests can shorten it.
+var clientWriteTimeout = 10 * time.Second
+
+// deadlineWriter gives each write to conn clientWriteTimeout, so a client that
+// keeps reading, however slowly, is not cut off.
+type deadlineWriter struct{ conn net.Conn }
+
+func (d deadlineWriter) Write(p []byte) (int, error) {
+	if err := d.conn.SetWriteDeadline(time.Now().Add(clientWriteTimeout)); err != nil {
+		return 0, fmt.Errorf("set write deadline: %w", err)
+	}
+	n, err := d.conn.Write(p)
+	_ = d.conn.SetWriteDeadline(time.Time{})
+	return n, err
+}
+
+// writeQueued writes writeCh's frames to conn, flushing whenever the queue is
+// empty, until clientDone; what is queued by then still goes out, since the
+// CLI's last lines may be. Returns the write error that ended it early.
+func writeQueued(conn net.Conn, writeCh <-chan []byte, clientDone <-chan struct{}) error {
+	w := bufio.NewWriter(deadlineWriter{conn})
+	drain := func() error {
+		for {
+			select {
+			case data := <-writeCh:
+				if _, err := w.Write(data); err != nil {
+					return err
+				}
+			default:
+				return w.Flush()
+			}
+		}
+	}
+	for {
+		select {
+		case data := <-writeCh:
+			if _, err := w.Write(data); err != nil {
+				return err
+			}
+			if err := drain(); err != nil {
+				return err
+			}
+		case <-clientDone:
+			// A client that was replaced has its conn closed: no news.
+			_ = drain()
+			return nil
+		}
+	}
 }
 
 // runCommandLoop is the post-auth, post-replay client dispatch loop; any

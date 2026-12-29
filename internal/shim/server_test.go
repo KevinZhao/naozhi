@@ -182,31 +182,53 @@ func TestEnqueueWrite_WithClient_Delivers(t *testing.T) {
 	}
 }
 
-func TestEnqueueWrite_FullChannel_Drops(t *testing.T) {
+// A full queue holds the line until there is room, or the client is gone:
+// a dropped result line would leave the session running for good.
+func TestEnqueueWrite_FullChannel_Waits(t *testing.T) {
 	s := makeShimServerForTest(t)
-	// Capacity=1, fill it up
 	ch := make(chan []byte, 1)
 	done := make(chan struct{})
 	ch <- []byte("existing")
-
 	s.mu.Lock()
 	s.writeCh = ch
 	s.clientDone = done
 	s.mu.Unlock()
 
-	// enqueueWrite with a full channel should drop (not block)
-	finished := make(chan struct{})
-	go func() {
-		s.enqueueWrite([]byte("dropped"))
-		close(finished)
-	}()
-
-	select {
-	case <-finished:
-		// Good — it returned immediately
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("enqueueWrite blocked on a full channel")
+	enqueue := func(line string) chan struct{} {
+		finished := make(chan struct{})
+		go func() {
+			s.enqueueWrite([]byte(line))
+			close(finished)
+		}()
+		select {
+		case <-finished:
+			t.Fatalf("%q did not wait for room", line)
+		case <-time.After(50 * time.Millisecond):
+		}
+		return finished
 	}
+	ended := func(finished chan struct{}, why string) {
+		t.Helper()
+		select {
+		case <-finished:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("still waiting after %s", why)
+		}
+	}
+
+	finished := enqueue("second")
+	if got := string(<-ch); got != "existing" {
+		t.Fatalf("first line %q", got)
+	}
+	ended(finished, "there was room")
+	if got := string(<-ch); got != "second" {
+		t.Fatalf("second line %q", got)
+	}
+
+	ch <- []byte("full again")
+	finished = enqueue("third")
+	close(done)
+	ended(finished, "the client left")
 }
 
 func TestEnqueueWrite_ClientDone_Drops(t *testing.T) {
