@@ -15,8 +15,8 @@ package session
 //
 // "Respawn" is LAZY: Close the CLI process and keep the ManagedSession, so
 // the next message resumes through the normal suspended→GetOrCreate path
-// with the new argv. Reusing the TTL-recycle machinery gives the queue/drain
-// semantics (RFC §6 R6) for free and matches the popover's "生效时机 = 下一轮".
+// with the new argv, matching the popover's "生效时机 = 下一轮". A message that
+// arrives during the close waits for it (closeForRespawn, RFC §6 R6).
 
 import (
 	"context"
@@ -71,7 +71,8 @@ var ErrTuningEffortUnsupported = sessionview.ErrTuningEffortUnsupported
 //
 // Concurrency: the decide+record phase is one transaction. The RPC wait and
 // proc.Close run outside it — a concurrent mutation between phases resolves
-// as last-write-wins (RFC §6 R5).
+// as last-write-wins (RFC §6 R5). A respawn that meets a spawn in flight for
+// the key waits it out first and decides again.
 func (r *Router) SetSessionTuning(ctx context.Context, key string, model, effort *string) (string, error) {
 	if model == nil && effort == nil {
 		return "", fmt.Errorf("no tuning field provided")
@@ -96,8 +97,9 @@ func (r *Router) SetSessionTuning(ctx context.Context, key string, model, effort
 		modelChanged, effortChanged bool
 		respawnNeeded, rpcPath      bool
 		alive                       bool
+		guard                       chan struct{}
 	)
-	r.ss.Update(func(tx sessTx) {
+	waitErr := r.updatePastSpawn(ctx, func(tx sessTx) (wait chan struct{}) {
 		if sess = tx.Get(key); sess == nil {
 			pending, err = true, r.setPendingTuning(tx, key, model, effort)
 			return
@@ -145,7 +147,12 @@ func (r *Router) SetSessionTuning(ctx context.Context, key string, model, effort
 			(modelChanged && caps.EffortTier && effectiveEffort != "")
 
 		proc = sess.loadProcess()
-		alive = proc != nil && proc.Alive()
+		alive = sess.takesTurns()
+		if respawnNeeded && alive {
+			if guard, wait = beginCloseForRespawn(tx, key, sess, "tuning_respawn"); wait != nil {
+				return
+			}
+		}
 
 		// RPC fast path defers recording until the CLI acks (§6 R8); every
 		// other path records now, in the same transaction as the decision.
@@ -161,7 +168,11 @@ func (r *Router) SetSessionTuning(ctx context.Context, key string, model, effort
 			}
 			tx.MarkChanged()
 		}
+		return
 	})
+	if waitErr != nil {
+		return "", waitErr
+	}
 	switch {
 	case err != nil:
 		return "", err
@@ -213,21 +224,8 @@ func (r *Router) SetSessionTuning(ctx context.Context, key string, model, effort
 		}
 	}
 
-	if respawnNeeded && alive {
-		// Lazy respawn: stamp a recognisable deathReason and close; the
-		// session entry survives so the next message resumes through
-		// GetOrCreate with the new argv. Queued messages drain through the
-		// existing suspended→spawn path (RFC §6 R6).
-		storeAtomicString(&sess.deathReason, "tuning_respawn")
-		proc.Close()
-		// Recount (not activeCount.Add(-1)) so the total stays in lockstep
-		// with the map; otherwise every tuning respawn leaks
-		// one slot. Broadcast in a transaction so Shutdown's wait predicate
-		// cannot re-evaluate between Close and the wakeup.
-		r.ss.Update(func(tx sessTx) {
-			tx.Broadcast()
-			r.countActive(tx)
-		})
+	if guard != nil {
+		r.closeForRespawn(key, proc, guard)
 		r.notifyChange()
 		slog.Info("session tuning applied via respawn", "key", logKey,
 			"model_changed", modelChanged, "effort_changed", effortChanged)
@@ -238,6 +236,60 @@ func (r *Router) SetSessionTuning(ctx context.Context, key string, model, effort
 	slog.Info("session tuning recorded (deferred to next spawn)", "key", logKey,
 		"model_changed", modelChanged, "effort_changed", effortChanged)
 	return TuningAppliedDeferred, nil
+}
+
+// updatePastSpawn runs fn in a transaction, and again after each spawn it
+// answers with has ended; fn must change nothing when it returns one.
+func (r *Router) updatePastSpawn(ctx context.Context, fn func(tx sessTx) (wait chan struct{})) error {
+	for {
+		var wait chan struct{}
+		r.ss.Update(func(tx sessTx) { wait = fn(tx) })
+		if wait == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-wait:
+		}
+	}
+}
+
+// beginCloseForRespawn claims key for closeForRespawn, inside the transaction
+// that records what the respawn is for: from here on a GetOrCreate parks on
+// the spawn marker instead of getting s, whose live CLI is on its way out. A
+// non-nil wait is a spawn already in flight, which holds the marker; nothing
+// was claimed.
+func beginCloseForRespawn(tx sessTx, key string, s *ManagedSession, reason string) (guard, wait chan struct{}) {
+	ch, owned := tx.Ext().spawns.BeginSpawn(key)
+	if !owned {
+		return nil, ch
+	}
+	s.process.Load().closing.Store(true)
+	storeAtomicString(&s.deathReason, reason)
+	return ch, nil
+}
+
+// closeForRespawn closes proc and keeps its session: the next message, or one
+// parked since beginCloseForRespawn, resumes it under the new argv. The marker
+// ends however this returns, a panic included, or the key would never spawn
+// again; it is held until the shim socket is gone so that spawn does not hit
+// the "refusing to clobber" guard.
+func (r *Router) closeForRespawn(key string, proc processIface, guard chan struct{}) {
+	defer r.ss.Update(func(tx sessTx) {
+		// Recount rather than -1: the total stays in lockstep with the table
+		// when a reset or removal took the session out meanwhile. Broadcast in
+		// a transaction so Shutdown's wait predicate cannot re-evaluate
+		// between Close and the wakeup.
+		r.countActive(tx)
+		tx.Broadcast()
+		tx.Ext().spawns.EndSpawn(key, guard)
+	})
+	proc.Close()
+	if !waitSocketGoneForKey(key) {
+		slog.Warn("respawn close: shim socket still bound; the next spawn may be refused",
+			"key", osutil.SanitizeForLog(key, 64))
+	}
 }
 
 // procSetModel adapts the processIface (which test fakes implement without a

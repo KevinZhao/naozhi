@@ -75,7 +75,7 @@ func (r *Router) GetOrCreate(ctx context.Context, key string, opts AgentOpts) (*
 	// Fast path: a live session needs only a read of the table
 	// (touchLastActive is an atomic store), so concurrent hits do not
 	// serialise on the write lock.
-	if s := r.ss.Load(key); s != nil && s.isAlive() {
+	if s := r.ss.Load(key); s != nil && s.takesTurns() {
 		s.touchLastActive()
 		return s, SessionExisting, nil
 	}
@@ -105,7 +105,7 @@ func (r *Router) GetOrCreate(ctx context.Context, key string, opts AgentOpts) (*
 		)
 		r.ss.Update(func(tx sessTx) {
 			if s, ok := tx.Lookup(key); ok {
-				if s.isAlive() {
+				if s.takesTurns() {
 					s.touchLastActive()
 					live = s
 					return
@@ -722,7 +722,7 @@ func (r *Router) completeSpawn(ctx context.Context, res *spawnReservation) (_ *M
 			// A concurrent spawn may have installed a live session for this
 			// key while we were unlocked; if so it wins and ours is closed.
 			cur := tx.Get(key)
-			if cur != nil && cur.isAlive() {
+			if cur != nil && cur.takesTurns() {
 				winner = cur
 				return
 			}
