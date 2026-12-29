@@ -88,3 +88,32 @@ func TestWebPush_WhileTheInboxIsLocked(t *testing.T) {
 		t.Error("deliver waits for the inbox lock")
 	}
 }
+
+// TestIsolatedPushesStayOnDashboard: an instance started on a copy of the
+// real state finds the run marker the live one holds; its notice must reach
+// neither the user's desktop nor their subscribed browsers.
+func TestIsolatedPushesStayOnDashboard(t *testing.T) {
+	for _, isolated := range []bool{false, true} {
+		sys, web := make(chan string, 4), make(chan string, 4)
+		n := New(Config{Clock: &fakeClock{now: local(10, 0)}, Isolated: isolated,
+			System: func(title, _ string) error { sys <- title; return nil }})
+		n.SetWebPush(func(m webpush.Message) { web <- m.Title })
+		br := &fakeBrowser{}
+		n.SetBrowser(br)
+		n.Add(Item{Kind: KindNotice, Level: LevelTimely, Source: CrashSource + "x", Title: "crashed"})
+
+		if len(br.pushes) != 1 {
+			t.Errorf("isolated=%v: dashboard pushes = %d, want 1", isolated, len(br.pushes))
+		}
+		if isolated {
+			if n.cfg.System != nil || len(web) != 0 {
+				t.Errorf("isolated instance pushed outside its dashboard: system bound %v, web pushes %d", n.cfg.System != nil, len(web))
+			}
+			continue
+		}
+		<-sys
+		if len(web) != 1 {
+			t.Errorf("web pushes = %d, want 1", len(web))
+		}
+	}
+}
