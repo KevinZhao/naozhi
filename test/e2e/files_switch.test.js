@@ -108,6 +108,33 @@ test('a slower listing of a directory left behind, answered or failed, does not 
   }
 });
 
+test('a slower listing of the session left behind does not show under the one selected since', async ({ page }) => {
+  const A = 'dashboard:direct:2026-01-01-120000-1:myproject';
+  const B = 'dashboard:direct:2026-01-01-120001-2:otherproject';
+  let list, projects;
+  await page.route('**/api/projects/files/list?*', async (route) => {
+    if (new URL(route.request().url()).searchParams.get('root') === 'session:' + A) await new Promise((r) => { list = r; });
+    return route.fulfill(json({ entries: [{ name: list ? 'in-A.txt' : 'top.txt', size: 3 }] }));
+  });
+  await page.goto(mock.url + '/dashboard');
+  await page.click(`.session-card[data-key="${A}"]`);
+  await page.click('#abnav-files');
+  await expect(row(page, 'top.txt')).toBeVisible();
+  await page.click(`#files-quickjump [data-root="session:${A}"]`);
+  await expect.poll(() => !!list).toBe(true);
+  await page.click('#abnav-chat');
+  await page.click(`.session-card[data-key="${B}"]`);
+  // Back on the view, which asks for the projects before B's listing.
+  await page.route('**/api/projects', async (route) => { await new Promise((r) => { projects = r; }); return route.continue(); });
+  await page.click('#abnav-files');
+  await expect.poll(() => !!projects).toBe(true);
+  const done = page.waitForResponse((r) => r.url().includes('/files/list'));
+  list();
+  await done;
+  await page.waitForTimeout(200);
+  await expect(row(page, 'in-A.txt')).toHaveCount(0);
+});
+
 test('a slower preview that fails does not replace the file opened after it', async ({ page }) => {
   await page.route('**/api/projects/files/list?*', (route) => route.fulfill(json({ entries: [{ name: 'slow.txt', size: 3 }, { name: 'fast.txt', size: 3 }] })));
   let release;

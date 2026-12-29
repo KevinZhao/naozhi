@@ -214,6 +214,7 @@ import { renderRich, runPendingAsync } from './render_md.js';
     if (!state.root) return;
     var sess = activeSessionRoot();
     if (sess && sess.ref === state.root && sess.node === state.rootNode) return;
+    listSeq++; // a listing still out is the old root's
     state.root = sess ? sess.ref : '';
     state.rootNode = sess ? sess.node : 'local';
     state.rootLabel = sess ? sess.label : '';

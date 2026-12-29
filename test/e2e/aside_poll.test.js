@@ -125,6 +125,42 @@ test('a send that failed gives its text back and takes its bubble away', async (
   }
 });
 
+test('a failed send comes back ahead of what was typed since; one answered busy comes back too', async ({ browser }) => {
+  const ctx = await browser.newContext(desktop);
+  const page = await ctx.newPage();
+  const mock = await startMockServer({ keyEvents: Object.assign(sessionEvents(), { [SCRATCH]: [] }) });
+  try {
+    let answer;
+    await page.route('**/api/sessions/send', async (route) => {
+      const how = await new Promise((r) => { answer = r; });
+      return how(route);
+    });
+    await page.goto(mock.url + '/dashboard');
+    await page.click('.session-card[data-key="' + SESSION + '"]');
+    await openAside(page);
+    const input = page.locator('#ad-input');
+    const send = async (text, how) => {
+      answer = null;
+      await input.fill(text);
+      await input.press('Enter');
+      await expect.poll(() => !!answer).toBe(true);
+      await expect(input).toHaveValue('');
+      if (how.typed) await input.fill(how.typed);
+      answer(how.reply);
+      await expect(page.locator('#ad-send')).toBeEnabled();
+      await expect(page.locator('#ad-messages .event.user')).toHaveCount(0);
+      await expect(page.locator('#ad-loading')).not.toHaveClass(/visible/);
+    };
+    await send('iso 第一段', { typed: 'iso 接着写的', reply: (route) => route.abort() });
+    await expect(input).toHaveValue('iso 第一段\niso 接着写的');
+    await send('iso 正忙', { reply: (route) => route.fulfill({ contentType: 'application/json', body: '{"status":"busy"}' }) });
+    await expect(input).toHaveValue('iso 正忙');
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
 test('a send while a poll is out leaves one poll running', async ({ browser }) => {
   test.setTimeout(60000);
   const ctx = await browser.newContext(desktop);

@@ -490,14 +490,14 @@ async function sendInScratch() {
   const drawn = [...ad.elMsgs.children].filter((el) => !had.has(el));
   setInput('');
   // undo takes back the bubble of a send that failed and returns its text to
-  // the box, unless the drawer moved on or something new was typed.
+  // the box, ahead of what was typed there since, unless the drawer moved on.
   const undo = () => {
     if (ad.state !== st) return;
     st.pendingUserEchoes.delete(text);
     for (const el of drawn) el.remove();
     if (!ad.elMsgs.children.length) ad.elMsgs.appendChild(ad.elEmpty);
     regroupAvatars(ad.elMsgs);
-    if (!ad.elInput.value.trim()) setInput(text);
+    setInput([text, ad.elInput.value].filter((s) => s.trim()).join('\n'));
   };
   try {
     const r = await fetch(NZ_CONTRACT.API.sessions_send, {
@@ -517,6 +517,13 @@ async function sendInScratch() {
       // backed-off delay (up to POLL_MAX_MS from the pre-first-turn 404
       // phase) could stall the first reply by several seconds.
       if (ad.pollTimer !== null) startPolling();
+      // A 2xx may still say the message was not taken.
+      const res = await r.json().catch(() => null);
+      if (res && res.status === 'busy') {
+        undo();
+        showToast('会话正忙，消息未送达，请稍后重试', 'error');
+        ad.elLoading.classList.remove('visible');
+      }
     }
   } catch (e) {
     console.error('scratch send', e);
