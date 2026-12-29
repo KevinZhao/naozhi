@@ -68,6 +68,10 @@ func TestParseHistoryLine_QueuedShapes(t *testing.T) {
 	if !ok || len(got) != 1 || got[0].Type != clievent.KindUser || got[0].Detail != "like this" || len(got[0].Images) != 1 {
 		t.Errorf("block prompt = %+v, %v", got, ok)
 	}
+	typed := []byte(line(`"commandMode":"prompt","prompt":"typed","origin":{"kind":"human"}`))
+	if got, ok := parseHistoryLine(typed, 0, true); !ok || len(got) != 1 || got[0].Detail != "typed" || userPromptText(typed) != "typed" {
+		t.Errorf("typed in a terminal = %+v, %v", got, ok)
+	}
 	for name, l := range map[string]string{
 		"task notification": line(`"commandMode":"task-notification","prompt":"<task-notification>x</task-notification>","origin":{"kind":"task-notification"}`),
 		"its text alone":    line(`"commandMode":"prompt","prompt":"<task-notification>x</task-notification>"`),

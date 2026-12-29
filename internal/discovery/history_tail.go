@@ -411,8 +411,11 @@ func queuedPrompt(line []byte) (prompt json.RawMessage, uuid string, ok bool) {
 		return nil, "", false
 	}
 	a := &ql.Attachment
+	// The CLI marks what is typed in a terminal "human"; what naozhi sends has
+	// no origin.
+	users := a.Origin == nil || a.Origin.Kind == "human"
 	if ql.Type != "attachment" || a.Type != "queued_command" || a.CommandMode != "prompt" ||
-		ql.IsMeta || a.IsMeta || a.Origin != nil {
+		ql.IsMeta || a.IsMeta || !users {
 		return nil, "", false
 	}
 	return a.Prompt, a.SourceUUID, true
