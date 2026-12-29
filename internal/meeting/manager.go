@@ -148,6 +148,10 @@ type Manager struct {
 	// heldForAuth marks the followed meeting as passed over for want of the grants (not by the
 	// user's 不录): once they are given, it is offered after all.
 	heldForAuth bool
+
+	// retranscribing lets one Retranscribe decode at a time: two (a double click, a second tab)
+	// would write the same temporary file and spoil it for each other.
+	retranscribing sync.Mutex
 }
 
 type recording struct {
@@ -977,6 +981,8 @@ func (m *Manager) Retranscribe(ctx context.Context, id, language string) error {
 	if !slices.Contains(Languages, language) {
 		return errors.New("不支持的识别语言")
 	}
+	m.retranscribing.Lock()
+	defer m.retranscribing.Unlock()
 	mt, err := m.store.Get(id)
 	if err != nil {
 		return err

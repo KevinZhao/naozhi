@@ -46,6 +46,8 @@ func ProbeAlias(ctx context.Context, cliPath string, base []byte, a ccmodels.Ali
 		"--model", a.Name,
 		"--settings", path, "--setting-sources", "",
 		"--output-format", "stream-json", "--verbose")
+	// A launcher's child that outlives the kill still holds the pipe.
+	cmd.WaitDelay = time.Second
 	out, runErr := cmd.Output()
 	res, ok := lastResult(out)
 	if !ok {
