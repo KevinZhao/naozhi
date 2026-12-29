@@ -320,7 +320,7 @@ func New(cfg Config) *Briefer {
 		return b
 	}
 	now := cfg.Now()
-	entries, err := cfg.Journal.Read(now.Add(-seedLookback), now.Add(time.Minute))
+	entries, err := cfg.Journal.Read(now.Add(-seedLookback), now.Add(time.Minute), journal.KindBrief)
 	if err != nil {
 		slog.Warn("brief: read journal for earlier briefs", "err", err)
 	}

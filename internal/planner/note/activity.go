@@ -316,7 +316,8 @@ func (n *Notes) Activity(keys []string, line string, now time.Time) []Act {
 	since := now.Add(-ActivityWindow)
 	out := []Act{}
 	if n.cfg.Journal != nil {
-		entries, err := n.cfg.Journal.Read(since, now.Add(time.Minute))
+		entries, err := n.cfg.Journal.Read(since, now.Add(time.Minute),
+			journal.KindNote, journal.KindCustody, journal.KindReap, journal.KindNotify, journal.KindFront)
 		if err != nil {
 			slog.Warn("line activity: journal read", "line", line, "err", err)
 		}
@@ -383,7 +384,7 @@ func (n *Notes) Talk(keys []string, line string, since, now time.Time) (notes []
 	} else if floor := now.Add(-ActivityWindow); since.Before(floor) {
 		since = floor
 	}
-	entries, err := n.cfg.Journal.Read(since, now.Add(time.Minute))
+	entries, err := n.cfg.Journal.Read(since, now.Add(time.Minute), journal.KindNote, journal.KindFront)
 	if err != nil {
 		slog.Warn("line conversation: journal read", "keys", len(keys), "err", err)
 	}

@@ -83,7 +83,7 @@ func (n *Notes) tally(now time.Time) (tally, error) {
 	if hourAgo.Before(since) {
 		since = hourAgo
 	}
-	entries, err := n.cfg.Journal.Read(since, now.Add(ahead))
+	entries, err := n.cfg.Journal.Read(since, now.Add(ahead), journal.KindNote)
 	if err != nil {
 		return t, err
 	}
@@ -205,7 +205,7 @@ func (n *Notes) Useless(key, id string) (Note, error) {
 // find returns key's Planner note id of the Window before now and whether
 // it is already marked useless; ErrNoNote when the session has none such.
 func (n *Notes) find(key, id string, now time.Time) (nt Note, marked bool, err error) {
-	entries, err := n.cfg.Journal.Read(now.Add(-Window), now.Add(ahead))
+	entries, err := n.cfg.Journal.Read(now.Add(-Window), now.Add(ahead), journal.KindNote)
 	if err != nil {
 		return Note{}, false, err
 	}

@@ -12,12 +12,15 @@ package journal
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -203,7 +206,9 @@ func (j *Journal) openLocked(month string) error {
 
 // Read returns the entries with since <= TS < until, in append order. Lines
 // that do not parse, or carry another version or an unknown kind, are skipped.
-func (j *Journal) Read(since, until time.Time) ([]Entry, error) {
+// kinds, when given, are the only ones returned: a reader that wants a few of
+// them names them, so the rest of a month's file is not decoded.
+func (j *Journal) Read(since, until time.Time, kinds ...Kind) ([]Entry, error) {
 	months, err := j.months()
 	if err != nil {
 		return nil, err
@@ -217,7 +222,7 @@ func (j *Journal) Read(since, until time.Time) ([]Entry, error) {
 		if m < first || m > last {
 			continue
 		}
-		out, err = j.readFile(m, since, until, out)
+		out, err = j.readFile(m, since, until, kinds, out)
 		if err != nil {
 			return out, err
 		}
@@ -225,7 +230,7 @@ func (j *Journal) Read(since, until time.Time) ([]Entry, error) {
 	return out, nil
 }
 
-func (j *Journal) readFile(month string, since, until time.Time, out []Entry) ([]Entry, error) {
+func (j *Journal) readFile(month string, since, until time.Time, kinds []Kind, out []Entry) ([]Entry, error) {
 	f, err := os.Open(filepath.Join(j.dir, month+fileExt))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -237,11 +242,14 @@ func (j *Journal) readFile(month string, since, until time.Time, out []Entry) ([
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64<<10), 2*maxLineBytes)
 	for sc.Scan() {
+		if unwanted(sc.Bytes(), since, until, kinds) {
+			continue
+		}
 		var e Entry
 		if json.Unmarshal(sc.Bytes(), &e) != nil || e.V != Version || !e.Kind.known() {
 			continue
 		}
-		if e.TS.Before(since) || !e.TS.Before(until) {
+		if e.TS.Before(since) || !e.TS.Before(until) || len(kinds) > 0 && !slices.Contains(kinds, e.Kind) {
 			continue
 		}
 		out = append(out, e)
@@ -250,6 +258,40 @@ func (j *Journal) readFile(month string, since, until time.Time, out []Entry) ([
 		return out, fmt.Errorf("journal: read %s: %w", month, err)
 	}
 	return out, nil
+}
+
+// lineHead opens every line Append writes: Entry's fields in order.
+var lineHead = []byte(`{"v":` + strconv.Itoa(Version) + `,"ts":"`)
+
+// unwanted reports whether line, by its leading fields alone, is one Read
+// leaves out. A line not laid out as Append writes it is false: the decoder
+// judges it.
+func unwanted(line []byte, since, until time.Time, kinds []Kind) bool {
+	rest, ok := bytes.CutPrefix(line, lineHead)
+	if !ok {
+		return false
+	}
+	at, rest, ok := bytes.Cut(rest, []byte{'"'})
+	if !ok {
+		return false
+	}
+	ts, err := time.Parse(time.RFC3339Nano, string(at))
+	if err != nil {
+		return false
+	}
+	if ts.Before(since) || !ts.Before(until) {
+		return true
+	}
+	if len(kinds) == 0 || !bytes.HasPrefix(rest, []byte(`,"ws":"`)) {
+		return false
+	}
+	// A quote inside ws is escaped, so the first match is the field itself.
+	_, rest, ok = bytes.Cut(rest, []byte(`,"kind":"`))
+	if !ok {
+		return false
+	}
+	kind, _, ok := bytes.Cut(rest, []byte{'"'})
+	return ok && !slices.Contains(kinds, Kind(kind))
 }
 
 // Prune removes the month files whose month ended more than Retention before

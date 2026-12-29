@@ -255,7 +255,8 @@ func (n *Notes) List(key string, now time.Time) []Note {
 	since := now.Add(-Window)
 	var out []Note
 	if n.cfg.Journal != nil {
-		entries, err := n.cfg.Journal.Read(since, now.Add(time.Minute))
+		entries, err := n.cfg.Journal.Read(since, now.Add(time.Minute),
+			journal.KindHealth, journal.KindNotify, journal.KindCustody, journal.KindNote)
 		if err != nil {
 			slog.Warn("session notes: journal read", "key", key, "err", err)
 		}

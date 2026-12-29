@@ -63,7 +63,7 @@ func (r *Recorder) Load(now time.Time) error {
 	if r.j == nil {
 		return nil
 	}
-	entries, err := r.j.Read(now.Add(-journal.Retention), now.Add(time.Hour))
+	entries, err := r.j.Read(now.Add(-journal.Retention), now.Add(time.Hour), journal.KindActivity)
 	for _, e := range entries {
 		if e.Kind != journal.KindActivity {
 			continue

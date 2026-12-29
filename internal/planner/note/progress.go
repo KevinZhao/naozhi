@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/naozhi/naozhi/internal/bgtask"
+	"github.com/naozhi/naozhi/internal/planner/journal"
 )
 
 // The gateway's progress notes (docs/rfc/planner.md §15.22 ④, D141): a
@@ -138,7 +139,7 @@ func moved(was, now map[string]string) bool {
 // once.
 func (n *Notes) lastProgress(now time.Time) map[string]*stretch {
 	out := map[string]*stretch{}
-	entries, err := n.cfg.Journal.Read(now.Add(-ProgressEvery), now.Add(ahead))
+	entries, err := n.cfg.Journal.Read(now.Add(-ProgressEvery), now.Add(ahead), journal.KindNote)
 	if err != nil {
 		slog.Warn("session notes: journal read", "err", err)
 	}

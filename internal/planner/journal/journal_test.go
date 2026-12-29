@@ -166,3 +166,48 @@ func TestRead_AfterTimezoneChange(t *testing.T) {
 		t.Fatalf("Read = %d entries, %v; want the one written before the change", len(got), err)
 	}
 }
+
+func TestRead_Kinds(t *testing.T) {
+	dir := t.TempDir()
+	j, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	at := time.Date(2026, 12, 10, 9, 0, 0, 123, time.Local)
+	for i, k := range []Kind{KindTurn, KindNote, KindHealth, KindNote} {
+		// A workspace that spells the field the pre-filter looks for.
+		e := Entry{TS: at.Add(time.Duration(i) * time.Minute), WS: `x","kind":"turn`, Kind: k, Unit: "u", Data: json.RawMessage(`{"kind":"turn"}`)}
+		if err := j.Append(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Not laid out as Append writes it: read all the same.
+	f, err := os.OpenFile(filepath.Join(dir, "2026-12.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := `{"kind":"note","ts":"` + at.Add(10*time.Minute).Format(time.RFC3339Nano) + `","v":1,"unit":"odd"}` + "\n"
+	if _, err := f.WriteString(line + `{"v":1,"ts":"bad"}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	for _, tc := range []struct {
+		name  string
+		since time.Time
+		kinds []Kind
+		want  int
+	}{
+		{"all", at, nil, 5},
+		{"one kind", at, []Kind{KindNote}, 3},
+		{"two kinds", at, []Kind{KindNote, KindHealth}, 4},
+		{"kind and window", at.Add(2 * time.Minute), []Kind{KindNote}, 2},
+		{"none of the kind", at, []Kind{KindBrief}, 0},
+	} {
+		got, err := j.Read(tc.since, at.Add(time.Hour), tc.kinds...)
+		if err != nil || len(got) != tc.want {
+			t.Errorf("%s: %d entries, err %v; want %d", tc.name, len(got), err, tc.want)
+		}
+	}
+}
