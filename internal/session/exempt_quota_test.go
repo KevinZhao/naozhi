@@ -156,3 +156,17 @@ func TestPlannerNamespaceHoldsTwo(t *testing.T) {
 	// A session of its own keeps its slot through a restart.
 	checkReserveAgainstSpawn(t, r, "planner:bg", exempt, nil, true)
 }
+
+// A pre-meeting brief comes due at the minute a scheduled scout run starts:
+// both fit the sub-quota, a third session does not.
+func TestScoutNamespaceHoldsTwo(t *testing.T) {
+	exempt := AgentOpts{Exempt: true}
+	r := newTakeoverTestRouter(3)
+	injectExempt(r, "scout:run", newIdleProc())
+	checkReserveAgainstSpawn(t, r, "scout:brief", exempt, nil, true)
+
+	r = newTakeoverTestRouter(3)
+	injectExempt(r, "scout:run", newIdleProc())
+	injectExempt(r, "scout:brief", newIdleProc())
+	checkReserveAgainstSpawn(t, r, "scout:extra", exempt, ErrMaxExemptSessions, true)
+}

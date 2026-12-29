@@ -111,13 +111,25 @@ test('the chat input and the 追问 drawer: a candidate Enter keeps the text, a 
       await imeEnter(page, '#ad-input', b);
       expect(mock.sendCalls.length, b).toBe(0);
       await expect(page.locator('#ad-input')).toHaveValue('再说说 xi');
-      // An Escape there would close the drawer, and drop its conversation.
-      await imeKey(page, '#ad-input', b, 'Escape');
-      await expect(page.locator('#ad-input'), b).toHaveValue('再说说 xi');
     }
     await page.press('#ad-input', 'Enter');
     await expect.poll(() => mock.sendCalls.length).toBe(1);
     expect(JSON.parse(mock.sendCalls[0]).text).toBe('再说说 xi');
+
+    // An Esc that drops the candidates leaves the drawer open; closing it
+    // deletes the scratch, which a plain Esc does.
+    const deletes = [];
+    page.on('request', (r) => { if (r.method() === 'DELETE' && r.url().includes('/api/scratch/')) deletes.push(r.url()); });
+    await page.fill('#ad-input', '还有 yi');
+    for (const b of ['chrome', 'safari']) {
+      await imeKey(page, '#ad-input', b, 'Escape');
+      expect(deletes, b).toEqual([]);
+      await expect(page.locator('#aside-drawer')).toHaveClass(/visible/);
+      await expect(page.locator('#ad-input')).toHaveValue('还有 yi');
+    }
+    await page.press('#ad-input', 'Escape');
+    await expect(page.locator('#aside-drawer')).not.toHaveClass(/visible/);
+    await expect.poll(() => deletes.length).toBe(1);
   } finally {
     await ctx.close();
     mock.server.close();

@@ -76,12 +76,14 @@ func TestParseOutput(t *testing.T) {
 		{"valid", good, ""},
 		{"in a json fence", "```json\n" + good + "\n```", ""},
 		{"nothing found", `{"findings":[],"cursors":{"email":"","slack":"","asana":""},"calendar":[]}`, ""},
+		{"prose after", good + "\n以上。", ""},
+		{"unknown fields", strings.NewReplacer(`"cursors"`, `"note":"x","cursors"`, `"why":"对方在等"`, `"why":"对方在等","score":3`,
+			`"asana":""`, `"asana":"","jira":""`).Replace(good), ""},
 		{"bad json", `{"findings":[`, "unexpected EOF"},
+		// Whole objects inside a reply cut off are not a run that found nothing.
+		{"cut off", good[:len(good)-len("]}")], "unexpected EOF"},
+		{"an inner object alone", `{"id":"e1","start":"2026-11-05T14:00:00+08:00","end":"2026-11-05T15:00:00+08:00"}`, `no "findings"`},
 		{"prose", "今天没有发现。", "no JSON object"},
-		{"prose after", good + "\n以上。", "after the JSON"},
-		{"unknown top-level field", strings.Replace(good, `"cursors"`, `"note":"x","cursors"`, 1), "unknown field"},
-		{"unknown finding field", strings.Replace(good, `"why":"对方在等"`, `"why":"对方在等","score":3`, 1), "unknown field"},
-		{"unknown cursor", strings.Replace(good, `"asana":""`, `"asana":"","jira":""`, 1), "unknown field"},
 		{"unknown kind", strings.Replace(good, "reply_needed", "urgent", 1), "unknown kind"},
 		{"unknown source", strings.Replace(good, `"source":"email"`, `"source":"teams"`, 1), "unknown source"},
 		{"no id", strings.Replace(good, `"id":"m1"`, `"id":""`, 1), "no id or title"},
@@ -119,6 +121,31 @@ func TestParseOutput(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A session that corrects itself gives its JSON twice: the last one that
+// parses is the reply, an earlier one when the last is bad.
+func TestParseOutputCorrected(t *testing.T) {
+	object := func(id, start string) string {
+		return `{"findings":[{"source":"email","kind":"fyi","id":"` + id + `","title":"iso {周报}"}],"cursors":{},` +
+			`"calendar":[{"id":"e","start":"` + start + `","end":"2026-11-05T15:00:00+08:00"}]}`
+	}
+	const start = "2026-11-05T14:00:00+08:00"
+	const fix = "\n\nWait — I made an error with {start}. Corrected final JSON:\n\n"
+	for _, c := range []struct{ name, reply, want string }{
+		{"the last", object("m1", start) + fix + object("m2", start), "m2"},
+		{"fenced", "```json\n" + object("m1", start) + "\n```" + fix + "```json\n" + object("m2", start) + "\n```\n以上。", "m2"},
+		{"the last is bad", object("m1", start) + fix + object("m2", ""), "m1"},
+		{"the last is cut off", object("m1", start) + fix + object("m2", start)[:60], "m1"},
+	} {
+		out, err := parseOutput(c.reply)
+		if err != nil || len(out.Findings) != 1 || out.Findings[0].ID != c.want {
+			t.Errorf("%s: findings %+v, err %v; want %s", c.name, out.Findings, err, c.want)
+		}
+	}
+	if _, err := parseOutput(object("m1", "x") + fix + object("m2", "")); err == nil {
+		t.Error("no good object: want an error")
 	}
 }
 
@@ -240,7 +267,8 @@ func TestSessionOpts(t *testing.T) {
 		t.Errorf("tools %q, allow %q: want the same read list", opts.Tools, opts.PermissionsAllow)
 	}
 	for _, want := range []string{"mcp__aws-outlook-mcp__email_inbox", "mcp__aws-outlook-mcp__calendar_view", "mcp__slack-mcp__get_unread_counts",
-		"mcp__slack-mcp__get_thread", "mcp__enterprise-asana-mcp__asana___GetUserTasks", "mcp__enterprise-asana-mcp__asana___SearchTasksInWorkspace"} {
+		"mcp__slack-mcp__get_thread", "mcp__enterprise-asana-mcp__asana___GetUserTasks", "mcp__enterprise-asana-mcp__asana___SearchTasksInWorkspace",
+		"mcp__enterprise-asana-mcp__asana___AsanaSearch"} {
 		if !slices.Contains(opts.Tools, want) {
 			t.Errorf("tools lack %s", want)
 		}
@@ -342,9 +370,9 @@ func TestRun(t *testing.T) {
 		t.Errorf("second prompt lacks the cursors: %s", prompts[1])
 	}
 
-	reply = `{"findings":[],"cursors":{"email":"e2","slack":"s2","asana":""}}` + "\n好的"
+	reply = `{"findings":[],"cursors":{"email":"e2","slack":"s2","asana":""}`
 	r, _ = s.run(ctx, runID(now.Add(2*time.Minute)), TriggerManual, "", now.Add(2*time.Minute))
-	if r.State != StateFailed || !strings.Contains(r.Error, "after the JSON") {
+	if r.State != StateFailed || !strings.Contains(r.Error, "unexpected EOF") {
 		t.Errorf("bad run = %+v", r)
 	}
 	if c := s.st.cursors(); c.Email != "e1" {
@@ -625,8 +653,8 @@ func TestParseOutputSlack(t *testing.T) {
 	if out.Slack == nil || !reflect.DeepEqual(*out.Slack, want) {
 		t.Errorf("slack = %+v, want %+v", out.Slack, want)
 	}
-	if _, err := parseOutput(strings.Replace(reply, `"summary":"问进度"`, `"summary":"问进度","text":"x"`, 1)); err == nil {
-		t.Error("an unknown field in a conversation parsed")
+	if _, err := parseOutput(strings.Replace(reply, `"summary":"问进度"`, `"summary":"问进度","text":"x"`, 1)); err != nil {
+		t.Errorf("an unknown field in a conversation: %v", err)
 	}
 }
 

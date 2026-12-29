@@ -615,15 +615,15 @@ func flattenToolResultRaw(c json.RawMessage) (string, string, string, bool) {
 	return textutil.TruncateRunes(textutil.FirstLineLiteral(out), 120), textutil.TruncateRunes(out, 16000), "", false
 }
 
-// persistedPathRe matches the "saved at: <abs path>" line in Claude CLI's
+// persistedPathRe matches the "saved to: <abs path>" ("saved at:" in older
+// versions) line in Claude CLI's
 // persisted-output envelope; the basename is re-prefixed with tool-results/
 // for the /api/sessions/tool_result endpoint.
-var persistedPathRe = regexp.MustCompile(`saved at:\s*(\S+)`)
+var persistedPathRe = regexp.MustCompile(`saved (?:at|to):\s*(\S+)`)
 
-// toolResultBasenameRe whitelists persisted-output filenames. CLI today emits
-// base36-style ids of length 8-12; we allow up to 32 to tolerate format drift
-// and accept .txt/.json/.log extensions only.
-var toolResultBasenameRe = regexp.MustCompile(`^[A-Za-z0-9]{1,32}\.(txt|json|log)$`)
+// toolResultBasenameRe bounds persisted-output filenames: the CLI names the
+// file by a short base36 id or by the tool use id (`toolu_…`, `mcp-…`).
+var toolResultBasenameRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}\.(txt|json|log)$`)
 
 func extractPersistedPath(s string) string {
 	m := persistedPathRe.FindStringSubmatch(s)

@@ -478,6 +478,8 @@ async function sendInScratch() {
   ad.state.pendingUserEchoes.add(text);
   if (!ad.state.firstAsk) ad.state.firstAsk = text;
   ad.state.lastAsk = text;
+  const st = ad.state;
+  const had = new Set(ad.elMsgs.children);
   // Render the user message immediately via renderNewEvents so scroll
   // policy, divider insertion, and ↗-button stripping all match the
   // poll path. Its time only places the bubble's divider: a reply event
@@ -485,7 +487,18 @@ async function sendInScratch() {
   // last reply's tail not polled yet) must still come. The subsequent
   // server replay will be consumed by matchesPendingEcho.
   renderNewEvents([{type: 'user', detail: text, time: Date.now()}], true);
+  const drawn = [...ad.elMsgs.children].filter((el) => !had.has(el));
   setInput('');
+  // undo takes back the bubble of a send that failed and returns its text to
+  // the box, ahead of what was typed there since, unless the drawer moved on.
+  const undo = () => {
+    if (ad.state !== st) return;
+    st.pendingUserEchoes.delete(text);
+    for (const el of drawn) el.remove();
+    if (!ad.elMsgs.children.length) ad.elMsgs.appendChild(ad.elEmpty);
+    regroupAvatars(ad.elMsgs);
+    setInput([text, ad.elInput.value].filter((s) => s.trim()).join('\n'));
+  };
   try {
     const r = await fetch(NZ_CONTRACT.API.sessions_send, {
       method: 'POST',
@@ -494,6 +507,7 @@ async function sendInScratch() {
     });
     if (!r.ok) {
       const txt = await r.text().catch(() => '');
+      undo();
       showAPIError('发送消息', r.status, txt);
       ad.elLoading.classList.remove('visible');
     } else {
@@ -503,9 +517,18 @@ async function sendInScratch() {
       // backed-off delay (up to POLL_MAX_MS from the pre-first-turn 404
       // phase) could stall the first reply by several seconds.
       if (ad.pollTimer !== null) startPolling();
+      // A 2xx may still say the message was not taken.
+      const res = await r.json().catch(() => null);
+      if (res && res.status === 'busy') {
+        undo();
+        showToast('会话正忙，消息未送达，请稍后重试', 'error');
+        ad.elLoading.classList.remove('visible');
+      }
     }
   } catch (e) {
     console.error('scratch send', e);
+    // It may have got through: once the poll has met its echo, it stays.
+    if (st.pendingUserEchoes.has(text)) undo();
     showNetworkError('发送消息', e);
     ad.elLoading.classList.remove('visible');
   } finally {
@@ -633,7 +656,8 @@ export function initAsideDrawer() {
     }
   });
 
-  // ESC closes when drawer has focus.
+  // ESC closes when drawer has focus; one that drops an IME candidate does
+  // not, as closing deletes the scratch.
   drawer.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !isComposingKey(e)) { e.preventDefault(); closeScratch(true); }
   });

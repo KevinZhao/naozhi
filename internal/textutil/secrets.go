@@ -177,7 +177,7 @@ func RedactSecrets(s string) string {
 			for tailEnd < len(s) && isSecretTokenByte(s[tailEnd]) {
 				tailEnd++
 			}
-			if tailEnd-tailStart < sp.minTail {
+			if tailEnd-tailStart < sp.minTail || wordNotToken(s, i, sp, tailEnd) {
 				// Not a secret — fall through to literal copy below.
 				continue
 			}
@@ -193,6 +193,29 @@ func RedactSecrets(s string) string {
 	}
 	return b.String()
 }
+
+// hyphenatedWordsRe is a tail of short lowercase words, as in a branch name;
+// a random key has a longer run or an upper-case letter among 40 characters.
+var hyphenatedWordsRe = regexp.MustCompile(`^[a-z0-9]{1,15}(?:[-_][a-z0-9]{1,15})+$`)
+
+// wordNotToken reports whether what matched sp at s[i:tailEnd] is an ordinary
+// identifier: `npm_config_registry_url`, `feature/task-<long name>`. A left
+// boundary alone would not do: the text may be raw JSON or carry colour codes,
+// where a key follows a letter (`\nsk-…`, `[31msk-…`).
+func wordNotToken(s string, i int, sp secretPrefix, tailEnd int) bool {
+	tail := s[i+len(sp.prefix) : tailEnd]
+	switch sp.prefix {
+	case "npm_", "hf_", "dapi":
+		// These tokens open with one alphanumeric run.
+		run := strings.IndexAny(tail, "-_")
+		return run >= 0 && run < sp.minTail
+	case "sk-":
+		return i >= 2 && isASCIILetter(s[i-1]) && isASCIILetter(s[i-2]) && hyphenatedWordsRe.MatchString(tail)
+	}
+	return false
+}
+
+func isASCIILetter(b byte) bool { return b|0x20 >= 'a' && b|0x20 <= 'z' }
 
 // isSecretTokenByte reports whether b continues a secret tail: alphanumerics
 // plus `-` and `_`; anything else terminates the run.
@@ -218,6 +241,16 @@ func mayContainSecretPrefix(s string) bool {
 	return strings.ContainsAny(s, "sgAxhnydr-")
 }
 
+// codeOperatorRe and codeCallRe are the values of envAssignmentRe matches that
+// are code, not a secret: the rest of a lone `==` or `=>`; a shell's `$(cmd`,
+// `${VAR}` or `$SOME_VAR`; and the start of a function call, taken only when
+// spaces set the `=` off as in code. Letters only where a password might read
+// alike: what is in doubt stays masked.
+var (
+	codeOperatorRe = regexp.MustCompile(`^(?:[=>]|\$\([A-Za-z_./][A-Za-z_./-]*\)?|\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Z]+(?:_[A-Z]+)+)$`)
+	codeCallRe     = regexp.MustCompile(`^(?:[A-Za-z_]+(?:\.[A-Za-z_]+)*\()+(?:|[A-Za-z_.]+,|[A-Za-z_.]*\)+[;,{]?)$`)
+)
+
 // redactEnvAssignments masks the value of any credential-named `KEY=value`
 // assignment (see envAssignmentRe). Aliases the input when no `=` is present
 // so the hot path stays zero-alloc. Idempotent (#2165).
@@ -236,6 +269,9 @@ func redactEnvAssignments(s string) string {
 			valStart++
 		}
 		val := m[valStart:]
+		if codeOperatorRe.MatchString(val) || (valStart > idx+1 && codeCallRe.MatchString(val)) {
+			return m
+		}
 		if len(val) >= 4 && strings.HasPrefix(val, `\"`) && strings.HasSuffix(val, `\"`) {
 			// JSON-escaped quoted span: keep both escaped delimiters so the
 			// enclosing JSON stays well-formed.

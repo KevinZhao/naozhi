@@ -11,14 +11,22 @@ import (
 
 	"github.com/naozhi/naozhi/internal/dashboard/httputil"
 	"github.com/naozhi/naozhi/internal/node"
+	"github.com/naozhi/naozhi/internal/session/sessionview"
 	"github.com/naozhi/naozhi/internal/upstream"
 )
 
 // NodePlanner serves this node's Planner to a primary over the reverse link
 // (docs/rfc/remote-planner.md §4): the Planner routes for its `api` calls
-// while the Planner is enabled, and the snapshots' purpose either way.
+// while the Planner is enabled; the snapshots' stamps and the records of
+// sessions put away either way.
 func (s *Server) NodePlanner() upstream.Planner {
-	p := upstream.Planner{Purpose: s.purpose}
+	p := upstream.Planner{
+		Purpose: s.purpose,
+		Stamp:   func(snaps []sessionview.SessionSnapshot) { s.sessionH.StampRows(snaps, time.Now()) },
+	}
+	if src := s.sessionH.PutAway(); src != nil {
+		p.PutAway = src.Events
+	}
 	if s.nodeAPI != nil {
 		p.API = s.nodeAPI
 	}

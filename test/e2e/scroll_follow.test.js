@@ -64,9 +64,12 @@ test('the pane follows replies though the bottom moved away between them', async
     await atBottom(page);
 
     // The bottom moves away with nothing to tell the pane (a restyle): the
-    // reader did not scroll, so the next reply is still followed.
-    await pane(page).evaluate((el) => { el.lastElementChild.style.minHeight = '900px'; });
-    expect(await gap(page)).toBeGreaterThan(100);
+    // reader did not scroll, so the next reply is still followed. Measured in
+    // the same evaluate: a banner refresh in between brings the pane back down.
+    expect(await pane(page).evaluate((el) => {
+      el.lastElementChild.style.minHeight = '900px';
+      return el.scrollHeight - el.scrollTop - el.clientHeight;
+    })).toBeGreaterThan(100);
     reply(conn, 'iso 跟随中的回复');
     await expect(pane(page).getByText('iso 跟随中的回复')).toBeVisible();
     await atBottom(page);

@@ -55,5 +55,5 @@ codesign -f -s naozhi-local --identifier <原 identifier> <binary>
 
 ```bash
 launchctl bootout gui/$(id -u)/<label>
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<label>.plist
+for i in $(seq 30); do launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<label>.plist && break; sleep 1; done
 ```

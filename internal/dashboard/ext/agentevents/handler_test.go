@@ -206,9 +206,11 @@ func TestToolResult_Happy(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(projectSession, "tool-results"), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	payloadPath := filepath.Join(projectSession, "tool-results", "abc12.txt")
-	if err := os.WriteFile(payloadPath, []byte("large output body"), 0o644); err != nil {
-		t.Fatalf("write: %v", err)
+	names := []string{"abc12.txt", "toolu_bdrk_01ab.txt", "mcp-x-17.json"}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(projectSession, "tool-results", name), []byte("large output body"), 0o644); err != nil {
+			t.Fatalf("write: %v", err)
+		}
 	}
 
 	linker := subagent.NewLinker()
@@ -218,16 +220,18 @@ func TestToolResult_Happy(t *testing.T) {
 	h := &Handler{
 		linkerFor: func(k string) agentlink.AgentLinker { return linker },
 	}
-	req := httptest.NewRequest(http.MethodGet,
-		"/api/sessions/tool_result?key="+testAgentEventsKey+"&path=tool-results/abc12.txt", nil)
-	w := httptest.NewRecorder()
-	h.HandleToolResult(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
-	}
-	body, _ := io.ReadAll(w.Body)
-	if string(body) != "large output body" {
-		t.Errorf("body=%q", body)
+	for _, name := range names {
+		req := httptest.NewRequest(http.MethodGet,
+			"/api/sessions/tool_result?key="+testAgentEventsKey+"&path=tool-results/"+name, nil)
+		w := httptest.NewRecorder()
+		h.HandleToolResult(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: status=%d body=%s", name, w.Code, w.Body.String())
+		}
+		body, _ := io.ReadAll(w.Body)
+		if string(body) != "large output body" {
+			t.Errorf("%s: body=%q", name, body)
+		}
 	}
 }
 

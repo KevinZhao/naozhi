@@ -148,6 +148,10 @@ type Manager struct {
 	// heldForAuth marks the followed meeting as passed over for want of the grants (not by the
 	// user's 不录): once they are given, it is offered after all.
 	heldForAuth bool
+
+	// retranscribing lets one Retranscribe decode at a time: two (a double click, a second tab)
+	// would write the same temporary file and spoil it for each other.
+	retranscribing sync.Mutex
 }
 
 type recording struct {
@@ -977,6 +981,8 @@ func (m *Manager) Retranscribe(ctx context.Context, id, language string) error {
 	if !slices.Contains(Languages, language) {
 		return errors.New("不支持的识别语言")
 	}
+	m.retranscribing.Lock()
+	defer m.retranscribing.Unlock()
 	mt, err := m.store.Get(id)
 	if err != nil {
 		return err
@@ -1010,7 +1016,8 @@ func (m *Manager) Retranscribe(ctx context.Context, id, language string) error {
 		if _, err := os.Stat(m4a); err != nil {
 			return errors.New("没有可识别的音频")
 		}
-		if err := m.cfg.Helper.Encode(ctx, m4a, wav); err != nil {
+		// The bound joinTracks holds the segments to.
+		if err := m.decode(ctx, m4a, wav, mt.Seconds*0.9-1); err != nil {
 			return err
 		}
 	}
@@ -1032,6 +1039,25 @@ func (m *Manager) Retranscribe(ctx context.Context, id, language string) error {
 	err = m.requeue(id)
 	m.changed()
 	return err
+}
+
+// decode turns an AAC copy back into wav, which must come to at least secs seconds. wav
+// appears only once it is whole: a decode cut short (disk full, request gone) and left under
+// that name would be recognised, then encoded over the intact AAC copy.
+func (m *Manager) decode(ctx context.Context, m4a, wav string, secs float64) error {
+	part := strings.TrimSuffix(wav, ".wav") + ".part.wav"
+	defer os.Remove(part)
+	if err := m.cfg.Helper.Encode(ctx, m4a, part); err != nil {
+		return err
+	}
+	got, err := WAVSeconds(part)
+	if err != nil {
+		return err
+	}
+	if got < secs {
+		return fmt.Errorf("%s 解码后只有 %.0f 秒，应有 %.0f 秒", filepath.Base(m4a), got, secs)
+	}
+	return os.Rename(part, wav)
 }
 
 // housekeeping processes orphans nobody resumed and deletes expired audio.
@@ -1432,7 +1458,8 @@ func (m *Manager) summarize(ctx context.Context, mt Meeting, lines []Line) (stri
 }
 
 // compressAudio replaces the WAV segments with one AAC file per track (about a seventh of the
-// size) for the 30 days the audio is kept. On failure the WAVs stay.
+// size) for the 30 days the audio is kept. On failure the WAVs stay, and so does an earlier
+// AAC copy.
 func (m *Manager) compressAudio(ctx context.Context, mt Meeting) {
 	adir := filepath.Join(m.store.Dir(mt.ID), "audio")
 	for _, track := range []string{"mic", "remote"} {
@@ -1440,7 +1467,7 @@ func (m *Manager) compressAudio(ctx context.Context, mt Meeting) {
 		if _, err := os.Stat(wav); err != nil {
 			continue
 		}
-		if err := m.cfg.Helper.Encode(ctx, wav, filepath.Join(adir, track+".m4a")); err != nil {
+		if err := m.encode(ctx, wav, filepath.Join(adir, track+".m4a")); err != nil {
 			slog.Warn("meeting: encode", "meeting", mt.ID, "track", track, "err", err)
 			return
 		}
@@ -1449,6 +1476,27 @@ func (m *Manager) compressAudio(ctx context.Context, mt Meeting) {
 		os.RemoveAll(filepath.Join(adir, track))
 		os.Remove(filepath.Join(adir, track+".wav"))
 	}
+}
+
+// encode writes the AAC copy of wav to m4a once the copy is known to be whole. The helper also
+// exits 0 when the disk filled up as it closed the file, which then does not open, so the copy
+// is decoded back before it counts.
+func (m *Manager) encode(ctx context.Context, wav, m4a string) error {
+	secs, err := WAVSeconds(wav)
+	if err != nil {
+		return err
+	}
+	base := strings.TrimSuffix(m4a, ".m4a")
+	part, check := base+".part.m4a", base+".check.wav"
+	defer os.Remove(part)
+	defer os.Remove(check)
+	if err := m.cfg.Helper.Encode(ctx, wav, part); err != nil {
+		return err
+	}
+	if err := m.decode(ctx, part, check, secs-1); err != nil {
+		return err
+	}
+	return os.Rename(part, m4a)
 }
 
 // Stop waits for the background work Run started; Run's ctx must be cancelled first.

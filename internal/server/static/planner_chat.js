@@ -51,6 +51,8 @@ import { followPlannerSubject, noteWorkbenchEvent } from './workbench_panes.js';
 import { closePlannerScratch } from './aside_drawer.js';
 import { wsm } from './ws_manager.js';
 import { shell } from './shell.js';
+import { unwatchSend, watchSend } from './late_failure.js';
+import { asLogged, logged } from './unacked_sends.js';
 import { followPane, notePane, settlePane } from './scroll_follow.js';
 import { getMsgValue, isMobile, pushView, replaceView, setMsgValue } from './utilities.js';
 import { MAYBE_SENT, noteMaybe, registerDrafts, saveDrafts, takeMaybe } from './draft_store.js';
@@ -170,6 +172,32 @@ for (const [k, text] of registerDrafts('planner', {
   },
   forget: (key, node) => { drafts.delete(draftKey(node || 'local', key)); },
 })) drafts.set(k, { text, files: [] });
+
+// giveBack puts text not sent back to the target it was written for, ahead
+// of what was typed there since: the box may show another one by now.
+function giveBack(target, text) {
+  const input = $('pl-input');
+  if (input && boxTarget() === target) {
+    input.value = [text, input.value].filter(Boolean).join('\n');
+    fitInput(input, BOX_MAX_PX);
+  } else if (text) {
+    const d = drafts.get(target);
+    if (!d) drafts.set(target, { text, files: [] });
+    else d.text = [text, d.text].filter(Boolean).join('\n');
+  }
+}
+
+// giveBackMaybe is giveBack for words whose record is not on screen: it may
+// hold them, only their turn having failed.
+function giveBackMaybe(target, text) {
+  giveBack(target, text);
+  noteMaybe('planner', target, text);
+  saveDrafts();
+}
+
+// keepUnsent is giveBackMaybe for words said to session key elsewhere on the
+// page.
+export const keepUnsent = (node, key, text) => giveBackMaybe(draftKey(node, key), text);
 
 // dropDraftFiles takes files a send took out of every stashed draft: the
 // box may have moved to another target while it was out.
@@ -292,15 +320,37 @@ async function sendToPlanner(node, text, ref, fileIDs) {
 // it (clearPending, from the stream that takes it). data-at is when: a
 // stream painted anew tells by it whether what it read holds the message.
 function addPending(box, text) {
-  if (!box || !text) return;
+  if (!box || !text) return null;
   box.querySelector(':scope > .pl-empty')?.remove();
   box.insertAdjacentHTML('beforeend', '<div class="event user pl-pending" data-at="' + Date.now() + '"><span class="event-icon">' + ICONS.user + '</span>' +
     '<div class="event-content">' + esc(text) + '</div></div>');
+  const bubble = box.lastElementChild;
   followPane(box.closest('.pl-events'));
+  return bubble;
 }
 
-export function clearPending(box) {
-  box?.querySelector('.pl-pending')?.remove();
+// clearPending takes away the bubbles of the messages just logged: said is
+// their events, each {text, time, parts: the messages in it when the caller
+// read them out of text}. Messages merged into one turn come in one event,
+// and one the record cut short holds, unseen, all sent by its time (the
+// Planner's carry a snapshot each, which two of fill it). Those logged say so
+// (dataset.logged). With none of them waiting the oldest goes.
+export function clearPending(box, said) {
+  const waiting = [...(box?.querySelectorAll('.pl-pending') || [])];
+  const gone = [];
+  const take = (i) => {
+    waiting[i].dataset.logged = '1';
+    gone.push(...waiting.splice(i, 1));
+  };
+  for (const { text, time, parts } of said) {
+    const { texts, short } = logged(text);
+    for (const t of parts || texts) {
+      const i = waiting.findIndex((b) => asLogged(b.querySelector('.event-content').textContent) === t.trim());
+      if (i >= 0) take(i);
+    }
+    while (short && waiting.length && Number(waiting[0].dataset.at) <= time) take(0);
+  }
+  for (const b of gone.length ? gone : waiting.slice(0, 1)) b.remove();
 }
 
 // noteAck shows the gateway's receipt for a message to the Planner by the
@@ -336,7 +386,7 @@ function sessionListed(key) {
 // setThingTarget points the middle column's input box at a line of work
 // (planner_thing.js, which shows its conversation), or with null back at
 // the Planner. t is {id, name, box() the stream a message just sent shows
-// in, send(text, fileIDs) which resolves once the gateway took it,
+// in, send(text, fileIDs, sendID) which resolves once the gateway took it,
 // blocked() why this page may not speak to it ('' when it may), has(key)
 // whether a session is one of its, close(quiet, fromBack) which stops
 // showing it}. What was typed for the target left is kept for it. quiet
@@ -488,7 +538,26 @@ async function sendFromComposer() {
   const files = tray.files.slice();
   st.posting = { target, text };
   noteMaybe('planner', target, text);
-  addPending(box, text);
+  const bubble = addPending(box, text);
+  // Not to the Planner, whose failures its own conversation says, nor to a
+  // line on another node: its gateway says in its answer whether the session
+  // started, and one of an older version takes no send_id.
+  const sendID = (thing ? isLocalNode(node) : key !== PLANNER_KEY) ? watchSend((why, unknown) => {
+    if (unknown) { showToast(why, 'warning', 8000); return; }
+    // Logged, the words are in the conversation: only its turn failed.
+    if (bubble && bubble.dataset.logged) { showToast('这一轮失败了：' + why, 'error', 8000); return; }
+    // The bubble tells only while its stream is on screen and read.
+    const seen = !text || (boxTarget() === target && !!bubble?.isConnected && !document.hidden && ui.activeView === 'planner');
+    bubble?.remove();
+    if (!seen) {
+      giveBackMaybe(target, text);
+      showToast('有一条消息没有处理完：' + why + '；原话放回了它的输入框，请先看对话再发', 'error', 8000);
+      return;
+    }
+    giveBack(target, text);
+    saveDrafts();
+    showToast('没有发出：' + why + (files.length ? '；附件没有放回，请重新添加' : ''), 'error', 8000);
+  }) : '';
   input.value = '';
   fitInput(input, BOX_MAX_PX);
   try {
@@ -497,12 +566,12 @@ async function sendFromComposer() {
     const fileIDs = files.map((f) => f.id).filter(Boolean);
     try {
       if (thing) {
-        await thing.send(text, fileIDs);
+        await thing.send(text, fileIDs, sendID);
       } else if (key === PLANNER_KEY) {
         await sendToPlanner(node, text, '', fileIDs);
         if (node === plannerHost.node) st.acked = true;
       } else {
-        const body = { key, text };
+        const body = { key, text, send_id: sendID };
         if (!isLocalNode(node)) body.node = node;
         if (fileIDs.length) body.file_ids = fileIDs;
         await fetchJSON(NZ_CONTRACT.API.sessions_send, {
@@ -523,17 +592,9 @@ async function sendFromComposer() {
       throw e;
     }
   } catch (e) {
-    clearPending(box);
-    // The text goes back to the target it was written for: the box may show
-    // another one by now.
-    if (boxTarget() === target) {
-      input.value = [text, input.value].filter(Boolean).join('\n');
-      fitInput(input, BOX_MAX_PX);
-    } else if (text) {
-      const d = drafts.get(target);
-      if (!d) drafts.set(target, { text, files: [] });
-      else d.text = [text, d.text].filter(Boolean).join('\n');
-    }
+    unwatchSend(sendID);
+    bubble?.remove();
+    giveBack(target, text);
     showToast('没有发出：' + apiError(e), 'error');
   } finally {
     st.sending = false;
@@ -597,8 +658,9 @@ function paintSessionPane(reset, fresh) {
     const html = sessHtml(fresh);
     if (html) {
       box.querySelector(':scope > .pl-empty')?.remove();
-      if (fresh.some((e) => e.type === 'user')) {
-        clearPending(box);
+      const mine = fresh.filter((e) => e.type === 'user');
+      if (mine.length) {
+        clearPending(box, mine.map((e) => ({ text: e.detail || e.summary || '', time: e.time })));
         lockRenderedAskCards(box);
       }
       box.insertAdjacentHTML('beforeend', html);

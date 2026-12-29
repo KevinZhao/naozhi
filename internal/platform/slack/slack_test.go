@@ -138,6 +138,22 @@ func TestHandleMessage_MentionStrip(t *testing.T) {
 	}
 }
 
+// TestHandleMessage_UnescapesEntities: Slack escapes &, < and > in message
+// text; what the user typed is passed on, unescaped once, and an escaped
+// "<@…>" is no mention.
+func TestHandleMessage_UnescapesEntities(t *testing.T) {
+	t.Parallel()
+	s := New(Config{BotToken: "xoxb-test", AppToken: "xapp-test"})
+	s.botID = "U123"
+	got := deliver(s, &slackevents.MessageEvent{
+		User: "U456", Channel: "C789", ChannelType: "channel", TimeStamp: "1234567890.000100",
+		Text: "if a &lt; b &amp;&amp; c-&gt;d, not &amp;lt; or &lt;@U123&gt;",
+	})
+	if want := "if a < b && c->d, not &lt; or <@U123>"; len(got) != 1 || got[0].Text != want || got[0].MentionMe {
+		t.Errorf("got %+v, want text %q and no mention", got, want)
+	}
+}
+
 // TestHandleMessage_EventIDIsChannelScoped pins #2015: the global dedup key
 // (EventID) must be channel-scoped, not a bare Slack ts. Slack documents that
 // two messages in different channels can share a ts, so a bare-ts EventID would

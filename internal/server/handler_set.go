@@ -57,6 +57,7 @@ import (
 	"github.com/naozhi/naozhi/internal/meeting"
 	"github.com/naozhi/naozhi/internal/notify"
 	"github.com/naozhi/naozhi/internal/planner/note"
+	"github.com/naozhi/naozhi/internal/planner/task"
 	"github.com/naozhi/naozhi/internal/platform"
 	"github.com/naozhi/naozhi/internal/routerrelay"
 	"github.com/naozhi/naozhi/internal/runtelemetry"
@@ -120,6 +121,7 @@ type wiring struct {
 	agentCommands map[string]string
 	allowedRoot   string
 	taskOpts      func(key string) (session.AgentOpts, bool)
+	tasks         *task.Board
 	imRateLimit   dispatch.RateLimit
 	imGroupScope  dispatch.GroupScope
 	imAutoThread  bool

@@ -190,7 +190,7 @@ subagents/ 只出现一份一级 jsonl。
 2. **CLI-dead 后 session_uuid 可能变**：Phase 4 的 InjectHistory 路径必须
    直接用历史 EventEntry 里持久化的 `InternalAgentID` 重建 Linker，不要
    在新 session_uuid 下重跑 Resolve（会扫到空目录 → tombstone，丢失所有历史）。
-3. **tool-results endpoint 简化**：校验 `^[a-z0-9]{1,32}\.(txt|json|log)$` +
+3. **tool-results endpoint 简化**：校验 `^[A-Za-z0-9_-]{1,128}\.(txt|json|log)$` +
    在 `<projectDir>/<parentSessionID>/tool-results/` 内，对 `<persisted-output>`
    正则抓绝对路径后取 basename 使用。
 
@@ -643,7 +643,7 @@ func flattenToolResult(c any) (string, string, string, bool) {
     case string:
         persistedPath := ""
         if strings.HasPrefix(v, "<persisted-output>") {
-            persistedPath = extractPersistedPath(v)  // 正则抓 "saved at: <path>"
+            persistedPath = extractPersistedPath(v)  // 正则抓 "saved to: <path>"
         }
         return firstLine(v, 120), trunc(v, 16000), persistedPath, false
 
@@ -675,8 +675,8 @@ func flattenToolResult(c any) (string, string, string, bool) {
 
 ```go
 func extractPersistedPath(s string) string {
-    // "saved at: /home/ec2-user/.claude/projects/.../tool-results/abc12.txt"
-    re := regexp.MustCompile(`saved at:\s*(\S+)`)
+    // "saved to: /home/ec2-user/.claude/projects/.../tool-results/abc12.txt"
+    re := regexp.MustCompile(`saved (?:at|to):\s*(\S+)`)
     m := re.FindStringSubmatch(s)
     if len(m) < 2 { return "" }
     abs := m[1]
@@ -684,7 +684,7 @@ func extractPersistedPath(s string) string {
     if !toolResultBasenameRe.MatchString(base) { return "" }
     return "tool-results/" + base  // 前端拼接用
 }
-var toolResultBasenameRe = regexp.MustCompile(`^[a-z0-9]{1,32}\.(txt|json|log)$`)
+var toolResultBasenameRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}\.(txt|json|log)$`)
 ```
 
 这样 EventEntry 里落的 `persisted_path` 已经是 `tool-results/<id>.ext` 形式，

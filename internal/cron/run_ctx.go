@@ -119,7 +119,7 @@ type runOutcome struct {
 	// costInc is the run's spend.
 	costInc costledger.Increment
 	// endedAt, when non-zero, overrides finishRun's own clock read so a caller
-	// that already read it (observeSuccessLatency) shares the reading.
+	// that already read it (execFinishSuccess) shares the reading.
 	endedAt time.Time
 }
 

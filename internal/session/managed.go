@@ -225,8 +225,13 @@ var _ HistoryInjector = (processIface)(nil)
 // different dynamic type, and tests inject several fakes. Not sync.Pool:
 // loadProcess callers retain the *processBox across goroutine boundaries,
 // so recycling it would be a use-after-free. storeProcess runs only on cold
-// paths, so the 16-byte alloc per call is negligible.
-type processBox struct{ p processIface }
+// paths, so the small alloc per call is negligible.
+type processBox struct {
+	p processIface
+	// closing marks p as being closed for a respawn (closeForRespawn). It
+	// sits beside p so a replacement process starts unmarked.
+	closing atomic.Bool
+}
 
 // cancelBox binds a Send()'s context cancel func to the process pointer that
 // Send loaded for that turn, so Interrupt() only fires cancel when the live

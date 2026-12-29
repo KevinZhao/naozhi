@@ -111,6 +111,7 @@ func (s *Server) buildWSStack(w *wiring) *Hub {
 		ScratchPool:      s.scratchPool,
 		AllowedRoot:      w.allowedRoot,
 		TaskOpts:         w.taskOpts,
+		Tasks:            w.tasks,
 		Notify:           w.bcast,
 		PlannerTurnsPath: datadir.FromRoot(w.stateDir).PlannerTurnsPath(),
 	})

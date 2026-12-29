@@ -39,6 +39,7 @@ type routerFake struct {
 	reads []string
 	// delivered are the messages sent, "key text [file ids]".
 	delivered []string
+	sendIDs   []string
 	// refuse makes Deliver refuse as a session send does.
 	refuse bool
 }
@@ -71,7 +72,7 @@ func (f *routerFake) Reach(key string) error {
 	return nil
 }
 
-func (f *routerFake) Deliver(w http.ResponseWriter, _ *http.Request, key, text string, ids []string) (string, bool) {
+func (f *routerFake) Deliver(w http.ResponseWriter, _ *http.Request, key, text string, ids []string, sendID string) (string, bool) {
 	if f.refuse {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
@@ -79,6 +80,7 @@ func (f *routerFake) Deliver(w http.ResponseWriter, _ *http.Request, key, text s
 		return "", false
 	}
 	f.delivered = append(f.delivered, strings.TrimSpace(key+" "+text+" "+strings.Join(ids, ",")))
+	f.sendIDs = append(f.sendIDs, sendID)
 	return "queued", true
 }
 

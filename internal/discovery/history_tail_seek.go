@@ -85,16 +85,16 @@ func datesTranscript(hl claudefs.Line) bool {
 	return hl.Type == "user" || hl.Type == "assistant"
 }
 
-// queuedBefore returns the cross-session messages older than beforeMS that lie
-// behind from, a user/assistant line past the cursor. A message queued while a
-// round runs is written behind the round's tool results with the time it was
-// queued, minutes older than its neighbours; the queue is drained before the
-// next request, so the search ends where the second API response from there on
-// begins. ok is false when that is not within maxSeekProbe, or a read failed.
+// queuedBefore returns the queued messages (the user's and cross-session ones)
+// older than beforeMS that lie behind from, a user/assistant line past the
+// cursor. A message queued while a round runs is written behind the round's tool
+// results with the time it was queued, minutes older than its neighbours; the
+// queue is drained before the next request, so the search ends where the second
+// API response from there on begins. ok is false when that is not within maxSeekProbe, or a read failed.
 func queuedBefore(f io.ReaderAt, from, size, beforeMS int64) (queued []clievent.EventEntry, ok bool) {
 	response, next := "", false
 	end := forEachLine(f, from, min(size, from+maxSeekProbe), func(_ int64, line []byte) bool {
-		if !isPeerLine(line) && !bytes.Contains(line, asstTypeGate) && !bytes.Contains(line, asstTypeGateSpaced) {
+		if !isPeerLine(line) && !bytes.Contains(line, queuedCommandGate) && !bytes.Contains(line, asstTypeGate) && !bytes.Contains(line, asstTypeGateSpaced) {
 			return true
 		}
 		hl, ts, ok := decodeHistoryLine(line)

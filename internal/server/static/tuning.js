@@ -140,6 +140,16 @@ function tuningModelsForSession(s) {
   };
 }
 
+// tuningCutsTurn: picking v restarts the CLI of session row s, cutting off its
+// running turn. A tier always does, clearing a model override too, and so does
+// another model when a tier is in force (kiro reports the one it runs on).
+function tuningCutsTurn(kind, v, s) {
+  if (s.state !== 'running') return false;
+  if (kind === 'effort') return true;
+  if (v === (s.tuning_model || '')) return false;
+  return !v || !!s.tuning_effort || (!!s.effort && tuningModelsForSession(s).protocol === 'acp');
+}
+
 function openTuningPopover(kind) {
   dismissTuningPopover();
   if (!selection.key) return;
@@ -212,21 +222,19 @@ function openTuningPopover(kind) {
   pop.innerHTML = html;
   showTuningPopover(pop, anchor, { title: kind === 'model' ? '切换模型' : '切换 effort 档位', minWidth: 220, maxWidth: 320, maxHeight: 340 });
 
+  // Confirms first when the pick would cut off a running turn (§4.1 运行中防护).
+  const pick = (v) => {
+    dismissTuningPopover();
+    if (tuningCutsTurn(kind, v, s) &&
+        !confirm('会话正在运行：切换' + (kind === 'model' ? '模型' : '档位') + '将中断当前回合并重启 CLI 进程（上下文保留）。继续？')) {
+      return;
+    }
+    postTuningOverride(kind, v, key, node);
+  };
   pop.querySelectorAll('.tuning-opt').forEach(item => {
     item.onmouseenter = () => item.style.background = 'var(--nz-hover-bg)';
     item.onmouseleave = () => item.style.background = '';
-    item.addEventListener('click', () => {
-      const v = item.dataset.value;
-      dismissTuningPopover();
-      // Respawn-family switches interrupt a running turn — confirm first
-      // (§4.1 运行中防护; the server decides the actual path, we only warn
-      // for the case that ALWAYS respawns: effort changes).
-      if (kind === 'effort' && running &&
-          !confirm('会话正在运行：切换档位将中断当前回合并重启 CLI 进程（上下文保留）。继续？')) {
-        return;
-      }
-      postTuningOverride(kind, v, key, node);
-    });
+    item.addEventListener('click', () => pick(item.dataset.value));
   });
   const manual = pop.querySelector('#tuning-manual-input');
   if (manual) {
@@ -234,8 +242,8 @@ function openTuningPopover(kind) {
     manual.onkeydown = (e) => {
       if (e.key === 'Enter' && !isComposingKey(e)) {
         const v = manual.value.trim();
-        dismissTuningPopover();
-        if (v) postTuningOverride('model', v, key, node);
+        if (v) pick(v);
+        else dismissTuningPopover();
       }
     };
   }

@@ -3,8 +3,10 @@ package session
 import "sync"
 
 // closingKeys counts, per key, the closes naozhi runs on purpose (Remove,
-// Archive, StopSession) from the transaction that starts one until its shim
-// socket is gone. The shim reconcile skips such a key: a removal unregisters
+// Archive, StopSession, Reset, ResetAndDiscardOverride,
+// ResetChatAndSetWorkspace) from the transaction that starts one until its
+// shim socket is gone; a close whose key holds a spawn marker needs none. The
+// shim reconcile skips such a key: a removal or reset unregisters
 // the key before it closes the process, so its still-live shim reads as
 // "missing from store" and would be adopted under the key, then die of the
 // close as shim_eof, leaving a dead session that health judges failed and

@@ -1,7 +1,6 @@
 package scout
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -190,45 +189,87 @@ func (o Output) events() []Event {
 // errNoOutput is a reply with no JSON object in it.
 var errNoOutput = errors.New("reply holds no JSON object")
 
-// decodeReply decodes a scout session's reply into v strictly: one JSON
-// object, optionally inside a single ```json fence, with no unknown field
-// and no trailing data.
-func decodeReply(reply string, v any) error {
-	text := strings.TrimSpace(reply)
-	if rest, ok := strings.CutPrefix(text, "```"); ok {
-		rest = strings.TrimPrefix(rest, "json")
-		body, ok := strings.CutSuffix(strings.TrimSpace(rest), "```")
-		if !ok {
-			return errors.New("unterminated code fence")
+// lastValid is the last JSON object of a scout session's reply that parse
+// takes: a session may draft one, notice a mistake and give it again, or add
+// a remark after it, and a brief gets no second try. Only an object with the
+// key counts: with unknown fields dropped, any other (an event out of a
+// broken reply) would pass for a run that found nothing.
+func lastValid[T any](reply, key string, parse func([]byte) (T, error)) (T, error) {
+	var none T
+	if len(reply) > maxOutputBytes {
+		return none, fmt.Errorf("reply is %d bytes, over %d", len(reply), maxOutputBytes)
+	}
+	objs, err := objects(reply, key)
+	if err != nil {
+		return none, err
+	}
+	for _, obj := range slices.Backward(objs) {
+		v, perr := parse(obj)
+		if perr == nil {
+			return v, nil
 		}
-		text = strings.TrimSpace(body)
+		if err == nil {
+			err = perr
+		}
 	}
-	if !strings.HasPrefix(text, "{") {
-		return errNoOutput
-	}
-	if len(text) > maxOutputBytes {
-		return fmt.Errorf("reply is %d bytes, over %d", len(text), maxOutputBytes)
-	}
-	dec := json.NewDecoder(bytes.NewReader([]byte(text)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		return err
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return errors.New("data after the JSON object")
-	}
-	return nil
+	return none, err
 }
 
-// parseOutput reads a scout session's reply strictly: one JSON object,
-// optionally inside a single ```json fence, with no unknown field and no
-// trailing data; every finding names a known source and kind, an ID and a
+// objects is reply's outermost JSON objects that have key, in order; with
+// none, the error is the first object's.
+func objects(reply, key string) ([][]byte, error) {
+	var objs [][]byte
+	err := errNoOutput
+	for rest := reply; ; {
+		i := strings.IndexByte(rest, '{')
+		if i < 0 {
+			break
+		}
+		rest = rest[i:]
+		dec := json.NewDecoder(strings.NewReader(rest))
+		var raw json.RawMessage
+		derr := dec.Decode(&raw)
+		if derr == nil {
+			rest = rest[dec.InputOffset():]
+			var fields map[string]json.RawMessage
+			if derr = json.Unmarshal(raw, &fields); derr == nil {
+				if _, ok := fields[key]; ok {
+					objs = append(objs, raw)
+					continue
+				}
+				derr = fmt.Errorf("the JSON object has no %q", key)
+			}
+		} else {
+			rest = rest[1:]
+		}
+		if errors.Is(err, errNoOutput) {
+			err = derr
+		}
+		if errors.Is(derr, io.ErrUnexpectedEOF) {
+			// Cut off: what is left is inside this object, and a related
+			// item with a why of its own is no brief.
+			break
+		}
+	}
+	if len(objs) > 0 {
+		return objs, nil
+	}
+	return nil, err
+}
+
+// parseOutput reads a scout session's reply: the last JSON object in it
+// (lastValid) whose every finding names a known source and kind, an ID and a
 // title, and every event an ID and its start and end; the calendar key is
-// left out when the session did not read it. Anything else fails
-// the run, which then leaves the cursors where they were.
+// left out when the session did not read it. A field it does not know is
+// dropped. A reply with no such object fails the run, which then leaves the
+// cursors where they were.
 func parseOutput(reply string) (Output, error) {
+	return lastValid(reply, "findings", parseOutputObject)
+}
+
+func parseOutputObject(obj []byte) (Output, error) {
 	var out Output
-	if err := decodeReply(reply, &out); err != nil {
+	if err := json.Unmarshal(obj, &out); err != nil {
 		return Output{}, err
 	}
 	if len(out.Findings) > maxFindings || len(out.events()) > maxEvents {

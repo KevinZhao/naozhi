@@ -210,6 +210,10 @@ type PutAwaySource interface {
 	Events(ctx context.Context, key string, beforeMS int64, limit int) (entries []clievent.EventEntry, more, ok bool)
 }
 
+// PutAway is the record source wired at build, for this node's reverse link to
+// serve the same record (server.NodePlanner); nil when none is.
+func (h *Handlers) PutAway() PutAwaySource { return h.deps.PutAway }
+
 // putAwayEvents serves key's record when it is a dispatched session put
 // away: the router has no session for it, its event log is kept. A done
 // task's card opens on it (planner RFC D136). The record no longer grows, so

@@ -130,8 +130,13 @@ func (r *Router) finishRemoveCleanup(key string, snap removeSnapshot) {
 	// run-history ring and its per-owner lock: freeing them under a live
 	// Append/Recent would let the next caller take a second lock. Otherwise
 	// free the resident ring (on-disk records stay) so the map stays bounded.
+	// A spawn in flight counts: it may have written its settings file already.
 	var recreated bool
-	r.ss.View(func(v sessView) { _, recreated = v.Lookup(key) })
+	r.ss.View(func(v sessView) {
+		if _, recreated = v.Lookup(key); !recreated {
+			_, recreated = v.Ext().SpawnInFlight(key)
+		}
+	})
 	if recreated {
 		slog.Info("session re-created during remove teardown; keeping its run-history ring",
 			"key", key)

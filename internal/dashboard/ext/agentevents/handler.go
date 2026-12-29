@@ -42,7 +42,7 @@ var taskIDRe = regexp.MustCompile(`^[a-z0-9]{1,32}$`)
 
 // toolResultPathRe mirrors TranscriptReader.extractPersistedPath's
 // "tool-results/<basename>" shape; the cli side re-enforces the alphabet.
-var toolResultPathRe = regexp.MustCompile(`^tool-results/[A-Za-z0-9]{1,32}\.(txt|json|log)$`)
+var toolResultPathRe = regexp.MustCompile(`^tool-results/[A-Za-z0-9_-]{1,128}\.(txt|json|log)$`)
 
 const (
 	maxAgentEventsLimit = 500

@@ -1881,3 +1881,48 @@ func (h *holdTurns) SubmitPlanner(key string, src Source, said *Words, text stri
 	*h.held = done
 	return h.fakeTurns.SubmitPlanner(key, src, said, text, images, opts, nil)
 }
+
+// TestDroppedMessageIsSaid: a message of the user's that never got a turn
+// (still queued at a restart, or cleared off the queue) is said in the
+// conversation, whether its snapshot was a full one or only the mark; one
+// whose turn ran or failed is not.
+func TestDroppedMessageIsSaid(t *testing.T) {
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.Local)
+	sess := &fakeSessions{st: SessionState{Exists: true, Alive: true, SessionID: "s1"}}
+	a, _ := newTestAgent(t, sess, &now)
+	turns := &fakeTurns{}
+	a.turns = turns
+	say := func(text string, images []clievent.Attachment, end error) []string {
+		t.Helper()
+		turns.notes, turns.turnErr = nil, end
+		if err := a.Send(text, "", images); err != nil {
+			t.Fatal(err)
+		}
+		return turns.notes
+	}
+	if got := say("先看这个", nil, ErrDropped); !slices.Equal(got, []string{"你说的「先看这个」没有被处理，请再说一次。"}) {
+		t.Errorf("dropped with a full snapshot: notes %q", got)
+	}
+	if got := say("跑完的", nil, nil); len(got) != 0 {
+		t.Errorf("a turn that ran: notes %q", got)
+	}
+	if got := say("再看那个", nil, ErrDropped); !slices.Equal(got, []string{"你说的「再看那个」没有被处理，请再说一次。"}) {
+		t.Errorf("dropped with the snapshot's mark: notes %q", got)
+	}
+	if snap := turns.sent[len(turns.sent)-1]; strings.Contains(snap, "</naozhi-snapshot>") {
+		t.Fatalf("the last message carried a full snapshot, want the mark: %q", snap)
+	}
+	if got := say("", []clievent.Attachment{{}}, ErrDropped); !slices.Equal(got, []string{"你发的图片没有被处理，请再说一次。"}) {
+		t.Errorf("dropped pictures: notes %q", got)
+	}
+	turns.notes, turns.turnErr = nil, ErrDropped
+	if err := a.Send("", "dashboard:direct:a:general", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := turns.notes; !slices.Equal(got, []string{"你交给 Planner 的会话没有被处理，请再交一次。"}) {
+		t.Errorf("a session handed over with no words, dropped: notes %q", got)
+	}
+	if got := say("失败的", nil, errors.New("turn failed")); len(got) != 0 {
+		t.Errorf("a turn that failed: notes %q", got)
+	}
+}

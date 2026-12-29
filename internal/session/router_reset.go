@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"runtime/debug"
 	"sync"
+
+	"github.com/naozhi/naozhi/internal/sessionkey"
 )
 
 // The reset family. Every variant removes the key(s) from the table in one
@@ -77,6 +79,7 @@ func (r *Router) resetChatEntry(tx sessTx, key string, released []releasedKey, c
 	if id := s.getSessionID(); id != "" {
 		tx.ClearID(id)
 	}
+	r.closing.begin(key) // releaseKeys ends it
 	tx.Delete(key)
 	// Backend pick only: the chat returns to the default backend, while the
 	// two consumed-on-spawn picks still apply to this key. dropBackend's doc
@@ -100,7 +103,9 @@ type releasedKey struct {
 // A socket still bound after the bounded wait flags its key shim-stuck, and
 // the next GetOrCreate wraps its spawn error with ErrShimStuck (#1324). Keys
 // are released concurrently, so a chat reset waits one window rather than one
-// per key. The Broadcast at the end wakes a Shutdown waiting on a process.
+// per key. Each key was marked closing (shim_closing.go) as it left the table;
+// its release ends the mark. The Broadcast at the end wakes a Shutdown waiting
+// on a process.
 func (r *Router) releaseKeys(keys []releasedKey) {
 	if len(keys) == 0 {
 		return
@@ -108,6 +113,7 @@ func (r *Router) releaseKeys(keys []releasedKey) {
 	stuck := make([]bool, len(keys))
 	release := func(i int) {
 		k := keys[i]
+		defer r.closing.end(k.key)
 		if k.proc != nil && k.proc.Alive() {
 			k.proc.Close()
 		} else if r.backends.retireDeadShim(k.key) {
@@ -169,6 +175,7 @@ func (r *Router) resetEntry(tx sessTx, key string) (processIface, string, bool) 
 	proc := s.loadProcess()
 	wasActive := !s.exempt && proc != nil && proc.Alive()
 	sessionID := s.SessionID()
+	r.closing.begin(key) // releaseKeys ends it
 	r.unregisterSession(tx, key, s, false)
 	if wasActive {
 		if tx.AddActive(-1) < 0 {
@@ -221,6 +228,10 @@ func (r *Router) ResetAndDiscardOverride(key string) {
 func (r *Router) finishResetUnlocked(key, sessionID string, proc processIface) {
 	r.notifyKeyRetired(key, sessionID)
 	r.releaseKeys([]releasedKey{{key: key, proc: proc}})
+	if sessionkey.IsOneShotKey(key) {
+		// Its reset is its end: the key is never used again.
+		r.removeSessionSettings(key)
+	}
 	r.notifyChange()
 }
 

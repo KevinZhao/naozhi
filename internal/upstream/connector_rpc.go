@@ -100,6 +100,9 @@ func (c *Connector) handleRequest(appCtx, connCtx context.Context, req node.Reve
 		}
 		sess := c.router.SessionFor(p.Key)
 		if sess == nil {
+			if res, ok, err := c.putAwayEvents(connCtx, p.Key, p.After, p.Before, p.Limit); ok {
+				return res, err
+			}
 			// %q escapes bidi/C1/newline bytes that would otherwise reach slog
 			// on the opposite node via err.Error().
 			return nil, fmt.Errorf("session not found: %q", p.Key)

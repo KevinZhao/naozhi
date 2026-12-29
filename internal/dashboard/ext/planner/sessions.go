@@ -39,8 +39,10 @@ type Sessions interface {
 	// makes of a leading slash (/compact, a skill's name) is the CLI's, as
 	// it is for a message sent from the session's own view: the gateway
 	// does not rewrite what the user said. It never creates a
-	// session. status is the send's admission ("accepted" or "queued"). On
-	// a refusal it has written the response itself (status, error text and
-	// files_consumed as a session send writes them) and reports ok=false.
-	Deliver(w http.ResponseWriter, r *http.Request, key, text string, fileIDs []string) (status string, ok bool)
+	// session. sendID ("" for none) names the send in the frame that tells
+	// of its failing after it was taken. status is the send's admission
+	// ("accepted" or "queued"). On a refusal it has written the response
+	// itself (status, error text and files_consumed as a session send writes
+	// them) and reports ok=false.
+	Deliver(w http.ResponseWriter, r *http.Request, key, text string, fileIDs []string, sendID string) (status string, ok bool)
 }

@@ -71,7 +71,7 @@ func TestBriefRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	reply := `{"why":"定预算","last":"","waiting":"等你的数字","prepare":"带上表",` +
-		`"related":[{"source":"email","id":"e1","title":"iso 预算草稿","from":"a","at":"","link":"","note":"上周发的"}]}`
+		`"related":[{"source":"email","id":"e1","title":"iso 预算草稿","from":"a","at":"","link":"","note":"上周发的","key":"x"}]}` + "\n以上是依据。"
 	var prompts, blocks, tools []string
 	on := false
 	s := New(Config{
@@ -114,11 +114,12 @@ func TestBriefRun(t *testing.T) {
 	if _, err := st.saveCalendar(&cal, now); err != nil {
 		t.Fatal(err)
 	}
-	reply = `{"why":"x","notes":[]}`
+	// Cut off: the whole item in it has a why of its own, and is no brief.
+	reply = `{"why":"x","related":[{"source":"email","id":"e1","title":"iso 预算草稿","why":"上周发的"},`
 	check()
 	check()
 	b := st.briefed()
-	if len(prompts) != 2 || len(blocks) != 1 || len(b) != 2 || b[1].State != StateFailed || !strings.Contains(b[1].Error, "unknown field") {
+	if len(prompts) != 2 || len(blocks) != 1 || len(b) != 2 || b[1].State != StateFailed || !strings.Contains(b[1].Error, "unexpected EOF") {
 		t.Errorf("sessions %d, blocks %d, briefed %+v", len(prompts), len(blocks), b)
 	}
 

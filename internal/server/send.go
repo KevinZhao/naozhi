@@ -228,7 +228,24 @@ func (e *sendEngine) submit(p sendParams, cmd turn.Cmd, origin turn.Origin) turn
 	if cmd.Kind == turn.CmdUrgent {
 		r.Text, r.Priority = cmd.Arg, turn.PriorityNow
 	}
-	return e.turns.Submit(e.ctx, r, dashAdmission{track: e.TrackSend, ctx: e.ctx})
+	ack := e.turns.Submit(e.ctx, r, dashAdmission{track: e.TrackSend, ctx: e.ctx})
+	switch ack {
+	case turn.AckOwner, turn.AckDetached, turn.AckQueued:
+		e.spoken(p)
+	}
+	return ack
+}
+
+// spoken puts a dispatched task marked done back in progress once the user's
+// own message to its session was taken: while it reads done, custody does not
+// retry a turn of it that fails.
+func (e *sendEngine) spoken(p sendParams) {
+	if e.tasks == nil || p.Source != "" || !sessionkey.IsTaskKey(p.Key) {
+		return
+	}
+	if err := e.tasks.Spoken(p.Key); err != nil {
+		slog.Warn("send: task not set back to doing", "key", sessionkey.SanitizeLogAttr(p.Key), "err", err)
+	}
 }
 
 // sessionOptsFor returns the AgentOpts to use when spawning (or resuming)

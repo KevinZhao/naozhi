@@ -136,6 +136,8 @@ func (t *jobTable) resumeLocked(j *Job) (cronEntryPlan, error) {
 	j.Paused = false
 	j.PausedReason = ""
 	j.setStreaks(failureStreaks{})
+	// Not rolled back with the rest: a job left paused is never judged missed.
+	j.scheduleSince = time.Now()
 	return p, nil
 }
 

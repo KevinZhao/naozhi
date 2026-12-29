@@ -1,16 +1,20 @@
 package session
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/naozhi/naozhi/internal/eventlog/persist"
 	"github.com/naozhi/naozhi/internal/shim"
 )
 
 // A shim reconcile tick that lands while naozhi closes a key's process on
-// purpose leaves the key's shim alone: a removal (here an Archive, as a done
-// task's reap) unregisters the key before the close, and adopting its
-// still-live shim then would bring the key back as a session the close
-// leaves dead (shim_eof), which health judges failed and custody resumes.
+// purpose leaves the key's shim alone: a removal (an Archive, as a done
+// task's reap) or a reset (/new, /cd, a cron run's end) unregisters the key
+// before the close, and adopting its still-live shim then would bring the key
+// back as a session the close leaves dead (shim_eof), which health judges
+// failed and custody resumes, and which resumes the conversation /new ended.
 func TestShimNotAdoptedDuringClose(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -18,11 +22,17 @@ func TestShimNotAdoptedDuringClose(t *testing.T) {
 	}{
 		{"archive", func(r *Router, key string) bool { _, ok := r.Archive(key); return ok }},
 		{"remove", (*Router).Remove},
+		{"reset", func(r *Router, key string) bool { r.Reset(key); return true }},
+		{"reset and discard override", func(r *Router, key string) bool { r.ResetAndDiscardOverride(key); return true }},
+		{"reset chat", func(r *Router, key string) bool {
+			r.ResetChatAndSetWorkspace(chatKeyFor(key), "/tmp/ws2")
+			return true
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newTestRouter(4)
-			const key = "task:abc123"
-			state := shim.State{Key: key, Workspace: "/tmp/ws", Backend: "claude", ShimPID: 4242}
+			const key = "feishu:direct:abc123:general"
+			state := shim.State{Key: key, SessionID: "cc-old", Workspace: "/tmp/ws", Backend: "claude", ShimPID: 4242}
 			var adopted, closing bool
 			proc := newHookCloseProc(func() {
 				closing = r.closing.has(key)
@@ -65,5 +75,69 @@ func TestStopSessionMarksClosing(t *testing.T) {
 	}
 	if got := s.Snapshot().DeathReason; got != DeathReasonStopped {
 		t.Errorf("death reason = %q, want %q", got, DeathReasonStopped)
+	}
+}
+
+// A reset ends its closing mark however it goes: with no process to close, and
+// when the close panics.
+func TestResetEndsClosingMark(t *testing.T) {
+	const key = "feishu:direct:abc123:general"
+	for name, proc := range map[string]processIface{
+		"no process":   nil,
+		"close panics": newHookCloseProc(func() { panic("boom") }),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newTestRouter(4)
+			injectSession(r, key, proc)
+			func() {
+				defer func() { _ = recover() }()
+				r.Reset(key)
+			}()
+			if r.closing.has(key) {
+				t.Error("still closing after the reset")
+			}
+		})
+	}
+}
+
+// A one-shot key is never used again, so its reset takes its settings file
+// along; any other key keeps it for the session that follows.
+func TestResetDropsOneShotSettings(t *testing.T) {
+	for key, want := range map[string]bool{
+		"scout:run1":                   false,
+		"patrol:run1":                  false,
+		"meeting:m1":                   false,
+		"feishu:direct:abc123:general": true,
+	} {
+		r := newTestRouter(4)
+		r.spawn.sessionSettingsDir = t.TempDir()
+		path := filepath.Join(r.spawn.sessionSettingsDir, persist.KeyHash(key)+".json")
+		if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		injectSession(r, key, newIdleProc())
+		r.Reset(key)
+		if _, err := os.Stat(path); (err == nil) != want {
+			t.Errorf("%s: settings file kept = %v, want %v", key, err == nil, want)
+		}
+	}
+}
+
+// A removal whose key is being spawned again leaves that spawn's settings
+// file, which the CLI about to start reads.
+func TestRemoveKeepsSettingsOfASpawnInFlight(t *testing.T) {
+	const key = "feishu:direct:abc123:general"
+	r := newTestRouter(4)
+	r.spawn.sessionSettingsDir = t.TempDir()
+	path := filepath.Join(r.spawn.sessionSettingsDir, persist.KeyHash(key)+".json")
+	injectSession(r, key, newHookCloseProc(func() {
+		r.ss.Update(func(tx sessTx) { tx.Ext().spawns.BeginSpawn(key) })
+		if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+			t.Error(err)
+		}
+	}))
+	r.Remove(key)
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("settings file: %v", err)
 	}
 }
