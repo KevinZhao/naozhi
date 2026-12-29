@@ -2,8 +2,8 @@
 // you sent carries the browser's clock and leaves the watermark alone, so a
 // reply the server stamped before it still comes; a send while a poll is out
 // leaves one poll running, not two; sends merged into one turn come back as
-// the bubbles already drawn; and a poll answered after its drawer closed
-// draws nothing into the next one.
+// the bubbles already drawn; a send that failed gives its text back; and a
+// poll answered after its drawer closed draws nothing into the next one.
 //
 // 跑法：cd test/e2e && npx playwright test aside_poll.test.js --project=desktop-chrome
 const { test, expect } = require('@playwright/test');
@@ -87,6 +87,38 @@ test('two sends merged into one turn come back as the bubbles already drawn', as
     await expect(msgs.locator('.event.text')).toContainText('iso 合并后的回答', { timeout: 10000 });
     await expect(msgs.locator('.event.user')).toHaveCount(2);
     await expect(msgs).not.toContainText('追加发送的内容');
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('a send that failed gives its text back and takes its bubble away', async ({ browser }) => {
+  const ctx = await browser.newContext(desktop);
+  const page = await ctx.newPage();
+  const mock = await startMockServer({ keyEvents: Object.assign(sessionEvents(), { [SCRATCH]: [] }) });
+  try {
+    const fails = [(route) => route.fulfill({ status: 503, body: 'down' }), (route) => route.abort()];
+    await page.route('**/api/sessions/send', (route) => (fails.length ? fails.shift()(route) : route.continue()));
+    await page.goto(mock.url + '/dashboard');
+    await page.click('.session-card[data-key="' + SESSION + '"]');
+    await openAside(page);
+    const input = page.locator('#ad-input');
+    const bubbles = page.locator('#ad-messages .event.user');
+    await input.fill('iso 很长的一段追问');
+    for (const left of [1, 0]) {
+      await input.press('Enter');
+      await expect.poll(() => fails.length).toBe(left);
+      await expect(input).toHaveValue('iso 很长的一段追问');
+      await expect(bubbles).toHaveCount(0);
+      await expect(page.locator('#ad-messages .event-time-divider')).toHaveCount(0);
+      await expect(page.locator('#ad-empty')).toBeVisible();
+      await expect(page.locator('#ad-send')).toBeEnabled();
+    }
+    await input.press('Enter');
+    await expect.poll(() => mock.sendCalls.length).toBe(1);
+    await expect(input).toHaveValue('');
+    await expect(bubbles).toHaveCount(1);
   } finally {
     await ctx.close();
     mock.server.close();

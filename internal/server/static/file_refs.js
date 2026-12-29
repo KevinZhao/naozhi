@@ -441,6 +441,10 @@ function renderPreviewText(project, node, path, body, data, line) {
   if (line) scrollToPreviewLine(body, parseInt(line, 10));
 }
 
+// previewSeq names the preview last opened: a slower fetch for an earlier one
+// must not paint under its title, nor into a workbench closed since.
+let previewSeq = 0;
+
 // openFilePreview shows wrapEl's file on the workbench's 预览 tab and follows
 // it; follow (a follow refresh) re-renders in place: no tab switch, no
 // loading placeholder, the scroll kept or, for a growing log, at its end.
@@ -463,10 +467,12 @@ async function openFilePreview(wrapEl, follow) {
   if (follow) {
     if (drawer.dataset.path !== path || drawer.dataset.project !== project || drawer.dataset.node !== node) return;
     if (renderPreviewByMime(project, node, path, body, mime, true)) return;
+    const seq = previewSeq;
     try {
       const r = await fetch(fileApiUrl(project, node, path, 'preview'), { cache: 'no-cache' });
-      if (!r.ok || drawer.dataset.path !== path) return;
+      if (!r.ok) return;
       const data = await r.json();
+      if (seq !== previewSeq) return;
       const keep = followScrollState(body, data.size);
       renderPreviewText(project, node, path, body, data, '');
       keep(path);
@@ -475,6 +481,7 @@ async function openFilePreview(wrapEl, follow) {
   }
 
   // The preview is the workbench's 预览 tab.
+  const seq = ++previewSeq;
   workbench.open('preview');
   drawer.dataset.project = project;
   drawer.dataset.node = node;
@@ -495,14 +502,17 @@ async function openFilePreview(wrapEl, follow) {
   try {
     const headers = {};
     const r = await fetch(fileApiUrl(project, node, path, 'preview'), { headers });
+    if (seq !== previewSeq) return;
     if (!r.ok) {
       body.innerHTML = '<div class="fv-error">' + (r.status === 501 ? REMOTE_FILES_UNSUPPORTED : '预览失败（' + r.status + '）') + '</div>';
       return;
     }
     const data = await r.json();
+    if (seq !== previewSeq) return;
     followScrollState(body, data.size);
     renderPreviewText(project, node, path, body, data, line);
   } catch (e) {
+    if (seq !== previewSeq) return;
     body.innerHTML = '<div class="fv-error">' + esc(String(e && e.message || e)) + '</div>';
   }
 }
@@ -701,6 +711,7 @@ nzBus.addEventListener('workbench:close', () => {
   delete drawer.dataset.path;
   _pendingSnippet = null;
   followPreview('workbench', null);
+  previewSeq++;
   const body = document.getElementById('fv-body');
   if (body) body.innerHTML = '';
   const title = document.getElementById('fv-title');

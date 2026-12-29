@@ -20,11 +20,14 @@ function json(body) {
 }
 
 // imeEnter plays the events an IME's candidate Enter produces on the
-// focused element, the way the named browser orders them.
-async function imeEnter(page, selector, browser) {
-  await page.locator(selector).evaluate((el, safari) => {
+// focused element, the way the named browser orders them; imeKey those of
+// any key the IME takes.
+const imeEnter = (page, selector, browser) => imeKey(page, selector, browser, 'Enter');
+
+async function imeKey(page, selector, browser, key) {
+  await page.locator(selector).evaluate((el, { safari, key }) => {
     const enter = () => {
-      const ev = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true, isComposing: !safari });
+      const ev = new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true, isComposing: !safari });
       Object.defineProperty(ev, 'keyCode', { get: () => 229 });
       Object.defineProperty(ev, 'which', { get: () => 229 });
       el.dispatchEvent(ev);
@@ -32,7 +35,7 @@ async function imeEnter(page, selector, browser) {
     const end = () => el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '词' }));
     el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }));
     if (safari) { end(); enter(); } else { enter(); end(); }
-  }, browser === 'safari');
+  }, { safari: browser === 'safari', key });
   // Long enough for a send that slipped through to reach the mock.
   await page.waitForTimeout(300);
 }
@@ -113,6 +116,21 @@ test('the chat input and the 追问 drawer: a candidate Enter keeps the text, a 
     await page.press('#ad-input', 'Enter');
     await expect.poll(() => mock.sendCalls.length).toBe(1);
     expect(JSON.parse(mock.sendCalls[0]).text).toBe('再说说 xi');
+
+    // An Esc that drops the candidates leaves the drawer open; closing it
+    // deletes the scratch, which a plain Esc does.
+    const deletes = [];
+    page.on('request', (r) => { if (r.method() === 'DELETE' && r.url().includes('/api/scratch/')) deletes.push(r.url()); });
+    await page.fill('#ad-input', '还有 yi');
+    for (const b of ['chrome', 'safari']) {
+      await imeKey(page, '#ad-input', b, 'Escape');
+      expect(deletes, b).toEqual([]);
+      await expect(page.locator('#aside-drawer')).toHaveClass(/visible/);
+      await expect(page.locator('#ad-input')).toHaveValue('还有 yi');
+    }
+    await page.press('#ad-input', 'Escape');
+    await expect(page.locator('#aside-drawer')).not.toHaveClass(/visible/);
+    await expect.poll(() => deletes.length).toBe(1);
   } finally {
     await ctx.close();
     mock.server.close();

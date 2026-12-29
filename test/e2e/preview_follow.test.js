@@ -173,3 +173,43 @@ test('a previewed file follows the session: a write refreshes it, a growing log 
     mock.server.close();
   }
 });
+
+test('a slower answer for a file left behind does not paint over the one opened after it', async ({ page }) => {
+  const mock = await startMockServer({ ws: true, outputs: [file('slow.go'), file('broken.go'), file('fast.go')] });
+  const held = {};
+  await page.route('**/api/projects/file?*', async (route) => {
+    const p = new URL(route.request().url()).searchParams.get('path');
+    if (p !== 'fast.go') await new Promise((r) => { held[p] = r; });
+    if (p === 'broken.go') return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' });
+    const content = 'content of ' + p;
+    return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ content, size: content.length, mime: 'text/plain' }) });
+  });
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await page.click(`.session-card[data-key="${A}"]`);
+    await page.click('.main-header .btn-workbench');
+    const body = page.locator('#fv-body');
+    const open = async (name) => {
+      await page.locator('#fv-drawer .wb-tab[data-wb-tab="outputs"]').click();
+      await page.locator('#wb-outputs .files-row', { hasText: name }).click();
+      await expect(page.locator('#fv-title')).toHaveText(name);
+    };
+    const answer = async (name) => {
+      const done = page.waitForResponse((r) => r.url().includes('path=' + name));
+      held[name]();
+      await done;
+      await page.waitForTimeout(200);
+    };
+    for (const name of ['slow.go', 'broken.go']) {
+      await open(name);
+      await expect.poll(() => !!held[name]).toBe(true);
+      await open('fast.go');
+      await expect(body).toContainText('content of fast.go');
+      await answer(name);
+      await expect(page.locator('#fv-title')).toHaveText('fast.go');
+      await expect(body, name).toContainText('content of fast.go');
+    }
+  } finally {
+    mock.server.close();
+  }
+});

@@ -152,6 +152,7 @@ function loadFiles(dir) {
     crumbs.innerHTML = crumbsHtml('会话 · ' + st.files.label, st.files.dir);
     box.innerHTML = fileRowsHtml(res, st.files.dir);
   }).catch((e) => {
+    if (st.files.root !== root || st.files.node !== s.node || st.files.dir !== (dir || '')) return;
     crumbs.innerHTML = crumbsHtml('会话 · ' + st.files.label, st.files.dir);
     box.innerHTML = '<div class="files-empty">' + (e.status === 501 ? REMOTE_FILES_UNSUPPORTED : '加载失败：' + esc(e.message)) + '</div>';
   });
