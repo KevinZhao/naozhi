@@ -83,16 +83,18 @@ func (h *Handlers) HandleList(w http.ResponseWriter, r *http.Request) {
 		if !entry.NextRun.IsZero() {
 			v.NextRun = entry.NextRun.UnixMilli()
 		}
+		cur, isRunning := h.deps.Scheduler.CurrentRun(j.ID)
 		// missed-schedule 只对非 paused 的 job 判定（暂停的错过是预期行为）；
-		// 走 missedScheduleVerdict 让 Parse 结果在轮询间被缓存 (#857)。
-		if !j.Paused {
+		// 正在跑的也不判：LastRunAt 到跑完才写。走 missedScheduleVerdict 让
+		// Parse 结果在轮询间被缓存 (#857)。
+		if !j.Paused && !isRunning {
 			if missed, prevAt := h.missedScheduleVerdict(&j, now, startedAt); missed {
 				v.Missed = true
 				v.MissedSince = prevAt.UnixMilli()
 			}
 		}
 		// CurrentRun 只在 job 正在执行时返回；空 stats 也省略以减少线上 noise。
-		if cur, ok := h.deps.Scheduler.CurrentRun(j.ID); ok {
+		if isRunning {
 			v.CurrentRun = &cronCurrentRunView{
 				RunID:     cur.RunID,
 				StartedAt: cur.StartedAt.UnixMilli(),

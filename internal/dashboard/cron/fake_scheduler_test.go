@@ -26,6 +26,7 @@ type fakeScheduler struct {
 	pauseErr  error
 	startedAt time.Time
 	loc       *time.Location
+	running   map[string]bool
 }
 
 var _ SchedulerView = (*fakeScheduler)(nil)
@@ -52,8 +53,8 @@ func (f *fakeScheduler) Run(string, string) (*cronpkg.CronRun, error) {
 }
 func (f *fakeScheduler) ListRuns(string, int, time.Time) []cronpkg.CronRunSummary { return nil }
 func (f *fakeScheduler) RecentRuns(string, int) []cronpkg.CronRunSummary          { return nil }
-func (f *fakeScheduler) CurrentRun(string) (cronpkg.RunInflightView, bool) {
-	return cronpkg.RunInflightView{}, false
+func (f *fakeScheduler) CurrentRun(id string) (cronpkg.RunInflightView, bool) {
+	return cronpkg.RunInflightView{}, f.running[id]
 }
 func (f *fakeScheduler) Location() *time.Location {
 	if f.loc == nil {
@@ -102,6 +103,39 @@ func TestHandleList_DrivenByFakeScheduler(t *testing.T) {
 	}
 	if !resp.Jobs[1].Paused {
 		t.Errorf("job[1] paused flag not propagated from the view: %+v", resp.Jobs[1])
+	}
+}
+
+// A job that is running is not listed as missed: LastRunAt moves only when the
+// run ends.
+func TestHandleList_RunningJobIsNotMissed(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	run, idle := strings.Repeat("a", 16), strings.Repeat("b", 16)
+	job := func(id string) cronpkg.JobWithNextRun {
+		return cronpkg.JobWithNextRun{Job: cronpkg.Job{ID: id, Schedule: "@every 1h", CreatedAt: now.Add(-24 * time.Hour), LastRunAt: now.Add(-5 * time.Hour)}}
+	}
+	h := New(Deps{Scheduler: &fakeScheduler{
+		startedAt: now.Add(-24 * time.Hour),
+		jobs:      []cronpkg.JobWithNextRun{job(run), job(idle)},
+		running:   map[string]bool{run: true},
+	}})
+	w := httptest.NewRecorder()
+	h.HandleList(w, httptest.NewRequest(http.MethodGet, "/api/cron", nil))
+	var resp struct {
+		Jobs []struct {
+			ID         string          `json:"id"`
+			Missed     bool            `json:"missed"`
+			CurrentRun json.RawMessage `json:"current_run"`
+		} `json:"jobs"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || len(resp.Jobs) != 2 {
+		t.Fatalf("decode: %v\n%s", err, w.Body)
+	}
+	for _, j := range resp.Jobs {
+		if want := j.ID == idle; j.Missed != want || (j.CurrentRun == nil) != want {
+			t.Errorf("job %s: missed = %v, current_run = %s; want missed = %v", j.ID[:1], j.Missed, j.CurrentRun, want)
+		}
 	}
 }
 

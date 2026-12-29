@@ -167,6 +167,11 @@ type Job struct {
 	// cachedSched is the parsed robfigcron.Schedule populated by registerJob
 	// alongside cachedPeriod (#477). nil = not yet registered.
 	cachedSched robfigcron.Schedule // runtime only, not persisted
+
+	// scheduleSince is when the current schedule took effect: the last resume
+	// or schedule edit. HasMissedSchedule owes no tick before it. A restart may
+	// drop it, since the startup suppression outlasts what it covers.
+	scheduleSince time.Time // runtime only, not persisted
 }
 
 // The Job.PausedReason values the scheduler stamps when it pauses a job
@@ -563,11 +568,21 @@ func previousTickBeforeFromSched(sched robfigcron.Schedule, period time.Duration
 //  1. schedule 无法解析 / period<=0 → 不算 missed（保守）。
 //  2. now - startedAt < missedScheduleSuppressFactor × period：刚启动抑制窗口；
 //     测试可传 time.Time{} 绕过。
-//  3. 从未跑过：now - CreatedAt > period × 1.5 则判 missed（paused 除外）。
-//  4. 跑过：prevExpectedAt - LastRunAt > period × 1.5 则判 missed（裕量应对
-//     jitter + 轻微延迟）。
+//  3. 上次因预算用尽被拦 → 不算 missed。
+//  4. 从 base 起算：跑过用 LastRunAt，从未跑过用 CreatedAt，恢复或改时间表
+//     更晚则用那一刻。base 之后的第一个刻度 due 必须真的被跳过：period 是
+//     now 附近的间隔，工作日、白天这类时间表的周末和夜间空档比它长得多。
+//  5. 从未跑过：now - base > period × 1.5 且 due 已过半个周期则判 missed
+//     （paused 除外）。
+//  6. 跑过：prevExpectedAt - base > period × 1.5 且 due 早于 prevExpectedAt
+//     则判 missed（裕量应对 jitter + 轻微延迟）。
 func HasMissedSchedule(j *Job, now, startedAt time.Time) (bool, time.Time) {
 	if j == nil {
+		return false, time.Time{}
+	}
+	// Later refusals on the same day are not persisted, so LastRunAt stays at
+	// the first one while the job is held back on purpose.
+	if j.LastErrorClass == ErrClassBudgetExceeded {
 		return false, time.Time{}
 	}
 	sched, err := cronParser.Parse(j.Schedule)
@@ -585,6 +600,16 @@ func HasMissedSchedule(j *Job, now, startedAt time.Time) (bool, time.Time) {
 	if prev.IsZero() {
 		return false, time.Time{}
 	}
+	base := j.LastRunAt
+	if base.IsZero() {
+		base = j.CreatedAt
+	}
+	if j.scheduleSince.After(base) {
+		base = j.scheduleSince
+	}
+	const slackNum, slackDen = missedScheduleSlackNum, missedScheduleSlackDen
+	// In now's zone, as prev is.
+	due := sched.Next(base.In(now.Location()))
 	if j.LastRunAt.IsZero() {
 		// A paused never-run job has had no fair chance to fire; the startedAt
 		// suppression only covers process startup, not a job created paused and
@@ -595,12 +620,12 @@ func HasMissedSchedule(j *Job, now, startedAt time.Time) (bool, time.Time) {
 		// Never-run jobs use the same slack factor as the already-run branch:
 		// a bare `> period` threshold flagged a healthy job whose first tick landed
 		// inside its jitter window as missed.
-		if !j.CreatedAt.IsZero() && now.Sub(j.CreatedAt) > period*missedScheduleSlackNum/missedScheduleSlackDen {
+		if !base.IsZero() && now.Sub(base) > period*slackNum/slackDen && now.Sub(due) > period*(slackNum-slackDen)/slackDen {
 			return true, prev
 		}
 		return false, time.Time{}
 	}
-	if prev.Sub(j.LastRunAt) > period*missedScheduleSlackNum/missedScheduleSlackDen {
+	if due.Before(prev) && prev.Sub(base) > period*slackNum/slackDen {
 		return true, prev
 	}
 	return false, time.Time{}
