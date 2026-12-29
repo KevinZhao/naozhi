@@ -233,6 +233,11 @@ type Config struct {
 	// System is the operating-system exit; nil uses the macOS notification
 	// centre on darwin and nothing elsewhere.
 	System func(title, body string) error
+	// Isolated keeps pushes on the instance's own dashboard: no system
+	// notification and no Web Push. A test instance started from a copy of
+	// the real state (its run marker and subscriptions included) would
+	// otherwise tell the user their naozhi crashed.
+	Isolated bool
 	// DiskFree returns the free fraction of the Planner root's volume; nil
 	// uses statfs.
 	DiskFree func() (float64, error)
@@ -304,7 +309,9 @@ func New(cfg Config) *Notifier {
 	if cfg.Clock == nil {
 		cfg.Clock = wake.SystemClock()
 	}
-	if cfg.System == nil {
+	if cfg.Isolated {
+		cfg.System = nil
+	} else if cfg.System == nil {
 		cfg.System = systemExit()
 	}
 	lay := cfg.Layout
@@ -377,8 +384,12 @@ func (n *Notifier) Close() {
 func (n *Notifier) SetBrowser(b Browser) { n.browser.Store(&b) }
 
 // SetWebPush binds the exit to subscribed browsers (webpush.Service.Push),
-// which must not block.
-func (n *Notifier) SetWebPush(push func(webpush.Message)) { n.webPush.Store(&push) }
+// which must not block. An isolated instance leaves it unbound.
+func (n *Notifier) SetWebPush(push func(webpush.Message)) {
+	if !n.cfg.Isolated {
+		n.webPush.Store(&push)
+	}
+}
 
 // HandleDecisions registers fn for decision items whose Decision.Handler is
 // handler.

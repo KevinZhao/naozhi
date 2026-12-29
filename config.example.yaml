@@ -408,11 +408,12 @@ projects:
 
 # An isolated instance — its state root (session.store_path's directory) is
 # not ~/.naozhi in the account's home, e.g. a test instance with a temporary
-# HOME or store_path — runs no scout, pre-meeting brief or scheduled cron run
-# and only notifies of updates, so a copy of the real config neither reads
-# your mail nor replaces the binary it shares. Manual cron runs still go.
+# HOME or store_path — runs no scout, pre-meeting brief or scheduled cron run,
+# only notifies of updates, and sends no system notification or Web Push, so a
+# copy of the real config neither reads your mail, replaces the binary it
+# shares nor notifies you as your own. Manual cron runs still go.
 #isolation:
-#  run_schedules: false   # true runs them as on your own instance
+#  run_schedules: false   # true does all of it as on your own instance
 
 # Meeting recording (macOS, docs/rfc/meeting-notes.md): when an online
 # meeting starts (Teams, Zoom, Webex, a browser...) the dashboard offers
