@@ -3,10 +3,12 @@ package sysession
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os/exec"
 	"path/filepath"
+	"time"
 )
 
 // VisionRunner is an image-capable one-off claude invocation. Unlike Runner
@@ -68,6 +70,7 @@ func (r *runnerImpl) RunVision(ctx context.Context, stdinLine []byte, model stri
 	cmd.Dir = r.cfg.WorkDir
 	cmd.Stdin = bytes.NewReader(stdinLine)
 	cmd.Env = r.env
+	cmd.WaitDelay = time.Second // as Run
 
 	var stderr bytes.Buffer
 	cmd.Stderr = &limitedWriter{w: &stderr, max: runnerStderrCapBytes}
@@ -75,7 +78,7 @@ func (r *runnerImpl) RunVision(ctx context.Context, stdinLine []byte, model stri
 	var stdout bytes.Buffer
 	cmd.Stdout = &limitedWriter{w: &stdout, max: visionStdoutCapBytes}
 
-	if err := cmd.Run(); err != nil {
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}

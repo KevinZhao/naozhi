@@ -515,7 +515,7 @@ func TestManualCommand(t *testing.T) {
 		const plist = "/Users/someone/Library/LaunchAgents/com.naozhi.agent.plist"
 		withRelaunchExec(t, &relaunchExec{printOut: printOut(plist)})
 		got = ManualCommand(ActionRestart, true)
-		if !strings.HasPrefix(got, "launchctl bootout gui/") || !strings.HasSuffix(got, "/com.naozhi.agent; launchctl bootstrap "+launchdDomain()+" "+plist) {
+		if !strings.HasPrefix(got, "launchctl bootout gui/") || !strings.Contains(got, "/com.naozhi.agent; ") || !strings.Contains(got, "launchctl bootstrap "+launchdDomain()+" "+plist+" && break") {
 			t.Errorf("restart on darwin, plist known = %q; want bootout gui/<uid>/<real label>; bootstrap gui/<uid> %s", got, plist)
 		}
 	default:

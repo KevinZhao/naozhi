@@ -82,6 +82,26 @@ func TestDetectVersionCtx_CancelledCtxAbortsPromptly(t *testing.T) {
 	}
 }
 
+// A launcher's child survives the kill with the pipe open; the probe returns
+// all the same.
+func TestDetectVersionCtx_LauncherChildHoldsPipe(t *testing.T) {
+	t.Parallel()
+	bin := filepath.Join(t.TempDir(), "launcher")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nsleep 15 &\nwait\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Long enough for the script to have started its child.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	start := time.Now()
+	if v := detectVersionCtx(ctx, bin); v != "" {
+		t.Errorf("version = %q", v)
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Errorf("returned after %v", d)
+	}
+}
+
 // TestDetectBackendsCtx_CancelledCtxStillReturnsSlice verifies that even
 // when the parent ctx is cancelled, DetectBackendsCtx returns a well-
 // formed slice (one entry per knownBackends) with Available=false for

@@ -188,6 +188,25 @@ func TestRestartLaunchd_HandsTheRelaunchToADetachedHelper(t *testing.T) {
 	}
 }
 
+// fakeLaunchctl writes a launchctl whose first fails bootstraps fail, and
+// returns its path and that of the log of its calls.
+func fakeLaunchctl(t *testing.T, fails int) (fake, logPath string) {
+	t.Helper()
+	dir := t.TempDir()
+	fake, logPath = filepath.Join(dir, "launchctl"), filepath.Join(dir, "calls")
+	script := fmt.Sprintf(`#!/bin/sh
+echo "$*" >> %[1]q
+[ "$1" = bootstrap ] || exit 0
+n=$(cat %[2]q 2>/dev/null || echo 0)
+echo $((n+1)) > %[2]q
+[ "$n" -ge %[3]d ]
+`, logPath, filepath.Join(dir, "n"), fails)
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return fake, logPath
+}
+
 // relaunchScript run for real against a fake launchctl: bootout once, then
 // bootstrap until it takes.
 func TestRelaunchScript_RetriesBootstrapUntilItTakes(t *testing.T) {
@@ -201,20 +220,7 @@ func TestRelaunchScript_RetriesBootstrapUntilItTakes(t *testing.T) {
 		{"never takes", 99, 1, "bootout T\nbootstrap D P\nbootstrap D P\nbootstrap D P\nbootstrap D P\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			logPath := filepath.Join(dir, "calls")
-			countPath := filepath.Join(dir, "n")
-			fake := filepath.Join(dir, "launchctl")
-			script := fmt.Sprintf(`#!/bin/sh
-echo "$*" >> %[1]q
-[ "$1" = bootstrap ] || exit 0
-n=$(cat %[2]q 2>/dev/null || echo 0)
-echo $((n+1)) > %[2]q
-[ "$n" -ge %[3]d ]
-`, logPath, countPath, tc.fails)
-			if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			fake, logPath := fakeLaunchctl(t, tc.fails)
 			cmd := exec.Command("/bin/sh", "-c", relaunchScript, "naozhi-relaunch", fake, "T", "D", "P", "4", "0.01")
 			out, err := cmd.CombinedOutput()
 			if code := cmd.ProcessState.ExitCode(); code != tc.wantExit {
@@ -236,7 +242,8 @@ func TestLaunchdRestartCommand(t *testing.T) {
 	f := &relaunchExec{printOut: printOut(plist)}
 	withRelaunchExec(t, f)
 	target := "gui/501/com.naozhi.agent"
-	want := fmt.Sprintf("launchctl bootout %s; launchctl bootstrap gui/%d %s", target, os.Getuid(), plist)
+	launchdBootstrapInterval = time.Second // withRelaunchExec restores it
+	want := fmt.Sprintf("launchctl bootout %s; for i in $(seq 30); do launchctl bootstrap gui/%d %s && break; sleep 1; done", target, os.Getuid(), plist)
 	if got := LaunchdRestartCommand(target); got != want {
 		t.Errorf("LaunchdRestartCommand = %q, want %q", got, want)
 	}
@@ -246,5 +253,27 @@ func TestLaunchdRestartCommand(t *testing.T) {
 	f.printOut = ""
 	if got := LaunchdRestartCommand(target); got != "launchctl kickstart -k "+target {
 		t.Errorf("LaunchdRestartCommand without a plist = %q, want the kickstart", got)
+	}
+}
+
+// The command as an operator pastes it, alone or after a rollback's `&&`:
+// bootstrap fails while launchd still holds the job, and one failure must not
+// leave the service unloaded.
+func TestLaunchdRestartCommand_RetriesBootstrap(t *testing.T) {
+	const plist = "/p/com.naozhi.agent.plist"
+	withRelaunchExec(t, &relaunchExec{printOut: printOut(plist)})
+	cmd := LaunchdRestartCommand("T")
+	bootstrap := fmt.Sprintf("bootstrap %s %s\n", launchdDomain(), plist)
+	want := "bootout T\n" + strings.Repeat(bootstrap, 3)
+	for _, line := range []string{cmd, "true && " + chainable(cmd)} {
+		fake, logPath := fakeLaunchctl(t, 2)
+		c := exec.Command("/bin/sh", "-c", line)
+		c.Env = append(os.Environ(), "PATH="+filepath.Dir(fake)+":/usr/bin:/bin")
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", line, err, out)
+		}
+		if got, _ := os.ReadFile(logPath); string(got) != want {
+			t.Errorf("%s\nlaunchctl calls:\n%s\nwant:\n%s", line, got, want)
+		}
 	}
 }

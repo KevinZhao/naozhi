@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestNewRunner_BinPathValidation pins R247-SEC-19: an absolute BinPath that
@@ -301,5 +302,43 @@ func TestRunner_Run_CtxCancelReturnsCtxErr(t *testing.T) {
 	}
 	if !errors.Is(runErr, context.Canceled) {
 		t.Errorf("Run with cancelled ctx: got %v, want errors.Is context.Canceled", runErr)
+	}
+}
+
+// A launcher's child survives the kill with the output pipes open: a call past
+// its deadline must return all the same, or a shutdown waits on it.
+func TestRunner_DeadlineDoesNotWaitForLauncherChild(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fake-launcher")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nsleep 15 &\nwait\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := RunnerConfig{BinPath: bin, WorkDir: dir}
+	r, err := NewRunner(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vr, err := NewVisionRunner(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, call := range map[string]func(context.Context) error{
+		"Run":       func(ctx context.Context) error { _, err := r.Run(ctx, "x"); return err },
+		"RunVision": func(ctx context.Context) error { _, err := vr.RunVision(ctx, []byte("{}\n"), ""); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			// Long enough for the script to have started its child.
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			start := time.Now()
+			if err := call(ctx); !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("err = %v, want the deadline", err)
+			}
+			if d := time.Since(start); d > 10*time.Second {
+				t.Errorf("returned after %v", d)
+			}
+		})
 	}
 }

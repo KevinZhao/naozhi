@@ -12,11 +12,6 @@ import "time"
 // retry budget). Keep cronNotifyTimeout aligned with stopBudget so a hung
 // reply cannot outlive Stop()'s systemd TimeoutStopSec window.
 
-// defaultCronSlowThreshold is the wall-clock budget beyond which a successful
-// cron execution logs a "cron execution slow" warning: an
-// order of magnitude above a typical interactive agent turn.
-const defaultCronSlowThreshold = 30 * time.Second
-
 // spawnElapsedWarnRatio is the fraction of jobTimeout the spawn phase
 // (router.GetOrCreate) may consume before the "send budget exceeds job/2"
 // warning + CronSendBudgetDoubledTotal bump. At 0.5 the in-flight wall clock

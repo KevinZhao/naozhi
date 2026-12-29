@@ -325,8 +325,10 @@ func detectVersionCtx(parent context.Context, cliPath string) string {
 	// Anchor CWD to "/" so a relative binary name cannot resolve to a file in
 	// naozhi's working directory.
 	cmd.Dir = "/"
+	// A launcher's child that outlives the kill still holds the pipe.
+	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
-	if err != nil {
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		return ""
 	}
 	return parseVersionOutput(string(out))

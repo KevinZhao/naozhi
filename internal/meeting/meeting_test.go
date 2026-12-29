@@ -127,6 +127,9 @@ func (f *fakeHelper) Record(_ context.Context, dir string, bundles []string, opt
 
 func (f *fakeHelper) Encode(_ context.Context, in, out string) error {
 	if strings.HasSuffix(out, ".wav") {
+		if b, err := os.ReadFile(in); err != nil || string(b) != "aac" {
+			return fmt.Errorf("AudioFileOpenURL failed: %v", err)
+		}
 		writeSegment(f.t, out, 3*SampleRate, 700)
 		return nil
 	}
@@ -902,6 +905,95 @@ func TestRetranscribeInAnotherLanguage(t *testing.T) {
 	// The same to-do keeps its promise; no second one is made.
 	if len(x.promises) != 1 || x.only(t).Todos[0].Promise != "p1" {
 		t.Fatalf("promises = %q todos = %+v", x.promises, x.only(t).Todos)
+	}
+}
+
+// flaky is a helper whose next Encode is taken over by fault, once.
+type flaky struct {
+	*fakeHelper
+	fault func(in, out string) (taken bool, err error)
+}
+
+func (f *flaky) Encode(ctx context.Context, in, out string) error {
+	if f.fault != nil {
+		if taken, err := f.fault(in, out); taken {
+			f.fault = nil
+			return err
+		}
+	}
+	return f.fakeHelper.Encode(ctx, in, out)
+}
+
+// A decode that stopped half way (disk full, request gone), said so or not, leaves nothing the
+// next attempt would take for the recording.
+func TestRetranscribeAfterHalfDecode(t *testing.T) {
+	for name, exit := range map[string]error{"reported": errors.New("exit status 73"), "unreported": nil} {
+		t.Run(name, func(t *testing.T) {
+			h := &flaky{fakeHelper: &fakeHelper{t: t}, fault: func(_, out string) (bool, error) {
+				writeSegment(t, out, SampleRate, 700)
+				return true, exit
+			}}
+			m, id := idle(t, StateDone, h)
+			if _, err := m.store.Update(id, func(mt *Meeting) { mt.Seconds = 3 }); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.Retranscribe(context.Background(), id, "English"); err == nil {
+				t.Fatal("a half decode was accepted")
+			}
+			audio := filepath.Join(m.store.Dir(id), "audio")
+			if left, _ := filepath.Glob(filepath.Join(audio, "*.wav")); len(left) != 0 {
+				t.Fatalf("left behind: %q", left)
+			}
+			if err := m.Retranscribe(context.Background(), id, "English"); err != nil {
+				t.Fatal(err)
+			}
+			for _, track := range []string{"mic", "remote"} {
+				if secs, err := WAVSeconds(filepath.Join(audio, track+".wav")); err != nil || secs != 3 {
+					t.Errorf("%s = %v s, %v; want the whole 3", track, secs, err)
+				}
+			}
+		})
+	}
+}
+
+// A copy that failed, or that the helper wrongly called done (the disk filled up as it closed
+// the file), costs neither the WAVs nor the copy already there.
+func TestCompressKeepsAudioWhenCopyFails(t *testing.T) {
+	broken := func(exit error) func(in, out string) (bool, error) {
+		return func(_, out string) (bool, error) {
+			os.WriteFile(out, []byte("half"), 0o600)
+			return true, exit
+		}
+	}
+	for name, exit := range map[string]error{"reported": errors.New("exit status 73"), "unreported": nil} {
+		t.Run(name, func(t *testing.T) {
+			h := &flaky{fakeHelper: &fakeHelper{t: t}, fault: broken(exit)}
+			m, id := idle(t, StateProcessing, h)
+			audio := filepath.Join(m.store.Dir(id), "audio")
+			for _, track := range []string{"mic", "remote"} {
+				writeSegment(t, filepath.Join(audio, track+".wav"), 3*SampleRate, 700)
+			}
+			mt, _ := m.store.Get(id)
+			m.compressAudio(context.Background(), mt)
+			if b, _ := os.ReadFile(filepath.Join(audio, "mic.m4a")); string(b) != "aac" {
+				t.Errorf("mic.m4a = %q, want the earlier copy", b)
+			}
+			for _, track := range []string{"mic", "remote"} {
+				if _, err := os.Stat(filepath.Join(audio, track+".wav")); err != nil {
+					t.Error(err)
+				}
+			}
+			// With room again both tracks are compressed and nothing else stays.
+			m.compressAudio(context.Background(), mt)
+			var names []string
+			ents, _ := os.ReadDir(audio)
+			for _, e := range ents {
+				names = append(names, e.Name())
+			}
+			if !slices.Equal(names, []string{"mic.m4a", "remote.m4a"}) {
+				t.Errorf("audio = %q", names)
+			}
+		})
 	}
 }
 

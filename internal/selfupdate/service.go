@@ -542,11 +542,14 @@ func launchdPlistPath(target string) string {
 
 // LaunchdRestartCommand is the shell command an operator runs to restart the
 // job target: bootout + bootstrap from the plist launchd names, for the reason
-// relaunchLaunchd gives; `kickstart -k` when the plist is unknown. The two
-// steps are joined by `;` — wrap the command before chaining it after `&&`.
+// relaunchLaunchd gives; `kickstart -k` when the plist is unknown. bootstrap is
+// retried as in relaunchScript: right after bootout launchd usually still holds
+// the job, and a single failed bootstrap leaves the service unloaded. The steps
+// are joined by `;` — wrap the command before chaining it after `&&`.
 func LaunchdRestartCommand(target string) string {
 	if plist := launchdPlistPath(target); plist != "" {
-		return fmt.Sprintf("launchctl bootout %s; launchctl bootstrap %s %s", target, launchdDomain(), plist)
+		return fmt.Sprintf("launchctl bootout %s; for i in $(seq %d); do launchctl bootstrap %s %s && break; sleep %g; done",
+			target, launchdBootstrapAttempts, launchdDomain(), plist, launchdBootstrapInterval.Seconds())
 	}
 	return "launchctl kickstart -k " + target
 }

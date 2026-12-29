@@ -133,7 +133,7 @@ var ErrACPRPC = errors.New("acp rpc error")
 var ErrACPTimeout = errors.New("acp response timeout")
 
 // acpHandshakeTimeout caps how long an ACP RPC waits for its response. Named
-// separately from shimAuthReadDeadline / cronSlowThreshold to avoid cross-tuning.
+// separately from shimAuthReadDeadline to avoid cross-tuning.
 const acpHandshakeTimeout = 30 * time.Second
 
 // ACPProtocol implements Protocol for the Agent Client Protocol (JSON-RPC 2.0).

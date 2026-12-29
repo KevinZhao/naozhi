@@ -3,6 +3,7 @@ package sysession
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/naozhi/naozhi/internal/envpolicy"
 	"github.com/naozhi/naozhi/internal/osutil"
@@ -227,6 +229,8 @@ func (r *runnerImpl) Run(ctx context.Context, prompt string) (string, error) {
 	cmd.Dir = r.cfg.WorkDir
 	cmd.Stdin = strings.NewReader(prompt)
 	cmd.Env = r.env
+	// A launcher's child that outlives the kill still holds the pipes.
+	cmd.WaitDelay = time.Second
 
 	// stderr is only surfaced in the error wrap, never on success.
 	var stderr strings.Builder
@@ -237,7 +241,8 @@ func (r *runnerImpl) Run(ctx context.Context, prompt string) (string, error) {
 	cmd.Stdout = &limitedWriter{w: &stdout, max: runnerStdoutCapBytes}
 
 	err := cmd.Run()
-	if err != nil {
+	// ErrWaitDelay: the CLI itself exited cleanly, its output is complete.
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		// On ctx cancel cmd.Run returns *exec.ExitError (killed by signal),
 		// not the ctx error, so check ctx.Err() directly.
 		if ctxErr := ctx.Err(); ctxErr != nil {
