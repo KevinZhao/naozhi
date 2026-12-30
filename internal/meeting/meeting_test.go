@@ -704,6 +704,56 @@ func TestAudioRetention(t *testing.T) {
 	}
 }
 
+// A meeting queued behind another keeps its audio, whoever asks: its transcript is gone until it
+// is recognised again.
+func TestQueuedMeetingKeepsItsAudio(t *testing.T) {
+	m, id := idle(t, StateDone, &fakeHelper{t: t})
+	audio := filepath.Join(m.store.Dir(id), "audio", "mic.m4a")
+	if _, err := m.store.Update(id, func(mt *Meeting) { mt.AudioExpires = time.Now().Add(-time.Hour) }); err != nil {
+		t.Fatal(err)
+	}
+	m.processing = "another"
+	if err := m.Retranscribe(context.Background(), id, "English"); err != nil {
+		t.Fatal(err)
+	}
+	kept := func(what string) {
+		t.Helper()
+		if mt, _ := m.store.Get(id); mt.AudioDeleted {
+			t.Errorf("%s: marked deleted", what)
+		}
+		if _, err := os.Stat(audio); err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if err := m.DeleteAudio(id); err == nil {
+		t.Error("deleting a queued meeting's audio was accepted")
+	}
+	kept("delete")
+	m.sweepAudio()
+	kept("sweep")
+
+	if _, err := m.store.Update(id, func(mt *Meeting) { mt.State = StateRecording }); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DeleteAudio(id); err == nil {
+		t.Error("deleting a recording's audio was accepted")
+	}
+	kept("recording")
+
+	if _, err := m.store.Update(id, func(mt *Meeting) { mt.State = StateDone }); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DeleteAudio(id); err != nil {
+		t.Fatalf("delete once processed: %v", err)
+	}
+	if mt, _ := m.store.Get(id); !mt.AudioDeleted {
+		t.Error("not marked deleted once processed")
+	}
+	if _, err := os.Stat(audio); !os.IsNotExist(err) {
+		t.Errorf("audio once processed: %v", err)
+	}
+}
+
 func TestSummaryFailureThenRetry(t *testing.T) {
 	var fail = true
 	var mu sync.Mutex

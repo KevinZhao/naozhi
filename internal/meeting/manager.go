@@ -1118,6 +1118,9 @@ func (m *Manager) sweepOrphans() {
 func (m *Manager) sweepAudio() {
 	now := m.cfg.Now()
 	for _, mt := range m.store.List() {
+		if mt.State == StateRecording || mt.State == StateProcessing {
+			continue
+		}
 		if mt.KeepAudio || mt.AudioDeleted || mt.AudioExpires.IsZero() || now.Before(mt.AudioExpires) {
 			continue
 		}
@@ -1138,10 +1141,22 @@ func (m *Manager) DeleteAudio(id string) error {
 	if busy {
 		return errors.New("会议正在录音或处理中")
 	}
-	if err := os.RemoveAll(filepath.Join(m.store.Dir(id), "audio")); err != nil {
-		return err
+	// A meeting waiting in the queue is not m.processing yet, only stored as StateProcessing, and
+	// may have no transcript but the one its audio is to give. Removed under the store's lock, so
+	// that Retranscribe or Retry cannot queue it in between.
+	var refused error
+	_, err := m.store.Update(id, func(mt *Meeting) {
+		if mt.State == StateRecording || mt.State == StateProcessing {
+			refused = errors.New("会议正在录音或处理中")
+			return
+		}
+		if refused = os.RemoveAll(filepath.Join(m.store.Dir(id), "audio")); refused == nil {
+			mt.AudioDeleted = true
+		}
+	})
+	if refused != nil {
+		return refused
 	}
-	_, err := m.store.Update(id, func(mt *Meeting) { mt.AudioDeleted = true })
 	if err == nil {
 		m.journal(map[string]any{"meeting": id, "step": "audio_deleted", "summary": "删除了会议音频"})
 	}

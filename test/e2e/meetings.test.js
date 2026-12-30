@@ -176,6 +176,27 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['mob
   });
 }
 
+// While a meeting is being processed its audio may be all there is of it.
+test('a meeting being processed offers no way to delete its audio', async ({ page }) => {
+  const fx = meetingsFixture({ microphone: 'authorized', audio_capture: 'authorized' });
+  const mock = await startMockServer({ meetings: fx });
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await page.waitForFunction(() => !!document.getElementById('rec-pill'));
+    const panel = page.locator('#mtg-panel');
+    for (const [state, count] of [['recording', 0], ['processing', 0], ['done', 1], ['failed', 1]]) {
+      fx.meetings[0].state = fx.details[ID].meeting.state = state;
+      await page.evaluate(async () => { const m = await import('/static/meetings.js'); m.openMeetings(); });
+      await panel.locator('.mtg-row').click();
+      await expect(panel.locator('[data-keep]')).toHaveCount(1);
+      await expect(panel.locator('[data-delaudio]'), state).toHaveCount(count);
+      await panel.locator('#mtg-close').click();
+    }
+  } finally {
+    await new Promise((r) => mock.server.close(r));
+  }
+});
+
 // silentWav is half a minute of silence (8 kHz, 8 bit).
 function silentWav() {
   const n = 8000 * 30;
