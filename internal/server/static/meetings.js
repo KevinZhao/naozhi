@@ -20,6 +20,8 @@ const mt = {
   timer: 0,
   meetings: [],
   offered: '', // the detected meeting (its since) whose offer opened by itself
+  viewSeq: 0, // the latest list or meeting asked for: an answer to an earlier one is not painted
+  openId: '', // the meeting the panel is on; '' for the list
 };
 
 const STAGES = { transcribing: '转写中', diarizing: '区分说话人', summarizing: '写纪要' };
@@ -250,20 +252,25 @@ function openPanel(id) {
   if (id) return openMeeting(id);
   $('mtg-back').hidden = true;
   $('mtg-h').textContent = '会议纪要';
+  mt.openId = '';
   refreshList();
 }
 
 async function refreshList() {
   const back = $('mtg-back');
+  // Before a number is taken: a background refresh must not drop the meeting being loaded.
   if (!back || !back.hidden) return;
+  const seq = ++mt.viewSeq;
   const body = $('mtg-body');
   try {
     const res = await fetchJSON(API.meetings);
     mt.meetings = res.meetings || [];
   } catch (e) {
+    if (seq !== mt.viewSeq) return;
     body.innerHTML = '<div class="files-empty">加载失败：' + esc(e.message) + '</div>';
     return;
   }
+  if (seq !== mt.viewSeq) return;
   const head = ready(mt.status) && !mt.status.recording ?
     '<div class="mtg-actions"><button type="button" data-manual="1">● 手动录音</button><span class="mtg-keep">录麦克风和正在放声音的会议软件，点「停止」才结束</span></div>' : '';
   body.innerHTML = head + (mt.meetings.length ? mt.meetings.map(rowHtml).join('') :
@@ -294,6 +301,8 @@ function rowHtml(m) {
 async function openMeeting(id) {
   const body = $('mtg-body');
   if (!body) return; // closed while the change it follows was out
+  const seq = ++mt.viewSeq;
+  mt.openId = id;
   $('mtg-back').hidden = false;
   const h = $('mtg-h');
   body.innerHTML = '<div class="files-empty">加载中…</div>';
@@ -301,9 +310,11 @@ async function openMeeting(id) {
   try {
     d = await fetchJSON(meetingPath(id));
   } catch (e) {
+    if (seq !== mt.viewSeq) return;
     body.innerHTML = '<div class="files-empty">加载失败：' + esc(e.message) + '</div>';
     return;
   }
+  if (seq !== mt.viewSeq) return;
   const m = d.meeting;
   h.textContent = m.title;
   const audio = d.audio || [];
@@ -345,6 +356,12 @@ async function openMeeting(id) {
   body.innerHTML = html;
 }
 
+// reloadMeeting shows what a change did to a meeting, unless the user has gone elsewhere
+// while the request was out.
+function reloadMeeting(id) {
+  if (mt.openId === id) return openMeeting(id);
+}
+
 async function onBodyClick(e) {
   const t = e.target.closest('button');
   if (!t) return;
@@ -361,21 +378,21 @@ async function onBodyClick(e) {
   try {
     if (t.dataset.keep) {
       await fetchJSON(meetingPath(t.dataset.id, '/keep'), { method: 'POST', body: JSON.stringify({ keep: t.dataset.keep === '1' }) });
-      return openMeeting(t.dataset.id);
+      return reloadMeeting(t.dataset.id);
     }
     if (t.dataset.delaudio) {
       if (!confirm('删除这场会议的音频？文字稿和纪要会保留。')) return;
       await fetchJSON(meetingPath(t.dataset.delaudio, '/audio'), { method: 'DELETE' });
-      return openMeeting(t.dataset.delaudio);
+      return reloadMeeting(t.dataset.delaudio);
     }
     if (t.dataset.relang) {
       await fetchJSON(meetingPath(t.dataset.id, '/retranscribe'), { method: 'POST', body: JSON.stringify({ language: t.dataset.relang }) });
       showToast('正在重新识别，好了会推送', 'info');
-      return openMeeting(t.dataset.id);
+      return reloadMeeting(t.dataset.id);
     }
     if (t.dataset.retry) {
       await fetchJSON(meetingPath(t.dataset.retry, '/retry'), { method: 'POST' });
-      return openMeeting(t.dataset.retry);
+      return reloadMeeting(t.dataset.retry);
     }
   } catch (err) {
     showToast(err.message);
