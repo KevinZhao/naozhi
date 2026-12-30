@@ -260,3 +260,155 @@ test('the panel closed gives the keyboard back to the page and stops the audio',
     await new Promise((r) => mock.server.close(r));
   }
 });
+
+// An answer that comes after the user has gone elsewhere in the panel is not painted over what
+// they went to. hold(match) keeps the matching requests' answers back until its release().
+test.describe('late answers in the meetings panel', () => {
+  const B = '2026-11-10-b2c3d4';
+
+  async function setup(page) {
+    const fx = meetingsFixture({ microphone: 'authorized', audio_capture: 'authorized' });
+    const b = { ...fx.meetings[0], id: B, title: '客户 B 评审', state: 'failed' };
+    fx.meetings.push(b);
+    fx.details[B] = { ...fx.details[ID], meeting: { ...fx.details[ID].meeting, ...b } };
+    const mock = await startMockServer({ ws: true, meetings: fx });
+    await page.goto(mock.url + '/dashboard');
+    await waitForWs(page);
+    await page.evaluate(async () => { const m = await import('/static/meetings.js'); m.openMeetings(); });
+    const panel = page.locator('#mtg-panel');
+    await expect(panel.locator('.mtg-row')).toHaveCount(2);
+    return { mock, panel, row: (id) => panel.locator(`[data-open="${id}"]`), title: panel.locator('#mtg-h') };
+  }
+
+  // The page first: its WebSocket holds the server open.
+  async function stop(page, mock) {
+    await page.close();
+    await new Promise((r) => mock.server.close(r));
+  }
+
+  async function hold(page, path, status) {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const held = { seen: 0, done: 0 };
+    await page.route((url) => url.pathname === path, async (route) => {
+      held.seen++;
+      await gate;
+      if (status) await route.fulfill({ status, contentType: 'application/json', body: '{"error":"late"}' });
+      else await route.continue();
+    });
+    page.on('requestfinished', (req) => { if (new URL(req.url()).pathname === path) held.done++; });
+    // Answered, and the page has had its turn to act on it.
+    held.release = async () => {
+      release();
+      await expect.poll(() => held.done).toBe(held.seen);
+      await page.waitForTimeout(150);
+    };
+    return held;
+  }
+
+  for (const [what, status] of [['answer', 0], ['error', 500]]) {
+    test(`a meeting's late ${what} does not replace the list gone back to`, async ({ page }) => {
+      const { mock, panel, row, title } = await setup(page);
+      try {
+        const a = await hold(page, `/api/meetings/${ID}`, status);
+        await row(ID).click();
+        await expect.poll(() => a.seen).toBe(1);
+        await panel.locator('#mtg-back').click();
+        await expect(row(B)).toBeVisible();
+        await a.release();
+        await expect(title).toHaveText('会议纪要');
+        await expect(panel.locator('.mtg-row')).toHaveCount(2);
+      } finally {
+        await stop(page, mock);
+      }
+    });
+
+    test(`a meeting's late ${what} does not replace the one opened after it`, async ({ page }) => {
+      const { mock, panel, row, title } = await setup(page);
+      try {
+        const a = await hold(page, `/api/meetings/${ID}`, status);
+        await row(ID).click();
+        await expect.poll(() => a.seen).toBe(1);
+        await panel.locator('#mtg-back').click();
+        await row(B).click();
+        await expect(title).toHaveText('客户 B 评审');
+        await a.release();
+        await expect(title).toHaveText('客户 B 评审');
+        await expect(panel.locator('[data-retry]')).toHaveAttribute('data-retry', B);
+      } finally {
+        await stop(page, mock);
+      }
+    });
+
+    test(`the list's late ${what} does not replace the meeting opened after it`, async ({ page }) => {
+      const { mock, panel, row, title } = await setup(page);
+      try {
+        const list = await hold(page, '/api/meetings', status);
+        // A meeting_state frame refreshes the list on show.
+        const frame = { type: 'meeting_state', state: { available: true, auth: { microphone: 'authorized', audio_capture: 'authorized' } } };
+        const conn = mock.wsConnections[mock.wsConnections.length - 1];
+        conn.send(frame);
+        await expect.poll(() => list.seen).toBe(1);
+        await row(ID).click();
+        await expect(title).toHaveText('客户 A 周会');
+        await list.release();
+        await expect(panel.locator('.mtg-summary')).toContainText('上线定在下周');
+        await expect(panel.locator('.mtg-row')).toHaveCount(0);
+      } finally {
+        await stop(page, mock);
+      }
+    });
+  }
+
+  test('a meeting_state frame does not drop the meeting being loaded', async ({ page }) => {
+    const { mock, row, title } = await setup(page);
+    try {
+      const a = await hold(page, `/api/meetings/${ID}`);
+      await row(ID).click();
+      await expect.poll(() => a.seen).toBe(1);
+      const conn = mock.wsConnections[mock.wsConnections.length - 1];
+      conn.send({ type: 'meeting_state', state: { available: true, auth: { microphone: 'authorized', audio_capture: 'denied' } } });
+      await expect(page.locator('#rec-pill')).toBeHidden(); // the frame was taken in
+      await a.release();
+      await expect(title).toHaveText('客户 A 周会');
+    } finally {
+      await stop(page, mock);
+    }
+  });
+
+  for (const [name, button, rest] of [
+    ['重新识别', '[data-relang="Chinese"]', '/retranscribe'],
+    ['重试', '[data-retry]', '/retry'],
+  ]) {
+    test(`${name} answered after leaving the meeting does not bring it back`, async ({ page }) => {
+      const { mock, panel, row, title } = await setup(page);
+      try {
+        const op = await hold(page, `/api/meetings/${B}${rest}`);
+        await row(B).click();
+        await panel.locator(button).click();
+        await expect.poll(() => op.seen).toBe(1);
+        await panel.locator('#mtg-back').click();
+        await expect(row(ID)).toBeVisible();
+        await op.release();
+        await expect(title).toHaveText('会议纪要');
+        await expect(panel.locator('.mtg-row')).toHaveCount(2);
+      } finally {
+        await stop(page, mock);
+      }
+    });
+
+    test(`${name} answered on the same meeting loads it again`, async ({ page }) => {
+      const { mock, panel, row, title } = await setup(page);
+      try {
+        await row(B).click();
+        await expect(title).toHaveText('客户 B 评审');
+        const again = page.waitForRequest((r) => r.method() === 'GET' && r.url().endsWith(`/api/meetings/${B}`));
+        await panel.locator(button).click();
+        await again;
+        await expect(title).toHaveText('客户 B 评审');
+      } finally {
+        await stop(page, mock);
+      }
+    });
+  }
+});
