@@ -312,7 +312,7 @@ async function openMeeting(id) {
     const exp = m.audio_expires ? new Date(m.audio_expires).toLocaleDateString('zh-CN') : '';
     actions += '<span class="mtg-keep">' + (m.keep_audio ? '音频永久保留' : (exp ? '音频保留到 ' + esc(exp) : '音频')) + '</span>' +
       '<button type="button" data-keep="' + (m.keep_audio ? '0' : '1') + '" data-id="' + esc(m.id) + '">' + (m.keep_audio ? '改为 30 天' : '永久保留') + '</button>' +
-      '<button type="button" data-delaudio="' + esc(m.id) + '">现在删除音频</button>';
+      (m.state === 'done' || m.state === 'failed' ? '<button type="button" data-delaudio="' + esc(m.id) + '">现在删除音频</button>' : '');
   } else if (m.audio_deleted) {
     actions += '<span class="mtg-keep">音频已删除</span>';
   }
