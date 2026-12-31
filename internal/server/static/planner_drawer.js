@@ -16,7 +16,7 @@
 // conversation back. The drawer and the workbench never show together:
 // opening one puts the other away.
 import { sessionList, ui } from './state.js';
-import { nzBus, registerActions, typingOutside } from './nz_util.js';
+import { isComposingKey, nzBus, registerActions, typingOutside } from './nz_util.js';
 import { sid } from './session_ident.js';
 import { attachPlannerConversation, detachPlannerConversation, showThingOnPage } from './planner_view.js';
 import { openPlannerSession } from './planner_chat.js';
@@ -109,7 +109,7 @@ document.addEventListener('keydown', (e) => {
     if (!e.repeat) togglePlannerDrawer();
     return;
   }
-  if (e.key !== 'Escape' || !isOpen()) return;
+  if (e.key !== 'Escape' || !isOpen() || isComposingKey(e)) return;
   if (document.querySelector('.modal-overlay, .cmd-palette-overlay, .lightbox-overlay.active')) return;
   if (typingOutside(e, $('planner-drawer'))) return;
   e.preventDefault();

@@ -88,7 +88,7 @@ function wireTuningPopover(pop, anchor) {
   // (workbench, Planner drawer, a sub-agent drill-in): the popover sits above
   // them, so one Esc closes it and nothing else.
   tuningPopoverKeyHandler = (e) => {
-    if (e.key !== 'Escape' || e.isComposing) return;
+    if (e.key !== 'Escape' || isComposingKey(e)) return;
     e.preventDefault();
     e.stopPropagation();
     dismissTuningPopover();

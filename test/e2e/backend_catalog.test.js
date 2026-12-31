@@ -9,6 +9,8 @@
 //     catalog, preselects the project's saved values, shows a profile whose
 //     secret is missing as a disabled option, and labels the effective-link
 //     preview with the profile's display name.
+//   - Project settings saved without a picker (its list failed to load) keeps
+//     the project's access profile and backend.
 //   - The create-profile form's Isengard / AWS profile template posts the
 //     profile name and region, and no token.
 //   - One configured profile still draws the access-profile picker (the
@@ -103,6 +105,23 @@ test('project settings draws its pickers from the catalog and preselects the sav
   await expect(profile.locator('option[value="broken"]')).toBeDisabled();
   await expect(profile.locator('option[value="broken"]')).toHaveText('Broken ⚠ 凭证缺失');
   await expect(page.locator('#ps-preview')).toHaveText('生效链路：Team Bedrock → opus');
+});
+
+test('project settings saved while the catalogs are down keeps the access profile and the backend', async ({ page }) => {
+  await page.route(url => url.pathname === '/api/cli/backends', route => route.fulfill({ status: 500, body: '' }));
+  await page.route(url => url.pathname === '/api/access-profiles', route => route.fulfill({ status: 500, body: '' }));
+  let put = null;
+  await page.route(url => url.pathname === '/api/projects/config', route => {
+    if (route.request().method() === 'PUT') put = route.request().postDataJSON();
+    return route.fulfill(json({ access_profile: 'team', backend: 'kiro', git_sync: true }));
+  });
+  await page.goto(`${mock.url}/dashboard`);
+  await page.locator('[data-action="project-settings"][data-name="myproject"]').click();
+  await expect(page.locator('#ps-display-name')).toBeVisible();
+  await expect(page.locator('#ps-access-profile, #ps-backend')).toHaveCount(0);
+  await page.locator('#ps-display-name').fill('New');
+  await page.locator('.modal-overlay button.primary').click();
+  await expect.poll(() => put).toMatchObject({ display_name: 'New', access_profile: 'team', backend: 'kiro', git_sync: true });
 });
 
 test('the Isengard / AWS profile template posts the profile name and region, never a token', async ({ page }) => {
