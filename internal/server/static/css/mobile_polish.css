@@ -143,7 +143,7 @@
 .aside-drawer .ad-quote-chip .ad-arrow{color:var(--nz-text-faint);flex-shrink:0}
 .aside-drawer .ad-quote-chip .ad-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;font-style:italic}
 .aside-drawer .ad-quote-chip.expanded .ad-preview{white-space:pre-wrap;font-style:normal}
-.aside-drawer .ad-quote-chip .ad-trunc{color:var(--nz-red);font-size:var(--nz-fs-2xs);margin-left:4px;flex-shrink:0}
+.aside-drawer .ad-quote-chip .ad-trunc{color:var(--nz-err);font-size:var(--nz-fs-2xs);margin-left:4px;flex-shrink:0}
 .aside-drawer .ad-quote-chip .ad-ctx{color:var(--nz-text-faint);font-size:var(--nz-fs-2xs);margin-left:4px;flex-shrink:0}
 /* Messages area mirrors .events (padding:16px 0, thin scrollbar). */
 .aside-drawer .ad-messages{flex:1;overflow-y:auto;overflow-x:hidden;padding:16px 0;scrollbar-width:thin;scrollbar-color:var(--nz-border) transparent;min-width:0;background:var(--nz-bg-0)}
@@ -216,22 +216,22 @@
    high contrast borders) so the card reads as an actionable block without
    overwhelming the conversation. */
 .event.ask_question .ask-card{border:1px solid var(--nz-border);border-radius:var(--nz-radius-md);padding:12px 14px;background:var(--nz-bg-1)}
-.event.ask_question .ask-title{font-size:var(--nz-fs-xs);color:var(--nz-text-faint);text-transform:uppercase;letter-spacing:.6px;margin-bottom:8px}
+.event.ask_question .ask-title{font-size:var(--nz-fs-xs);color:var(--nz-text-mute);text-transform:uppercase;letter-spacing:.6px;margin-bottom:8px}
 .ask-q-group + .ask-q-group{margin-top:14px;padding-top:12px;border-top:1px solid var(--nz-bg-2)}
-.ask-q-header{font-size:var(--nz-fs-sm);color:var(--nz-text-faint);margin-bottom:2px}
+.ask-q-header{font-size:var(--nz-fs-sm);color:var(--nz-text-mute);margin-bottom:2px}
 .ask-q-text{font-size:var(--nz-fs-base);line-height:1.5;color:var(--nz-text);margin-bottom:6px}
-.ask-q-hint{font-size:var(--nz-fs-xs);color:var(--nz-text-faint);margin-bottom:8px;font-style:italic}
+.ask-q-hint{font-size:var(--nz-fs-xs);color:var(--nz-text-mute);margin-bottom:8px;font-style:italic}
 .ask-opts{display:flex;flex-direction:column;gap:6px}
 .ask-opt{text-align:left;display:flex;flex-direction:column;gap:2px;background:var(--nz-bg-0);border:1px solid var(--nz-border);border-radius:var(--nz-radius-ms);padding:8px 10px;cursor:pointer;color:var(--nz-text);font:inherit;transition:border-color .15s,background .15s,color .15s;width:100%;box-sizing:border-box;min-width:0;white-space:normal;word-break:break-word;overflow-wrap:anywhere}
 .ask-opt:hover:not([disabled]){border-color:var(--nz-accent);background:var(--nz-bg-2)}
 .ask-opt.selected{border-color:var(--nz-accent);background:var(--nz-bg-2);color:var(--nz-accent)}
 .ask-opt[disabled]{opacity:.55;cursor:not-allowed}
 .ask-opt-label{font-size:var(--nz-fs-base);font-weight:500;word-break:break-word;overflow-wrap:anywhere}
-.ask-opt-desc{font-size:var(--nz-fs-sm);color:var(--nz-text-faint);line-height:1.45;word-break:break-word;overflow-wrap:anywhere}
+.ask-opt-desc{font-size:var(--nz-fs-sm);color:var(--nz-text-mute);line-height:1.45;word-break:break-word;overflow-wrap:anywhere}
 .ask-submit-row{margin-top:14px;padding-top:12px;border-top:1px solid var(--nz-bg-2);display:flex;justify-content:flex-end}
 .ask-submit{background:var(--nz-accent);color:var(--nz-bg-0);border:none;border-radius:var(--nz-radius-ms);padding:8px 18px;font-size:var(--nz-fs-sm2);font-weight:500;cursor:pointer;font:inherit;transition:opacity .15s}
 .ask-submit[disabled]{opacity:.4;cursor:not-allowed}
-.ask-status{margin-top:10px;font-size:var(--nz-fs-sm);color:var(--nz-text-faint);padding-top:8px;border-top:1px dashed var(--nz-bg-2);word-break:break-word;overflow-wrap:anywhere}
+.ask-status{margin-top:10px;font-size:var(--nz-fs-sm);color:var(--nz-text-mute);padding-top:8px;border-top:1px dashed var(--nz-bg-2);word-break:break-word;overflow-wrap:anywhere}
 /* An answered card is one line: 提问 · <短问题> · 已回答：<选择> (the whole question in its title). */
 .event.ask_question.ask-done .ask-card{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;padding:6px 12px}
 .event.ask_question.ask-done :is(.ask-q-group,.ask-submit-row,.ask-title-hint){display:none}
@@ -279,7 +279,6 @@
   .ask-q-text,.ask-opt-label{font-size:var(--nz-fs-md)}
   .ask-opt-desc{font-size:14px}
   .event.ask_question .ask-title,.ask-q-header,.ask-q-hint,.ask-status{font-size:13px}
-  .event.ask_question .ask-title,.ask-q-header,.ask-q-hint,.ask-opt-desc,.ask-status{color:var(--nz-text-mute)}
 }
 
 /* ---- A phone's reading rhythm (docs/rfc/mobile-layout.md). Desktop keeps

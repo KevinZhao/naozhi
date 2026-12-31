@@ -98,9 +98,15 @@ test('30s cap: trailing swipe/lift cannot cancel, hide the overlay or re-toast; 
   await page.click('#btn-mic');
   await expect(page.locator('#btn-hold-talk')).toBeVisible();
 
+  // The hidden overlay's bars are still: running, they keep every page's
+  // compositor awake.
+  const waving = () => page.evaluate(() => document.getAnimations().filter((a) => a.animationName === 'wave-bar').length);
+  expect(await waving()).toBe(0);
+
   // Finger down → recording.
   await touch(page, 'touchstart', 600);
   await expect(page.locator('#voice-overlay')).toHaveClass(/show/);
+  expect(await waving()).toBe(7);
   await expect.poll(() => page.evaluate(() => voiceState)).toBe('recording');
 
   // Hit the cap while the finger is still down: the clock reads past the cap

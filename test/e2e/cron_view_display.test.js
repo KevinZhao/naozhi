@@ -398,3 +398,31 @@ test('列表从没加载成功时说加载失败并可重试，不说还没有�
     mock.server.close();
   }
 });
+
+// 弹窗比窗口高时自己滚：改之前没有高度上限，✕ 和保存都在屏外，滚轮也够不着。
+test('窗口矮时编辑弹窗留在视口内，滚到底能点保存', async ({ browser }) => {
+  const mock = await startMockServer({ cronJobs: jobs() });
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 600 } });
+  const page = await ctx.newPage();
+  await page.route((url) => url.pathname === '/api/cli/backends', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ default: 'claude', detected: [], backends: [
+      { id: 'claude', display_name: 'claude-code', protocol: 'stream-json', available: true, features: {} },
+      { id: 'kiro', display_name: 'kiro', protocol: 'acp', available: true, features: {} },
+    ] }),
+  }));
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await page.waitForSelector('.session-card');
+    await page.click('#abnav-cron');
+    await page.click('.cj-row[data-cron-id="cron-002"] .cj-schedule');
+    const modal = page.locator('.modal.cron-modal');
+    await expect(modal.locator('.cm-close')).toBeInViewport({ ratio: 1 });
+    await modal.hover();
+    await page.mouse.wheel(0, 2000);
+    await expect(modal.locator('[data-action="cron-edit-save"]')).toBeInViewport({ ratio: 1 });
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
