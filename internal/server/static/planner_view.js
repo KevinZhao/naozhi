@@ -77,7 +77,7 @@ import { onSessionsApplied } from './session_list.js';
 import { countHeadHtml, ensureTasks, mountTasks, newResultIds, newResults, refreshTasks, revealTask, taskCounts, taskOf } from './tasks.js';
 import { frontCounts, frontsRead, frontsWritable, mountFronts, openThing, openThingRead, paintFronts, refreshFronts, revealFixer, shownThing, thingName, thingOf } from './fronts.js';
 import { initPlannerResize } from './planner_resize.js';
-import { custody, holdCustodyPaused, refreshCustody, setCustodyPaused } from './custody.js';
+import { custody, holdCustodyPaused, refreshCustody } from './custody.js';
 import { workbench } from './workbench.js';
 import { choosePlannerNode, eventsURL, hostName, hostOnline, hostRemote, isLocalNode, nodeAPI, notePlannerNodes, plannerAPI, plannerHost, plannerNodes, readLocalPlanner } from './planner_host.js';
 import { WS_STATES, wsm } from './ws_manager.js';
@@ -1114,7 +1114,7 @@ async function pause(forVal) {
 }
 
 // resume ends the pause of pushes and custody at once, then asks the
-// gateway; a custody pause from before the two were one is ended too.
+// gateway.
 async function resume() {
   const h = holdPause(0);
   const c = holdCustodyPaused(false);
@@ -1131,7 +1131,6 @@ async function resume() {
   }
   h.done(0);
   await c.done();
-  if (custody.paused) await setCustodyPaused(false);
   paintTools();
 }
 

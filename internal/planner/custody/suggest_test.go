@@ -229,17 +229,13 @@ func TestAnswerAsksOffAndPaused(t *testing.T) {
 	a.dispatch("task:a")
 	a.ask("task:a", "t1", item("方案", "先做哪个？", "先跑测试 (Recommended)"))
 	a.tick(0)
-	if err := a.e.Pause(a.now.Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+	a.e.Pause(a.now.Add(time.Hour))
 	a.tick(time.Minute)
 	a.tick(10 * time.Minute)
 	if len(a.sent) != 0 {
 		t.Fatalf("answered while paused: %v", a.sent)
 	}
-	if err := a.e.Pause(time.Time{}); err != nil {
-		t.Fatal(err)
-	}
+	a.e.Pause(time.Time{})
 	a.tick(0)
 	a.tick(SuggestAfter - time.Second)
 	if len(a.sent) != 0 {

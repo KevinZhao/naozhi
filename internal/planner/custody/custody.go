@@ -272,8 +272,7 @@ type Config struct {
 	SendUser func(key, text string) error
 	// PausedUntil is when the one pause ends (notify.Notifier.PausedUntil:
 	// 暂停推送与托管), zero when not paused; Pause sets it
-	// (notify.Notifier.Pause), so /api/custody/pause is the inbox pause's
-	// alias. Without them the pause is kept in memory.
+	// (notify.Notifier.Pause). Without them custody is never paused.
 	PausedUntil func() time.Time
 	Pause       func(until time.Time)
 	// CredExpiry is when the credential sessions fail on expires
@@ -301,8 +300,6 @@ type Engine struct {
 
 	// mu serializes custody's decisions and its sidecar writes.
 	mu sync.Mutex
-	// pausedUntil is the pause without Config.PausedUntil.
-	pausedUntil time.Time
 	// viewing are each session's viewers (dashboard connections), by when
 	// they last reported it.
 	viewing map[string]map[string]time.Time
@@ -325,6 +322,9 @@ type Engine struct {
 func New(cfg Config) *Engine {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
+	}
+	if cfg.PausedUntil == nil {
+		cfg.PausedUntil = func() time.Time { return time.Time{} }
 	}
 	e := &Engine{cfg: cfg, poke: make(chan struct{}, 1), ends: make(chan turnEnd, endsQueued), viewing: map[string]map[string]time.Time{}, deferred: map[string]bool{},
 		asks: map[string]*askWait{}, faulted: map[string]bool{}}
@@ -667,41 +667,28 @@ func (e *Engine) nearbyLocked(key string) bool {
 // Paused reports whether custody is paused, and until when: the one pause,
 // the inbox's (暂停推送与托管).
 func (e *Engine) Paused() (bool, time.Time) {
-	until := e.until()
+	until := e.cfg.PausedUntil()
 	if !e.now().Before(until) {
 		return false, time.Time{}
 	}
 	return true, until
 }
 
-func (e *Engine) until() time.Time {
-	if e.cfg.PausedUntil != nil {
-		return e.cfg.PausedUntil()
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.pausedUntil
-}
-
-// paused reports whether the pause holds now. The caller holds mu.
-func (e *Engine) paused() bool {
-	if e.cfg.PausedUntil != nil {
-		return e.now().Before(e.cfg.PausedUntil())
-	}
-	return e.now().Before(e.pausedUntil)
-}
+// paused reports whether the pause holds now.
+func (e *Engine) paused() bool { return e.now().Before(e.cfg.PausedUntil()) }
 
 // Pause pauses custody and pushes for every session until until (a zero or
-// past until resumes): /api/custody/pause, the inbox pause's alias. A turn
-// running goes on, and a failure's retry due meanwhile waits for the pause
-// to end (retryDue). It is kept across restarts.
-func (e *Engine) Pause(until time.Time) error {
-	e.pause(until)
+// past until resumes): the inbox's pause goes through it. A turn running
+// goes on, and a failure's retry due meanwhile waits for the pause to end
+// (retryDue). It is kept across restarts.
+func (e *Engine) Pause(until time.Time) {
+	if e.cfg.Pause != nil {
+		e.cfg.Pause(until)
+	}
 	// Paused, the retries pending are held from now, with no tick before
 	// the machine sleeps or naozhi stops; resumed, the ones due go out.
 	e.holdRetries()
 	e.Poke()
-	return nil
 }
 
 // holdRetries marks each retry pending held while the pause holds; one
@@ -722,16 +709,6 @@ func (e *Engine) holdRetries() {
 			e.setRetryLocked(m.Key, &next)
 		}
 	}
-}
-
-func (e *Engine) pause(until time.Time) {
-	if e.cfg.Pause != nil {
-		e.cfg.Pause(until)
-		return
-	}
-	e.mu.Lock()
-	e.pausedUntil = until
-	e.mu.Unlock()
 }
 
 // Check returns nil when custody may send to key now, else why not: off,

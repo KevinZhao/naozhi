@@ -76,8 +76,6 @@ var apiRoutes = map[string]bool{
 	"POST /api/tasks/seen":             true,
 	"GET /api/custody":                 true,
 	"PUT /api/custody":                 true,
-	"PUT /api/custody/pause":           true,
-	"DELETE /api/custody/pause":        true,
 	"POST /api/custody/undo":           true,
 	"GET /api/sessions/notes":          true,
 	"POST /api/sessions/notes/useless": true,

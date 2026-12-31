@@ -1,11 +1,9 @@
 // Package custody hosts the custody endpoints over internal/planner/custody
 // (docs/rfc/planner.md §5.4, D93):
 //
-//	GET    /api/custody         the pause and every session in custody or with observing off; ?key= one session's custody
-//	PUT    /api/custody         turn a session's custody ({"key","on"}) or its observing ({"key","watch"}) on or off as the user
-//	PUT    /api/custody/pause   the inbox pause's alias: pause custody and pushes ({"for"}, default "today")
-//	DELETE /api/custody/pause   resume both
-//	POST   /api/custody/undo    take back the answer custody gave on the user's behalf ({"key"})
+//	GET  /api/custody       the pause and every session in custody or with observing off; ?key= one session's custody
+//	PUT  /api/custody       turn a session's custody ({"key","on"}) or its observing ({"key","watch"}) on or off as the user
+//	POST /api/custody/undo  take back the answer custody gave on the user's behalf ({"key"})
 //
 // All sit behind the /api/* auth middleware: a request here is the user.
 // Only this node's sessions are in custody; a remote node's ("node" set to
@@ -13,13 +11,11 @@
 package custody
 
 import (
-	"cmp"
 	"errors"
 	"net/http"
 	"time"
 
 	"github.com/naozhi/naozhi/internal/dashboard/httputil"
-	"github.com/naozhi/naozhi/internal/notify"
 	"github.com/naozhi/naozhi/internal/planner/custody"
 )
 
@@ -32,7 +28,6 @@ type Source interface {
 	SetWatch(key string, on bool, by string) error
 	// Paused is the one pause (暂停推送与托管) and when it ends.
 	Paused() (bool, time.Time)
-	Pause(until time.Time) error
 	Undo(key string) (string, error)
 }
 
@@ -123,43 +118,6 @@ func (h *Handler) HandleSet(w http.ResponseWriter, r *http.Request) {
 	default:
 		httputil.WriteJSON(w, h.src.Status(req.Key))
 	}
-}
-
-// HandlePause serves PUT /api/custody/pause: the same pause as PUT
-// /api/inbox/pause, for as long as its body's "for" says, today without one.
-func (h *Handler) HandlePause(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, httputil.MaxRequestBodyBytes)
-	var req struct {
-		For string `json:"for"`
-	}
-	if r.ContentLength != 0 {
-		if err := httputil.DecodeJSONBody(r, &req); err != nil {
-			http.Error(w, "invalid JSON body", http.StatusBadRequest)
-			return
-		}
-	}
-	until, err := notify.ParsePause(cmp.Or(req.For, "today"), time.Now())
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	h.pause(w, until)
-}
-
-// HandleResume serves DELETE /api/custody/pause.
-func (h *Handler) HandleResume(w http.ResponseWriter, _ *http.Request) { h.pause(w, time.Time{}) }
-
-func (h *Handler) pause(w http.ResponseWriter, until time.Time) {
-	if h.src == nil {
-		http.Error(w, "custody not available", http.StatusServiceUnavailable)
-		return
-	}
-	if err := h.src.Pause(until); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	p, end := h.src.Paused()
-	httputil.WriteJSON(w, pauseResp{Paused: p, PausedUntil: end})
 }
 
 // HandleUndo serves POST /api/custody/undo: the 撤回 of a session's latest

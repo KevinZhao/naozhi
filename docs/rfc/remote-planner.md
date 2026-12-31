@@ -80,7 +80,7 @@
   | `GET /api/planner`、`POST /api/planner/send`、`POST /api/planner/state`、`GET /api/planner/briefs`、`GET /api/planner/notes` |
   | `GET /api/inbox`、`POST /api/inbox/close`、`POST /api/inbox/decide`、`PUT/DELETE /api/inbox/pause` |
   | `GET /api/tasks`、`POST /api/tasks/state`、`POST /api/tasks/stop` |
-  | `GET/PUT /api/custody`、`PUT/DELETE /api/custody/pause`、`POST /api/custody/undo` |
+  | `GET/PUT /api/custody`、`POST /api/custody/undo` |
   | `GET /api/sessions/notes`、`GET /api/system/health` |
   | 2026-11-30 起（planner.md D153，见 §10）：`GET/POST /api/planner/fronts`、`GET /api/planner/fronts/talk`、`POST /api/planner/fronts/send`、`GET /api/planner/fronts/activity`、`POST /api/planner/patrol/decide`、`POST /api/planner/patrol/run`、`POST /api/sessions/notes/useless` |
 

@@ -69,7 +69,6 @@ export const optionText = (label) => String(label || '').replace(RECOMMENDED_RE,
 export const custody = {
   enabled: null, // the Planner on (GET /api/planner), null until known
   paused: false,
-  pausedAt: 0,
   byKey: new Map(), // key → custody.Status of the sessions in custody or with 观察 off
   loading: null,
   readAt: 0, // when GET /api/custody was last read
@@ -208,7 +207,6 @@ function showPaused(paused) {
 
 function noteList(res, seq) {
   custody.paused = !!res?.paused;
-  custody.pausedAt = res?.paused_at ? Date.parse(res.paused_at) || 0 : 0;
   if (Array.isArray(res?.sessions)) {
     custody.byKey = new Map(res.sessions.filter((s) => s && s.key).map((s) => [s.key, s]));
     custody.listed = true;
@@ -250,10 +248,9 @@ function refreshAfter() {
 }
 
 // holdCustodyPaused shows custody paused (or resumed) at once, for the
-// request that does it (the one pause's PUT / DELETE). done(actual) once it
-// answered — actual the gateway's paused when it says — reads the list
-// again and resolves after; undo() puts back what the gateway last said and
-// reads it again. Over a hold still unanswered (恢复 while the pause is out)
+// request that does it (the one pause's PUT / DELETE). done() once it
+// answered reads the list again and resolves after; undo() puts back what
+// the gateway last said and reads it again. Over a hold still unanswered (恢复 while the pause is out)
 // what shows is only that one's prediction: its prior is taken over, so a
 // failure never puts back a pause that never was.
 export function holdCustodyPaused(paused) {
@@ -264,16 +261,12 @@ export function holdCustodyPaused(paused) {
   const mark = {
     paused, upTo: Infinity, was,
     priorPaused: prev ? prev.priorPaused : custody.paused,
-    priorAt: prev ? prev.priorAt : custody.pausedAt,
   };
   pauseHold = mark;
   changed();
   return {
-    done(actual) {
-      if (pauseHold === mark) {
-        if (typeof actual === 'boolean' && actual !== mark.paused) { mark.paused = actual; showPaused(actual); }
-        mark.upTo = readSeq;
-      }
+    done() {
+      if (pauseHold === mark) mark.upTo = readSeq;
       changed();
       return refreshAfter();
     },
@@ -281,7 +274,6 @@ export function holdCustodyPaused(paused) {
       if (pauseHold === mark) {
         pauseHold = null;
         custody.paused = mark.priorPaused;
-        custody.pausedAt = mark.priorAt;
         for (const [k, state] of mark.was) {
           const st = custody.byKey.get(k);
           if (st) custody.byKey.set(k, Object.assign({}, st, { state }));
@@ -327,23 +319,6 @@ function holdSwitch(key, st) {
 }
 
 const failText = (e) => String(e?.message || e).replace(/^HTTP \d+: /, '').trim();
-
-// setCustodyPaused pauses or resumes custody alone (/api/custody/pause, the
-// one pause's alias since D94: the Planner page ends a pause from before the
-// two were one with it), shown at once, then reads every session's custody
-// again.
-export async function setCustodyPaused(paused) {
-  const h = holdCustodyPaused(paused);
-  try {
-    const res = await fetchJSON(plannerAPI(NZ_CONTRACT.API.custody_pause), { method: paused ? 'PUT' : 'DELETE', timeoutMs: 8000 });
-    custody.pausedAt = res?.paused_at ? Date.parse(res.paused_at) || 0 : 0;
-    await h.done(typeof res?.paused === 'boolean' ? res.paused : undefined);
-  } catch (e) {
-    const read = h.undo();
-    showToast((paused ? '暂停托管' : '恢复托管') + '失败：' + failText(e), 'error');
-    await read;
-  }
-}
 
 // toggleToast says what a click on the chip just did: on a phone there is
 // no title to hover, and the switch takes effect at once (D88).
