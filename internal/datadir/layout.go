@@ -137,8 +137,8 @@ func (l Layout) DevicesPath() string { return l.Join("devices.json") }
 func (l Layout) WebPushRoot() string { return l.Join("webpush") }
 
 // UpdateSchedulePath is the auto-update checker's next check time
-// (<root>/update-check.json), kept so a restart does not start the interval
-// over.
+// and the newest release it ran (<root>/update-check.json), kept so a restart
+// neither starts the interval over nor reinstalls a release rolled back from.
 func (l Layout) UpdateSchedulePath() string { return l.Join("update-check.json") }
 
 // ProjectsIndexPath is naozhi's per-project bookkeeping for projects.root

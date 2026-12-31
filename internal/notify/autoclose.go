@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/naozhi/naozhi/internal/monitor/health"
+	"github.com/naozhi/naozhi/internal/selfupdate"
 	"github.com/naozhi/naozhi/internal/sessionkey"
 )
 
@@ -46,8 +47,12 @@ func upgradeItem(prev string, s Start) *Item {
 	if prev == "" || s.Version == "" || prev == s.Version {
 		return nil
 	}
+	moved := "已升级到"
+	if selfupdate.IsNewer(prev, s.Version) {
+		moved = "已回退到"
+	}
 	it := &Item{Kind: KindNotice, Level: LevelTimely, Source: upgradePrefix + s.Version, AutoClose: true,
-		Title: fmt.Sprintf("已升级到 %s（来自 %s）", s.Version, prev)}
+		Title: fmt.Sprintf("%s %s（来自 %s）", moved, s.Version, prev)}
 	if s.Shims > 0 {
 		it.Why = fmt.Sprintf("会话接回 %d/%d", s.Reattached, s.Shims)
 	}

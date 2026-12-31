@@ -434,6 +434,8 @@ projects:
 #                         #   notify   — log + IM notice only
 #                         #   download — replace binary, apply on next restart
 #                         #   auto     — replace binary AND restart now
+#                         #   a release you rolled back from is not installed again
+#                         #   by itself; the next higher one is
 #  interval: "6h"         # check cadence (>=1h floor)
 #  check_on_start: false  # run one check ~30s after startup
 #  dashboard_install: true  # false keeps the dashboard's version chip

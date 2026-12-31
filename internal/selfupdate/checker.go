@@ -134,6 +134,11 @@ type Checker struct {
 	// copies the new binary over the backup, destroying the rollback artifact.
 	installMu sync.Mutex
 
+	// saved is what StatePath holds, guarded by savedMu: Run and a dashboard
+	// install both write it. Taken inside installMu, never around it.
+	savedMu sync.Mutex
+	saved   savedSchedule
+
 	// now is the wall clock Run schedules by and pollEvery how often it looks;
 	// both are fields so tests can jump the clock past a simulated sleep.
 	now       func() time.Time
@@ -179,11 +184,14 @@ func (c *Checker) Run(ctx context.Context) {
 	start := c.now()
 	next := start.Add(c.cfg.Interval)
 	failures := 0
+	saved, ok := c.loadSchedule()
+	c.noteNewest(saved.Newest)
+	c.noteNewest(c.cfg.CurrentVersion)
 	if c.cfg.CheckOnStart {
 		// Delay so startup is not competing with network I/O and a crash-restart
 		// loop on a bad release cannot instantly re-trigger work.
 		next = start.Add(checkOnStartDelay)
-	} else if saved, ok := c.loadSchedule(); ok {
+	} else if ok {
 		next, failures = saved.NextCheck, saved.Failures
 		// An overdue check still waits the start delay, for the same reasons.
 		if earliest := start.Add(checkOnStartDelay); next.Before(earliest) {
@@ -368,7 +376,7 @@ func (c *Checker) installLocked(ctx context.Context, rel *Release, restart bool)
 		// Only a newer one is staged; recording an older one would offer a
 		// restart into a downgrade.
 		if semverGreater(onDisk, c.cfg.CurrentVersion) {
-			c.installed = onDisk
+			c.noteInstalled(onDisk)
 			c.cfg.Status.notePhase(PhaseStaged, onDisk, nil)
 			// update.mode auto restarts on its own; without this a binary staged
 			// from a shell would wait for a manual restart, since later ticks
@@ -377,6 +385,13 @@ func (c *Checker) installLocked(ctx context.Context, rel *Release, restart bool)
 				return c.restartOnly(ctx, onDisk)
 			}
 		}
+		return ErrNothingToDo
+	}
+	// The user went back to this version; putting that release on again is
+	// theirs to ask for (InstallLatest, `naozhi upgrade`). A later one installs.
+	if c.rolledBackFrom(rel.Tag) {
+		slog.Info("auto-update: rolled back from this release, not installing it again",
+			"latest", rel.Tag, "current", c.cfg.CurrentVersion)
 		return ErrNothingToDo
 	}
 	return c.doInstall(ctx, rel, restart)
@@ -424,8 +439,8 @@ func (c *Checker) doInstall(ctx context.Context, rel *Release, restart bool) err
 		return err
 	}
 
+	c.noteInstalled(rel.Tag)
 	InstallHelper(ctx, rel, tmp, selfPath)
-	c.installed = rel.Tag
 	// PhaseStaged: bytes on disk, only a restart missing — the transition the
 	// dashboard exists to surface.
 	c.cfg.Status.notePhase(PhaseStaged, rel.Tag, nil)

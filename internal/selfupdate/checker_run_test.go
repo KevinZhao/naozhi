@@ -116,6 +116,12 @@ func (h *runHarness) setFail(fail bool) {
 	h.mu.Unlock()
 }
 
+func (h *runHarness) setTag(tag string) {
+	h.mu.Lock()
+	h.tag = tag
+	h.mu.Unlock()
+}
+
 // waitChecks waits until n lookups ran and Run has scheduled the next one.
 func (h *runHarness) waitChecks(n int, why string) {
 	h.t.Helper()
@@ -377,9 +383,7 @@ func TestRun_AutoInstallClaimsTheInterval(t *testing.T) {
 	}
 
 	h1, _ := newRunHarness(t, cfg)
-	h1.mu.Lock()
-	h1.tag = "v9.9.9"
-	h1.mu.Unlock()
+	h1.setTag("v9.9.9")
 	h1.advance(6 * time.Hour)
 	h1.waitChecks(1, "the check that finds v9.9.9")
 	h1.stop()
@@ -404,4 +408,113 @@ func TestRun_AutoInstallClaimsTheInterval(t *testing.T) {
 	h2.expectChecks(0, "a minute short of the interval after the install")
 	h2.advance(time.Minute)
 	h2.waitChecks(1, "an interval after the check that installed")
+}
+
+// A user who went back to the previous binary stays on it: the release they
+// left is not installed again by itself, the next higher one is.
+func TestRun_RolledBackReleaseIsNotReinstalled(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		mode    Mode
+		onStart bool
+	}{
+		{"auto", ModeAuto, false},
+		{"download", ModeDownload, false},
+		{"check on start", ModeAuto, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var notices []string
+			cfg := CheckerConfig{
+				CurrentVersion: "v1.1.0", Mode: tt.mode, Interval: 6 * time.Hour, CheckOnStart: tt.onStart,
+				StatePath: filepath.Join(t.TempDir(), "update-check.json"),
+				// The stub release has no download URL, so an attempted install
+				// ends in its failure notice.
+				Notify: func(text string) {
+					mu.Lock()
+					defer mu.Unlock()
+					notices = append(notices, text)
+				},
+			}
+			attempts := func() int {
+				mu.Lock()
+				defer mu.Unlock()
+				return len(notices)
+			}
+			newer, _ := newRunHarness(t, cfg)
+			newer.stop()
+
+			cfg.CurrentVersion = "v1.0.9"
+			h, _ := newRunHarness(t, cfg)
+			h.setTag("v1.1.0")
+			h.advance(6 * time.Hour)
+			h.waitChecks(1, "the check after the rollback")
+			if n := attempts(); n != 0 {
+				t.Fatalf("installed the release rolled back from: %q", notices)
+			}
+			h.stop()
+
+			// Another restart still knows, and a higher release installs.
+			h, _ = newRunHarnessAt(t, cfg, harnessStart.Add(7*time.Hour))
+			h.setTag("v1.1.0")
+			h.advance(6 * time.Hour)
+			h.waitChecks(1, "the check after another restart")
+			if n := attempts(); n != 0 {
+				t.Fatalf("installed the release rolled back from after a restart: %q", notices)
+			}
+			h.setTag("v1.1.1")
+			h.advance(6 * time.Hour)
+			h.waitChecks(2, "the check that finds a higher release")
+			if n := attempts(); n != 1 {
+				t.Fatalf("%d installs of the higher release attempted, want 1", n)
+			}
+		})
+	}
+}
+
+// A binary that never starts cannot record itself: the install does, keeping
+// the schedule beside it.
+func TestNoteInstalled_SavedBeforeTheRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "update-check.json")
+	cfg := CheckerConfig{CurrentVersion: "v1.0.0", Mode: ModeAuto, Interval: 6 * time.Hour, StatePath: path}
+	h, c := newRunHarness(t, cfg)
+	c.installMu.Lock()
+	c.noteInstalled("v1.1.0")
+	c.installMu.Unlock()
+	h.stop()
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readSchedule(t, data); got.Newest != "v1.1.0" || !got.NextCheck.Equal(harnessStart.Add(6*time.Hour)) {
+		t.Fatalf("saved = %+v, want newest v1.1.0 and the schedule kept", got)
+	}
+}
+
+// Only release tags count: a local build's version or a file without the
+// field leaves the release to install as before.
+func TestRolledBackFrom(t *testing.T) {
+	for _, tt := range []struct {
+		name, saved, ran, current, tag string
+		want                           bool
+	}{
+		{"no record", "", "v1.0.0", "v1.0.0", "v1.1.0", false},
+		{"rolled back", "v1.1.0", "v1.0.0", "v1.0.0", "v1.1.0", true},
+		{"rolled back past one", "v1.2.0", "v1.0.0", "v1.0.0", "v1.1.0", true},
+		{"higher release", "v1.1.0", "v1.0.0", "v1.0.0", "v1.10.0", false},
+		{"garbage record", "banana", "v1.0.0", "v1.0.0", "v1.1.0", false},
+		{"local build ran in between", "v1.0.0", "v1.1.0-3-gabc1234-dirty", "v1.0.0", "v1.1.0", false},
+		{"commit hash ran in between", "", "abc1234", "v1.0.0", "v1.1.0", false},
+		{"dev build keeps the record", "v1.1.0", "dev", "v1.0.0", "v1.1.0", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := NewChecker(CheckerConfig{CurrentVersion: tt.current, Interval: time.Hour})
+			c.noteNewest(tt.saved)
+			c.noteNewest(tt.ran)
+			if got := c.rolledBackFrom(tt.tag); got != tt.want {
+				t.Errorf("rolledBackFrom(%q) = %v, want %v (newest %q)", tt.tag, got, tt.want, c.saved.Newest)
+			}
+		})
+	}
 }

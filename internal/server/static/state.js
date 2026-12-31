@@ -108,10 +108,11 @@ export const transcript = {
   // (EventLastNVisibleCtx) already keeps the first page non-blank for local
   // sessions, but a few paths still can't guarantee it — remote nodes (their
   // reverse-RPC fetch predates the visible-aware read), disk-exhausted sessions,
-  // or a precision gap where a visible-typed entry still renders to empty HTML.
+  // an internal run longer than the read's ceiling, or a precision gap where a
+  // visible-typed entry still renders to empty HTML.
   // When the rendered page is blank despite events existing, maybeAutoPageBack
-  // transparently pages backward (reusing loadEarlierEvents + the
-  // oldestFetchedEventTime cursor) up to AUTO_PAGEBACK_MAX times so the operator
+  // transparently pages backward (one loadEarlierEvents walk from the
+  // oldestFetchedEventTime cursor, AUTO_PAGEBACK_MAX times) so the operator
   // sees real messages instead of the "该会话最近仅有 agent 活动" placeholder.
   // The counter resets on every session switch (selectSession).
   autoPageBackCount: 0,
