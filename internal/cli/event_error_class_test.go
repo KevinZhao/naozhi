@@ -15,6 +15,7 @@ func TestTextEntryErrorClass(t *testing.T) {
 		"Request timed out. If the API is slow to answer, or a proxy or gateway holds responses, set API_TIMEOUT_MS above the limit in force (600000 by default).": "network",
 		"API Error: 529 overloaded_error":                     "other",
 		"日志里是 API Error: Could not load AWS credentials，先续期。": "",
+		"API Error 的分类已改好。":                                   "",
 		"Request timed out 是 CLI 的原话。":                        "",
 	} {
 		ev := clievent.Event{Type: "assistant", Message: &clievent.AssistantMessage{Content: []clievent.ContentBlock{{Type: "text", Text: text}}}}

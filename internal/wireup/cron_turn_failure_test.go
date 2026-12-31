@@ -130,6 +130,11 @@ func TestTurnFailure(t *testing.T) {
 			failed: true, detail: []string{"safeguards"}, cause: cron.TurnCauseRefused,
 		},
 		{
+			name:   "is_error with neither text nor a telling subtype",
+			r:      clievent.SendResult{SubType: "success", IsError: true},
+			failed: true, cause: cron.TurnCauseUnknown,
+		},
+		{
 			name:   "claude error text nobody recognises",
 			r:      clievent.SendResult{SubType: "success", IsError: true, Text: "Execution error"},
 			failed: true, detail: []string{"Execution error"}, cause: cron.TurnCauseUnknown,

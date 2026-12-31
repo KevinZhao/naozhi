@@ -200,15 +200,16 @@ func turnFailure(r *clievent.SendResult) error {
 	if be := r.BackendError; be != nil {
 		return fmt.Errorf("%w (%s): %s rpc code %d: %s", tf, r.SubType, be.Backend, be.Code, be.Message)
 	}
-	switch {
-	case r.Text != "" && r.SubType == "success":
-		// claude's subtype for a turn an API error ended: said beside
-		// "failed" it only misleads.
-		return fmt.Errorf("%w: %s", tf, r.Text)
-	case r.Text != "":
-		return fmt.Errorf("%w (%s): %s", tf, r.SubType, r.Text)
+	var err error = tf
+	// "success" is claude's subtype for a turn an API error ended: said
+	// beside "failed" it only misleads.
+	if r.SubType != "success" {
+		err = fmt.Errorf("%w (%s)", tf, r.SubType)
 	}
-	return fmt.Errorf("%w (%s)", tf, r.SubType)
+	if r.Text != "" {
+		err = fmt.Errorf("%w: %s", err, r.Text)
+	}
+	return err
 }
 
 // turnCause sorts a failed result the way an IM reply does: usermsg's turn

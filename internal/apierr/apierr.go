@@ -9,6 +9,7 @@ package apierr
 import (
 	"cmp"
 	"log/slog"
+	"regexp"
 	"strings"
 )
 
@@ -59,14 +60,16 @@ const ClassOther = "other"
 // the journal and the dashboard share.
 func (k Kind) Class() string { return cmp.Or(kinds[k].class, ClassOther) }
 
-// envelopePrefixScanBytes bounds how many leading bytes are lowercased when
-// probing for an API-error envelope, avoiding an O(N) copy per normal reply.
-const envelopePrefixScanBytes = 64
+// envelopeRe matches how an API error starts: "API Error: …", "API Error
+// (model): …", "API Error 529 …", and the one the Claude CLI writes without
+// that prefix once its own retries timed out. What follows the words is part
+// of it, or an answer about API errors that opens with them reads as one.
+var envelopeRe = regexp.MustCompile(`(?i)^(?:(?:anthropic )?api error(?:$|:| \([^()]*\):| \d{3}\b)|request timed out\. if the api)`)
 
 // Localize rewrites Claude / Anthropic API error envelopes that surface
 // verbatim in CLI output into friendlier Chinese guidance for IM users.
-// Non-envelope text (anything not starting with "API Error") passes through
-// unchanged so prose mentioning "rate limit" is never mangled.
+// Non-envelope text (anything not starting as an API error does) passes
+// through unchanged so prose mentioning "rate limit" is never mangled.
 //
 // Privacy: the raw error is never appended to the IM reply nor logged — it
 // may contain proxy URLs, request IDs or leaked credentials.
@@ -113,22 +116,8 @@ func ClassifyError(text string) (Kind, bool) {
 // prose that mentions one.
 func IsEnvelope(text string) bool { return isEnvelope(strings.TrimSpace(text)) }
 
-// cliTimeoutPrefix starts the Claude CLI's whole reply once its own retries
-// timed out: the one API error it writes without the "API Error" prefix.
-const cliTimeoutPrefix = "request timed out. if the api"
-
-// isEnvelope reports whether trimmed starts with an API-error prefix.
-// Lowercases only the leading bytes; replies can be tens of KB.
-func isEnvelope(trimmed string) bool {
-	prefix := trimmed
-	if len(prefix) > envelopePrefixScanBytes {
-		prefix = prefix[:envelopePrefixScanBytes]
-	}
-	lowerPrefix := strings.ToLower(prefix)
-	return strings.HasPrefix(lowerPrefix, "api error") ||
-		strings.HasPrefix(lowerPrefix, "anthropic api error") ||
-		strings.HasPrefix(lowerPrefix, cliTimeoutPrefix)
-}
+// isEnvelope is IsEnvelope of text already trimmed.
+func isEnvelope(trimmed string) bool { return envelopeRe.MatchString(trimmed) }
 
 // classify picks the Kind of a lowercased error. An envelope always gets one
 // (KindUnrecognized included); bare text skips the timeout and network

@@ -310,6 +310,13 @@ func TestClassifyError(t *testing.T) {
 		{"The packets stopped arriving", apierr.KindUnrecognized, false},
 		{"It printed: Request timed out. If the API is slow to answer, wait", apierr.KindUnrecognized, false},
 		{"git push: forbidden", apierr.KindUnrecognized, false},
+		// An answer may open with the words; the error's own punctuation
+		// follows them.
+		{"API Error (claude-opus-5-5): 400 unsupported countries", apierr.KindRegion, true},
+		{"API Error 529 overloaded", apierr.KindOverloaded, true},
+		{"API Error 的分类已改好：unsupported countries 归地区", apierr.KindUnrecognized, false},
+		{"API Error (ENOTFOUND) 归网络", apierr.KindUnrecognized, false},
+		{"API errors such as ENOTFOUND are retried", apierr.KindUnrecognized, false},
 		{"Bash tool timed out after 120s", apierr.KindUnrecognized, false},
 		{"MCP server connection refused", apierr.KindUnrecognized, false},
 		{"Execution error", apierr.KindUnrecognized, false},
