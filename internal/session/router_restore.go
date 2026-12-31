@@ -334,7 +334,8 @@ func (h *HistoryIO) eventLogTail(parent context.Context, key string) []clievent.
 // entries go to the log here and into the process with the rest of its
 // replayed history, which no result sink or push sees.
 //
-// Claude only: a kiro transcript does not date its replies.
+// Claude only: a kiro transcript does not date its replies. See
+// fillReplayedTurn for the others.
 func (h *HistoryIO) fillDowntime(parent context.Context, s *ManagedSession, key, backendID string, tail []clievent.EventEntry, dialed time.Time, replays []shim.ServerMsg, proto cli.Protocol) {
 	ms, ok := s.loadHistorySource().(*merged.Source)
 	if !ok || len(tail) == 0 || cmp.Or(backendID, "claude") != "claude" {
@@ -356,6 +357,83 @@ func (h *HistoryIO) fillDowntime(parent context.Context, s *ManagedSession, key,
 		}
 		return !replayed[e.Detail]
 	})
+	h.storeDowntime(ctx, s, key, fill)
+}
+
+// fillReplayedTurn is fillDowntime for a backend whose reply comes in chunks
+// (kiro, codex): the texts of the last turn that ended in the replay and the
+// log lacks. Their times are unknown but before dialed. What the turn has not
+// finished saying yet comes live, from the process.
+func (h *HistoryIO) fillReplayedTurn(parent context.Context, s *ManagedSession, key string, tail []clievent.EventEntry, dialed time.Time, replays []shim.ServerMsg, proto cli.Protocol, sessionID string) {
+	if len(tail) == 0 {
+		return
+	}
+	texts, ended := cli.ReplayedTurnTexts(proto, sessionID, replays)
+	entries := make([]clievent.EventEntry, 0, len(texts))
+	for i, text := range texts {
+		for _, e := range cli.EventEntriesFromEventAt(clievent.Event{Type: "assistant", Message: &clievent.AssistantMessage{
+			Content: []clievent.ContentBlock{{Type: "text", Text: text}},
+		}}, dialed.UnixMilli()-int64(len(texts)-i)) {
+			e.UUID = textutil.DeriveLegacyUUID(e.Time, e.Type, e.Summary, e.Detail)
+			entries = append(entries, e)
+		}
+	}
+	entries = notLogged(entries, tail, ended)
+	if len(entries) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, shimReconnectTimeout)
+	defer cancel()
+	h.storeDowntime(ctx, s, key, entries)
+}
+
+// notLogged returns the texts of the last replayed turn that tail, the event
+// log's, does not hold. The naozhi that logged it left at some point of the
+// turn, so those are the ones after the last it did log.
+func notLogged(texts, tail []clievent.EventEntry, ended bool) []clievent.EventEntry {
+	if len(texts) == 0 {
+		return nil
+	}
+	turn := len(tail)
+	for turn > 0 && tail[turn-1].Type != clievent.KindUser {
+		turn--
+	}
+	next := 0
+	for _, e := range tail[turn:] {
+		if e.Type == clievent.KindResult && ended {
+			return nil
+		}
+		if e.Type != clievent.KindText {
+			continue
+		}
+		if i := slices.IndexFunc(texts[next:], func(t clievent.EventEntry) bool { return t.Detail == e.Detail }); i >= 0 {
+			next += i + 1
+		}
+	}
+	if next > 0 {
+		return texts[next:]
+	}
+	if turn == 0 {
+		// The turn began before tail does: what it logged first is unknown.
+		return nil
+	}
+	if ended {
+		// The CLI may not have answered the last message with a frame yet:
+		// the replayed turn is then the one before it, logged when it ended.
+		for _, e := range slices.Backward(tail[:turn-1]) {
+			if e.Type == clievent.KindText {
+				if strings.HasSuffix(e.Detail, texts[len(texts)-1].Detail) {
+					return nil
+				}
+				break
+			}
+		}
+	}
+	return texts
+}
+
+// storeDowntime adds fill to s's event log and history.
+func (h *HistoryIO) storeDowntime(ctx context.Context, s *ManagedSession, key string, fill []clievent.EventEntry) {
 	if len(fill) == 0 || !h.appendToEventLog(ctx, s, key, fill) {
 		return
 	}

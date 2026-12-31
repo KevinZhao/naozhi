@@ -56,7 +56,8 @@ var findResultSnapshotHook func()
 // findResultSince checks ring.EventLog for a result entry logged after afterMS; the
 // fallback when eventCh may have dropped events. The "result" entry carries
 // only cost + turn metadata (its Detail is empty to avoid a duplicate dashboard
-// bubble), so the reply text is recovered from the preceding "text" entry (#1805).
+// bubble), so the reply text is recovered from the preceding "text" entry
+// (#1805), or entries: see turnTextBefore.
 // An orphaned result can land after afterMS (an abort slower than the settle
 // window); it never reaches eventCh, so the scan starts past it.
 func (p *Process) findResultSince(afterMS int64) *clievent.SendResult {
@@ -80,7 +81,11 @@ func (p *Process) findResultSince(afterMS int64) *clievent.SendResult {
 		text := entries[i].Detail
 		if text == "" {
 			// Detail holds the full text; Summary is only the truncated preview.
-			text = lastTextEntryBefore(entries, i)
+			if p.caps.Replay {
+				text = lastTextEntryBefore(entries, i)
+			} else {
+				text = turnTextBefore(entries, i)
+			}
 		}
 		return &clievent.SendResult{
 			Text:      text,
@@ -100,6 +105,22 @@ func lastTextEntryBefore(entries []clievent.EventEntry, resultIdx int) string {
 		}
 	}
 	return ""
+}
+
+// turnTextBefore is lastTextEntryBefore for ACP and codex, whose result is the
+// whole turn's text (turnText) while its segments were logged one by one.
+func turnTextBefore(entries []clievent.EventEntry, resultIdx int) string {
+	start := resultIdx
+	for start > 0 && entries[start-1].Type != clievent.KindResult {
+		start--
+	}
+	var segs []string
+	for _, e := range entries[start:resultIdx] {
+		if e.Type == clievent.KindText && e.Detail != "" {
+			segs = append(segs, e.Detail)
+		}
+	}
+	return strings.Join(segs, "\n\n")
 }
 
 // drainStaleEvents clears residual events from previous turns; after an

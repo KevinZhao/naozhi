@@ -6,6 +6,7 @@ package shim
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -101,7 +102,7 @@ var cliTermGrace = 2 * time.Second
 var cliOrphanGrace = 3 * time.Second
 
 // tryExtractSessionID search keys, hoisted to avoid a per-line []byte alloc.
-// snake = claude stream-json frames, camel = ACP/kiro frames.
+// snake = claude stream-json frames, camel = ACP/kiro and codex frames.
 var (
 	sessionIDSnakeKey = []byte(`"session_id"`)
 	sessionIDCamelKey = []byte(`"sessionId"`)
@@ -148,9 +149,14 @@ func (s *shimServer) tryExtractSessionID(line []byte) {
 	if hasCamel {
 		// ACP / kiro: session/new response carries result.sessionId; later
 		// session/update notifications echo it in params. First sighting wins.
+		// codex names its session in the thread/start or thread/resume response
+		// (result.thread.id), and nowhere as plainly after.
 		var ev struct {
 			Result struct {
 				SessionID string `json:"sessionId"`
+				Thread    struct {
+					ID string `json:"id"`
+				} `json:"thread"`
 			} `json:"result"`
 			Params struct {
 				SessionID string `json:"sessionId"`
@@ -159,10 +165,7 @@ func (s *shimServer) tryExtractSessionID(line []byte) {
 		if json.Unmarshal(line, &ev) != nil {
 			return
 		}
-		sid := ev.Result.SessionID
-		if sid == "" {
-			sid = ev.Params.SessionID
-		}
+		sid := cmp.Or(ev.Result.SessionID, ev.Result.Thread.ID, ev.Params.SessionID)
 		if sid == "" {
 			return
 		}

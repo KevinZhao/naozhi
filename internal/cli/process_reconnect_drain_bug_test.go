@@ -6,6 +6,8 @@ import (
 	"context"
 	"io"
 	"net"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -555,6 +557,146 @@ func TestAttachReconnected_LiveResultRightAfterReadLoopStarts(t *testing.T) {
 	if out, err := p.AdoptedOutcome(ctx); err != nil || out.Result.Text != "ok" {
 		t.Errorf("adopted outcome = %+v, %v; want the live result", out, err)
 	}
+}
+
+// turnFrames writes one backend's frames of a turn, for the tests both
+// chunk-streaming protocols share.
+type turnFrames struct {
+	proto     Protocol
+	chunk     func(text string) string
+	segEnd    string // what ends a text segment, before tool
+	tool      string
+	toolTitle string
+	end       string
+	rejected  string
+	usage     string // may follow the turn's end
+}
+
+func chunkBackends() map[string]turnFrames {
+	return map[string]turnFrames{
+		"acp": {
+			proto: &ACPProtocol{BackendID: "kiro"},
+			chunk: func(s string) string {
+				return `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":` + strconv.Quote(s) + `}}}}`
+			},
+			tool:      `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"c1","title":"Running: ls","kind":"execute"}}}`,
+			toolTitle: "Running: ls",
+			end:       `{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":2}`,
+			rejected:  `{"jsonrpc":"2.0","error":{"code":-32603,"message":"Internal error"},"id":2}`,
+			usage:     `{"jsonrpc":"2.0","method":"_kiro.dev/metadata","params":{"sessionId":"s","contextUsagePercentage":1.5}}`,
+		},
+		"codex": {
+			proto: &CodexProtocol{BackendID: "codex"},
+			chunk: func(s string) string {
+				return `{"method":"item/agentMessage/delta","params":{"threadId":"s","itemId":"m","delta":` + strconv.Quote(s) + `}}`
+			},
+			segEnd:    `{"method":"item/completed","params":{"threadId":"s","item":{"type":"agentMessage","id":"m","text":"","phase":null}}}`,
+			tool:      `{"method":"item/started","params":{"threadId":"s","item":{"type":"commandExecution","id":"c1","command":"ls","status":"inProgress"}}}`,
+			toolTitle: "ls",
+			end:       `{"method":"turn/completed","params":{"threadId":"s","turn":{"id":"u","status":"completed","error":null}}}`,
+			rejected:  `{"id":2,"error":{"code":-32001,"message":"Server overloaded"}}`,
+			usage:     `{"method":"thread/tokenUsage/updated","params":{"threadId":"s","turnId":"u","tokenUsage":{"last":{"totalTokens":2}}}}`,
+		},
+	}
+}
+
+// lines drops the empty frames a backend has no use for.
+func (turnFrames) lines(ls ...string) []string {
+	return slices.DeleteFunc(ls, func(l string) bool { return l == "" })
+}
+
+// TestAttachReconnected_RestoresTheTurnInFlight: the text kiro and codex
+// streamed before the restart is in the replay only, so the reattached
+// protocol must read it, or the reply is what came after the restart. What
+// the replayed part of the turn had already finished saying is not logged
+// again.
+func TestAttachReconnected_RestoresTheTurnInFlight(t *testing.T) {
+	for name, f := range chunkBackends() {
+		t.Run(name, func(t *testing.T) {
+			backlog := f.lines(f.chunk("previous turn"), f.end,
+				f.chunk("look"), f.chunk("ing"), f.segEnd, f.tool, f.chunk("[1]"), f.chunk("[2]"))
+			seq := int64(len(backlog))
+			var live []shim.ServerMsg
+			for _, l := range f.lines(f.chunk("[3]"), f.segEnd, f.end) {
+				seq++
+				live = append(live, shim.ServerMsg{Type: "stdout", Seq: seq, Line: l})
+			}
+			texts, ended := ReplayedTurnTexts(f.proto, "s", rvReplays(1, backlog...))
+			if !slices.Equal(texts, []string{"looking"}) || ended {
+				t.Errorf("ReplayedTurnTexts = %q, %v; want the finished segment of a turn in flight", texts, ended)
+			}
+
+			fx := newReconnectFixture(t, "s", rvReplays(1, backlog...), live...)
+			p, _, err := (&Wrapper{}).attachReconnected(context.Background(), fx.handle, "k", 0, f.proto, 0, 0, ReconnectHooks{})
+			if err != nil {
+				t.Fatalf("attachReconnected: %v", err)
+			}
+			fx.drainWrites()
+			defer p.Kill()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			out, err := p.AdoptedOutcome(ctx)
+			if want := "looking\n\n[1][2][3]"; err != nil || out.Result.Text != want {
+				t.Errorf("result = %q, %v; want %q", out.Result.Text, err, want)
+			}
+			if got := loggedRows(p); !slices.Equal(got, []string{"text:[1][2][3]", "result:"}) {
+				t.Errorf("logged = %q, want only the segment that was not over", got)
+			}
+		})
+	}
+}
+
+// TestAttachReconnected_ReplayedTurnEnd: a turn that ended in the replay hands
+// over its own full text, whichever way it ended, and leaves nothing for the
+// next one.
+func TestAttachReconnected_ReplayedTurnEnd(t *testing.T) {
+	for name, f := range chunkBackends() {
+		for _, tc := range []struct {
+			name, end string
+			isErr     bool
+			want      string
+		}{{"answered", f.end, false, "a\n\nb"}, {"rejected", f.rejected, true, ""}} {
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				backlog := f.lines(f.chunk("a"), f.segEnd, f.tool, f.chunk("b"), tc.end, f.usage)
+				fx := newReconnectFixture(t, "s", rvReplays(1, backlog...))
+				p, _, err := (&Wrapper{}).attachReconnected(context.Background(), fx.handle, "k", 0, f.proto, 0, 0, ReconnectHooks{})
+				if err != nil {
+					t.Fatalf("attachReconnected: %v", err)
+				}
+				fx.drainWrites()
+				defer p.Kill()
+				if p.State() != StateReady {
+					t.Errorf("State = %v, want Ready", p.State())
+				}
+				if text, ok := p.ReplayedResult(); ok == tc.isErr || text != tc.want {
+					t.Errorf("ReplayedResult = %q, %v; want %q, %v", text, ok, tc.want, !tc.isErr)
+				}
+				if texts, ended := ReplayedTurnTexts(f.proto, "s", rvReplays(1, backlog...)); !ended || !slices.Equal(texts, []string{"a", "b"}) {
+					t.Errorf("ReplayedTurnTexts = %q, %v; want both segments, ended", texts, ended)
+				}
+			})
+		}
+	}
+}
+
+// TestReplayTurn_SessionLoadIsNoTurn: kiro streams the old conversation while
+// it answers session/load; none of it is a reply to hand over or to log.
+func TestReplayTurn_SessionLoadIsNoTurn(t *testing.T) {
+	f := chunkBackends()["acp"]
+	v, texts := replayTurn(rvReplays(1, f.chunk("old answer"), f.tool, f.chunk("older"),
+		`{"jsonrpc":"2.0","result":{"modes":{"currentModeId":"kiro_default"}},"id":1}`), 0, &ACPProtocol{})
+	if v.kind != verdictFinished || v.finished.Result != "" || len(texts) != 0 {
+		t.Errorf("verdict %+v (result %+v), texts %q; want finished with nothing said", v, v.finished, texts)
+	}
+}
+
+// loggedRows is p's event log as "type:text".
+func loggedRows(p *Process) []string {
+	var out []string
+	for _, e := range p.eventLog.Entries() {
+		out = append(out, e.Type+":"+e.Detail)
+	}
+	return out
 }
 
 // TestAttachReconnected_PromptNamesTheShimsSession: an ACP or Codex prompt

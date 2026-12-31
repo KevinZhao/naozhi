@@ -53,8 +53,8 @@ func TestACPProtocol_WriteMessage_TypedParamsByteEqual(t *testing.T) {
 				{MimeType: "image/png", Data: []byte{0x89, 0x50, 0x4e, 0x47}},
 			},
 			expectPromptBlocks: []string{
-				`{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` +
-					base64.StdEncoding.EncodeToString([]byte{0x89, 0x50, 0x4e, 0x47}) + `"}}`,
+				`{"type":"image","mimeType":"image/png","data":"` +
+					base64.StdEncoding.EncodeToString([]byte{0x89, 0x50, 0x4e, 0x47}) + `"}`,
 			},
 		},
 		{
@@ -64,8 +64,8 @@ func TestACPProtocol_WriteMessage_TypedParamsByteEqual(t *testing.T) {
 				{MimeType: "image/jpeg", Data: []byte("AB")},
 			},
 			expectPromptBlocks: []string{
-				`{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"` +
-					base64.StdEncoding.EncodeToString([]byte("AB")) + `"}}`,
+				`{"type":"image","mimeType":"image/jpeg","data":"` +
+					base64.StdEncoding.EncodeToString([]byte("AB")) + `"}`,
 				`{"type":"text","text":"describe"}`,
 			},
 		},

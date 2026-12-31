@@ -82,7 +82,9 @@ type Protocol interface {
 	// for claude/ACP, the codex turn-end frame), so an implementation MUST emit
 	// a result/turn-end clievent.Event or the session stays stuck in state=running. A
 	// slice lets ACP split the turn-closing JSON-RPC response into assistant
-	// text + result; claude stream-json always returns one element.
+	// text + result; claude stream-json always returns one element. A
+	// *TurnRejectedError may come with events: what the turn wrote before it
+	// was rejected.
 	ReadEvent(line string) (events []clievent.Event, done bool, err error)
 
 	// HandleEvent allows the protocol to react to events (e.g., auto-grant permissions).

@@ -349,7 +349,7 @@ func (p *Process) handleShimStdout(msg shimMsg, log *slog.Logger) shimDispatchOu
 		// Send() unblock — otherwise state stays "running" forever. The
 		// protocol says so by returning a TurnRejectedError.
 		if rejected, ok := rpcErrorTurnEnd(err); ok {
-			events = []clievent.Event{rejected.resultEvent()}
+			events = append(events, rejected.resultEvent())
 			log.Warn("readLoop: backend returned RPC error; surfacing as failed turn",
 				"err", err, "seq", msg.Seq)
 			// Fall through into the normal turn-end dispatch path
@@ -359,8 +359,8 @@ func (p *Process) handleShimStdout(msg shimMsg, log *slog.Logger) shimDispatchOu
 			return shimDispatchContinue
 		}
 	}
-	// The only multi-event frame today is ACP's stopReason response (assistant
-	// text, result); iterating preserves single-event claude semantics.
+	// Only ACP and codex frames yield several events (the text a tool call or
+	// the turn end flushes, then the frame's own).
 	for _, ev := range events {
 		if ev.Type == "" {
 			continue
