@@ -132,9 +132,11 @@ test('a queued message\'s turn, begun with no state pushed, brings the stop butt
     conn().send({ type: 'subscribed', key: R, node: 'mac' });
     conn().send({ type: 'session_state', key: R, node: 'mac', state: 'running' });
     await expect(stop).toBeVisible();
+    // The list says the same after the result as before it: still running.
+    r.last_active = ended - 500;
+    await polled(page, conn());
     conn().send({ type: 'event', key: R, node: 'mac', event: { type: 'result', detail: 'done', time: ended, uuid: 'r1' } });
     await expect(stop).toBeHidden();
-    r.last_active = ended - 500; // read before the result
     await polled(page, conn());
     await expect(stop).toBeHidden();
     r.last_active = ended + 500;
