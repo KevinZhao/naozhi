@@ -32,22 +32,19 @@ func (e *endRig) peerAt(at time.Time) {
 // (the dispatch prompt has them so ask): they are told at once, saying the
 // message came too. None is reminded of afterwards: the report block is
 // what the gateway goes by, done marked by it and the rest left 进行中
-// (§15.24 ①), whichever prompt the session was dispatched on. A message
-// from an earlier turn is not this report.
+// (§15.24 ①). A message from an earlier turn is not this report.
 func TestReportAlsoSentByPeer(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		state string
 		bg    bool
-		old   bool
 		along bool
 	}{
-		{"progress with work running", "progress", true, false, true},
-		{"progress stopped", "progress", false, false, false},
-		{"done", "done", false, false, false},
-		{"blocked", "blocked", false, false, false},
-		{"need_user", "need_user", false, false, false},
-		{"old prompt done", "done", false, true, false},
+		{"progress with work running", "progress", true, true},
+		{"progress stopped", "progress", false, false},
+		{"done", "done", false, false},
+		{"blocked", "blocked", false, false},
+		{"need_user", "need_user", false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := endedRunner(t)
@@ -57,9 +54,6 @@ func TestReportAlsoSentByPeer(t *testing.T) {
 				e.r.cfg.Background = func(string) bgtask.State {
 					return bgtask.State{Tasks: []bgtask.Task{{ID: "m1", Kind: bgtask.KindMonitor, Last: e.now}}}.At(e.now)
 				}
-			}
-			if c.old {
-				e.sendMessagePrompt()
 			}
 			e.wait(time.Minute)
 			e.peerAt(e.now)

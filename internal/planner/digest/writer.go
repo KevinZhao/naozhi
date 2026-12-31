@@ -457,14 +457,7 @@ func (w *Writer) save(key string) error {
 	if held {
 		return fmt.Errorf("digest: state file %s could not be read; left as is", name)
 	}
-	data, err := json.MarshalIndent(st, "", "  ")
-	if err == nil {
-		err = datadir.EnsureDir(w.cfg.Dir)
-	}
-	if err == nil {
-		err = osutil.WriteFileAtomic(filepath.Join(w.cfg.Dir, name), data, 0o600)
-	}
-	return err
+	return jsonfile.Save(filepath.Join(w.cfg.Dir, name), st)
 }
 
 // Run writes the digests asked for until ctx ends: at once for a session

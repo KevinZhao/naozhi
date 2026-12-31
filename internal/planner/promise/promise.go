@@ -27,7 +27,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/naozhi/naozhi/internal/osutil"
 	"github.com/naozhi/naozhi/internal/osutil/jsonfile"
 	"github.com/naozhi/naozhi/internal/planner/journal"
 	"github.com/naozhi/naozhi/internal/textutil"
@@ -569,11 +568,7 @@ func (s *Store) saveLocked(now time.Time) {
 	if s.readOnly || s.cfg.Path == "" {
 		return
 	}
-	data, err := json.MarshalIndent(file{V: Version, Promises: s.items}, "", "  ")
-	if err == nil {
-		err = osutil.WriteFileAtomic(s.cfg.Path, data, 0o600)
-	}
-	if err != nil {
+	if err := jsonfile.Save(s.cfg.Path, file{V: Version, Promises: s.items}); err != nil {
 		slog.Warn("planner promises save failed", "err", err)
 	}
 }

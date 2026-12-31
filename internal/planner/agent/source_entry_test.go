@@ -183,21 +183,3 @@ func TestWatchReceiptTurn(t *testing.T) {
 			a.WatchTurn(), a.UnrunTurn(), a.OutsideTurn(), a.PatrolTurn(), a.PatrolTaskTurn())
 	}
 }
-
-// TestSourceCarried: a request the turn ledger kept from a build before
-// D150 under a watch source this build no longer has is a watch turn's, and
-// a web lookup's answer from a build that still ran them an outside turn's,
-// not one of no source, which no limit would hold; the rest are themselves.
-func TestSourceCarried(t *testing.T) {
-	if !Source("lookup").Carried().Outside() {
-		t.Error("a lookup's answer carried over is not held as outside content")
-	}
-	for src, want := range map[Source]Source{
-		"watch_outside": SourceWatch, "watch_refusal": SourceWatch, "lookup": SourceScout,
-		SourceWatch: SourceWatch, SourceScout: SourceScout, SourceRefusal: SourceRefusal, SourceUser: SourceUser, SourcePatrolRefusal: SourcePatrolRefusal,
-	} {
-		if got := src.Carried(); got != want {
-			t.Errorf("%q carried over is %q, want %q", src, got, want)
-		}
-	}
-}

@@ -18,7 +18,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -28,8 +27,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/naozhi/naozhi/internal/datadir"
-	"github.com/naozhi/naozhi/internal/osutil"
 	"github.com/naozhi/naozhi/internal/osutil/jsonfile"
 	"github.com/naozhi/naozhi/internal/sessionkey"
 )
@@ -84,13 +81,8 @@ type Meta struct {
 	// in the ledger (planner/front; §15.24 ①), "" for none: which thing the
 	// session belongs to, kept here past what the line itself keeps of its
 	// sessions.
-	Front string `json:"front,omitempty"`
-	// ReportBlock is set on a session dispatched on the prompt that has it
-	// report in a naozhi-report block (§15.12 ③): what it sends the Planner
-	// by SendMessage is a question on the way, not a report. A session
-	// dispatched before (unset) still reports by SendMessage.
-	ReportBlock bool      `json:"report_block,omitempty"`
-	Created     time.Time `json:"created"`
+	Front   string    `json:"front,omitempty"`
+	Created time.Time `json:"created"`
 	// Retired is when the session was first seen gone from the router; the
 	// file is removed Retention later.
 	Retired time.Time `json:"retired,omitzero"`
@@ -361,14 +353,7 @@ func (s *Store) writeLocked(m Meta) error {
 	if p == "" {
 		return nil
 	}
-	data, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := datadir.EnsureDir(s.dir); err != nil {
-		return err
-	}
-	return osutil.WriteFileAtomic(p, data, 0o600)
+	return jsonfile.Save(p, m)
 }
 
 // Remove drops key's sidecar, unless a newer naozhi wrote it.
@@ -558,55 +543,6 @@ func (s *Store) Ensure(key string) error {
 	}
 	s.m[key] = m
 	return nil
-}
-
-// baselineFile marks a store directory whose sidecars got their seen_at
-// baseline (BaselineSeen). Not *.json: Open does not read it as a sidecar.
-const baselineFile = "seen-baseline"
-
-// BaselineSeen gives, once per store directory, every sidecar with no
-// seen_at the time now: they were written before naozhi kept one (v0.7.0
-// and earlier, or by v0.7.0 itself, which shipped without this baseline),
-// so a result they already had is no new one for the user, while one after
-// the upgrade still is. A marker file keeps it to the first start: a
-// sidecar written since with no seen_at was never seen, and a later start
-// must not mark it so. A newer naozhi's file is left alone. Returns how
-// many it set; a failed write leaves the marker unwritten, so the next
-// start tries again.
-func (s *Store) BaselineSeen() (int, error) {
-	if s.dir == "" {
-		return 0, nil
-	}
-	marker := filepath.Join(s.dir, baselineFile)
-	if _, err := os.Stat(marker); err == nil {
-		return 0, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return 0, err
-	}
-	now := s.now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	n := 0
-	var errs []error
-	for key, m := range s.m {
-		if s.newer[key] || !m.SeenAt.IsZero() {
-			continue
-		}
-		m.SeenAt = now
-		if err := s.writeLocked(m); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		s.m[key] = m
-		n++
-	}
-	if len(errs) > 0 {
-		return n, errors.Join(errs...)
-	}
-	if err := datadir.EnsureDir(s.dir); err != nil {
-		return n, err
-	}
-	return n, osutil.WriteFileAtomic(marker, []byte(now.UTC().Format(time.RFC3339)+"\n"), 0o600)
 }
 
 // Purpose is key's purpose and the title it was dispatched with (both ""

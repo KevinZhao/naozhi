@@ -25,6 +25,7 @@ import (
 
 	"github.com/naozhi/naozhi/internal/datadir"
 	"github.com/naozhi/naozhi/internal/osutil"
+	"github.com/naozhi/naozhi/internal/osutil/jsonfile"
 	"github.com/naozhi/naozhi/internal/textutil"
 )
 
@@ -270,14 +271,7 @@ func (s *Store) writeDecided(d decided) error {
 	if s.decidePath == "" {
 		return nil
 	}
-	data, err := json.MarshalIndent(d, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := datadir.EnsureDir(filepath.Dir(s.decidePath)); err != nil {
-		return err
-	}
-	return osutil.WriteFileAtomic(s.decidePath, data, 0o600)
+	return jsonfile.Save(s.decidePath, d)
 }
 
 func renderLine(e Entry) string {

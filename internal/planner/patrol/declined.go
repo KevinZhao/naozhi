@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/naozhi/naozhi/internal/datadir"
 	"github.com/naozhi/naozhi/internal/notify"
 	"github.com/naozhi/naozhi/internal/osutil"
+	"github.com/naozhi/naozhi/internal/osutil/jsonfile"
 	"github.com/naozhi/naozhi/internal/planner/front"
 	"github.com/naozhi/naozhi/internal/planner/workspace"
 	"github.com/naozhi/naozhi/internal/textutil"
@@ -192,15 +192,7 @@ func (p *Patrol) saveDeclined(d Declined, now time.Time) error {
 	if d.Workspaces == nil {
 		d.Workspaces = []DeclinedWorkspace{}
 	}
-	// A choice may come before the first round made the directory.
-	if err := datadir.EnsureDir(p.cfg.Dir); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(d, "", "  ")
-	if err != nil {
-		return err
-	}
-	return osutil.WriteFileAtomic(p.declinedPath(), data, 0o600)
+	return jsonfile.Save(p.declinedPath(), d)
 }
 
 // unmuted is the targets the user has not taken out of the patrol.

@@ -321,17 +321,12 @@ func TestPairOneStopSwitch(t *testing.T) {
 
 // The state naozhi wrote before there were two sessions reads: the front
 // keeps its shift, its prompt version and its live process's scope, so an
-// upgrade does not take the front for a new conversation; what it held for
-// the Planner (receipts, watch lines) moves to the back.
+// upgrade does not take the front for a new conversation.
 func TestPairReadsLegacyState(t *testing.T) {
 	loc := time.FixedZone("CST", 8*3600)
 	now := time.Date(2026, 11, 30, 10, 0, 0, 0, loc)
 	lay := datadir.FromRoot(t.TempDir())
-	legacy := persisted{V: 1, Shift: "2026-11-29", Prompt: PromptVersionFront, ShiftAt: now.Add(-30 * time.Hour), Scope: "abc",
-		Held: []heldReceipt{
-			{Text: "回执", At: now.Add(-time.Hour), Patrol: true},
-			{Text: `{"key":"dashboard:direct:u:general"}`, At: now.Add(-time.Minute), Watch: true, Key: "dashboard:direct:u:general"},
-		}}
+	legacy := persisted{V: 1, Shift: "2026-11-29", Prompt: PromptVersionFront, ShiftAt: now.Add(-30 * time.Hour), Scope: "abc"}
 	data, _ := json.Marshal(legacy)
 	if err := os.MkdirAll(filepath.Dir(lay.PlannerAgentPath()), 0o755); err != nil {
 		t.Fatal(err)
@@ -348,24 +343,8 @@ func TestPairReadsLegacyState(t *testing.T) {
 	p.Front.mu.Lock()
 	f := p.Front.state
 	p.Front.mu.Unlock()
-	if f.Shift != "2026-11-29" || f.Prompt != PromptVersionFront || !f.ShiftAt.Equal(legacy.ShiftAt) || f.Scope != "abc" || len(f.Held) != 0 {
+	if f.Shift != "2026-11-29" || f.Prompt != PromptVersionFront || !f.ShiftAt.Equal(legacy.ShiftAt) || f.Scope != "abc" {
 		t.Errorf("front state = %+v", f)
-	}
-	p.Back.mu.Lock()
-	b := p.Back.state
-	p.Back.mu.Unlock()
-	if len(b.Held) != 2 || !b.Held[0].Patrol || !b.Held[1].Watch {
-		t.Errorf("back held = %+v, want the two lines", b.Held)
-	}
-	// Both files say it, not only memory.
-	var onDisk persisted
-	raw, err := os.ReadFile(lay.PlannerAgentPath())
-	if err != nil || json.Unmarshal(raw, &onDisk) != nil || len(onDisk.Held) != 0 || onDisk.Shift != "2026-11-29" {
-		t.Errorf("agent.json after = %s, %v", raw, err)
-	}
-	raw, err = os.ReadFile(lay.PlannerBgAgentPath())
-	if err != nil || json.Unmarshal(raw, &onDisk) != nil || len(onDisk.Held) != 2 {
-		t.Errorf("agent-bg.json = %s, %v", raw, err)
 	}
 
 	// The running front is not a new conversation: a reconcile changes
@@ -377,15 +356,6 @@ func TestPairReadsLegacyState(t *testing.T) {
 	p.Front.mu.Unlock()
 	if shift != "2026-11-29" || ps.by[sessionkey.PlannerMainKey].recreated != 0 {
 		t.Errorf("the front changed its shift: %s, recreated %d", shift, ps.by[sessionkey.PlannerMainKey].recreated)
-	}
-
-	// A second start finds nothing left to move.
-	again := NewPair(Config{Enabled: true, Layout: lay, Home: t.TempDir(), Sessions: ps, Now: func() time.Time { return now }})
-	again.Back.mu.Lock()
-	n := len(again.Back.state.Held)
-	again.Back.mu.Unlock()
-	if n != 2 {
-		t.Errorf("the back holds %d lines after a second start, want 2", n)
 	}
 }
 

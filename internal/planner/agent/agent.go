@@ -30,6 +30,7 @@ import (
 	"github.com/naozhi/naozhi/internal/cli/clievent"
 	"github.com/naozhi/naozhi/internal/datadir"
 	"github.com/naozhi/naozhi/internal/osutil"
+	"github.com/naozhi/naozhi/internal/osutil/jsonfile"
 	"github.com/naozhi/naozhi/internal/planner/front"
 	"github.com/naozhi/naozhi/internal/planner/journal"
 	"github.com/naozhi/naozhi/internal/planner/parked"
@@ -512,13 +513,7 @@ func loadState(path string, back bool) persisted {
 
 func (a *Agent) saveLocked() {
 	path := a.statePath()
-	data, err := json.MarshalIndent(a.state, "", "  ")
-	if err == nil {
-		if err = datadir.EnsureDir(filepath.Dir(path)); err == nil {
-			err = osutil.WriteFileAtomic(path, data, 0o600)
-		}
-	}
-	if err != nil {
+	if err := jsonfile.Save(path, a.state); err != nil {
 		slog.Warn("planner: save state", "path", path, "err", err)
 	}
 }

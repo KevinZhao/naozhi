@@ -14,7 +14,6 @@ package front
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -26,7 +25,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/naozhi/naozhi/internal/osutil"
 	"github.com/naozhi/naozhi/internal/osutil/jsonfile"
 	"github.com/naozhi/naozhi/internal/planner/journal"
 	"github.com/naozhi/naozhi/internal/textutil"
@@ -542,11 +540,7 @@ func (s *Store) saveLocked(now time.Time) {
 	if s.readOnly || s.path == "" {
 		return
 	}
-	data, err := json.MarshalIndent(file{V: Version, Fronts: s.fronts, Items: s.items}, "", "  ")
-	if err == nil {
-		err = osutil.WriteFileAtomic(s.path, data, 0o600)
-	}
-	if err != nil {
+	if err := jsonfile.Save(s.path, file{V: Version, Fronts: s.fronts, Items: s.items}); err != nil {
 		slog.Warn("planner fronts save failed", "err", err)
 	}
 }

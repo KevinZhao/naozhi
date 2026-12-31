@@ -14,7 +14,6 @@ package workspace
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"log/slog"
 	"maps"
 	"math/rand/v2"
@@ -25,7 +24,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/naozhi/naozhi/internal/datadir"
 	"github.com/naozhi/naozhi/internal/osutil"
 	"github.com/naozhi/naozhi/internal/osutil/jsonfile"
 )
@@ -498,14 +496,7 @@ func (r *Registry) saveLocked() {
 }
 
 func (r *Registry) writeLocked() error {
-	data, err := json.MarshalIndent(file{V: Version, Workspaces: r.ws}, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := datadir.EnsureDir(filepath.Dir(r.path)); err != nil {
-		return err
-	}
-	return osutil.WriteFileAtomic(r.path, data, 0o600)
+	return jsonfile.Save(r.path, file{V: Version, Workspaces: r.ws})
 }
 
 // resolve cleans an absolute path and resolves its symlinks, the form

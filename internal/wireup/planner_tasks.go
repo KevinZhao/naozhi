@@ -9,15 +9,13 @@ import (
 	"log/slog"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/naozhi/naozhi/internal/cli/clievent"
-	"github.com/naozhi/naozhi/internal/datadir"
 	"github.com/naozhi/naozhi/internal/monitor/health"
-	"github.com/naozhi/naozhi/internal/osutil"
+	"github.com/naozhi/naozhi/internal/osutil/jsonfile"
 	"github.com/naozhi/naozhi/internal/planner/action"
 	"github.com/naozhi/naozhi/internal/planner/agent"
 	"github.com/naozhi/naozhi/internal/planner/digest"
@@ -237,14 +235,7 @@ func writeTaskMCPConfig(src, path string, env map[string]map[string]string) erro
 		}
 		def["env"] = merged
 	}
-	data, err := json.MarshalIndent(map[string]any{"mcpServers": doc.MCPServers}, "", "  ")
-	if err == nil {
-		err = datadir.EnsureDir(filepath.Dir(path))
-	}
-	if err == nil {
-		err = osutil.WriteFileAtomic(path, data, 0o600)
-	}
-	if err != nil {
+	if err := jsonfile.Save(path, map[string]any{"mcpServers": doc.MCPServers}); err != nil {
 		return fmt.Errorf("写不了会话的 MCP 配置（%v）", err)
 	}
 	return nil

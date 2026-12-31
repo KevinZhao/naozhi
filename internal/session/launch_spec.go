@@ -12,9 +12,8 @@ import (
 	"unicode"
 
 	"github.com/naozhi/naozhi/internal/claudefs"
-	"github.com/naozhi/naozhi/internal/datadir"
 	"github.com/naozhi/naozhi/internal/eventlog/persist"
-	"github.com/naozhi/naozhi/internal/osutil"
+	"github.com/naozhi/naozhi/internal/osutil/jsonfile"
 	"github.com/naozhi/naozhi/internal/sessionkey"
 	"github.com/naozhi/naozhi/internal/shim"
 )
@@ -97,14 +96,7 @@ func writeSessionSettings(path, base string, ov shim.SpawnOverlay, credExport st
 	}
 	addPermissionRules(doc, "deny", ov.PermissionsDeny)
 	addPermissionRules(doc, "allow", ov.PermissionsAllow)
-	data, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := datadir.EnsureDir(filepath.Dir(path)); err != nil {
-		return err
-	}
-	return osutil.WriteFileAtomic(path, data, 0o600)
+	return jsonfile.Save(path, doc)
 }
 
 // addPermissionRules appends rules to doc's permissions.<list>, keeping the
