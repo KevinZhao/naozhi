@@ -776,6 +776,9 @@ func TestHandleSetLabel_RemoteProxy(t *testing.T) {
 		gotBody   string
 	)
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			return // the rows, read again after the rename
+		}
 		gotMethod = r.Method
 		gotPath = r.URL.Path
 		buf, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))

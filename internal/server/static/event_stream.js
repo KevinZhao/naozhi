@@ -648,7 +648,7 @@ function applyTurnResult(ev) {
   // a poll requested before it holds a running snapshot it must not reapply.
   const owned = !!sessionList.sessionsData[sKey] && sessionList.sessionsData[sKey].state === 'running';
   if (owned) {
-    sessionList.statePushes.at.set(sKey, ++sessionList.statePushes.n);
+    sessionList.statePushes.mark(sKey, ev.time);
     sessionList.sessionsData[sKey].state = 'ready';
     updateSendButton('ready');
   } else {

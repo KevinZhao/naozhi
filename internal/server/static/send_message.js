@@ -132,20 +132,26 @@ async function takeoverThenSend(input, text) {
     dropDiscovered(pd.pid, pd.node);
     removeSidebarCard(discoveredKey(pd.pid, pd.node));
     pd.taken = true;
-    // Poll up to 10s. A local takeover waits for its own attempt to report ready,
-    // so it never sends into a session another actor put on the key; any failure
-    // ends the wait. A remote takeover or an expired outcome ("unknown") goes by the key alone.
+    // A local takeover waits for its own attempt to report ready, so it never
+    // sends into a session another actor put on the key; any failure ends the
+    // wait. An expired outcome ("unknown") goes by the key alone. A remote one
+    // reports nothing, and an earlier takeover of its directory may still hold
+    // the key: it is ready once the key's row carries the session taken over.
+    // Its wait is longer: the old CLI has 5s to exit, and the list may lag the
+    // node by a 10s round.
     const takenKey = data.key;
     const takenNode = pd.node || 'local';
-    const statusURL = data.takeover_id && takenNode === 'local' ? NZ_CONTRACT.API.discovered_takeover_status + '?id=' + encodeURIComponent(data.takeover_id) : '';
+    const remote = takenNode !== 'local';
+    const statusURL = data.takeover_id && !remote ? NZ_CONTRACT.API.discovered_takeover_status + '?id=' + encodeURIComponent(data.takeover_id) : '';
     let own = { state: statusURL ? 'pending' : 'unknown', class: '' }, ready = false;
-    for (const end = Date.now() + 10000; !ready && own.state !== 'failed' && Date.now() < end;) {
+    for (const end = Date.now() + (remote ? 25000 : 10000); !ready && own.state !== 'failed' && Date.now() < end;) {
       await new Promise(resolve => setTimeout(resolve, 500));
       sessionList.lastVersion = 0;
       const [, st] = await Promise.all([shell.fetchSessions(),
         statusURL && fetchJSON(statusURL, { timeoutMs: 2000 }).catch(() => null)]);
       if (st && st.state) own = st;
-      ready = (own.state === 'ready' || own.state === 'unknown') && !!sessionList.sessionsData[sid(takenKey, takenNode)];
+      const row = sessionList.sessionsData[sid(takenKey, takenNode)];
+      ready = (own.state === 'ready' || own.state === 'unknown') && !!row && (!remote || row.session_id === pd.sessionId);
     }
     if (!ready) {
       showToast(own.state === 'failed' ? takeoverFailText(own.class) : '接管超时：外部 CLI 已终止，但新会话未就绪。对话记录仍在，可稍后从历史记录重新打开', 'error', 8000);

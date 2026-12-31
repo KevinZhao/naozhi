@@ -143,9 +143,27 @@ function applySessionsStats(data) {
   serverInfo.lastStatsSnapshot = data.stats;
 }
 
+// NODE_ROW_LAG_MS bounds how old another node's row in the list may be: the
+// gateway reads each node every 10 s, a read taking up to 5 s.
+const NODE_ROW_LAG_MS = 16000;
+
+// rowLagsPush says whether polled row s of another node may predate the last
+// pushed state, which then stands. Only for the session this page streams, and
+// a push of this subscription: none tells it how a turn ended while it was
+// away. A lost push is healed by the first poll past the lag.
+function rowLagsPush(s, n, sKey, cur) {
+  const push = sessionList.statePushes.when.get(sKey);
+  if (n === 'local' || !push || s.state === cur.state || !sessionStream.covers(s.key, n)) return false;
+  // A queued message's turn follows a result so closely that a reverse node
+  // may push no state between them: a row active since then is that turn's.
+  if (push.resultTime && s.state === 'running' && s.last_active > push.resultTime) return false;
+  return push.t >= sessionStream.since && Date.now() - push.t < NODE_ROW_LAG_MS;
+}
+
 // mergeBackendSessions folds the polled sessions into sessionsData, adds each
 // key to backendKeys and returns the list the sidebar paints from. A key pushed
-// since the poll went out (pushesBefore) keeps its pushed state and death_reason;
+// since the poll went out (pushesBefore), or whose row may be older than the
+// push (rowLagsPush), keeps its pushed state and death_reason;
 // overriding a state zeroes lastVersion, as the snapshot may postdate a lost push.
 function mergeBackendSessions(polled, backendKeys, pushesBefore, seq) {
   // A rename whose PATCH answered before this read went out: the read has it.
@@ -160,7 +178,7 @@ function mergeBackendSessions(polled, backendKeys, pushesBefore, seq) {
     const n = s.node || 'local';
     const sKey = sid(s.key, n);
     const cur = sessionList.sessionsData[sKey];
-    if (cur && sessionList.statePushes.at.get(sKey) > pushesBefore) {
+    if (cur && (sessionList.statePushes.at.get(sKey) > pushesBefore || rowLagsPush(s, n, sKey, cur))) {
       if (s.state !== cur.state) sessionList.lastVersion = 0;
       s = Object.assign({}, s, { state: cur.state, death_reason: cur.death_reason });
     }
@@ -995,7 +1013,7 @@ wsm.onStateChange(wsStateChanged);
 function onSessionState(msg) {
   const msgNode = msg.node || 'local';
   const sKey = sid(msg.key, msgNode);
-  sessionList.statePushes.at.set(sKey, ++sessionList.statePushes.n);
+  sessionList.statePushes.mark(sKey);
   // Real state arrived — the optimistic flip has served its purpose, regardless
   // of whether the server says running/ready/dead. Clear the flag so future
   // turns don't short-circuit the running→ready rollback logic. Capture it
@@ -1189,7 +1207,7 @@ wsm.on(NZ_CONTRACT.WS.subscribed, (msg) => {
   if (msg.state && msg.key === selection.key && node === selection.node) {
     const subSKey = sid(msg.key, node);
     if (sessionList.sessionsData[subSKey]) {
-      sessionList.statePushes.at.set(subSKey, ++sessionList.statePushes.n);
+      sessionList.statePushes.mark(subSKey);
       sessionList.sessionsData[subSKey].state = msg.state;
       updateMainState(msg.state);
     }

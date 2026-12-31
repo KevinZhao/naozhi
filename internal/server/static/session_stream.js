@@ -33,6 +33,9 @@ export const sessionStream = {
   _pendingSubscribeKey: null,
   _pendingSubscribeNode: null,
   _subscriptionSuspended: false,
+  // since is when the last subscription was dropped: a state pushed before it
+  // may be long over.
+  since: 0,
 
   subscribe(key, node) {
     node = node || 'local';
@@ -99,6 +102,7 @@ export const sessionStream = {
     this.subscribedNode = null;
     this._pendingSubscribeKey = null;
     this._pendingSubscribeNode = null;
+    this.since = Date.now();
   },
 };
 
@@ -106,6 +110,9 @@ export const sessionStream = {
 // stream after the last event this tab holds, else from an initial page.
 wsm.onReady(() => {
   if (timers.events) { clearInterval(timers.events); timers.events = null; }
+  // The last socket's subscription would pass for this one's: a subscribe its
+  // node is not back for yet is refused, and sessions_update must see none.
+  sessionStream.reset();
   if (selection.key) {
     if (transcript.lastEventTime > 0 && sessionStream.lastEventTimeWs === 0) {
       sessionStream.lastEventTimeWs = transcript.lastEventTime;

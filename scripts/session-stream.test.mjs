@@ -111,6 +111,14 @@ test('auth_ok resubscribes the selected session after the last event the transcr
   assert.deepEqual(conn.sent, [{ type: 'subscribe', key: 'k7', after: 555 }]);
 });
 
+test('auth_ok forgets the last socket\'s subscription, so one refused on the new socket does not pass for it', () => {
+  Object.assign(selection, { key: 'k8', node: 'n1' });
+  Object.assign(sessionStream, { subscribedKey: 'k8', subscribedNode: 'n1', lastEventTimeWs: 42 });
+  wsm.onMessage({ type: 'auth_ok' });
+  assert.deepEqual(booked(), [null, null, 'k8']);
+  assert.deepEqual(conn.sent, [{ type: 'subscribe', key: 'k8', node: 'n1', after: 42 }]);
+});
+
 test('auth_ok with nothing selected subscribes nothing', () => {
   wsm.onMessage({ type: 'auth_ok' });
   assert.deepEqual(conn.sent, []);

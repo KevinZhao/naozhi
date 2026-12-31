@@ -17,6 +17,11 @@ type CacheManager struct {
 	discovered map[string][]map[string]any // nodeID → cached discovered
 	status     map[string]string           // nodeID → "ok" | "error"
 
+	// reads numbers the refreshes as they start; readOf is the one a node's
+	// cached rows came from, which an earlier one still under way must not undo.
+	reads  uint64
+	readOf map[string]uint64
+
 	getNodes func() map[string]Conn // returns snapshot of active nodes under lock
 	onChange func()                 // called after cache update (e.g. BroadcastSessionsUpdate)
 
@@ -34,6 +39,7 @@ func NewCacheManager(getNodes func() map[string]Conn, onChange func()) *CacheMan
 		projects:   make(map[string][]map[string]any),
 		discovered: make(map[string][]map[string]any),
 		status:     make(map[string]string),
+		readOf:     make(map[string]uint64),
 		getNodes:   getNodes,
 		onChange:   onChange,
 	}
@@ -72,8 +78,18 @@ func (m *CacheManager) refreshCtx(timeout time.Duration) (context.Context, conte
 	return context.WithTimeout(parent, timeout)
 }
 
-// RefreshAll fetches and caches data from all active nodes in parallel.
+// startRead numbers a refresh about to read.
+func (m *CacheManager) startRead() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reads++
+	return m.reads
+}
+
+// RefreshAll fetches and caches data from all active nodes in parallel. It
+// waits for the slowest node, so a RefreshFor meanwhile may have newer rows.
 func (m *CacheManager) RefreshAll() {
+	read := m.startRead()
 	nodesCopy := m.getNodes()
 
 	type result struct {
@@ -120,6 +136,7 @@ func (m *CacheManager) RefreshAll() {
 	newProjects := make(map[string][]map[string]any, len(nodesCopy))
 	newDiscovered := make(map[string][]map[string]any, len(nodesCopy))
 	newStatus := make(map[string]string, len(nodesCopy))
+	var readOK []string
 
 	// Snapshot so a transient fetch error preserves the node's last-known data
 	// instead of erasing it from the dashboard until the next success.
@@ -146,6 +163,7 @@ func (m *CacheManager) RefreshAll() {
 			continue
 		}
 		newStatus[res.nodeID] = "ok"
+		readOK = append(readOK, res.nodeID)
 		newSessions[res.nodeID] = tagNode(res.sessions, res.nodeID)
 		// projects/discovered are independent RPCs; preserve last-known on
 		// failure so a transient error does not blank the sub-items.
@@ -162,6 +180,17 @@ func (m *CacheManager) RefreshAll() {
 	}
 
 	m.mu.Lock()
+	for _, id := range readOK {
+		m.readOf[id] = max(m.readOf[id], read)
+	}
+	for id, last := range m.readOf {
+		if last > read {
+			keepEntry(newSessions, m.sessions, id)
+			keepEntry(newProjects, m.projects, id)
+			keepEntry(newDiscovered, m.discovered, id)
+			keepEntry(newStatus, m.status, id)
+		}
+	}
 	m.sessions = newSessions
 	m.projects = newProjects
 	m.discovered = newDiscovered
@@ -181,6 +210,7 @@ func (m *CacheManager) RefreshFor(id string) {
 	if !ok {
 		return
 	}
+	read := m.startRead()
 
 	ctx, cancel := m.refreshCtx(5 * time.Second)
 	defer cancel()
@@ -215,8 +245,13 @@ func (m *CacheManager) RefreshFor(id string) {
 	// maps are never mutated in place, so the getters hand out the live
 	// reference and readers iterate race-free.
 	m.mu.Lock()
+	if m.readOf[id] > read {
+		m.mu.Unlock()
+		return
+	}
 	if sessErr == nil {
 		m.sessions = cloneSetSlice(m.sessions, id, tagNode(sessions, id))
+		m.readOf[id] = read
 	}
 	if projErr == nil {
 		m.projects = cloneSetSlice(m.projects, id, tagNode(projects, id))
@@ -279,6 +314,15 @@ func (m *CacheManager) Discovered() map[string][]map[string]any {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.discovered
+}
+
+// keepEntry makes dst[key] what src has, absent included.
+func keepEntry[V any](dst, src map[string]V, key string) {
+	if v, ok := src[key]; ok {
+		dst[key] = v
+	} else {
+		delete(dst, key)
+	}
 }
 
 // cloneSetSlice returns a copy of src with key=val set; src stays untouched.

@@ -74,10 +74,12 @@ type ProjectSource interface {
 }
 
 // NodeCacheReader is the *node.CacheManager surface: the two cached read paths
-// that fold remote-node sessions and projects into the local payload.
+// that fold remote-node sessions and projects into the local payload, and the
+// refresh that brings a change made on a node into them.
 type NodeCacheReader interface {
 	Sessions() (map[string][]map[string]any, map[string]string)
 	Projects() map[string][]map[string]any
+	RefreshFor(id string)
 }
 
 // RetiredReader is the *discovery.RetiredStore surface: the retired-session
