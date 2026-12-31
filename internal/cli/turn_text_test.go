@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/naozhi/naozhi/internal/cli/clievent"
+	"github.com/naozhi/naozhi/internal/shim"
 	"github.com/naozhi/naozhi/internal/testhelper"
 )
 
@@ -95,6 +96,73 @@ func TestChunkBackends_ResultFallbackIsTheWholeTurn(t *testing.T) {
 		if r := p.findResultSince(0); r == nil || r.Text != want {
 			t.Errorf("%s: findResultSince = %+v, want %q", proto.Name(), r, want)
 		}
+	}
+}
+
+// TestCodex_AbandonedMessageIsSetApart: when the model stream breaks, codex
+// (0.180.0) streams the message anew as another item and never completes the
+// first, so the two would run together.
+func TestCodex_AbandonedMessageIsSetApart(t *testing.T) {
+	p := &CodexProtocol{}
+	var last clievent.Event
+	for _, l := range []string{
+		`{"method":"item/started","params":{"threadId":"T","turnId":"U","item":{"type":"agentMessage","id":"m1","text":""}}}`,
+		`{"method":"item/agentMessage/delta","params":{"threadId":"T","turnId":"U","itemId":"m1","delta":"half"}}`,
+		`{"method":"item/started","params":{"threadId":"T","turnId":"U","item":{"type":"agentMessage","id":"m2","text":""}}}`,
+		`{"method":"item/agentMessage/delta","params":{"threadId":"T","turnId":"U","itemId":"m2","delta":"## All of it"}}`,
+		`{"method":"item/completed","params":{"threadId":"T","turnId":"U","item":{"type":"agentMessage","id":"m2","text":"## All of it"}}}`,
+		`{"method":"turn/completed","params":{"threadId":"T","turn":{"id":"U","status":"completed"}}}`,
+	} {
+		evs, _, err := p.ReadEvent(l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(evs) > 0 {
+			last = evs[len(evs)-1]
+		}
+	}
+	if want := "half\n\n## All of it"; last.Type != "result" || last.Result != want {
+		t.Errorf("last event = %s %q, want the result %q", last.Type, last.Result, want)
+	}
+}
+
+// TestCodex_SubAgentIsNotTheTurn: codex reports a sub-agent's thread on the
+// same stream (0.180.0). Its end is not the turn's, live or in a replay, its
+// text is not the reply's, and work it does past the turn's end does not read
+// as the turn still running.
+func TestCodex_SubAgentIsNotTheTurn(t *testing.T) {
+	delta := func(thread, text string) string {
+		return `{"method":"item/agentMessage/delta","params":{"threadId":"` + thread + `","turnId":"` + thread + `u","itemId":"m","delta":"` + text + `"}}`
+	}
+	message := func(thread string) string {
+		return `{"method":"item/completed","params":{"threadId":"` + thread + `","turnId":"` + thread + `u","item":{"type":"agentMessage","id":"m","text":""}}}`
+	}
+	end := func(thread string) string {
+		return `{"method":"turn/completed","params":{"threadId":"` + thread + `","turn":{"id":"` + thread + `u","status":"completed"}}}`
+	}
+	childTool := `{"method":"item/started","params":{"threadId":"child","turnId":"childu","item":{"type":"commandExecution","id":"c","command":"ls","status":"inProgress"}}}`
+	backlog := []string{delta("s", "one"), message("s"), delta("child", "aside"), message("child"), end("child")}
+
+	fx := newReconnectFixture(t, "s", rvReplays(1, backlog...),
+		shim.ServerMsg{Type: "stdout", Seq: 6, Line: delta("child", "more")},
+		shim.ServerMsg{Type: "stdout", Seq: 7, Line: end("child")},
+		shim.ServerMsg{Type: "stdout", Seq: 8, Line: delta("s", "two")},
+		shim.ServerMsg{Type: "stdout", Seq: 9, Line: end("s")})
+	p, _, err := (&Wrapper{}).attachReconnected(context.Background(), fx.handle, "k", 0, &CodexProtocol{}, 0, 0, ReconnectHooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.drainWrites()
+	defer p.Kill()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if out, err := p.AdoptedOutcome(ctx); err != nil || out.Result.Text != "one\n\ntwo" {
+		t.Errorf("result = %q, %v; want the turn's own text, once it ended", out.Result.Text, err)
+	}
+
+	texts, ended := ReplayedTurnTexts(&CodexProtocol{}, "s", rvReplays(1, append(backlog, end("s"), childTool)...))
+	if !ended || !slices.Equal(texts, []string{"one"}) {
+		t.Errorf("ReplayedTurnTexts = %q, %v; want the turn's own text, ended", texts, ended)
 	}
 }
 

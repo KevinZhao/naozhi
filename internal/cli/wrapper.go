@@ -725,6 +725,7 @@ func reconnectVerdict(replays []shim.ServerMsg, lastSeq int64, proto Protocol) r
 // that ran before logged them. texts are the last turn's text segments that
 // ended within the backlog, for a caller to log those it had not.
 func replayTurn(replays []shim.ServerMsg, lastSeq int64, proto Protocol) (v replayVerdict, texts []string) {
+	c, codex := proto.(*CodexProtocol)
 	for i := range replays {
 		if replays[i].Type != "replay" {
 			continue
@@ -736,7 +737,7 @@ func replayTurn(replays []shim.ServerMsg, lastSeq int64, proto Protocol) (v repl
 			continue
 		}
 		for _, ev := range events {
-			if ev.Type == "" || isTurnNeutralEvent(ev) {
+			if ev.Type == "" || isTurnNeutralEvent(ev) || codex && c.subAgentThread(ev.SessionID) {
 				continue
 			}
 			if v.kind == verdictFinished {
@@ -768,14 +769,16 @@ func replayTurn(replays []shim.ServerMsg, lastSeq int64, proto Protocol) (v repl
 	return v, texts
 }
 
-// ReplayedTurnTexts returns the text segments of the last turn in a shim
-// replay, and whether that turn ended in it. nil for a backend that writes
+// ReplayedTurnTexts returns the text segments of the last turn in session
+// sessionID's shim replay, and whether that turn ended in it. nil for a backend that writes
 // each text as a frame of its own (claude).
-func ReplayedTurnTexts(proto Protocol, replays []shim.ServerMsg) (texts []string, ended bool) {
+func ReplayedTurnTexts(proto Protocol, sessionID string, replays []shim.ServerMsg) (texts []string, ended bool) {
 	p := proto.Clone()
-	if _, ok := p.(sessionReattacher); !ok {
+	r, ok := p.(sessionReattacher)
+	if !ok {
 		return nil, false
 	}
+	r.reattachSession(sessionID)
 	v, texts := replayTurn(replays, 0, p)
 	return texts, v.kind == verdictFinished
 }

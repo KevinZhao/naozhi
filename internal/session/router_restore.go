@@ -364,11 +364,11 @@ func (h *HistoryIO) fillDowntime(parent context.Context, s *ManagedSession, key,
 // (kiro, codex): the texts of the last turn that ended in the replay and the
 // log lacks. Their times are unknown but before dialed. What the turn has not
 // finished saying yet comes live, from the process.
-func (h *HistoryIO) fillReplayedTurn(parent context.Context, s *ManagedSession, key string, tail []clievent.EventEntry, dialed time.Time, replays []shim.ServerMsg, proto cli.Protocol) {
+func (h *HistoryIO) fillReplayedTurn(parent context.Context, s *ManagedSession, key string, tail []clievent.EventEntry, dialed time.Time, replays []shim.ServerMsg, proto cli.Protocol, sessionID string) {
 	if len(tail) == 0 {
 		return
 	}
-	texts, ended := cli.ReplayedTurnTexts(proto, replays)
+	texts, ended := cli.ReplayedTurnTexts(proto, sessionID, replays)
 	entries := make([]clievent.EventEntry, 0, len(texts))
 	for i, text := range texts {
 		for _, e := range cli.EventEntriesFromEventAt(clievent.Event{Type: "assistant", Message: &clievent.AssistantMessage{

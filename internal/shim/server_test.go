@@ -108,7 +108,8 @@ func TestWriteMsg_WritesValidNDJSON(t *testing.T) {
 
 // TestTryExtractSessionID: the first session ID seen wins — claude's
 // system/init or result session_id, or ACP's camelCase sessionId in a
-// session/new response or a later notification's params (PR #129). Once
+// session/new response or a later notification's params (PR #129), or the
+// thread id in codex's thread/start response (0.180.0 frames). Once
 // one is known the latch skips every later line (R202606f-PERF-003); lines
 // yielding no ID leave the latch down.
 func TestTryExtractSessionID(t *testing.T) {
@@ -132,6 +133,11 @@ func TestTryExtractSessionID(t *testing.T) {
 			`{"jsonrpc":"2.0","id":2,"result":{"sessionId":"original-acp"}}`,
 			`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"override-attempt"}}`,
 		}, "original-acp"},
+		{"codex thread/start", []string{
+			`{"id":0,"result":{"userAgent":"x/0.180.0","codexHome":"/h"}}`,
+			`{"id":1,"result":{"thread":{"id":"thread-1","sessionId":"thread-1","ephemeral":false},"model":"m"}}`,
+			`{"method":"thread/started","params":{"thread":{"id":"child","sessionId":"thread-1"}}}`,
+		}, "thread-1"},
 		{"latch stays down until a real id", []string{
 			`{"type":"message","session_id":"should_not_set"}`,
 			`{"type":"system","subtype":"init","session_id":""}`,

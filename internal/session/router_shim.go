@@ -504,7 +504,7 @@ func (r *Router) ReconnectShimsCtx(parentCtx context.Context) (reconnected, sess
 		// No replay: the CLI said nothing the log could lack.
 		if len(replays) > 0 {
 			r.hist.fillDowntime(parentCtx, sess, sessKey, recBackendID, logTail, dialed, replays, recWrapper.Protocol)
-			r.hist.fillReplayedTurn(parentCtx, sess, sessKey, logTail, dialed, replays, recWrapper.Protocol)
+			r.hist.fillReplayedTurn(parentCtx, sess, sessKey, logTail, dialed, replays, recWrapper.Protocol, proc.SessionID())
 		}
 
 		// Before the attach, so no reader sees the process without them:

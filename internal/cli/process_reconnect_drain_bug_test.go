@@ -621,7 +621,7 @@ func TestAttachReconnected_RestoresTheTurnInFlight(t *testing.T) {
 				seq++
 				live = append(live, shim.ServerMsg{Type: "stdout", Seq: seq, Line: l})
 			}
-			texts, ended := ReplayedTurnTexts(f.proto, rvReplays(1, backlog...))
+			texts, ended := ReplayedTurnTexts(f.proto, "s", rvReplays(1, backlog...))
 			if !slices.Equal(texts, []string{"looking"}) || ended {
 				t.Errorf("ReplayedTurnTexts = %q, %v; want the finished segment of a turn in flight", texts, ended)
 			}
@@ -671,7 +671,7 @@ func TestAttachReconnected_ReplayedTurnEnd(t *testing.T) {
 				if text, ok := p.ReplayedResult(); ok == tc.isErr || text != tc.want {
 					t.Errorf("ReplayedResult = %q, %v; want %q, %v", text, ok, tc.want, !tc.isErr)
 				}
-				if texts, ended := ReplayedTurnTexts(f.proto, rvReplays(1, backlog...)); !ended || !slices.Equal(texts, []string{"a", "b"}) {
+				if texts, ended := ReplayedTurnTexts(f.proto, "s", rvReplays(1, backlog...)); !ended || !slices.Equal(texts, []string{"a", "b"}) {
 					t.Errorf("ReplayedTurnTexts = %q, %v; want both segments, ended", texts, ended)
 				}
 			})

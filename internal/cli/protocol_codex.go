@@ -418,12 +418,19 @@ func (p *CodexProtocol) ReadEvent(line string) ([]clievent.Event, bool, error) {
 	return nil, false, nil
 }
 
+// subAgentThread reports whether threadID is not this session's: a sub-agent
+// runs turns in a thread of its own, reported on the same stream, and may
+// outlive the turn that spawned it. Neither its text nor its end is the reply's.
+func (p *CodexProtocol) subAgentThread(threadID string) bool {
+	own := p.loadThreadID()
+	return own != "" && threadID != "" && threadID != own
+}
+
 // noteTurnLocked records the running turn's id. Every notification of a turn
 // names it, not only turn/started, which a reconnect may no longer see. A
-// sub-agent's thread runs turns of its own, which are not ours to interrupt.
-// Caller holds p.mu.
+// sub-agent's turn is not ours to interrupt. Caller holds p.mu.
 func (p *CodexProtocol) noteTurnLocked(threadID, id string) {
-	if own := p.loadThreadID(); id != "" && (own == "" || own == threadID) {
+	if id != "" && !p.subAgentThread(threadID) {
 		p.turnID = id
 	}
 }
@@ -438,7 +445,7 @@ func (p *CodexProtocol) handleNotification(msg RPCMessage) ([]clievent.Event, bo
 		}
 		p.mu.Lock()
 		p.noteTurnLocked(d.ThreadID, d.TurnID)
-		if d.Delta != "" {
+		if d.Delta != "" && !p.subAgentThread(d.ThreadID) {
 			p.turnText.addText(d.Delta)
 		}
 		p.mu.Unlock()
@@ -454,11 +461,13 @@ func (p *CodexProtocol) handleNotification(msg RPCMessage) ([]clievent.Event, bo
 		p.mu.Unlock()
 		switch n.Item.Type {
 		case "agentMessage":
-			if msg.Method == "item/started" {
+			if p.subAgentThread(n.ThreadID) {
 				return nil, false, nil
 			}
 			// One message of possibly several in the turn is complete: log it
-			// where it stands, ahead of the tool rows that follow.
+			// where it stands, ahead of the tool rows that follow. A start ends
+			// one too: codex abandons a message whose stream broke and streams
+			// it anew as another item, without completing the first.
 			p.mu.Lock()
 			events := p.turnText.flush(n.ThreadID)
 			p.mu.Unlock()
@@ -516,6 +525,9 @@ func (p *CodexProtocol) handleNotification(msg RPCMessage) ([]clievent.Event, bo
 	case "turn/completed":
 		var c codexTurnCompleted
 		_ = json.Unmarshal(msg.Params, &c) // best-effort; even on decode failure the turn is over
+		if p.subAgentThread(c.ThreadID) {
+			return nil, false, nil
+		}
 		// Turn boundary emits up to TWO events (mirrors ACP): an assistant frame
 		// with the text no item/completed has flushed (an interrupted message has
 		// none) and a result event, whose Result is the whole turn's text and
