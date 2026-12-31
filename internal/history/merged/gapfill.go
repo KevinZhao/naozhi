@@ -31,6 +31,43 @@ func (s *Source) GapFill(ctx context.Context, local []clievent.EventEntry, floor
 		slog.Warn("merged: gap fill fallback read failed", "err", err)
 		return nil
 	}
+	return missingIn(wins, local, fb, floor)
+}
+
+// TailFill returns the fallback turns that came after local's newest entry
+// and up to hiMS, oldest first: what the CLI wrote while nobody was logging
+// it, which leaves no gap record. Twins are told as in GapFill, so the last
+// turns local did log are not among them. An empty local yields nil, and so
+// does a failed read.
+func (s *Source) TailFill(ctx context.Context, local []clievent.EventEntry, hiMS int64, limit int) []clievent.EventEntry {
+	if s == nil || s.Fallback == nil || limit <= 0 || len(local) == 0 {
+		return nil
+	}
+	last := local[0].Time
+	for _, e := range local {
+		last = max(last, e.Time)
+	}
+	floor := last - contentSkewLagMS
+	var fb []clievent.EventEntry
+	var err error
+	if ws, ok := s.Fallback.(windowSource); ok {
+		fb, err = ws.LoadWindow(ctx, floor, 0, limit)
+	} else {
+		fb, err = s.Fallback.LoadBefore(ctx, 0, limit)
+	}
+	if err != nil {
+		slog.Warn("merged: tail fill fallback read failed", "err", err)
+		return nil
+	}
+	out := missingIn([]gapWindow{{lo: last, hi: hiMS}}, local, fb, floor)
+	// The window's upper skew is for a gap record's Time; hiMS is the caller's
+	// own clock.
+	return slices.DeleteFunc(out, func(e clievent.EventEntry) bool { return e.Time > hiMS })
+}
+
+// missingIn returns the entries of fb inside wins with Time >= floor that have
+// no UUID or content twin in local, by Time.
+func missingIn(wins []gapWindow, local, fb []clievent.EventEntry, floor int64) []clievent.EventEntry {
 	fb = slices.Clone(fb)
 	slices.SortStableFunc(fb, func(a, b clievent.EventEntry) int { return cmp.Compare(a.Time, b.Time) })
 	seen := make(map[string]struct{}, len(local))

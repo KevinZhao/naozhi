@@ -211,3 +211,60 @@ func TestGapFill_FallbackErrorReturnsNil(t *testing.T) {
 		t.Fatalf("GapFill on a failed read = %v, want nil", uuids(got))
 	}
 }
+
+// windowedSource is a countingSource that also takes a floor.
+type windowedSource struct {
+	countingSource
+	floor int64
+}
+
+func (s *windowedSource) LoadWindow(_ context.Context, floorMS, beforeMS int64, limit int) ([]clievent.EventEntry, error) {
+	s.calls++
+	s.floor, s.before, s.limit = floorMS, beforeMS, limit
+	return s.entries, s.err
+}
+
+// TestTailFill: what the fallback holds after local's newest entry and up to
+// hiMS, without the copies of the turns local did log. The read is asked only
+// for the part near local's end, so its cost is not the transcript's size.
+func TestTailFill(t *testing.T) {
+	local := []clievent.EventEntry{
+		{UUID: "l1", Time: 10_000, Type: "user", Detail: "q1"},
+		{UUID: "l2", Time: 20_012, Type: "text", Detail: "ok"}, // c2's copy, stamped later
+	}
+	entries := []clievent.EventEntry{
+		{UUID: "c1", Time: 10_005, Type: "user", Detail: "q1"},
+		{UUID: "c1b", Time: 15_000, Type: "text", Detail: "older than local's end"},
+		{UUID: "c2", Time: 20_000, Type: "text", Detail: "ok"},
+		{UUID: "c3", Time: 30_000, Type: "text", Detail: "ok"}, // the same words again
+		{UUID: "l2", Time: 30_500, Type: "text", Detail: "same UUID as a local row"},
+		{UUID: "c4", Time: 40_000, Type: "text", Detail: "at the bound"},
+		{UUID: "c5", Time: 40_001, Type: "text", Detail: "past it"},
+	}
+	ws := &windowedSource{countingSource: countingSource{entries: entries}}
+	got := (&Source{Fallback: ws}).TailFill(context.Background(), local, 40_000, 7)
+	want := []string{"c3", "c4"}
+	if !slices.Equal(uuids(got), want) {
+		t.Errorf("TailFill = %v, want %v", uuids(got), want)
+	}
+	if ws.calls != 1 || ws.floor != 20_012-contentSkewLagMS || ws.before != 0 || ws.limit != 7 {
+		t.Errorf("window read calls=%d floor=%d before=%d limit=%d", ws.calls, ws.floor, ws.before, ws.limit)
+	}
+
+	plain := &countingSource{entries: entries}
+	if got := (&Source{Fallback: plain}).TailFill(context.Background(), local, 40_000, 7); !slices.Equal(uuids(got), want) {
+		t.Errorf("TailFill over a source without windows = %v, want %v", uuids(got), want)
+	}
+
+	for name, s := range map[string]*Source{
+		"no fallback": {}, "nil source": nil, "failed read": {Fallback: &countingSource{entries: entries, err: errors.New("io")}},
+	} {
+		if got := s.TailFill(context.Background(), local, 40_000, 7); len(got) != 0 {
+			t.Errorf("%s: TailFill = %v, want nothing", name, uuids(got))
+		}
+	}
+	unread := &countingSource{entries: entries}
+	if got := (&Source{Fallback: unread}).TailFill(context.Background(), nil, 40_000, 7); len(got) != 0 || unread.calls != 0 {
+		t.Errorf("empty local: TailFill = %v after %d reads, want nothing read", uuids(got), unread.calls)
+	}
+}

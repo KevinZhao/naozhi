@@ -382,6 +382,7 @@ func (r *Router) ReconnectShimsCtx(parentCtx context.Context) (reconnected, sess
 				"first_diff_old", oldTok,
 				"first_diff_new", newTok,
 				"legacy_state", state.SpawnOverlay == nil)
+			tail, closedAt := r.hist.eventLogTail(parentCtx, sessKey), time.Now()
 			// classify guarantees recWrapper is non-nil, so no SIGUSR2
 			// fallback; if Reconnect fails, the next tick revisits.
 			shutdownShimViaReconnect(parentCtx, recWrapper, state, shimReconnectTimeout, false)
@@ -405,6 +406,7 @@ func (r *Router) ReconnectShimsCtx(parentCtx context.Context) (reconnected, sess
 					}
 				}()
 			}
+			r.hist.fillDowntime(parentCtx, sess, sessKey, recBackendID, tail, closedAt, nil, nil)
 			continue
 		}
 		// shimStateReconnect falls through: the reconnect body is too long to
@@ -414,6 +416,9 @@ func (r *Router) ReconnectShimsCtx(parentCtx context.Context) (reconnected, sess
 		// indefinitely; on timeout we log and keep iterating.
 		lastSeq := int64(0) // full replay on restart
 		mark := markTranscript(r.hist.claudeDir, r.hist.backendDirs, recBackendID, sess.Workspace(), state.SessionID)
+		// Read ahead of the dial: what the CLI says from then on is not logged
+		// until the sink is bound below.
+		logTail, dialed := r.hist.eventLogTail(parentCtx, sessKey), time.Now()
 		spawnCtx, spawnCancel := context.WithTimeout(parentCtx, shimReconnectTimeout)
 		hooks := reconnectHooks(r.hist.claudeDir, r.hist.backendDirs, recBackendID, sess.Workspace(), state.SessionID, sess.WorkflowBoard().knownTaskIDs())
 		// bookResults' callback, bound by SpawnReconnect before its read loop.
@@ -495,6 +500,10 @@ func (r *Router) ReconnectShimsCtx(parentCtx context.Context) (reconnected, sess
 			histCtx, histCancel := context.WithTimeout(parentCtx, shimReconnectTimeout)
 			r.hist.injectRestoredHistory(histCtx, sess, shimChainIDs(sessPrevIDs, state.SessionID), restoreViaShimReconnect)
 			histCancel()
+		}
+		// No replay: the CLI said nothing the log could lack.
+		if len(replays) > 0 {
+			r.hist.fillDowntime(parentCtx, sess, sessKey, recBackendID, logTail, dialed, replays, recWrapper.Protocol)
 		}
 
 		// Before the attach, so no reader sees the process without them:

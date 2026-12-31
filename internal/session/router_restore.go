@@ -1,12 +1,22 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
+	"math"
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/naozhi/naozhi/internal/cli"
+	"github.com/naozhi/naozhi/internal/cli/clievent"
 	"github.com/naozhi/naozhi/internal/costledger"
+	"github.com/naozhi/naozhi/internal/history"
+	"github.com/naozhi/naozhi/internal/history/merged"
 	"github.com/naozhi/naozhi/internal/sessionkey"
+	"github.com/naozhi/naozhi/internal/shim"
+	"github.com/naozhi/naozhi/internal/textutil"
 	"github.com/naozhi/naozhi/internal/tuningspec"
 )
 
@@ -236,7 +246,8 @@ const (
 // injectRestoredHistory fills an empty s with its restored history and
 // reports whether this call's inject won. The naozhi event log comes first: it
 // keeps images, AskQuestion and tool turns the Claude JSONL tail over ids
-// cannot represent, and once it has rows the JSONL is never read. Every
+// cannot represent, and once it has rows the JSONL is read only for what the
+// log missed (fillPersistGaps, fillDowntime). Every
 // startup and shim inject goes through here and through InjectHistoryIfEmpty
 // (#1812), so whichever caller wins injects the same view, and nothing is
 // appended under the gap fill the event-log winner computed.
@@ -282,4 +293,115 @@ func (h *HistoryIO) injectJSONLHistory(ctx context.Context, s *ManagedSession, i
 	slog.Info("loaded session history from Claude JSONL",
 		"key", s.key, "entries", len(entries), "chain", len(ids), "via", via)
 	return true
+}
+
+// eventLogTail is the newest entries of key's event log, nil without a
+// persister. Call it while nothing writes the log: before the shim is dialed.
+func (h *HistoryIO) eventLogTail(parent context.Context, key string) []clievent.EventEntry {
+	if h.persister == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(parent, shimReconnectTimeout)
+	defer cancel()
+	// A shim lost while naozhi runs leaves entries the persister still holds;
+	// read without them they would look missing.
+	if err := h.persister.Flush(ctx); err != nil {
+		return nil
+	}
+	// A bound, not LoadLatest: only the bounded read seeks by the index.
+	tail, err := newEventLogLocalSource(h.eventLogDir, key).LoadBefore(ctx, math.MaxInt64, 2*maxPersistedHistory)
+	if err != nil {
+		return nil
+	}
+	return tail
+}
+
+// fillDowntime adds to s's history and event log what its CLI wrote to the
+// transcript while no naozhi was attached: a turn that ended during a restart
+// is in neither, and once the log has rows nothing else reads the transcript.
+// tail is the event log's tail, read before the shim was dialed at dialed.
+//
+// User messages are left out: naozhi logged each before sending it, and the
+// transcript does not say which the gateway sent, so one restored from there
+// would read as the user's own.
+//
+// A reply counts only when the shim replayed it: a replayed frame never comes
+// live as well, and a line the CLI wrote to the transcript alone was no reply.
+// Without a replay (nil), and for what is no reply, the time decides: past
+// dialed it may come live.
+//
+// It must run after s's history was restored and before s gets a process: the
+// entries go to the log here and into the process with the rest of its
+// replayed history, which no result sink or push sees.
+//
+// Claude only: a kiro transcript does not date its replies.
+func (h *HistoryIO) fillDowntime(parent context.Context, s *ManagedSession, key, backendID string, tail []clievent.EventEntry, dialed time.Time, replays []shim.ServerMsg, proto cli.Protocol) {
+	ms, ok := s.loadHistorySource().(*merged.Source)
+	if !ok || len(tail) == 0 || cmp.Or(backendID, "claude") != "claude" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, shimReconnectTimeout)
+	defer cancel()
+	fill := ms.TailFill(ctx, tail, time.Now().UnixMilli(), maxPersistedHistory)
+	var replayed map[string]bool
+	fill = slices.DeleteFunc(fill, func(e clievent.EventEntry) bool {
+		switch {
+		case e.Type == clievent.KindUser:
+			return true
+		case e.Type != clievent.KindText || replays == nil:
+			return e.Time > dialed.UnixMilli()
+		}
+		if replayed == nil {
+			replayed = replayedTexts(proto, replays)
+		}
+		return !replayed[e.Detail]
+	})
+	if len(fill) == 0 || !h.appendToEventLog(ctx, s, key, fill) {
+		return
+	}
+	// An empty history means its load failed; filled now it would keep the
+	// startup loader from injecting the rest.
+	if s.hasInjectedHistory() {
+		s.InjectHistory(fill)
+	}
+	slog.Info("restored what the CLI wrote while naozhi was not attached", "key", key, "entries", len(fill))
+}
+
+// appendToEventLog writes entries to key's event log unless s was removed
+// (bindUnlessRetired), and reports whether it did.
+func (h *HistoryIO) appendToEventLog(ctx context.Context, s *ManagedSession, key string, entries []clievent.EventEntry) bool {
+	h.awaitRetire(ctx, key, retireWaitMax)
+	h.retireMu.Lock()
+	defer h.retireMu.Unlock()
+	if s.historyRetired {
+		return false
+	}
+	newEventLogSink(h.persister.SinkFor(key), nil, "")(entries, false)
+	return true
+}
+
+// replayedTexts is the set of reply texts in a shim replay, cut as the
+// transcript's readers cut them.
+func replayedTexts(proto cli.Protocol, replays []shim.ServerMsg) map[string]bool {
+	out := map[string]bool{}
+	for _, m := range replays {
+		if m.Type != "replay" || !strings.Contains(m.Line, `"type":"assistant"`) {
+			continue
+		}
+		events, _, err := proto.ReadEvent(m.Line)
+		if err != nil {
+			continue
+		}
+		for _, ev := range events {
+			if ev.Message == nil {
+				continue
+			}
+			for _, b := range ev.Message.Content {
+				if b.Type == "text" {
+					out[textutil.TruncateRunes(b.Text, history.DetailMaxRunes)] = true
+				}
+			}
+		}
+	}
+	return out
 }
