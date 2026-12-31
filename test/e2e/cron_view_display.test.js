@@ -321,3 +321,80 @@ test('编辑自定义通知目标：只改 chat_id 两个字段都提交，只�
     mock.server.close();
   }
 });
+
+test('键盘：行内和抽屉里嵌套的按钮、链接按 Enter / 空格由它们自己响应', async ({ browser }) => {
+  const list = jobs();
+  list[0].prompt = Array.from({ length: 30 }, (_, i) => 'line ' + i).join('\n');
+  const mock = await startMockServer({ cronJobs: list });
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+  const page = await ctx.newPage();
+  // The result's text carries a link.
+  await page.route(/\/api\/cron\/runs\/run-five1/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ run_id: 'run-five1', job_id: 'cron-001', state: 'succeeded', result: '[report](https://example.com/r)' }),
+  }));
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await page.waitForSelector('.session-card');
+    await page.click('#abnav-cron');
+    const row = page.locator('.cj-row[data-cron-id="cron-001"]');
+    const pane = page.locator('#cron-detail-pane');
+    for (const key of ['Enter', ' ']) {
+      await row.locator('.cj-menu-btn').focus();
+      await page.keyboard.press(key);
+      await expect(page.locator('.cj-menu')).toHaveCount(1);
+      await expect(pane).not.toHaveClass(/is-open/);
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.cj-menu')).toHaveCount(0);
+    }
+    // The row itself still opens the drawer.
+    await row.focus();
+    await page.keyboard.press('Enter');
+    await expect(pane).toHaveClass(/is-open/);
+
+    const toggle = pane.locator('.css-prompt-toggle');
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await expect(toggle).toHaveText('收起');
+    await expect(page.locator('.modal-overlay')).toHaveCount(0);
+
+    await page.click('#cron-timeline-panel .ctr[data-run-id="run-five1"] .ctr-main');
+    const link = page.locator('.ctr-detail a[href="https://example.com/r"]');
+    await expect(link).toHaveCount(1);
+    await page.evaluate(() => {
+      window._linkClicks = 0;
+      document.addEventListener('click', (e) => { if (e.target.closest('.ctr-detail a')) { window._linkClicks++; e.preventDefault(); } }, true);
+    });
+    await link.focus();
+    await page.keyboard.press('Enter');
+    expect(await page.evaluate(() => window._linkClicks)).toBe(1);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('列表从没加载成功时说加载失败并可重试，不说还没有定时任务', async ({ browser }) => {
+  const mock = await startMockServer({ cronJobs: jobs() });
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+  const page = await ctx.newPage();
+  let failing = true;
+  await page.route(/\/api\/cron\?compact=1/, (route) => (failing ? route.fulfill({ status: 502, body: '' }) : route.fallback()));
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await page.waitForSelector('.session-card');
+    await page.click('#abnav-cron');
+    const items = page.locator('#cron-list-items');
+    await expect(items).toContainText('定时任务加载失败');
+    await expect(items).not.toContainText('还没有定时任务');
+    // A retry that fails too leaves the button to press again.
+    await Promise.all([page.waitForResponse(/\/api\/cron\?compact=1/), items.locator('button').click()]);
+    await expect(items.locator('button')).toBeEnabled();
+    failing = false;
+    await items.locator('button').click();
+    await expect(page.locator('.cj-row')).toHaveCount(2);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});

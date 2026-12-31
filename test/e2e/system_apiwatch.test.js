@@ -69,3 +69,20 @@ test('apiwatch section shows totals, charts, classes and recent problems', async
   await expect(section.locator('.aw-win.on')).toHaveText('7 天');
   expect(errors).toEqual([]);
 });
+
+test('最慢的几轮展开后，轮询重绘不把它收起', async ({ page }) => {
+  await page.goto(`${mock.url}/dashboard`);
+  await page.waitForSelector('.session-card');
+  await page.click('#abnav-system');
+  const slow = page.locator('.aw-slow');
+  await slow.locator('summary').click();
+  await expect(slow).toHaveAttribute('open', '');
+  // The next poll repaints the page: the node marked here is gone after it.
+  await slow.evaluate((el) => { el.dataset.before = '1'; });
+  await expect(page.locator('.aw-slow[data-before]')).toHaveCount(0, { timeout: 10000 });
+  await expect(slow).toHaveAttribute('open', '');
+  await slow.locator('summary').click();
+  await slow.evaluate((el) => { el.dataset.before = '1'; });
+  await expect(page.locator('.aw-slow[data-before]')).toHaveCount(0, { timeout: 10000 });
+  await expect(slow).not.toHaveAttribute('open', '');
+});

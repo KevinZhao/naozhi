@@ -1,10 +1,11 @@
 // cron_live.js — the cron live stream (cron-live RFC): a second subscription
 // channel beside the session one (sessionStream). While a cron drawer is
 // open on a running job it subscribes 'cron:<jobId>' so the operator sees the
-// claude child's streamed output. Fresh mode (scheduler_run.go:318) resets the
-// stub before every run, so the first subscribe always returns suspended + 0
-// events and re-subscribes on session_state running — the default path, not an
-// edge case. See docs/rfc and plan §1.3.
+// claude child's streamed output. A run's CLI starts after its run_started
+// frame and is released when the run ends, so a drawer open before the run
+// subscribes too early: the server answers suspended, or dead when the last
+// run's process is still attached, and the subscribe is repeated once the
+// process is up (resubscribeCronLive).
 //
 // Owns cronLive, its five frame claims and their paint into the drawer's
 // #cron-live-events. cron_view.js imports this module, so it evaluates first
@@ -13,6 +14,7 @@
 import { NZ_CONTRACT } from './contract.js';
 import { selection } from './state.js';
 import { wsm } from './ws_manager.js';
+import { nzBus } from './nz_util.js';
 import { CRON_LIVE_AGENT_ONLY_HTML, CRON_LIVE_MAX_EVENTS, EVENT_DIVIDER_GAP_MS, lastDividerTime, timeDividerHtml } from './utilities.js';
 import { eventHtml, renderEventsWithDividers } from './event_render.js';
 import { processEventsForDisplay, regroupAvatars } from './file_refs.js';
@@ -27,7 +29,7 @@ export const cronLive = {
   runStartedAt: 0,
   events: [],
   truncatedCount: 0,
-  suspended: false,
+  suspended: false, // no live process behind the subscription: repeat it
   status: 'idle', // 'idle' | 'pending' | 'live' | 'stopped'
 };
 
@@ -76,23 +78,35 @@ function isCronLiveKey(key) {
   return false;
 }
 
-// cron-live RFC §1.3 / §2.3: cron stub spawn 完成会广播 session_state running，
-// suspended sub 此时升级 —— re-sub 才能拿到 eventPushLoop 推送。fresh 模式下
-// 这是默认路径（每次 run 前 Reset 销毁旧 stub）。
+// resubscribeCronLive 重发 subscribe：suspended 的订阅在服务端没有推送，进程
+// 起来后要重订才有事件。
+function resubscribeCronLive() {
+  const jobId = cronLive.jobId;
+  if (!jobId) return;
+  cronLive.suspended = false;
+  // 不清 lastEventTimeMs / events —— after= 用最末事件时间继续接续
+  cronLive.subscribedKey = null;
+  cronLive.pendingJobId = jobId;
+  const subMsg = { type: NZ_CONTRACT.WS.subscribe, key: 'cron:' + jobId };
+  const after = cronLive.lastEventTimeMs || cronLive.runStartedAt || 0;
+  if (after > 0) subMsg.after = after;
+  wsm.send(subMsg);
+}
+
+function isCronLiveJobRunning() {
+  const job = cronStore.jobs.find(j => j && j.id === cronLive.jobId);
+  return !!(job && job.current_run && job.current_run.started_at);
+}
+
+// 定时运行不发 session_state running（只有控制台和 IM 的发送会发），进程起来只
+// 体现为会话列表变了，所以运行期间每次列表更新都重试，直到不再 suspended。
+nzBus.addEventListener('sessions:update', () => {
+  if (cronLive.suspended && isCronLiveJobRunning()) resubscribeCronLive();
+});
+
 function onCronLiveSessionState(msg) {
   if (msg.state === 'running' && cronLive.suspended) {
-    const jobId = cronLive.jobId;
-    if (jobId) {
-      cronLive.suspended = false;
-      // 不清 lastEventTimeMs / events —— after= 用最末事件时间继续接续
-      cronLive.subscribedKey = null;
-      cronLive.pendingJobId = jobId;
-      const key = 'cron:' + jobId;
-      const after = cronLive.lastEventTimeMs || cronLive.runStartedAt || 0;
-      const subMsg = { type: NZ_CONTRACT.WS.subscribe, key: key };
-      if (after > 0) subMsg.after = after;
-      wsm.send(subMsg);
-    }
+    resubscribeCronLive();
     return;
   }
   // 后端可能发来 'dead' (process 死亡) 或 reason='subscription_timeout'
@@ -110,7 +124,9 @@ function onCronLiveHistory(msg) {
   if (isCronSessionFrozen(msg.key)) return;
   const incoming = msg.events || [];
   if (incoming.length === 0) return;
-  const lastTime = cronLive.lastEventTimeMs;
+  // 一分钟内接着跑下一轮时，服务端的旧订阅可能自己接上新会话并从头补发，
+  // persistent 会话里就带着前几轮的事件：早于本轮开始的不要。
+  const lastTime = cronLive.lastEventTimeMs || cronLive.runStartedAt;
   // Same-ms siblings pass the time gate; same-ms replays are dropped by uuid
   // against the buffered array (mirrors onHistory's same-ms rule).
   const seen = new Set((cronLive.events || []).map(e => e.uuid).filter(Boolean));
@@ -281,7 +297,7 @@ const cronLivePending = (msg) => cronLive.pendingJobId && msg.key === ('cron:' +
 wsm.on(NZ_CONTRACT.WS.subscribed, (msg) => {
   cronLive.subscribedKey = msg.key;
   cronLive.pendingJobId = null;
-  cronLive.suspended = (msg.reason === 'suspended');
+  cronLive.suspended = msg.reason === 'suspended' || msg.state === 'dead';
   cronLive.status = cronLive.suspended ? 'pending' : 'live';
   setCronLiveStatus(cronLive.status);
 }, cronLivePending);
@@ -307,8 +323,7 @@ wsm.on(NZ_CONTRACT.WS.session_state, (msg) => onCronLiveSessionState(msg), cronL
 wsm.onReady(() => {
   const jobId = cronLive.jobId;
   if (!jobId) return;
-  const job = cronStore.jobs.find(j => j && j.id === jobId);
-  if (!(job && job.current_run && job.current_run.started_at)) return;
+  if (!isCronLiveJobRunning()) return;
   cronLive.subscribedKey = null;
   cronLive.pendingJobId = null;
   cronLive.suspended = false;
