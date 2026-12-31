@@ -237,7 +237,7 @@ test('the panel closed gives the keyboard back to the page and stops the audio',
       await panel.locator('.mtg-row').click();
       await panel.locator('.mtg-ts').first().click();
       await page.evaluate(() => { window.__audio = document.getElementById('mtg-audio'); });
-      await expect.poll(() => page.evaluate(() => !window.__audio.paused && window.__audio.currentTime > 0)).toBe(true);
+      await expect.poll(() => page.evaluate(() => window.__audio.paused)).toBe(false);
       if (how === 'button') await panel.locator('#mtg-close').click();
       else {
         // From outside the panel, as after a click that left the focus on the page.

@@ -163,10 +163,11 @@ export const sessionList = {
   lastVersion: 0,
   // statePushes: changes a poll must not undo, counted (n) and stamped per key
   // by count (at) and by clock (when). resultTime is the node's own time of the
-  // result that made the change, 0 for a pushed state.
+  // result that made the change, 0 for a pushed state. The next poll is applied
+  // even if it repeats the last one: the page has moved off what that one said.
   statePushes: {
     n: 0, at: new Map(), when: new Map(),
-    mark(sKey, resultTime = 0) { this.at.set(sKey, ++this.n); this.when.set(sKey, { t: Date.now(), resultTime }); },
+    mark(sKey, resultTime = 0) { this.at.set(sKey, ++this.n); this.when.set(sKey, { t: Date.now(), resultTime }); sessionList.lastVersion = 0; },
   },
   // lastETag is {etag, unpainted} for the last /api/sessions body handled
   // (see fetchSessionsPayload); null sends no If-None-Match.
