@@ -35,7 +35,7 @@ func TestHistory_QueuedPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tail, err := LoadHistoryTailCtx(context.Background(), claudeDir, sessionID, cwd, 50)
+	tail, err := LoadHistoryTailBeforeCtx(context.Background(), claudeDir, sessionID, cwd, 0, 50)
 	if err != nil {
 		t.Fatal(err)
 	}

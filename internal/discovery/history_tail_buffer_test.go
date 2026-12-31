@@ -40,7 +40,7 @@ func TestLoadHistoryTail_LongLinesMatchForwardRead(t *testing.T) {
 		t.Fatalf("forward read = %d entries, want %d (the two over the cap dropped)", len(want), len(lines)-2)
 	}
 	for pass := 0; pass < 2; pass++ {
-		got, err := LoadHistoryTailCtx(context.Background(), claudeDir, sessionID, cwd, 100)
+		got, err := LoadHistoryTailBeforeCtx(context.Background(), claudeDir, sessionID, cwd, 0, 100)
 		if err != nil {
 			t.Fatal(err)
 		}

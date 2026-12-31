@@ -28,20 +28,13 @@ const tailChunkSize = 256 * 1024
 // A var (not const) so the budget-bounds regression test can dial it down.
 var maxTailReadBytes int64 = 128 * 1024 * 1024
 
-// LoadHistoryTailCtx reads up to `limit` recent user/assistant entries from a
-// session JSONL by seeking from EOF backward and parsing only the tail (~30ms
-// for a 50MB file at limit=500 versus ~1-2s for LoadHistory), returned in
-// chronological order. `limit <= 0` falls back to LoadHistory. Cancellation
-// is checked between chunks and lines so Shutdown can interrupt a hung NFS read.
-func LoadHistoryTailCtx(ctx context.Context, claudeDir, sessionID, cwd string, limit int) ([]clievent.EventEntry, error) {
-	return LoadHistoryTailBeforeCtx(ctx, claudeDir, sessionID, cwd, 0, limit)
-}
-
 // LoadHistoryTailBeforeCtx returns up to `limit` entries strictly older than
 // `beforeMS` (unix ms) from the tail of the session JSONL, in chronological
-// order, driving "load earlier" pagination once the in-memory ring lacks the
-// page. beforeMS <= 0 means "no upper bound" (LoadHistoryTailCtx); limit <= 0
-// falls back to the full-file LoadHistory.
+// order, by seeking from EOF backward and parsing only the tail (~30ms for a
+// 50MB file at limit=500 versus ~1-2s for LoadHistory). beforeMS <= 0 means
+// "no upper bound"; limit <= 0 falls back to the full-file LoadHistory.
+// Cancellation is checked between chunks and lines so Shutdown can interrupt a
+// hung NFS read.
 func LoadHistoryTailBeforeCtx(ctx context.Context, claudeDir, sessionID, cwd string, beforeMS int64, limit int) ([]clievent.EventEntry, error) {
 	if limit <= 0 {
 		return LoadHistory(claudeDir, sessionID, cwd)
@@ -49,8 +42,8 @@ func LoadHistoryTailBeforeCtx(ctx context.Context, claudeDir, sessionID, cwd str
 	return loadTail(ctx, claudeDir, sessionID, cwd, beforeMS, limit, tailOpts{toolImages: true})
 }
 
-// LoadTurnsTailCtx is the reply search's tail read: like LoadHistoryTailCtx,
-// but it stops once it has passed `turns` user entries and leaves out the
+// LoadTurnsTailCtx is the reply search's tail read: like
+// LoadHistoryTailBeforeCtx with no upper bound, but it stops once it has passed `turns` user entries and leaves out the
 // tool_result screenshots. The search keeps only the text after the
 // turns-th newest user entry, so neither the older lines nor the thumbnails
 // (a full image decode each) change what it finds, and a tool-heavy
@@ -555,77 +548,15 @@ func userHistoryEntry(uuid string, ts int64, text string, images []string) cliev
 	}
 }
 
-// LoadHistoryChainTailCtx walks a prev-session-ID chain (stored oldest →
-// newest) from newest to oldest and collects up to `limit` entries total,
-// returning chronological order. A long-lived chat's chain can be 32 IDs;
-// the reverse walk typically opens only 1-2 files instead of loading every
-// JSONL to discard all but the last 500 entries.
-func LoadHistoryChainTailCtx(ctx context.Context, claudeDir string, ids []string, cwd string, limit int) []clievent.EventEntry {
-	if limit <= 0 || len(ids) == 0 || claudeDir == "" {
-		return nil
-	}
-
-	type bucket struct {
-		id      string
-		entries []clievent.EventEntry
-	}
-	var buckets []bucket
-	remaining := limit
-
-	for i := len(ids) - 1; i >= 0 && remaining > 0; i-- {
-		if err := ctx.Err(); err != nil {
-			break
-		}
-		id := ids[i]
-		if id == "" {
-			continue
-		}
-		// Reject non-UUID IDs here too (resolveJSONLPath also does) to skip
-		// the file-open path and keep the attack surface narrow.
-		if !claudefs.IsValidSessionID(id) {
-			continue
-		}
-		entries, err := LoadHistoryTailCtx(ctx, claudeDir, id, cwd, remaining)
-		if err != nil {
-			slog.Debug("chain tail load failed", "id", id, "err", err)
-			continue
-		}
-		if len(entries) == 0 {
-			continue
-		}
-		buckets = append(buckets, bucket{id: id, entries: entries})
-		remaining -= len(entries)
-	}
-
-	if len(buckets) == 0 {
-		return nil
-	}
-
-	// Flatten buckets oldest-first so the result is chronological.
-	totalLen := 0
-	for _, b := range buckets {
-		totalLen += len(b.entries)
-	}
-	out := make([]clievent.EventEntry, 0, totalLen)
-	for i := len(buckets) - 1; i >= 0; i-- {
-		out = append(out, buckets[i].entries...)
-	}
-	return out
-}
-
-// LoadHistoryChainBeforeCtx walks the chain newest→oldest and collects up to
-// `limit` entries strictly older than beforeMS, for dashboard "load earlier"
-// pagination once the in-memory ring is exhausted. beforeMS <= 0 degenerates
-// to LoadHistoryChainTailCtx; limit <= 0 or empty ids yields nil. Entries are
-// chronological within a bucket and buckets are concatenated oldest chain ID
-// first; cross-bucket re-sorting across branched sessions is the caller's job.
+// LoadHistoryChainBeforeCtx walks a prev-session-ID chain (stored oldest →
+// newest) from newest to oldest and collects up to `limit` entries strictly
+// older than beforeMS, for dashboard "load earlier" pagination once the
+// in-memory ring is exhausted. A long-lived chat's chain can be 32 IDs; the
+// reverse walk typically opens only 1-2 files. beforeMS <= 0 means "no upper
+// bound"; limit <= 0 or empty ids yields nil. Entries are chronological within
+// a bucket and buckets are concatenated oldest chain ID first; cross-bucket
+// re-sorting across branched sessions is the caller's job.
 func LoadHistoryChainBeforeCtx(ctx context.Context, claudeDir string, ids []string, cwd string, beforeMS int64, limit int) []clievent.EventEntry {
-	if limit <= 0 || len(ids) == 0 || claudeDir == "" {
-		return nil
-	}
-	if beforeMS <= 0 {
-		return LoadHistoryChainTailCtx(ctx, claudeDir, ids, cwd, limit)
-	}
 	return LoadHistoryChainWindowCtx(ctx, claudeDir, ids, cwd, 0, beforeMS, limit)
 }
 
@@ -660,6 +591,8 @@ func LoadHistoryChainWindowCtx(ctx context.Context, claudeDir string, ids []stri
 		if id == "" {
 			continue
 		}
+		// Reject non-UUID IDs here too (resolveJSONLPath also does) to skip
+		// the file-open path and keep the attack surface narrow.
 		if !claudefs.IsValidSessionID(id) {
 			continue
 		}
@@ -683,6 +616,7 @@ func LoadHistoryChainWindowCtx(ctx context.Context, claudeDir string, ids []stri
 		return nil
 	}
 
+	// Flatten buckets oldest-first so the result is chronological.
 	totalLen := 0
 	for _, b := range buckets {
 		totalLen += len(b.entries)
