@@ -389,6 +389,56 @@ func TestRun(t *testing.T) {
 	}
 }
 
+// A message seen before it had waited four hours is in reach again once it
+// has: the mail and Slack cursors a session is given are that much back. The
+// ones kept never go back, though a session that could not read a source
+// returns the one it was given.
+func TestCursorsReread(t *testing.T) {
+	root := t.TempDir()
+	mcp := writeMCP(t, root, `{"mcpServers":{"slack-mcp":{"command":"s"},"aws-outlook-mcp":{"command":"o"}}}`)
+	now := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+	reply := func(c Cursors) string {
+		data, _ := json.Marshal(Output{Findings: []Finding{}, Cursors: c})
+		return string(data)
+	}
+	var answer, prompted string
+	s := New(Config{
+		Layout:    datadir.FromRoot(root),
+		MCPConfig: mcp,
+		Session: func(_ context.Context, _ string, _ sessionview.AgentOpts, text string) (string, []string, error) {
+			prompted = text
+			return answer, nil, nil
+		},
+		Now: func() time.Time { return now },
+	})
+	run := func(c Cursors) Cursors {
+		t.Helper()
+		answer = reply(c)
+		if r, _ := s.run(context.Background(), runID(now), TriggerManual, "", now); r.State != StateOK {
+			t.Fatalf("run = %+v", r)
+		}
+		now = now.Add(2 * time.Hour)
+		return s.st.cursors()
+	}
+	first := Cursors{Email: "2026-11-02T11:12:00Z", Slack: "2026-11-02T19:30:00+08:00", Asana: "2026-11-02T12:00:00Z"}
+	if got := run(first); got != first {
+		t.Fatalf("cursors = %+v, want %+v", got, first)
+	}
+	// 14:00: mail read to a later one, Slack given back as it was handed over.
+	given := Cursors{Email: "2026-11-02T07:12:00Z", Slack: "2026-11-02T15:30:00+08:00", Asana: first.Asana}
+	want := Cursors{Email: "2026-11-02T13:00:00Z", Slack: first.Slack, Asana: "2026-11-02T14:00:00Z"}
+	if got := run(Cursors{Email: want.Email, Slack: given.Slack, Asana: want.Asana}); got != want {
+		t.Errorf("cursors = %+v, want %+v", got, want)
+	}
+	if data, _ := json.Marshal(given); !strings.Contains(prompted, string(data)) {
+		t.Errorf("the prompt lacks the cursors %s", data)
+	}
+	// One past now would hide all that comes before it.
+	if got := run(Cursors{Email: "2027-11-02T13:00:00Z"}); got != want {
+		t.Errorf("after a cursor in the future: %+v, want %+v", got, want)
+	}
+}
+
 // A run's findings count as seen, and its cursors move, only once the
 // Planner took them or will never take them (ErrPlannerOff); a wake that
 // failed otherwise leaves both, so the next run wakes with them again. A

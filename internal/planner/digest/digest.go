@@ -143,7 +143,7 @@ func renderBody(f Facts) []byte {
 		for _, k := range f.Taint {
 			words = append(words, cmp.Or(taintWords[k], k))
 		}
-		b.WriteString("> **" + TaintNote + "**（" + strings.Join(words, "、") + "）：这个会话读过外部内容，它的回复可能带着网页或邮件里的话。读这份摘要可以；它的事件日志网关不让你读。\n")
+		b.WriteString("> **" + TaintNote + "**（" + strings.Join(words, "、") + "）：这个会话读过外部内容，它的回复可能带着网页或邮件里的话。\n")
 	}
 	b.WriteString("\n")
 	b.WriteString("# " + oneLine(cmp.Or(f.Title, f.Key)) + "\n\n")

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -16,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/naozhi/naozhi/internal/planner/front"
+	"github.com/naozhi/naozhi/internal/textutil"
 )
 
 // Limits on a deep check's output (§15.23 ②). What is only too long is cut;
@@ -103,9 +103,11 @@ func SplitRef(ref string) (ws, id string, ok bool) {
 // no longer hits.
 func ItemSource(ref string) string { return front.PatrolSource + ref }
 
-// ParseFindings reads a deep check's reply strictly: one JSON object with
-// exactly the contract's fields, no text before or after it and no code
-// fence, at most 256KB. Of its findings the first MaxFindings are looked
+// ParseFindings reads a deep check's reply, at most 256KB: the last JSON
+// object in it with a findings list (textutil.LastJSON), whatever is around
+// it, a field it does not know dropped. A half-hour session is not thrown
+// away for the shape of its reply: what guards the user is the check of each
+// finding below. Of the findings the first MaxFindings are looked
 // at; one with a malformed id, a kind, size or confidence outside the
 // lists, an empty title, impact or fix, or no evidence left after the check
 // below is dropped, as is a second one of the same id. dropped counts them.
@@ -117,27 +119,27 @@ func ItemSource(ref string) string { return front.PatrolSource + ref }
 // is not shown to the user as evidence.
 func ParseFindings(reply, dir string) (kept []Finding, dropped int, err error) {
 	text := strings.TrimSpace(reply)
-	if !strings.HasPrefix(text, "{") {
-		return nil, 0, errors.New("回复不是一个 JSON 对象")
-	}
 	if len(text) > maxOutputBytes {
 		return nil, 0, fmt.Errorf("回复 %d 字节，超过 %d", len(text), maxOutputBytes)
 	}
-	var in struct {
-		Findings *[]Finding `json:"findings"`
+	all, err := textutil.LastJSON(text, "findings", func(obj []byte) ([]Finding, error) {
+		var in struct {
+			Findings *[]Finding `json:"findings"`
+		}
+		if err := json.Unmarshal(obj, &in); err != nil {
+			return nil, err
+		}
+		if in.Findings == nil {
+			return nil, errors.New("缺少 findings")
+		}
+		return *in.Findings, nil
+	})
+	if errors.Is(err, textutil.ErrNoJSON) {
+		return nil, 0, errors.New("回复里没有 JSON 对象")
 	}
-	dec := json.NewDecoder(bytes.NewReader([]byte(text)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil {
+	if err != nil {
 		return nil, 0, fmt.Errorf("JSON 不合格式：%w", err)
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, 0, errors.New("JSON 对象后面还有内容")
-	}
-	if in.Findings == nil {
-		return nil, 0, errors.New("缺少 findings")
-	}
-	all := *in.Findings
 	if len(all) > MaxFindings {
 		dropped = len(all) - MaxFindings
 		all = all[:MaxFindings]
