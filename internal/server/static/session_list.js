@@ -1248,6 +1248,8 @@ wsm.on(NZ_CONTRACT.WS.session_state, (msg) => onSessionState(msg));
 // The node the Planner runs on leads the node groups.
 nzBus.addEventListener('planner:node', () => { if (sessionList.lastSidebarData) renderSidebar(sessionList.lastSidebarData); });
 wsm.on(NZ_CONTRACT.WS.sessions_update, () => {
+  // cron_live.js waits on it for a run's process (a frame has one handler).
+  nzBus.dispatchEvent(new CustomEvent('sessions:update'));
   // Snapshot the pre-update session-key set so we can spot
   // a newly-added key after the fetch completes. Comparing sizes is
   // not enough (delete+create at the same tick would net to zero).

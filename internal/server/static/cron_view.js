@@ -15,7 +15,7 @@ import {
   parseCronToFreq,
   cronTimezoneSuffix,
 } from './cron_schedule.js';
-import { cronLive, ensureCronLiveSubscription, setCronLiveStatus } from './cron_live.js';
+import { cronLive, ensureCronLiveSubscription, setCronLiveStatus, startCronLiveRun } from './cron_live.js';
 import {
   cronDrawerState,
   cronFrozenRuns,
@@ -841,12 +841,7 @@ function cronApplyRunStarted(msg) {
   // 更新成新 run 的 started_at，让 cron_live 的 onReady / onCronLiveSessionState
   // 的 re-sub 路径用正确的 after= 阈值。
   if (cronLive.jobId === msg.job_id) {
-    cronLive.events = [];
-    cronLive.lastEventTimeMs = 0;
-    cronLive.truncatedCount = 0;
-    cronLive.runStartedAt = msg.started_at || Date.now();
-    cronLive.status = 'pending';
-    setCronLiveStatus('pending');
+    startCronLiveRun(msg.started_at);
   }
   renderCronPanel();
   // cron-live RFC §3: drawer 已开 + 该 job 起跑 → 触发订阅。renderCronPanel
@@ -1187,6 +1182,15 @@ function renderCronList() {
   const host = document.getElementById('cron-list-items');
   if (!host) return;
   const filterActive = cronFilterQuery !== '' || cronFilterStatus !== 'all';
+  if (!filterActive && cronStore.jobs.length === 0 && cronStore.loaded === false) {
+    host.innerHTML =
+      '<div class="cron-empty" role="alert">' +
+        '<div class="cron-empty-hint">定时任务加载失败</div>' +
+        '<div class="cron-empty-sub">没能从服务读到任务列表，已有的任务不受影响</div>' +
+        '<button type="button" class="cron-empty-cta" data-action="cron-reload">重试</button>' +
+      '</div>';
+    return;
+  }
   if (!filterActive && cronStore.jobs.length === 0) {
     host.innerHTML =
       '<div class="cron-empty">' +
@@ -1893,10 +1897,14 @@ function cronIdOf(el) {
 }
 // activate() adapts a click action for keyboard activation when the same key
 // is also wired as data-action-keydown: Enter/Space activates (with
-// preventDefault to stop scrolling/submit), anything else falls through.
+// preventDefault to stop scrolling/submit), anything else falls through. A
+// key on a control nested in el is that control's: preventDefault would drop
+// the click the browser makes of it.
 const activate = (fn) => (el, e) => {
   if (e.type === 'keydown') {
     if (e.key !== 'Enter' && e.key !== ' ') return;
+    const inner = e.target.closest('button,a,input,select,textarea');
+    if (inner && inner !== el && el.contains(inner)) return;
     e.preventDefault();
   }
   fn(el, e);
@@ -1924,6 +1932,7 @@ registerActions({
     cronTimelineSelectRun(el.dataset.job, el.dataset.runId);
   }),
   'cron-new': () => createNewCronJob(),
+  'cron-reload': (el) => { el.disabled = true; fetchCronJobs().then(() => renderCronPanel()).catch(() => {}); },
   'cron-detail-close': () => closeCronDetail(),
   'cron-resume': (el) => cronResume(cronIdOf(el)),
   'cron-pause': (el) => cronPause(cronIdOf(el)),
@@ -1951,8 +1960,11 @@ wsm.on(NZ_CONTRACT.WS.run_ended, (msg) => {
   fetchCronJobs().then(() => renderCronPanel()).catch(() => {});
   if (msg.owner_id) cronTimelineRefreshHeadDebounced(msg.owner_id);
 }, cronRun);
-// A reconnect with no live stream to resume re-checks whether the open drawer
-// should start one; cron_live's own onReady (registered first) resumes one.
-wsm.onReady(() => { if (!cronLive.jobId) ensureCronLiveSubscription(); });
+// Run frames sent during an outage are lost: with a drawer open, a reconnect
+// reads the list again, and the repaint starts, switches or stops the live
+// stream by it. cron_live's own onReady (registered first) resumes one.
+wsm.onReady(() => {
+  if (cronDrawerState.jobId) fetchCronJobs().then(() => renderCronPanel()).catch(() => {});
+});
 // dashboard cannot import cron_view, so it opens the panel over nz.bus.
 nzBus.addEventListener('cron:open-panel', () => openCronPanel());

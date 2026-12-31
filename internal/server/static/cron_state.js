@@ -10,6 +10,9 @@ import { setCronTimezoneMeta } from './cron_schedule.js';
 
 export const cronStore = {
   jobs: [],
+  // null until the first list fetch settles, false while every one so far
+  // failed, true once one succeeded: an empty jobs means "no jobs" only then.
+  loaded: null,
   // Configured default IM target for cron completion notifications, or null
   // when the server has no default configured. Used to render helpful copy
   // alongside the notify toggle in create/edit modals.
@@ -269,6 +272,7 @@ export async function fetchCronJobs() {
     try {
       data = await fetchJSON(NZ_CONTRACT.API.cron + '?compact=1', { headers, timeoutMs: 8000 });
     } catch (err) {
+      if (!cronStore.loaded) cronStore.loaded = false;
       if (err.status) return;
       throw err;
     }
@@ -281,6 +285,7 @@ export async function fetchCronJobs() {
       if (prev) nj.current_run = reconcileCurrentRun(prev.current_run, nj.current_run, fetchStartedAt, cronRunClearedAtLocal.get(nj.id));
     }
     cronStore.jobs = applyCronPending(freshJobs, listSeq);
+    cronStore.loaded = true;
     cronStore.notifyDefault = data.notify_default || null;
     cronStore.recentRunsCap = (data.recent_runs_cap | 0) > 0 ? (data.recent_runs_cap | 0) : 0;
     setCronTimezoneMeta(data);

@@ -341,11 +341,13 @@ function renderSystemView() {
   const daemonsHtml = cards
     ? '<div class="system-intro">naozhi 内置的后台守护进程。它们由系统自动调度，只读展示运行状态，配置通过 YAML 调整后重启生效。</div>' + cards
     : '';
-  // The poll repaints every 5s: keep the reader where they scrolled to.
+  // The poll repaints every 5s: keep the reader where they scrolled to, and
+  // the list they unfolded open.
   const prevBody = root.querySelector('.system-body');
   const prevTable = root.querySelector('.sys-health .hl-scroll');
   const top = prevBody ? prevBody.scrollTop : 0;
   const left = prevTable ? prevTable.scrollLeft : 0;
+  const slowOpen = !!root.querySelector('.aw-slow[open]');
   root.innerHTML =
     '<div class="system-head"><h1>系统</h1></div>' +
     '<div class="system-body">' +
@@ -356,6 +358,9 @@ function renderSystemView() {
     '</div>';
   const nextBody = root.querySelector('.system-body');
   const nextTable = root.querySelector('.sys-health .hl-scroll');
+  // Before scrollTop, which the folded height would cut short.
+  const nextSlow = root.querySelector('.aw-slow');
+  if (nextSlow) nextSlow.open = slowOpen;
   if (nextBody) nextBody.scrollTop = top;
   if (nextTable) nextTable.scrollLeft = left;
 }
