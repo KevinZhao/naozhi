@@ -4,6 +4,7 @@ package discovery
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -25,7 +26,11 @@ const psPath = "/bin/ps"
 // without truncation (proc_darwin_test.go pins this).
 func ProcStartTime(pid int) (uint64, error) {
 	// ps -o lstart= outputs e.g. "Sat Apr 12 14:30:00 2026"
-	out, err := exec.Command(psPath, "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	cmd := exec.Command(psPath, "-o", "lstart=", "-p", strconv.Itoa(pid))
+	// ps writes the date in the locale's words and order; the parse below
+	// knows the C one.
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	out, err := cmd.Output()
 	if err != nil {
 		return 0, fmt.Errorf("ps lstart for pid %d: %w", pid, err)
 	}
