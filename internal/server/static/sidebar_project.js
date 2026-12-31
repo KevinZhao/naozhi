@@ -562,8 +562,10 @@ async function saveProjectSettings(name, baseCfg, overlay) {
   const cfg = Object.assign({}, baseCfg);
   cfg.display_name = (val('ps-display-name') || '').trim();
   cfg.emoji = (val('ps-emoji') || '').trim();
-  cfg.access_profile = val('ps-access-profile') || '';
-  cfg.backend = val('ps-backend') || '';
+  // A picker is not drawn when its list failed to load or has nothing to pick
+  // from; the saved value stays then.
+  cfg.access_profile = val('ps-access-profile') ?? cfg.access_profile;
+  cfg.backend = val('ps-backend') ?? cfg.backend;
   cfg.planner_model = (val('ps-planner-model') || '').trim();
   cfg.planner_prompt = (val('ps-planner-prompt') || '').trim();
 

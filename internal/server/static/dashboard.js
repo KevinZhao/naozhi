@@ -464,7 +464,7 @@ function toggleHistory() {
     // The global Esc handler skips a focused input, and this one has the
     // focus from the moment the popover opens.
     searchInput.addEventListener('keydown', e => {
-      if (e.key === 'Escape') { e.preventDefault(); closeHistoryPopover(); }
+      if (e.key === 'Escape' && !isComposingKey(e)) { e.preventDefault(); closeHistoryPopover(); }
       // Enter opens the first match, as a click on it would.
       if (e.key === 'Enter' && !isComposingKey(e)) {
         const first = popover.querySelector('.history-popover-item');
@@ -690,11 +690,10 @@ function applyHistoryFilter(merged, query) {
 }
 
 // Keyboard activation for role=listitem session cards.
-function sessionCardKey(e) {
+function sessionCardKey(card, e) {
   if (e.key !== 'Enter' && e.key !== ' ') return;
   if (e.target.closest('.btn-dismiss')) return;
   e.preventDefault();
-  const card = e.currentTarget;
   selectSession(card.dataset.key, card.dataset.node || 'local');
 }
 
@@ -943,7 +942,7 @@ document.addEventListener('keydown', function(e) {
 // goes through nzViews.cron; its own priority (expanded row before drawer)
 // lives in cron_view.js's cronEscClose.
 document.addEventListener('keydown', function(e) {
-  if (e.key !== 'Escape') return;
+  if (e.key !== 'Escape' || isComposingKey(e)) return;
   // Overlays with their own Esc trapFocus handling take precedence.
   if (document.querySelector('.modal-overlay, .cmd-palette-overlay')) return;
   const tag = (e.target.tagName || '').toLowerCase();
@@ -1931,7 +1930,7 @@ registerActions({
   'history-jump': (el) => { closeHistoryPopover(); jumpToHit(el.dataset.key, hitTarget(el)); },
   'session-dismiss': (el) => dismissSession(el.dataset.key, el.dataset.node),
   'session-select': (el) => selectSession(el.dataset.key, el.dataset.node),
-  'session-card-key': (el, e) => sessionCardKey(e),
+  'session-card-key': (el, e) => sessionCardKey(el, e),
   'ws-reconnect': () => reconnectNow(),
   'cheatsheet-dismiss': () => dismissCheatsheet(),
   'session-rename': () => renameSession(),
@@ -1954,10 +1953,10 @@ registerActions({
   'scratch-promote': () => promoteScratch().then((made) => { if (made) openFreshSession(made.key, made); }),
   'upload-retry': (el) => retryUpload(thumbIdxOf(el), trayOf(el)),
   'file-remove': (el) => removeFile(thumbIdxOf(el), trayOf(el)),
-  'thumb-dragstart': (el, e) => onThumbDragStart(e, thumbIdxOf(el), trayOf(el)),
-  'thumb-dragover': (el, e) => onThumbDragOver(e),
-  'thumb-dragleave': (el, e) => onThumbDragLeave(e),
-  'thumb-drop': (el, e) => onThumbDrop(e, thumbIdxOf(el), trayOf(el)),
+  'thumb-dragstart': (el, e) => onThumbDragStart(el, e, thumbIdxOf(el), trayOf(el)),
+  'thumb-dragover': (el, e) => onThumbDragOver(el, e),
+  'thumb-dragleave': (el) => onThumbDragLeave(el),
+  'thumb-drop': (el, e) => onThumbDrop(el, e, thumbIdxOf(el), trayOf(el)),
   'thumb-dragend': (el) => onThumbDragEnd(trayOf(el)),
   'thumb-key': (el, e) => onThumbKeyDown(e, thumbIdxOf(el), trayOf(el)),
   'token-input-key': dashActivate(() => saveToken()),

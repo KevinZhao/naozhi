@@ -435,3 +435,26 @@ test('a dismissed session leaves no stashed attachments behind', async ({ browse
     mock.server.close();
   }
 });
+
+test('dragging a thumbnail onto another reorders the attachments', async ({ browser }) => {
+  const ctx = await browser.newContext(desktop);
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const mock = await startMockServer({ uploads: true });
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await open(page, A);
+    await page.locator('#file-input').setInputFiles(['a.png', 'b.png'].map((name) => ({ name, mimeType: 'image/png', buffer: Buffer.from(PNG_1X1, 'base64') })));
+    const thumbs = page.locator('#file-preview .file-thumb.ready');
+    await expect(thumbs).toHaveCount(2);
+    const order = () => thumbs.locator('img').evaluateAll((els) => els.map((el) => el.src));
+    const before = await order();
+    await thumbs.nth(0).dragTo(thumbs.nth(1));
+    await expect.poll(order).toEqual([before[1], before[0]]);
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});

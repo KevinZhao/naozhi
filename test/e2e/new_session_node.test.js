@@ -75,3 +75,35 @@ test('the palette lists the picked node\'s projects, and 快速新建 goes there
     expect((await say('iso 快速')).node).toBe('pc');
   });
 });
+
+test('asked for twice while its lists load, the palette opens once and works', async ({ browser }) => {
+  await run(browser, async (page) => {
+    // Past the 60s the page keeps the lists it read when it loaded.
+    await page.evaluate(async () => {
+      const { serverInfo } = await import('/static/state.js');
+      serverInfo.accessProfilesFetchedAt = 0;
+      serverInfo.accessProfiles = null;
+    });
+    let release;
+    const held = new Promise((r) => { release = r; });
+    let asked = 0;
+    await page.route((u) => u.pathname === '/api/access-profiles', async (route) => {
+      asked++;
+      await held;
+      await route.fulfill({ status: 200, contentType: 'application/json', body: '{"profiles":[],"default":""}' });
+    });
+    await page.click('#btn-new-session');
+    await expect.poll(() => asked).toBe(1);
+    await page.click('#btn-new-session');
+    release();
+    await expect(page.locator('.cmd-palette-overlay')).toHaveCount(1);
+    await page.waitForTimeout(200);
+    await expect(page.locator('.cmd-palette-overlay')).toHaveCount(1);
+    await expect(page.locator('.cmd-palette-item', { hasText: 'myproject' })).toHaveCount(1);
+    // Closed, it opens again.
+    await page.locator('#cp-input').press('Escape');
+    await expect(page.locator('.cmd-palette-overlay')).toHaveCount(0);
+    await page.click('#btn-new-session');
+    await expect(page.locator('.cmd-palette-overlay')).toHaveCount(1);
+  });
+});

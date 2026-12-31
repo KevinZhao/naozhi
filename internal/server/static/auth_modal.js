@@ -451,7 +451,13 @@ document.addEventListener('keydown', function(e) {
   }
 });
 
+// The dialog waits for two fetches. A second one built meanwhile, or over an
+// open one, would share its element ids: empty on top, and deaf to typing.
+let newSessionPending = false;
+
 function createNewSession() {
+  if (newSessionPending || document.querySelector('.modal-overlay, .cmd-palette-overlay')) return;
+  newSessionPending = true;
   // Fetch the CURRENTLY-SELECTED node's backends (null on failure or older
   // naozhi: no picker) with the access profiles; a node or profile switch
   // inside the modal repaints the picker via refreshBackendPicker.
@@ -506,7 +512,7 @@ function createNewSession() {
     }
 
     openProjectPalette(backendsData, profilesData);
-  });
+  }).finally(() => { newSessionPending = false; });
 }
 
 // refreshBackendPicker re-fetches the selected node's backend manifest and
@@ -875,7 +881,7 @@ function updateActiveRow(state) {
 }
 
 function handlePaletteKey(e, state, input) {
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && !isComposingKey(e)) {
     e.preventDefault();
     state.overlay.remove();
     return;

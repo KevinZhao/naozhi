@@ -15,6 +15,7 @@
 //   9. Settings · 访问档与模型: a failed models read hides no profile; a
 //      profile with missing credentials says so.
 //  10. Chinese wording on the navigation surfaces.
+//  11. Enter and Space on a focused session card open it.
 // With NZ_SHOTS_DIR set the screenshots go there too.
 const fs = require('fs');
 const path = require('path');
@@ -276,6 +277,25 @@ test.describe('chat surfaces', () => {
     await page.press('.prompt-input', 'Enter');
     await expect(page.locator('.prompt-overlay')).toHaveCount(0);
     await expect.poll(() => mock.labelCalls.map((c) => c.status)).toEqual([200]);
+    await ctx.close();
+  });
+
+  test('Enter and Space on a focused session card open it', async ({ browser }) => {
+    const ctx = await browser.newContext(DESKTOP);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(mock.url + '/dashboard');
+    await homeLoaded(page);
+    for (const [i, key] of ['Enter', 'Space'].entries()) {
+      const card = page.locator('.session-card').nth(i);
+      const id = await card.getAttribute('data-key');
+      await card.focus();
+      await page.keyboard.press(key);
+      await expect(page.locator('.session-card.active'), key).toHaveAttribute('data-key', id);
+      await expect(page.locator('#msg-input')).toBeVisible();
+    }
+    expect(errors).toEqual([]);
     await ctx.close();
   });
 

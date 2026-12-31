@@ -6,7 +6,7 @@
 import { NZ_CONTRACT } from './contract.js';
 import { composer, perSession, selection, sessionList, timers, transcript, ui } from './state.js';
 import { interruptSession, startTurnTimer, turnState, updateSendButton } from './running_banner.js';
-import { fetchJSON, nzViews, sendsOnEnter, showToast, patchCardHealth } from './nz_util.js';
+import { fetchJSON, isComposingKey, nzViews, sendsOnEnter, showToast, patchCardHealth } from './nz_util.js';
 import { WS_STATES, wsm } from './ws_manager.js';
 import { featureForCurrent } from './features.js';
 import { EVENT_DIVIDER_GAP_MS, getMsgValue, lastDividerTime, persistPending, removeSidebarCard, setMsgValue, showAPIError, showAuthModal, showNetworkError, stickEventsBottom, stopPreviewPolling, timeDividerHtml } from './utilities.js';
@@ -26,7 +26,7 @@ import { shell } from './shell.js';
 // interrupts the running turn. Prevents thumb-on-Esc misfires.
 let _lastEscAt = 0;
 function handleKey(e) {
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && !isComposingKey(e)) {
     e.preventDefault();
     const sd = sessionList.sessionsData[sid(selection.key, selection.node || 'local')];
     const running = sd && sd.state === 'running';

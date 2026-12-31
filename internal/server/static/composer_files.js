@@ -405,7 +405,9 @@ let _dragReorderFrom = -1;
 // thumb is no reorder.
 let _dragTray = null;
 
-function onThumbDragStart(ev, idx, tray = mainTray) {
+// These get the thumb from the dispatcher: the listener is on document, so
+// ev.currentTarget is not it.
+function onThumbDragStart(el, ev, idx, tray = mainTray) {
   // Only 'ready' files are reorderable; uploading/error thumbs are pinned to
   // their current slot because their index may still be referenced by the
   // in-flight upload completion path.
@@ -418,23 +420,23 @@ function onThumbDragStart(ev, idx, tray = mainTray) {
     // Firefox requires some data to be set or dragstart is cancelled.
     ev.dataTransfer.setData('text/plain', String(idx));
   } catch (_) {}
-  ev.currentTarget.classList.add('dragging');
+  el.classList.add('dragging');
 }
 
-function onThumbDragOver(ev) {
+function onThumbDragOver(el, ev) {
   if (_dragReorderFrom < 0) return;
   ev.preventDefault();
   ev.dataTransfer.dropEffect = 'move';
-  ev.currentTarget.classList.add('drop-target');
+  el.classList.add('drop-target');
 }
 
-function onThumbDragLeave(ev) {
-  ev.currentTarget.classList.remove('drop-target');
+function onThumbDragLeave(el) {
+  el.classList.remove('drop-target');
 }
 
-function onThumbDrop(ev, idx, tray = mainTray) {
+function onThumbDrop(el, ev, idx, tray = mainTray) {
   ev.preventDefault();
-  ev.currentTarget.classList.remove('drop-target');
+  el.classList.remove('drop-target');
   const from = _dragReorderFrom;
   const sameTray = _dragTray === tray;
   _dragReorderFrom = -1;

@@ -6,7 +6,8 @@
 // half-written text, then a plain Enter still sends; so do the boxes that
 // submit on Enter: the palette, the workspace and token boxes, rename and the
 // manual model ids. An Escape that drops the candidates likewise leaves the
-// cron dialogs open.
+// cron dialogs, the palette and the history popover open, and does not count
+// toward the double Esc that interrupts a turn.
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
 const { waitForWs } = require('./shim_wait');
@@ -273,6 +274,54 @@ test('the cron dialogs: an Escape that drops the candidates keeps the dialog, a 
       await page.press(box, 'Escape');
       await expect(page.locator('.cron-modal')).toHaveCount(0);
     }
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('the palette and the history search: an Escape that drops the candidates keeps them open, a plain Escape closes them', async ({ browser }) => {
+  const ctx = await browser.newContext(desktop);
+  const page = await ctx.newPage();
+  const mock = await startMockServer();
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await page.waitForSelector('.session-card');
+    for (const [btn, box, open] of [
+      ['#btn-new-session', '#cp-input', '.cmd-palette-overlay'],
+      ['#btn-history', '#hp-search', '.history-popover'],
+    ]) {
+      await page.click(btn);
+      await page.fill(box, '搜索 zi');
+      await page.focus(box);
+      for (const b of ['chrome', 'safari']) {
+        await imeKey(page, box, b, 'Escape');
+        await expect(page.locator(open), b).toHaveCount(1);
+        await expect(page.locator(box), b).toHaveValue('搜索 zi');
+      }
+      await page.press(box, 'Escape');
+      await expect(page.locator(open)).toHaveCount(0);
+    }
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('the chat input of a running session: an Escape that drops the candidates does not arm the interrupt', async ({ browser }) => {
+  const ctx = await browser.newContext(desktop);
+  const page = await ctx.newPage();
+  const mock = await startMockServer();
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await openSessionCard(page, page.locator('.session-card[data-key="dashboard:direct:2026-01-01-120001-2:otherproject"]'));
+    await page.click('#msg-input');
+    for (const b of ['chrome', 'safari']) {
+      await imeKey(page, '#msg-input', b, 'Escape');
+      await expect(page.locator('#toast'), b).not.toHaveText('再按一次 Esc 发送中断');
+    }
+    await page.press('#msg-input', 'Escape');
+    await expect(page.locator('#toast')).toHaveText('再按一次 Esc 发送中断');
   } finally {
     await ctx.close();
     mock.server.close();
