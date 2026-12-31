@@ -76,7 +76,7 @@ func (c *Checker) InstallLatest(ctx context.Context, restart bool) error {
 	if onDisk, ok := onDiskVersionFn(); ok && onDisk == rel.Tag {
 		slog.Info("dashboard update: target already on disk, restart only",
 			"tag", rel.Tag, "running", c.cfg.CurrentVersion)
-		c.installed = rel.Tag
+		c.noteInstalled(rel.Tag)
 		c.cfg.Status.notePhase(PhaseStaged, rel.Tag, nil)
 		return c.restartOnly(ctx, rel.Tag)
 	}

@@ -136,6 +136,7 @@ func TestUpgrade(t *testing.T) {
 		{"a dev build", "v0.5.1", Start{Version: "dev"}, "", "", ""},
 		{"upgraded", "v0.5.0", Start{Version: "v0.5.1", Shims: 3, Reattached: 3}, "已升级到 v0.5.1（来自 v0.5.0）", "会话接回 3/3", KindNotice},
 		{"upgraded with no session running", "v0.5.0", Start{Version: "v0.5.1"}, "已升级到 v0.5.1（来自 v0.5.0）", "", KindNotice},
+		{"rolled back", "v0.5.10", Start{Version: "v0.5.9", Shims: 1, Reattached: 1}, "已回退到 v0.5.9（来自 v0.5.10）", "会话接回 1/1", KindNotice},
 		{"a session lost", "v0.5.0", Start{Version: "v0.5.1", Shims: 3, Reattached: 2}, "已升级到 v0.5.1（来自 v0.5.0）", "会话接回 2/3，没接回的会话要重新发消息才会继续", KindError},
 	}
 	for _, tt := range tests {
