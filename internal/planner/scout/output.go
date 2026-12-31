@@ -134,18 +134,18 @@ func (c Cursors) merge(next Cursors, now time.Time) Cursors {
 }
 
 // later is the later of two cursors. One past now is a mistake of the
-// session's, and kept it would hide everything until then; a cursor that is
-// no time gives way to any.
+// session's, and kept it would hide everything until then; a cursor kept
+// that is one, or no time at all, gives way to any other.
 func later(old, next string, now time.Time) string {
-	past := func(s string) (time.Time, bool) {
-		t, err := time.Parse(time.RFC3339, s)
-		return t, err == nil && !t.After(now)
+	is, err := time.Parse(time.RFC3339, next)
+	if err == nil && is.After(now) {
+		return old
 	}
-	was, ok := past(old)
-	if !ok {
+	was, werr := time.Parse(time.RFC3339, old)
+	if werr != nil || was.After(now) {
 		return cmp.Or(next, old)
 	}
-	if is, ok := past(next); ok && is.After(was) {
+	if err == nil && is.After(was) {
 		return next
 	}
 	return old

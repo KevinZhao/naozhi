@@ -39,9 +39,9 @@ type wsRelay struct {
 	// local sink still holds the key: it gave one up
 	// (session_state{reason:"subscription_timeout"}), or never made one, the
 	// session having no process (subscribed{reason:"suspended"}) or not being
-	// there (an error naming the key). Without it Subscribe would take the alreadySubscribed branch
-	// and never rebuild the remote subscription. Single-shot: the next
-	// Subscribe re-sends `subscribe` and clears it (#2421).
+	// there (an error naming the key). Without it Subscribe would take the
+	// alreadySubscribed branch and never rebuild the remote subscription.
+	// Single-shot: the next Subscribe re-sends `subscribe` and clears it (#2421).
 	remoteDropped map[string]bool
 	done          chan struct{}
 	closed        bool

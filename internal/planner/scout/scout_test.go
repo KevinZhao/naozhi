@@ -420,6 +420,11 @@ func TestCursorsReread(t *testing.T) {
 		now = now.Add(2 * time.Hour)
 		return s.st.cursors()
 	}
+	// One in the future is not kept, on the first run either.
+	if got := run(Cursors{Email: "2027-11-02T13:00:00Z"}); got != (Cursors{}) {
+		t.Errorf("first run, a cursor in the future: %+v, want none", got)
+	}
+	now = now.Add(-2 * time.Hour)
 	first := Cursors{Email: "2026-11-02T11:12:00Z", Slack: "2026-11-02T19:30:00+08:00", Asana: "2026-11-02T12:00:00Z"}
 	if got := run(first); got != first {
 		t.Fatalf("cursors = %+v, want %+v", got, first)
