@@ -106,6 +106,43 @@ test('a turn whose end was not pushed stops showing as running', async ({ browse
   });
 });
 
+test('a session left and opened again does not keep the state it was left in', async ({ browser }) => {
+  await run(browser, [row({ state: 'running' })], async (page, mock, conn, list) => {
+    const stop = page.locator('#btn-stop');
+    await card(page, R).click();
+    conn().send({ type: 'subscribed', key: R, node: 'mac' });
+    conn().send({ type: 'session_state', key: R, node: 'mac', state: 'running' });
+    await expect(stop).toBeVisible();
+    await card(page, LOCAL).click();
+    await card(page, R).click();
+    // The turn ended in between; a node with another subscriber says no state.
+    list.sessions.find((s) => s.key === R).state = 'ready';
+    conn().send({ type: 'subscribed', key: R, node: 'mac' });
+    await polled(page, conn());
+    await expect(stop).toBeHidden();
+  });
+});
+
+test('a queued message\'s turn, begun with no state pushed, brings the stop button back', async ({ browser }) => {
+  await run(browser, [row({ state: 'running' })], async (page, mock, conn, list) => {
+    const stop = page.locator('#btn-stop');
+    const r = list.sessions.find((s) => s.key === R);
+    const ended = Date.now() - 60000; // the node's clock, a minute behind
+    await card(page, R).click();
+    conn().send({ type: 'subscribed', key: R, node: 'mac' });
+    conn().send({ type: 'session_state', key: R, node: 'mac', state: 'running' });
+    await expect(stop).toBeVisible();
+    conn().send({ type: 'event', key: R, node: 'mac', event: { type: 'result', detail: 'done', time: ended, uuid: 'r1' } });
+    await expect(stop).toBeHidden();
+    r.last_active = ended - 500; // read before the result
+    await polled(page, conn());
+    await expect(stop).toBeHidden();
+    r.last_active = ended + 500;
+    await polled(page, conn());
+    await expect(stop).toBeVisible();
+  });
+});
+
 const D = { pid: 4242, session_id: 'sid-new', cwd: '/home/user/remoteproj', proc_start_time: 1, node: 'mac', state: 'ready', cli_name: 'claude', started_at: Date.now() };
 async function takeOver(page) {
   await card(page, '_discovered:4242:mac').click();

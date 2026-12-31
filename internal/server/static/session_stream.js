@@ -33,6 +33,9 @@ export const sessionStream = {
   _pendingSubscribeKey: null,
   _pendingSubscribeNode: null,
   _subscriptionSuspended: false,
+  // since is when the last subscription was dropped: a state pushed before it
+  // may be long over.
+  since: 0,
 
   subscribe(key, node) {
     node = node || 'local';
@@ -99,6 +102,7 @@ export const sessionStream = {
     this.subscribedNode = null;
     this._pendingSubscribeKey = null;
     this._pendingSubscribeNode = null;
+    this.since = Date.now();
   },
 };
 

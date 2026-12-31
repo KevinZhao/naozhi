@@ -147,12 +147,16 @@ function applySessionsStats(data) {
 const NODE_ROW_LAG_MS = 16000;
 
 // rowLagsPush says whether polled row s of another node may predate the last
-// pushed state, which then stands. Only for the session this page streams: no
-// push tells it how another one's turn ended. A lost push is healed by the
-// first poll past the lag.
+// pushed state, which then stands. Only for the session this page streams, and
+// a push of this subscription: none tells it how a turn ended while it was
+// away. A lost push is healed by the first poll past the lag.
 function rowLagsPush(s, n, sKey, cur) {
-  return n !== 'local' && s.state !== cur.state && sessionStream.covers(s.key, n)
-    && Date.now() - (sessionList.statePushes.when.get(sKey) || 0) < NODE_ROW_LAG_MS;
+  const push = sessionList.statePushes.when.get(sKey);
+  if (n === 'local' || !push || s.state === cur.state || !sessionStream.covers(s.key, n)) return false;
+  // A queued message's turn follows a result so closely that a reverse node
+  // may push no state between them: a row active since then is that turn's.
+  if (push.resultTime && s.state === 'running' && s.last_active > push.resultTime) return false;
+  return push.t >= sessionStream.since && Date.now() - push.t < NODE_ROW_LAG_MS;
 }
 
 // mergeBackendSessions folds the polled sessions into sessionsData, adds each

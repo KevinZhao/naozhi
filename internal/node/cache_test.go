@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -526,4 +527,57 @@ func TestCacheManager_NullRowsDoNotPanic(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A RefreshAll waiting on a node that does not answer must not put back the
+// rows it read before a RefreshFor of another node, nor drop one added since.
+func TestCacheManager_RefreshAllKeepsNewerRefreshFor(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	slow := &blockingConn{stubConn: stubConn{nodeID: "slow"}, entered: entered, release: release}
+	row := func(label string) *stubConn {
+		return &stubConn{nodeID: "a", sessions: []map[string]any{{"user_label": label}}}
+	}
+	var mu sync.Mutex
+	nodes := map[string]Conn{"slow": slow, "a": row("old")}
+	set := func(id string, c Conn) { mu.Lock(); defer mu.Unlock(); nodes[id] = c }
+	cm := NewCacheManager(func() map[string]Conn {
+		mu.Lock()
+		defer mu.Unlock()
+		return maps.Clone(nodes)
+	}, nil)
+
+	done := make(chan struct{})
+	go func() { defer close(done); cm.RefreshAll() }()
+	<-entered
+	set("a", row("new"))
+	set("b", &stubConn{nodeID: "b", sessions: []map[string]any{{"key": "k"}}})
+	cm.RefreshFor("a")
+	cm.RefreshFor("b")
+	close(release)
+	<-done
+
+	sessions, status := cm.Sessions()
+	if got := sessions["a"]; len(got) != 1 || got[0]["user_label"] != "new" {
+		t.Errorf("rows of a = %v, want the newer read's", got)
+	}
+	if len(sessions["b"]) != 1 || status["b"] != "ok" || status["slow"] != "ok" {
+		t.Errorf("rows of b = %v, status = %v", sessions["b"], status)
+	}
+
+	cm.RefreshAll()
+	if sessions, _ = cm.Sessions(); len(sessions["a"]) != 1 {
+		t.Errorf("a later RefreshAll lost a: %v", sessions)
+	}
+}
+
+type blockingConn struct {
+	stubConn
+	entered, release chan struct{}
+	once             sync.Once
+}
+
+func (b *blockingConn) FetchSessions(context.Context) ([]map[string]any, error) {
+	b.once.Do(func() { close(b.entered) })
+	<-b.release
+	return nil, nil
 }
