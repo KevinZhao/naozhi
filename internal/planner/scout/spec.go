@@ -114,9 +114,24 @@ func toolNames(table map[string][]string, servers []string) []string {
 	return out
 }
 
+// toolSearch is the CLI's built-in that loads MCP tools' definitions. Only
+// with it does the CLI defer them: --tools does not take a server's other
+// tools out of the calls, so without it each run writes the definitions of
+// some 70 tools it may not call.
+const toolSearch = "ToolSearch"
+
+// loadRule is a prompt's rule for loading the read tools of servers, which a
+// session with toolSearch begins without. A server may still be connecting at
+// the first search, hence the second, put off until the loaded sources are
+// read to give it the time.
+func loadRule(servers []string) string {
+	return "工具要先载入才能用：第一步只调一次 " + toolSearch + "，query 写 select:" + strings.Join(toolNames(readTools, servers), ",") +
+		"。没载入的先放下，看完已载入的来源再用同样写法搜一次；还没有就当没有这个工具，用同一来源的其他工具，一个都没有的来源算没看成，继续看其他来源，不要因此停下。"
+}
+
 // sessionOpts is a scout session's launch spec (§15.6 侦察会话): the read
-// tools as its whole tool list (--tools leaves no built-in tool), allowed
-// under dontAsk, which refuses every other; the write tools denied; only
+// tools, allowed under dontAsk, which refuses every other, and toolSearch to
+// load them (it needs no allow rule); the write tools denied; only
 // servers' MCP servers, from mcpConfig. It counts as exempt, like a cron
 // run, and holds other sessions' messages rather than acting on them.
 func sessionOpts(workDir, mcpConfig string, servers []string) sessionview.AgentOpts {
@@ -126,12 +141,12 @@ func sessionOpts(workDir, mcpConfig string, servers []string) sessionview.AgentO
 		Backend:             "claude",
 		Workspace:           workDir,
 		Exempt:              true,
-		Tools:               read,
+		Tools:               append(slices.Clone(read), toolSearch),
 		PermissionMode:      "dontAsk",
 		StrictMCPConfig:     true,
 		MCPConfig:           mcpConfig,
 		CrossSessionInbound: "hold",
-		PermissionsAllow:    slices.Clone(read),
+		PermissionsAllow:    read,
 		PermissionsDeny:     toolNames(writeTools, servers),
 	}
 }
@@ -222,6 +237,7 @@ func prompt(now time.Time, servers []string, c Cursors, wantSlack bool) string {
 %s
 
 规则：
+- %s
 - 只用给你的读类工具；不回复、不发送、不标记已读（读邮件不要传 markAs）、不修改任何东西。
 - 只看游标之后的新内容；日历例外，每次都给出从现在起未来 24 小时的全部日程。
 - Slack 先调 get_unread_counts 看哪些会话有未读，再只对私信、群私信与 @了用户的会话用 get_messages 读游标之后的消息（limit 不超过 20）。
@@ -244,5 +260,5 @@ func prompt(now time.Time, servers []string, c Cursors, wantSlack bool) string {
 只输出一个 JSON 对象，不要任何其他文字，不要代码块：
 {"findings":[{"source":"…","kind":"…","id":"…","title":"…","from":"…","at":"…","due":"…","link":"…","why":"…"}],"cursors":{"email":"…","slack":"…","asana":"…"},"calendar":[{"id":"…","title":"…","start":"…","end":"…","organizer":"…","attendees":["…"],"online":true,"link":"…","prep":true}]%s}
 没有发现时 findings 写 []，看了日历但未来 24 小时没有日程时 calendar 写 []；日历没看成（调用失败）就不要写 calendar 这个键。`,
-		now.Format(time.RFC3339), weekdays[now.Weekday()], strings.Join(have, "、"), cur, rule, key)
+		now.Format(time.RFC3339), weekdays[now.Weekday()], strings.Join(have, "、"), cur, loadRule(servers), rule, key)
 }

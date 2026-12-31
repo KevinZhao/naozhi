@@ -126,6 +126,34 @@ func TestBackStartsOverWithoutHandoff(t *testing.T) {
 	}
 }
 
+// Once the back has been quiet as long as its prompt cache lives, the next
+// call writes the whole conversation to the cache again: it starts over
+// before that when a new one would write enough less.
+func TestBackStartsOverOnceItsCacheExpired(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		grown int64
+		quiet time.Duration
+		over  bool
+	}{
+		{"cache still warm", 20_000, 59 * time.Minute, false},
+		{"expired", 20_000, time.Hour, true},
+		{"expired with little on it", 10_000, time.Hour, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newBackRig(t)
+			r.grow(t, tc.grown, tc.quiet, 2*time.Hour)
+			r.b.reconcile(context.Background())
+			if got := r.recreated() == 1; got != tc.over {
+				t.Errorf("started over = %v, want %v", got, tc.over)
+			}
+			if len(r.rt.fakeTurns.sent) != 0 {
+				t.Errorf("turns sent: %q, want none", r.rt.fakeTurns.sent)
+			}
+		})
+	}
+}
+
 // It does not while anything runs or waits: a turn running, a request
 // submitted and not finished (queued behind it, or just begun), a request the
 // last run carried over, the transcript just written; nor with little context

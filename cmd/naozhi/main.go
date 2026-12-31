@@ -688,6 +688,7 @@ func main() {
 		ScoutPending: scouter.Pending,
 		Routines:     wireup.RoutineResults(scheduler),
 		Carried:      notifier.Carried,
+		Midway:       wireup.MidwayExpiry,
 		Parked:       plannerAgent.Parked,
 		// The brief names the line of work a question or a new result is
 		// about; the Planner brings the ledger up to date first (§15.18,
