@@ -135,6 +135,7 @@ test('task cards are one width, their status lines say what each session does, e
   const page = await ctx.newPage();
   const mock = await server(tasks());
   try {
+    await page.clock.install({ time: now });
     await openPlanner(page, mock);
     // The five sessions under 会话 and the promise under 你的待办与提醒.
     const cards = page.locator('#pl-task :is(.tk-sec-sess, .tk-sec-promise) .tk-card');

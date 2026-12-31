@@ -135,6 +135,7 @@ test('edit: the version goes with the save, a 409 keeps the draft, a theme click
 test('delete: 撤销 within 5 s sends nothing; otherwise one DELETE', async ({ page }) => {
   const mock = await startMockServer({ memories: memories() });
   try {
+    await page.clock.install();
     await page.goto(mock.url + '/dashboard');
     await openSettings(page);
     const r = row(page, 'frankfurt-az');
@@ -145,12 +146,14 @@ test('delete: 撤销 within 5 s sends nothing; otherwise one DELETE', async ({ p
     await expect(toast).toContainText('已删除「法兰克福可用区」');
     await toast.locator('button').click();
     await expect(r).toBeVisible();
-    await page.waitForTimeout(5500);
+    await page.clock.fastForward(5000);
+    await page.waitForTimeout(300);
     expect(mock.memoryCalls).toEqual([]);
 
     await r.locator('[data-mem="delete"]').click();
     await expect(r).toBeHidden();
-    await expect.poll(() => mock.memoryCalls.length, { timeout: 8000 }).toBe(1);
+    await page.clock.fastForward(5000);
+    await expect.poll(() => mock.memoryCalls.length).toBe(1);
     expect(mock.memoryCalls[0]).toMatchObject({ method: 'DELETE', project: '-Users-me-workspace-naozhi', name: 'frankfurt-az', version: 'v1' });
     await expect(r).toHaveCount(0);
     await expect(page.locator('#settings-memory .mem-grp').nth(1).locator('.mem-grp-l')).toHaveText(/^naozhi · 1 条/);
@@ -165,6 +168,7 @@ test('delete: a 409 puts the row back with the latest, and the next delete names
   const data = memories();
   const mock = await startMockServer({ memories: data });
   try {
+    await page.clock.install();
     await page.goto(mock.url + '/dashboard');
     await openSettings(page);
     const r = row(page, 'reply-style');
@@ -177,7 +181,8 @@ test('delete: a 409 puts the row back with the latest, and the next delete names
     f.body = '回复**先结论**，再给例子。\n';
     await r.locator('[data-mem="delete"]').click();
     await expect(r).toBeHidden();
-    await expect.poll(() => mock.memoryCalls.length, { timeout: 8000 }).toBe(1);
+    await page.clock.fastForward(5000);
+    await expect.poll(() => mock.memoryCalls.length).toBe(1);
     expect(mock.memoryCalls[0].version).toBe('v1');
     await expect(r).toBeVisible();
     await expect(page.locator('#toast')).toHaveText('这条刚被改过，没有删');
@@ -187,7 +192,8 @@ test('delete: a 409 puts the row back with the latest, and the next delete names
     await r.locator('.mem-row-h').click();
     await expect(r.locator('.mem-md')).toContainText('再给例子');
     await r.locator('[data-mem="delete"]').click();
-    await expect.poll(() => mock.memoryCalls.length, { timeout: 8000 }).toBe(2);
+    await page.clock.fastForward(5000);
+    await expect.poll(() => mock.memoryCalls.length).toBe(2);
     expect(mock.memoryCalls[1].version).toBe('v9');
     await expect(page.locator('#settings-memory .mem-row[data-name="reply-style"]')).toHaveCount(0);
   } finally {
@@ -201,6 +207,7 @@ test('delete: the group count and an emptied group follow the hidden row; 撤销
   const data = memories();
   const mock = await startMockServer({ memories: data });
   try {
+    await page.clock.install();
     await page.goto(mock.url + '/dashboard');
     await openSettings(page);
     const sec = page.locator('#settings-memory');
@@ -236,7 +243,8 @@ test('delete: the group count and an emptied group follow the hidden row; 撤销
     data.deleteStatus = 500;
     await style.locator('[data-mem="delete"]').click();
     await expect(planner).toBeHidden({ timeout: 1000 });
-    await expect.poll(() => mock.memoryCalls.length, { timeout: 8000 }).toBe(1);
+    await page.clock.fastForward(5000);
+    await expect.poll(() => mock.memoryCalls.length).toBe(1);
     await expect(planner).toBeVisible();
     await expect(style).toBeVisible();
     await expect(planner.locator('.mem-grp-l')).toHaveText(/^Planner 自己的 · 1 条/);
@@ -245,7 +253,8 @@ test('delete: the group count and an emptied group follow the hidden row; 撤销
     // Taken: the emptied group stays gone, the count stays down.
     delete data.deleteStatus;
     await style.locator('[data-mem="delete"]').click();
-    await expect.poll(() => mock.memoryCalls.length, { timeout: 8000 }).toBe(2);
+    await page.clock.fastForward(5000);
+    await expect.poll(() => mock.memoryCalls.length).toBe(2);
     await expect(style).toHaveCount(0);
     await expect(planner).toBeHidden();
     await expect(sec.locator('.mem-none')).toBeHidden();

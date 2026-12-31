@@ -43,6 +43,7 @@ for (const [name, viewport] of [['desktop', { width: 1440, height: 900 }], ['pho
     const ctx = await browser.newContext({ viewport });
     const page = await ctx.newPage();
     try {
+      await page.clock.install({ time: now });
       await page.goto(mock.url + '/dashboard');
       const failed = page.locator(`.session-card[data-key="${FAILED}"]`);
       await expect(failed.locator('.sc-dot')).toHaveClass(/dot-failed/);

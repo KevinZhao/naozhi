@@ -65,6 +65,7 @@ test('desktop: badge, 要你处理 cards, stream, controls, and the workbench co
   });
   await routePreview(page);
   try {
+    await page.clock.install({ time: now });
     await page.goto(mock.url + '/dashboard');
     await waitForWs(page, 'CONNECTED');
     // The badge is seeded from GET /api/inbox once the socket is up; the
@@ -176,7 +177,11 @@ test('desktop: badge, 要你处理 cards, stream, controls, and the workbench co
     // Idle: every poll replays the trailing result (inclusive `after`), which
     // must not refetch the outputs again.
     const idle = mock.outputsCalls.length;
-    await page.waitForTimeout(7000);
+    // Twice: a refetch is timed from the poll's answer, which takes real time.
+    for (let i = 0; i < 2; i++) {
+      await page.clock.runFor(3500);
+      await page.waitForTimeout(300);
+    }
     expect(mock.outputsCalls.length).toBe(idle);
 
     // The subscription: subscribed after the last event, a pushed receipt

@@ -3,6 +3,7 @@ package persist
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -30,19 +31,25 @@ func TestRotate_KeepsRecordsWhenEveryFlushIsIndexed(t *testing.T) {
 	})
 	sink := p.SinkFor("k")
 	body := []byte(`{"type":"user","detail":"x"}`)
-	var prev int
+	var prev int64
 	for i := 0; i < total; i++ {
 		sink([]Entry{{JSON: body, TimeMS: int64(1700000000000 + i)}}, false)
 		mustFlush(t, p)
-		n := len(readAllRecords(t, LogPath(dir, "k"))) - 1
-		if n <= prev {
+		fi, err := os.Stat(LogPath(dir, "k"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Only a rotate makes the log shorter; parsing it on every write is
+		// quadratic.
+		if fi.Size() <= prev {
+			n := len(readAllRecords(t, LogPath(dir, "k"))) - 1
 			if n < DefaultKeepRecords || n >= DefaultKeepRecords+stride {
 				t.Fatalf("rotate kept %d of %d records, want %d..%d",
-					n, prev+1, DefaultKeepRecords, DefaultKeepRecords+stride-1)
+					n, i+1, DefaultKeepRecords, DefaultKeepRecords+stride-1)
 			}
 			return
 		}
-		prev = n
+		prev = fi.Size()
 	}
 	t.Fatalf("no rotate in %d records", total)
 }

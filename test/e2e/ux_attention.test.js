@@ -480,8 +480,10 @@ test('a count that came in while a session was open lists afresh back on the Hom
 test('the Home card is not rewritten as its times move on (desktop)', async ({ browser }) => {
   const ctx = await browser.newContext(DESKTOP);
   const page = await ctx.newPage();
-  const mock = await startMockServer(crowded());
+  const data = crowded();
+  const mock = await startMockServer(data);
   try {
+    await page.clock.install({ time: now });
     await page.goto(mock.url + '/dashboard');
     await waitForWs(page, 'CONNECTED');
     const row = page.locator('#home-attn .ha-row').first();
@@ -490,6 +492,7 @@ test('the Home card is not rewritten as its times move on (desktop)', async ({ b
     // Ten minutes later a sessions poll repaints: the time moves, the row
     // under a click (or the focus) stays the same element.
     await page.evaluate(() => { const real = Date.now; Date.now = () => real() + 10 * 60000; });
+    data.sessions.stats.version++; // a list with nothing new paints nothing
     await page.evaluate(() => window.nz.test.fetchSessions());
     await expect(row.locator('.ha-time')).toHaveText('15 分钟前');
     expect(await row.evaluate((el) => el._mark)).toBe(1);

@@ -17,6 +17,9 @@ import (
 // the tail, whole and page by page, as LoadHistory reads them forward; a
 // second pass reuses the read buffer.
 func TestLoadHistoryTail_LongLinesMatchForwardRead(t *testing.T) {
+	if testing.Short() {
+		t.Skip("platform-neutral parsing; the Linux shards run it")
+	}
 	t.Parallel()
 	claudeDir := makeClaudeDir(t)
 	cwd := "/tmp/tail-long-lines"

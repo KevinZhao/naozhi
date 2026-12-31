@@ -648,6 +648,7 @@ test('the panel\'s 会话 lists the line\'s sessions: each opens by itself over 
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
   const data = tasks();
+  await page.clock.install({ time: now });
   const mock = await open(page, { tasks: data });
   try {
     // The row's own "⋯" holds the ledger's record of the line, not its
