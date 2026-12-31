@@ -328,11 +328,6 @@ func main() {
 	// Sidecar files of the sessions the Planner dispatches (lineage and
 	// purpose, §3.7); swept below once the router has its sessions.
 	sidecars := sidecar.Open(sessionLayout.PlannerSessionsRoot(), nil)
-	if n, err := sidecars.BaselineSeen(); err != nil {
-		slog.Warn("session sidecars' seen_at baseline partly written", "set", n, "err", err)
-	} else if n > 0 {
-		slog.Info("session sidecars given a seen_at baseline", "set", n)
-	}
 	// The ledger of the user's lines of work (§15.17, D132): the Planner's
 	// front blocks write it, its snapshot lists the open ones. Its open
 	// items (§15.23, D143) are filed by the dispatched sessions' reports,

@@ -371,7 +371,7 @@ func TestLoadTurnsTailCtx(t *testing.T) {
 	}
 
 	// The display tail still has the screenshots and the older turns.
-	all, err := LoadHistoryTailCtx(context.Background(), claudeDir, sessionID, cwd, 200)
+	all, err := LoadHistoryTailBeforeCtx(context.Background(), claudeDir, sessionID, cwd, 0, 200)
 	if err != nil {
 		t.Fatal(err)
 	}

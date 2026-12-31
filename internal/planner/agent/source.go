@@ -83,23 +83,6 @@ const (
 	SourcePatrolReceipt Source = "patrol_receipt"
 )
 
-// Carried is the source a request the turn ledger carried over from the
-// last run is judged by. A build before D150 recorded a watch turn of a
-// session that read outside content, and the receipt of a watch turn's
-// blocks, under sources of their own: both are a watch turn's. One that
-// still had the web lookups recorded their answers' turns as "lookup":
-// outside content, held as a scout run's. A name this build no longer knows
-// would leave the turn held to no limit.
-func (s Source) Carried() Source {
-	switch s {
-	case "watch_outside", "watch_refusal":
-		return SourceWatch
-	case "lookup":
-		return SourceScout
-	}
-	return s
-}
-
 // Words is what the user said in a Planner turn, as the gateway recorded it
 // (D98): what they typed, or the answer they picked to Question. A turn
 // carrying words is one the user started; only such a turn may pass the

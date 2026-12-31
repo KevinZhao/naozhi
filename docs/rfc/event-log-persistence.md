@@ -673,7 +673,7 @@ NewRouter(cfg)
   │           return
   │         }
   │         // 新系统、或本地文件被删 → 走 legacy 路径
-  │         legacy := discovery.LoadHistoryChainTailCtx(...)
+  │         legacy := discovery.LoadHistoryChainBeforeCtx(...)
   │         s.InjectHistory(legacy)
   │       }()
   └─ ...

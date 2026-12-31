@@ -130,16 +130,6 @@
     "handler_type": "*dashcustody.Handler"
   },
   {
-    "method": "DELETE",
-    "path": "/api/custody/pause",
-    "handler_type": "*dashcustody.Handler"
-  },
-  {
-    "method": "PUT",
-    "path": "/api/custody/pause",
-    "handler_type": "*dashcustody.Handler"
-  },
-  {
     "method": "POST",
     "path": "/api/custody/undo",
     "handler_type": "*dashcustody.Handler"

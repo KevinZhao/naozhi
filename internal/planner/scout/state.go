@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/naozhi/naozhi/internal/datadir"
 	"github.com/naozhi/naozhi/internal/osutil"
+	"github.com/naozhi/naozhi/internal/osutil/jsonfile"
 )
 
 // Retention of the seen findings and of the run records (§15.6 状态).
@@ -118,15 +118,7 @@ func (st store) read(name string, v any) {
 }
 
 func (st store) write(name string, v any) error {
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	path := st.path(name)
-	if err := datadir.EnsureDir(filepath.Dir(path)); err != nil {
-		return err
-	}
-	return osutil.WriteFileAtomic(path, data, 0o600)
+	return jsonfile.Save(st.path(name), v)
 }
 
 func (st store) cursors() Cursors {

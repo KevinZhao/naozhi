@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"errors"
-	"log/slog"
 
 	"github.com/naozhi/naozhi/internal/planner/parked"
 )
@@ -53,37 +52,12 @@ type Pair struct {
 }
 
 // NewPair builds the front and back Agents from cfg, which names neither
-// key. What the front kept for the back before there were two (the receipts
-// and watch lines waiting in agent.json) moves to the back's own state: the
-// front takes none.
+// key.
 func NewPair(cfg Config) *Pair {
 	cfg.Back, cfg.Leader, cfg.Key = false, nil, ""
 	front := New(cfg)
 	cfg.Back, cfg.Leader = true, front
-	p := &Pair{Front: front, Back: New(cfg)}
-	p.adoptHeld()
-	return p
-}
-
-// adoptHeld moves the lines the front's state still holds to the back's.
-func (p *Pair) adoptHeld() {
-	f, b := p.Front, p.Back
-	f.mu.Lock()
-	moved := f.state.Held
-	f.state.Held = nil
-	if len(moved) > 0 {
-		f.saveLocked()
-	}
-	f.mu.Unlock()
-	if len(moved) == 0 {
-		return
-	}
-	b.mu.Lock()
-	for _, h := range moved {
-		b.holdLocked(h)
-	}
-	b.mu.Unlock()
-	slog.Info("planner: lines held for the Planner moved to the back session", "lines", len(moved))
+	return &Pair{Front: front, Back: New(cfg)}
 }
 
 // Session is the Agent keeping key, nil for a key that is neither's.

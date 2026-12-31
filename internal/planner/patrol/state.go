@@ -15,8 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/naozhi/naozhi/internal/datadir"
-	"github.com/naozhi/naozhi/internal/osutil"
+	"github.com/naozhi/naozhi/internal/osutil/jsonfile"
 	"github.com/naozhi/naozhi/internal/planner/front"
 )
 
@@ -263,15 +262,7 @@ func (p *Patrol) saveDeep(st deepState, now time.Time) error {
 	if st.Findings == nil {
 		st.Findings = []Record{}
 	}
-	dir := filepath.Dir(p.deepPath(st.Workspace))
-	if err := datadir.EnsureDir(dir); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(st, "", "  ")
-	if err != nil {
-		return err
-	}
-	return osutil.WriteFileAtomic(p.deepPath(st.Workspace), data, 0o600)
+	return jsonfile.Save(p.deepPath(st.Workspace), st)
 }
 
 // editDeep changes ws's record under the lock: edit reports whether it

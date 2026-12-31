@@ -836,11 +836,7 @@ func (n *Notifier) saveLocked(now time.Time) {
 	if n.readOnly || path == "" {
 		return
 	}
-	data, err := json.MarshalIndent(inboxFile{V: Version, Items: n.items}, "", "  ")
-	if err == nil {
-		err = osutil.WriteFileAtomic(path, data, 0o600)
-	}
-	if err != nil {
+	if err := jsonfile.Save(path, inboxFile{V: Version, Items: n.items}); err != nil {
 		slog.Warn("planner inbox save failed", "err", err)
 	}
 }

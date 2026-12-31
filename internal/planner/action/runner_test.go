@@ -207,19 +207,6 @@ func TestPromiseOfTheDispatchingReply(t *testing.T) {
 	}
 }
 
-// A dispatch card a run before D88 left open is closed: nothing answers it.
-func TestOldDispatchCardClosed(t *testing.T) {
-	inbox := notify.New(notify.Config{System: func(string, string) error { return nil }})
-	inbox.Add(notify.Item{Kind: notify.KindDecision, Source: "dispatch:1", Title: "派出会话：t",
-		Decision: &notify.Decision{Handler: handlerDispatch, Actions: []notify.Action{"approve", "reject"}}})
-	ask, _ := inbox.Add(notify.Item{Kind: notify.KindQuestion, Source: "ask:1", Title: "q",
-		Decision: &notify.Decision{Handler: HandlerAsk, Actions: []notify.Action{"是"}}})
-	New(Config{Inbox: inbox})
-	if open, _ := inbox.List(0); len(open) != 1 || open[0].ID != ask.ID {
-		t.Errorf("open = %+v, want only the question", open)
-	}
-}
-
 // An ask with options is answered from its card, and the answer goes back to
 // the Planner; a refused block shows in the conversation and the receipt.
 func TestAskAndRefused(t *testing.T) {
@@ -448,7 +435,7 @@ func TestStatus(t *testing.T) {
 func TestStatusOfYours(t *testing.T) {
 	const chat, other = "dashboard:direct:u:general", "dashboard:direct:u:other"
 	r, g, _, side, _ := newRunner(t)
-	now := r.last[r.cfg.Planner]
+	now := r.cfg.Now()
 	r.cfg.Now = func() time.Time { return now }
 	var states []string
 	r.cfg.Tasks = task.New(task.Config{
@@ -502,35 +489,24 @@ func TestStatusOfYours(t *testing.T) {
 	}
 }
 
-// A dispatched session that reported to the Planner during a turn gets the
-// Planner one receipt when the reply leaves the task 进行中 with no status
-// block, or marks it done with a promise citing it open; a doing block is an
-// answer. The next turn, with no new report, gets none. {P} is the citing
-// promise's ID.
-func TestReportWithoutStatusGetsReceipt(t *testing.T) {
+// A task the reply marks done with no report in the turn, a promise citing
+// it left open, gets the Planner one receipt; the next reply marking it done
+// again gets none. A doing block is an answer. {P} is the citing promise's ID.
+func TestDoneBlockLeavesPromiseOpen(t *testing.T) {
 	const (
 		taskDoing   = `{"type":"status","task":"task:ab12","state":"doing","why":"它说还在等 CI"}`
 		taskDone    = `{"type":"status","task":"task:ab12","state":"done","why":"它汇报写好了"}`
 		promiseDone = `{"type":"status","task":"{P}","state":"done","why":"已告诉用户"}`
 	)
 	cases := []struct {
-		name   string
-		sender string
-		reply  string
-		want   string // "" for no receipt
+		name  string
+		reply string
+		want  string // "" for no receipt
 	}{
-		{"no status", "task:ab12", "做完了，hello.md 已写好。",
-			"task:ab12（iso 写 hello）刚向你汇报，它在任务里仍是进行中；完成了就用 status 标 done，没完成用 doing 并说明原因（" + statusFormat("task:ab12") + "）；相关的承诺 {P} 也一并处理，task 填承诺 ID。"},
-		{"task and promise", "task:ab12", "还没完。\n" + block(taskDoing) + "\n" + block(promiseDone), ""},
-		{"task only", "task:ab12", "做完了。\n" + block(taskDone),
-			"task:ab12（iso 写 hello）刚向你汇报；相关的承诺 {P} 还没完成，条件满足了就用 status 标 done（" + statusFormat("{P}") + "）。"},
-		{"doing only", "task:ab12", "还在等 CI。\n" + block(taskDoing), ""},
-		{"not dispatched", "dashboard:direct:x:general", "收到。", ""},
-		// Marked done with no report in the turn: reminded once, though
-		// the next reply marks it done again.
-		{"done without report", "", "它做完了。\n" + block(taskDone),
+		{"doing", "还在等 CI。\n" + block(taskDoing), ""},
+		{"done", "它做完了。\n" + block(taskDone),
 			"你刚把 task:ab12（iso 写 hello）标为已完成；相关的承诺 {P} 还没完成，条件满足了就用 status 标 done（" + statusFormat("{P}") + "）。"},
-		{"done and promise without report", "", "它做完了。\n" + block(taskDone) + "\n" + block(promiseDone), ""},
+		{"done and promise", "它做完了。\n" + block(taskDone) + "\n" + block(promiseDone), ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -542,15 +518,8 @@ func TestReportWithoutStatusGetsReceipt(t *testing.T) {
 				t.Fatal(err)
 			}
 			r.cfg.Promises, r.cfg.Tasks = proms, task.New(task.Config{Sessions: side, Promises: proms})
-			now := r.last[r.cfg.Back]
+			now := r.cfg.Now()
 			r.cfg.Now = func() time.Time { return now }
-			reportAt := now.Add(time.Second)
-			r.cfg.Reports = func(from, to time.Time) []string {
-				if c.sender != "" && reportAt.After(from) && !reportAt.After(to) {
-					return []string{c.sender, c.sender}
-				}
-				return nil
-			}
 			for range 2 {
 				now = now.Add(2 * time.Second)
 				r.Result(backKey, strings.ReplaceAll(c.reply, "{P}", cited.ID))
@@ -567,17 +536,17 @@ func TestReportWithoutStatusGetsReceipt(t *testing.T) {
 	}
 }
 
-// A session the user opened (你开的, §15.12 ⑥) that messages the Planner
-// is listed in 任务 but is no task of the Planner's: its report gets no
-// receipt telling the Planner to mark it, which would wake it once more.
-func TestYoursReportGetsNoReceipt(t *testing.T) {
+// A session the user opened (你开的, §15.12 ⑥) is listed in 任务 but is no
+// task of the Planner's: marking it done brings no receipt about the promise
+// citing it, which would wake the Planner once more.
+func TestYoursDoneGetsNoReceipt(t *testing.T) {
 	const chat = "dashboard:direct:u:general"
 	r, g, _, side, _ := newRunner(t)
 	proms := promise.New(promise.Config{})
 	if _, err := proms.Add(promise.Promise{Text: chat + " 聊完后提醒我"}); err != nil {
 		t.Fatal(err)
 	}
-	now := r.last[r.cfg.Planner]
+	now := r.cfg.Now()
 	r.cfg.Now = func() time.Time { return now }
 	r.cfg.Promises = proms
 	r.cfg.Tasks = task.New(task.Config{
@@ -590,16 +559,12 @@ func TestYoursReportGetsNoReceipt(t *testing.T) {
 	if i := slices.IndexFunc(r.cfg.Tasks.List(), func(t task.Task) bool { return t.ID == chat }); i < 0 || r.cfg.Tasks.List()[i].Group != task.GroupYours {
 		t.Fatal("the fixture's session is not listed in 你开的")
 	}
-	reportAt := now.Add(time.Second)
-	r.cfg.Reports = func(from, to time.Time) []string {
-		if reportAt.After(from) && !reportAt.After(to) {
-			return []string{chat}
-		}
-		return nil
-	}
 	now = now.Add(2 * time.Second)
-	r.Result(backKey, "收到。")
+	r.Result(backKey, block(`{"type":"status","task":"`+chat+`","state":"done","why":"它说做完了"}`))
 	r.handle(<-r.ch)
+	if m, _ := side.Get(chat); m.Mark == nil || m.Mark.State != string(task.Done) {
+		t.Fatalf("sidecar %+v, want the session marked done", m)
+	}
 	if len(g.told) != 0 {
 		t.Errorf("told = %q, want no receipt for a session the user opened", g.told)
 	}
@@ -609,69 +574,53 @@ func TestYoursReportGetsNoReceipt(t *testing.T) {
 // conversation holds no subscription and none of the old one's reports),
 // then the session ends its turn without reporting. The gateway tells the
 // Planner once a busy turn is over, and the status block it answers with
-// marks the task done. A session whose report came gets no receipt.
+// marks the task done.
 func TestTaskEndedAcrossShiftChange(t *testing.T) {
-	for _, reported := range []bool{false, true} {
-		r, g, _, side, dir := newRunner(t)
-		r.grace = 0
-		r.cfg.Tasks = task.New(task.Config{Sessions: side})
-		now := time.Now()
-		r.cfg.Now = func() time.Time { return now }
-		busy := true
-		r.cfg.PlannerBusy = func() bool { return busy }
-		var reports []string
-		r.cfg.Reports = func(time.Time, time.Time) []string { return reports }
-		next := func() ended {
-			t.Helper()
-			select {
-			case e := <-r.endCh:
-				return e
-			case <-time.After(5 * time.Second):
-				t.Fatal("turn end never queued for a check")
-				return ended{}
-			}
+	r, g, _, side, dir := newRunner(t)
+	r.grace = 0
+	r.cfg.Tasks = task.New(task.Config{Sessions: side})
+	now := time.Now()
+	r.cfg.Now = func() time.Time { return now }
+	busy := true
+	r.cfg.PlannerBusy = func() bool { return busy }
+	next := func() ended {
+		t.Helper()
+		select {
+		case e := <-r.endCh:
+			return e
+		case <-time.After(5 * time.Second):
+			t.Fatal("turn end never queued for a check")
+			return ended{}
 		}
+	}
 
-		r.Handle(block(`{"type":"dispatch","workspace":"` + filepath.Base(dir) + `","title":"iso 写 hello","model":"","message":"写一个 hello.md"}`))
-		if len(g.spawned) != 1 {
-			t.Fatalf("spawned = %q", g.spawned)
-		}
-		key := g.spawned[0]
-		g.told = nil
-		// The shift change: nothing the runner holds goes with it.
-		now = now.Add(time.Hour)
-		if reported {
-			reports = []string{key}
-			sendMessagePrompt(t, side, key)
-		}
-		r.Result(key, "hello.md 写好了")
-		r.checkEnded(next()) // the Planner is busy: checked again later
-		if len(g.told) != 0 {
-			t.Fatalf("told while the Planner was busy: %q", g.told)
-		}
-		if reported {
-			select {
-			case e := <-r.endCh:
-				t.Errorf("reported: checked again: %+v", e)
-			case <-time.After(50 * time.Millisecond):
-			}
-			continue
-		}
-		busy = false
-		r.checkEnded(next())
-		if len(g.told) != 1 || !strings.Contains(g.told[0], key) || !strings.Contains(g.told[0], "hello.md 写好了") ||
-			!strings.Contains(g.told[0], statusFormat(key)) {
-			t.Fatalf("told = %q", g.told)
-		}
-		r.Result(key, "又一轮") // one receipt until it reports
-		r.checkEnded(next())
-		if len(g.told) != 1 {
-			t.Errorf("a second receipt: %q", g.told)
-		}
-		r.Handle(block(`{"type":"status","task":"` + key + `","state":"done","why":"它说 hello.md 写好了"}`))
-		if st := r.cfg.Tasks.List()[0]; st.ID != key || st.State != task.Done {
-			t.Errorf("task = %+v, want done", st)
-		}
+	r.Handle(block(`{"type":"dispatch","workspace":"` + filepath.Base(dir) + `","title":"iso 写 hello","model":"","message":"写一个 hello.md"}`))
+	if len(g.spawned) != 1 {
+		t.Fatalf("spawned = %q", g.spawned)
+	}
+	key := g.spawned[0]
+	g.told = nil
+	// The shift change: nothing the runner holds goes with it.
+	now = now.Add(time.Hour)
+	r.Result(key, "hello.md 写好了")
+	r.checkEnded(next()) // the Planner is busy: checked again later
+	if len(g.told) != 0 {
+		t.Fatalf("told while the Planner was busy: %q", g.told)
+	}
+	busy = false
+	r.checkEnded(next())
+	if len(g.told) != 1 || !strings.Contains(g.told[0], key) || !strings.Contains(g.told[0], "hello.md 写好了") ||
+		!strings.Contains(g.told[0], statusFormat(key)) {
+		t.Fatalf("told = %q", g.told)
+	}
+	r.Result(key, "又一轮") // one receipt until it reports
+	r.checkEnded(next())
+	if len(g.told) != 1 {
+		t.Errorf("a second receipt: %q", g.told)
+	}
+	r.Handle(block(`{"type":"status","task":"` + key + `","state":"done","why":"它说 hello.md 写好了"}`))
+	if st := r.cfg.Tasks.List()[0]; st.ID != key || st.State != task.Done {
+		t.Errorf("task = %+v, want done", st)
 	}
 }
 
@@ -717,17 +666,6 @@ func endedRunner(t *testing.T) *endRig {
 }
 
 func (e *endRig) wait(d time.Duration) { e.now = e.now.Add(d) }
-
-// sendMessagePrompt makes the rig's session one dispatched on the prompt of
-// before the report block, which reports by SendMessage (e.reported).
-func (e *endRig) sendMessagePrompt() { sendMessagePrompt(e.t, e.side, e.key) }
-
-func sendMessagePrompt(t *testing.T, side *sidecar.Store, key string) {
-	t.Helper()
-	if ok, err := side.Update(key, func(m *sidecar.Meta) bool { m.ReportBlock = false; return true }); !ok || err != nil {
-		t.Fatalf("sidecar of %s: %v, %v", key, ok, err)
-	}
-}
 
 // check runs the turn-end checks queued.
 func (e *endRig) check() {
@@ -826,8 +764,9 @@ func TestTaskEndedLastTurnInQuiet(t *testing.T) {
 			t.Fatalf("report %v: a receipt within the window: %q", report, e.g.told)
 		}
 		if report {
-			e.sendMessagePrompt()
-			e.reported = []string{e.key}
+			e.wait(time.Minute)
+			e.reportEnd(reportReply("progress", "全部做完了，等合并"))
+			e.g.told = e.g.told[:1] // less the report's own line
 		}
 		e.wait(doingQuiet)
 		e.fire()
@@ -920,11 +859,9 @@ func TestTaskEndedStaleSkipped(t *testing.T) {
 func TestTaskEndedReportRearms(t *testing.T) {
 	t.Run("doing answers a report", func(t *testing.T) {
 		e := endedRunner(t)
-		e.sendMessagePrompt()
-		e.reported = []string{e.key}
-		e.end("做了一半，汇报了")
+		e.reportEnd(reportReply("blocked", "做了一半"))
 		e.doing("它说还要跑测试")
-		e.reported = nil
+		e.g.told = nil
 		e.wait(10 * time.Minute)
 		e.end("全部做完了")
 		if len(e.g.told) != 1 || !strings.Contains(e.g.told[0], "全部做完了") || len(e.held) != 0 {
@@ -974,10 +911,8 @@ func TestTaskEndedReportRearms(t *testing.T) {
 		e.wait(5 * time.Minute)
 		e.doing("还没做完")
 		e.wait(5 * time.Minute)
-		e.sendMessagePrompt()
-		e.reported = []string{e.key}
+		e.reportEnd(reportReply("blocked", "又做了一些"))
 		e.planner("收到汇报。")
-		e.reported = nil
 		e.wait(10 * time.Minute)
 		e.end("又一轮没汇报")
 		if got := e.receipts(); len(got) != 2 || !strings.Contains(got[1], "又一轮没汇报") {
@@ -1642,33 +1577,23 @@ func TestNeedUserAskedAgainAfterAnswer(t *testing.T) {
 	}
 }
 
-// TestSendMessageIsAQuestion: a session dispatched on the prompt with the
-// report block (sidecar ReportBlock) reports in the block and SendMessages
-// the Planner only to ask on the way: a turn that ended with no block after
-// such a message still gets its receipt, and the Planner's turn answering
-// the question is not asked for a status block as for a report. A session
-// dispatched on the prompt of before still reports by SendMessage.
+// TestSendMessageIsAQuestion: a dispatched session reports in the report
+// block and SendMessages the Planner only to ask on the way: a turn that
+// ended with no block after such a message still gets its receipt, and the
+// Planner's turn answering the question is not asked for a status block as
+// for a report.
 func TestSendMessageIsAQuestion(t *testing.T) {
-	for _, old := range []bool{false, true} {
-		e := endedRunner(t)
-		if m, _ := e.side.Get(e.key); !m.ReportBlock {
-			t.Fatalf("dispatched sidecar %+v, want ReportBlock", m)
-		}
-		if old {
-			e.sendMessagePrompt()
-		}
-		// Asked mid-turn: "该用哪个分支？"
-		e.reported = []string{e.key}
-		e.planner("用 main。")
-		if got := slices.ContainsFunc(e.g.told, func(x string) bool { return strings.Contains(x, "刚向你汇报") }); got != old {
-			t.Errorf("old prompt %v: told %q, want the report reminder: %v", old, e.g.told, old)
-		}
-		e.g.told = nil
-		e.wait(time.Minute)
-		e.end("按 main 改了一半")
-		if got := e.receipts(); len(got) != map[bool]int{false: 1, true: 0}[old] || !old && !strings.Contains(got[0], "没有写汇报块") {
-			t.Errorf("old prompt %v: receipts %q", old, got)
-		}
+	e := endedRunner(t)
+	// Asked mid-turn: "该用哪个分支？"
+	e.reported = []string{e.key}
+	e.planner("用 main。")
+	if len(e.g.told) != 0 {
+		t.Errorf("told %q, want no report reminder", e.g.told)
+	}
+	e.wait(time.Minute)
+	e.end("按 main 改了一半")
+	if got := e.receipts(); len(got) != 1 || !strings.Contains(got[0], "没有写汇报块") {
+		t.Errorf("receipts %q", got)
 	}
 }
 

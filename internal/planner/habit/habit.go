@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/naozhi/naozhi/internal/notify"
-	"github.com/naozhi/naozhi/internal/osutil"
 	"github.com/naozhi/naozhi/internal/osutil/jsonfile"
 	"github.com/naozhi/naozhi/internal/textutil"
 )
@@ -252,11 +251,7 @@ func (h *Habits) saveLocked(now time.Time) {
 	if h.cfg.Path == "" {
 		return
 	}
-	data, err := json.MarshalIndent(file{V: Version, Topics: h.topics}, "", "  ")
-	if err == nil {
-		err = osutil.WriteFileAtomic(h.cfg.Path, data, 0o600)
-	}
-	if err != nil {
+	if err := jsonfile.Save(h.cfg.Path, file{V: Version, Topics: h.topics}); err != nil {
 		slog.Warn("planner habits save failed", "err", err)
 	}
 }

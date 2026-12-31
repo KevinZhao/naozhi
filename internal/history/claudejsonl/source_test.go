@@ -6,12 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/naozhi/naozhi/internal/claudefs"
-	"github.com/naozhi/naozhi/internal/discovery"
 )
 
 func makeClaudeDir(t *testing.T) string {
@@ -158,11 +157,10 @@ func TestSource_LoadBefore_DegradesOnMisconfig(t *testing.T) {
 	}
 }
 
-// TestSource_LoadBefore_TailEquivalence pins that LoadBefore(ctx, 0, limit),
-// the call session's claudeTranscriptLoader makes, returns exactly what
-// discovery.LoadHistoryChainTailCtx returns for the same chain, by running
-// both on one fixture (see #3020).
-func TestSource_LoadBefore_TailEquivalence(t *testing.T) {
+// TestSource_LoadBefore_Tail pins that LoadBefore(ctx, 0, limit), the call
+// session's claudeTranscriptLoader makes, returns the newest limit entries of
+// the chain in chronological order (see #3020).
+func TestSource_LoadBefore_Tail(t *testing.T) {
 	t.Parallel()
 	claudeDir := makeClaudeDir(t)
 	cwd := "/tmp/cjsonl-tail-equiv"
@@ -176,18 +174,16 @@ func TestSource_LoadBefore_TailEquivalence(t *testing.T) {
 	writeSessionJSONL(t, claudeDir, dirName, id, lines)
 
 	src := New(claudeDir, cwd, func() []string { return []string{id} })
-	viaSource, err := src.LoadBefore(context.Background(), 0, 5)
+	got, err := src.LoadBefore(context.Background(), 0, 5)
 	if err != nil {
 		t.Fatalf("Source.LoadBefore: %v", err)
 	}
-
-	viaDiscovery := discovery.LoadHistoryChainTailCtx(context.Background(), claudeDir, []string{id}, cwd, 5)
-
-	if len(viaSource) == 0 {
-		t.Fatal("Source.LoadBefore(ctx, 0, 5) returned no entries on a non-empty fixture")
+	var summaries []string
+	for _, e := range got {
+		summaries = append(summaries, e.Summary)
 	}
-	if !reflect.DeepEqual(viaSource, viaDiscovery) {
-		t.Fatalf("Source.LoadBefore(ctx,0,n) = %+v, want discovery.LoadHistoryChainTailCtx result %+v", viaSource, viaDiscovery)
+	if want := []string{"tail-3", "tail-4", "tail-5", "tail-6", "tail-7"}; !slices.Equal(summaries, want) {
+		t.Fatalf("Source.LoadBefore(ctx, 0, 5) = %q, want %q", summaries, want)
 	}
 }
 

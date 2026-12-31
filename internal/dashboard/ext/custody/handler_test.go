@@ -44,10 +44,6 @@ func (f *fakeSource) SetWatch(key string, on bool, by string) error {
 	return nil
 }
 func (f *fakeSource) Paused() (bool, time.Time) { return !f.until.IsZero(), f.until }
-func (f *fakeSource) Pause(until time.Time) error {
-	f.until = until
-	return nil
-}
 func (f *fakeSource) Undo(key string) (string, error) {
 	if f.setErr != nil {
 		return "", f.setErr
@@ -60,11 +56,13 @@ func TestHandler(t *testing.T) {
 	for _, c := range []struct {
 		name, method, path, body string
 		setErr                   error
+		until                    time.Time // paused until
 		nilSource                bool
 		code                     int
 		want                     string // in the body
 	}{
-		{name: "list", method: "GET", path: "/api/custody", code: 200, want: `"sessions":[]`},
+		{name: "list", method: "GET", path: "/api/custody", code: 200, want: `{"paused":false,"sessions":[]`},
+		{name: "list paused", method: "GET", path: "/api/custody", until: time.Unix(1_800_000_000, 0).UTC(), code: 200, want: `{"paused":true,"paused_until":"2027-01-15T08:00:00Z"`},
 		{name: "one", method: "GET", path: "/api/custody?key=k", code: 200, want: `"session":{"key":"k"`},
 		{name: "on", method: "PUT", path: "/api/custody", body: `{"key":"k","on":true}`, code: 200, want: `"state":"on"`},
 		{name: "no on", method: "PUT", path: "/api/custody", body: `{"key":"k"}`, code: 400},
@@ -82,12 +80,6 @@ func TestHandler(t *testing.T) {
 		{name: "unknown session", method: "PUT", path: "/api/custody", body: `{"key":"k","on":true}`, setErr: custody.ErrNoSession, code: 404},
 		{name: "refused", method: "PUT", path: "/api/custody", body: `{"key":"planner:main","on":true}`, setErr: custody.ErrRefused, code: 400},
 		{name: "planner off", method: "PUT", path: "/api/custody", body: `{"key":"k","on":true}`, setErr: custody.ErrDisabled, code: 503, want: "Planner 没有开"},
-		// The inbox pause's alias: today without a length, else as long as
-		// the inbox's takes.
-		{name: "pause", method: "PUT", path: "/api/custody/pause", code: 200, want: `"paused":true`},
-		{name: "pause for", method: "PUT", path: "/api/custody/pause", body: `{"for":"1h"}`, code: 200, want: `"paused_until"`},
-		{name: "pause too long", method: "PUT", path: "/api/custody/pause", body: `{"for":"200h"}`, code: 400},
-		{name: "resume", method: "DELETE", path: "/api/custody/pause", code: 200, want: `"paused":false`},
 		{name: "unwired", method: "PUT", path: "/api/custody", body: `{"key":"k","on":true}`, nilSource: true, code: 503},
 		{name: "unwired list", method: "GET", path: "/api/custody", nilSource: true, code: 200, want: `"paused":false`},
 		{name: "undo", method: "POST", path: "/api/custody/undo", body: `{"key":"k"}`, code: 200, want: `"answer":"方案: 先跑测试 (Recommended)."`},
@@ -99,7 +91,7 @@ func TestHandler(t *testing.T) {
 		{name: "undo unwired", method: "POST", path: "/api/custody/undo", body: `{"key":"k"}`, nilSource: true, code: 503},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			src := &fakeSource{on: map[string]bool{}, off: map[string]bool{}, setErr: c.setErr}
+			src := &fakeSource{on: map[string]bool{}, off: map[string]bool{}, setErr: c.setErr, until: c.until}
 			h := New(src)
 			if c.nilSource {
 				h = New(nil)

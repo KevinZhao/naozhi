@@ -94,7 +94,7 @@ type inboxPause struct {
 	custody *custody.Engine
 }
 
-func (s inboxPause) Pause(until time.Time) { _ = s.custody.Pause(until) }
+func (s inboxPause) Pause(until time.Time) { s.custody.Pause(until) }
 
 // buildCustodyHandler unwraps a nil *custody.Engine the same way.
 func buildCustodyHandler(opts ServerOptions) *dashcustody.Handler {

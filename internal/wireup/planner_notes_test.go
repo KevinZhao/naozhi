@@ -81,9 +81,8 @@ func TestNoteTarget(t *testing.T) {
 }
 
 // A session's notes count its SendMessage to the Planner as a report only
-// on the prompt of before the report block: dispatched on the one with it
-// (ReportBlock), the message asks on the way, and only the report block's
-// line is a report.
+// when the user opened it: a dispatched one's asks on the way, and only the
+// report block's line is a report.
 func TestSessionReports(t *testing.T) {
 	asked := time.UnixMilli(1_700_000_000_000)
 	reported := asked.Add(time.Minute)
@@ -95,9 +94,9 @@ func TestSessionReports(t *testing.T) {
 		ok   bool
 		want []time.Time
 	}{
-		{"report block prompt", sidecar.Meta{ReportBlock: true, Report: rep}, true, []time.Time{reported}},
-		{"report block prompt, no block yet", sidecar.Meta{ReportBlock: true}, true, nil},
-		{"SendMessage prompt", sidecar.Meta{Report: rep}, true, []time.Time{asked, reported}},
+		{"dispatched", sidecar.Meta{Purpose: sidecar.PurposeTask, Report: rep}, true, []time.Time{reported}},
+		{"dispatched, no block yet", sidecar.Meta{Purpose: sidecar.PurposeTask}, true, nil},
+		{"opened by the user", sidecar.Meta{Report: rep}, true, []time.Time{asked, reported}},
 		{"no sidecar", sidecar.Meta{}, false, []time.Time{asked}},
 	} {
 		if got := sessionReports(c.m, c.ok, peer); !slices.Equal(got, c.want) {

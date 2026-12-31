@@ -41,10 +41,6 @@ const HandlerAsk = "ask"
 // askSourcePrefix opens the inbox source of an ask block's question.
 const askSourcePrefix = "ask:"
 
-// handlerDispatch named the dispatch confirmation cards before D88; New
-// closes the ones a previous run left open, nothing answers them now.
-const handlerDispatch = "dispatch"
-
 const (
 	// queueLen bounds the replies waiting to be run; past it a reply's
 	// blocks are dropped (logged), never the read loop blocked.
@@ -129,10 +125,9 @@ type Config struct {
 	// nil drops it.
 	TellAlong func(text string)
 	// Reports are the senders (session keys) of the cross-session messages
-	// that reached the back Planner in (from, to]; nil checks none. A session
-	// started on the prompt of before the report block still reports so,
-	// and one ending a turn with a progress block that sent one too gets
-	// no turn for the block's line (peerReported).
+	// that reached the back Planner in (from, to]; nil checks none. A
+	// session ending a turn with a progress block that sent one too gets no
+	// turn for the block's line (peerReported).
 	Reports func(from, to time.Time) []string
 	// Digests keep a dispatched session's report, its full text, in the
 	// session's digest (planner/digest), which the report's receipt points
@@ -407,11 +402,9 @@ type Runner struct {
 	// after runs f once d passes (time.AfterFunc): the turn ends wait on it.
 	after func(d time.Duration, f func())
 
-	// last is when the previous reply of each Planner session came: the next
-	// one's turn ran after it. mu also serializes the dispatched sessions'
-	// turn ends as their sidecars record them.
-	mu   sync.Mutex
-	last map[string]time.Time
+	// mu also serializes the dispatched sessions' turn ends as their
+	// sidecars record them.
+	mu sync.Mutex
 	// reopened are the tasks the gateway reopened (reachable, custody) since
 	// the handling goroutine last looked, under mu: an answer reopens one on
 	// the inbox's goroutine. A reopened task starts afresh: no receipt told,
@@ -532,7 +525,7 @@ const (
 type reply struct {
 	key        string
 	text       string
-	from, to   time.Time
+	at         time.Time // when it came
 	outside    string
 	unrunTurn  bool
 	watch      bool
@@ -576,16 +569,10 @@ func New(cfg Config) *Runner {
 	// Reports older than the runner (history restored at startup) were the
 	// previous run's to check.
 	r := &Runner{cfg: cfg, ch: make(chan reply, queueLen), endCh: make(chan ended, queueLen), watchCh: make(chan ended, watchQueue), grace: endGrace, reportGrace: endReportGrace,
-		after: func(d time.Duration, f func()) { time.AfterFunc(d, f) }, last: map[string]time.Time{cfg.Planner: cfg.Now(), cfg.Back: cfg.Now()}, doneTold: map[string]bool{}, endTold: map[string]time.Time{}, doingAt: map[string]time.Time{},
+		after: func(d time.Duration, f func()) { time.AfterFunc(d, f) }, doneTold: map[string]bool{}, endTold: map[string]time.Time{}, doingAt: map[string]time.Time{},
 		quiet: map[string]ended{}, custodyTold: map[string]time.Time{}, reopened: map[string]bool{}, reportTold: map[string]time.Time{}, relayedAt: map[string]time.Time{}, watchReceipt: map[string]time.Time{}}
 	if cfg.Inbox != nil {
 		cfg.Inbox.HandleDecisions(HandlerAsk, r.decideAsk)
-		open, _ := cfg.Inbox.List(0)
-		for _, it := range open {
-			if it.Decision != nil && it.Decision.Handler == handlerDispatch {
-				_ = cfg.Inbox.Dismiss(it.ID)
-			}
-		}
 	}
 	return r
 }
@@ -635,10 +622,7 @@ func (r *Runner) Result(key, text string) {
 	if r.cfg.Words != nil {
 		words = r.cfg.Words(key)
 	}
-	r.mu.Lock()
-	rep := reply{key: key, text: text, from: r.last[key], to: r.cfg.Now(), outside: outside, unrunTurn: unrunTurn, watch: watch, patrol: patrol, patrolTask: patrolTask, words: words}
-	r.last[key] = rep.to
-	r.mu.Unlock()
+	rep := reply{key: key, text: text, at: r.cfg.Now(), outside: outside, unrunTurn: unrunTurn, watch: watch, patrol: patrol, patrolTask: patrolTask, words: words}
 	if r.cfg.Tasks == nil && !strings.Contains(text, Fence) {
 		return
 	}
@@ -949,12 +933,12 @@ func (r *Runner) laterIn(d time.Duration, e ended) {
 
 // checkEnded tells the Planner of a dispatched session's turn end: the
 // report block it ended with in one line (checkReport), or, for a session
-// still 进行中 whose turn ended with no report block and no cross-session
-// report reaching the Planner since its previous turn ended, its last
-// reply, and how to mark it. Only the session's latest turn
-// end is told: an earlier one's text is stale, and the later one has its
-// own check. A busy Planner may still be holding the report, so the check
-// waits for its turn to end, up to endWait. A session with background work
+// still 进行中 whose turn ended with no report block, its last reply, and
+// how to mark it. What a session sent the Planner by SendMessage is a
+// question on the way, not a report. Only the session's latest turn end is
+// told: an earlier one's text is stale, and the later one has its own
+// check. The check waits for a busy Planner's turn to end, up to endWait:
+// that turn may mark the task itself. A session with background work
 // still running gets none: the work's end starts the turn that is checked,
 // or, with that end lost, the check comes back when the work is no longer
 // counted (bgtask.State.Expires).
@@ -993,11 +977,7 @@ func (r *Runner) checkEnded(e ended) {
 	// hear how it went. Told or reported, the relay is settled
 	// (settleRelay); an earlier doing receipt (endTold) does not hold it.
 	stillDone := i >= 0 && tasks[i].State == task.Done && r.relayedBefore(e.key, e.at)
-	crossReported := slices.Contains(r.reports(e.from, now), e.key)
-	if crossReported {
-		r.settleRelay(e.key, e.at)
-	}
-	due := i >= 0 && r.latestTurn(e) && (tasks[i].State == task.Doing || stillDone) && !crossReported
+	due := i >= 0 && r.latestTurn(e) && (tasks[i].State == task.Doing || stillDone)
 	// A session whose custody stopped (the user had it halted, D119, or
 	// custody gave it back at a limit) is the user's: its turn cut short
 	// or left unreported asks nothing of the Planner, which could only send
@@ -1228,8 +1208,8 @@ func (r *Runner) checkReport(e ended, tasks []task.Task, i int, now time.Time) {
 // peerReported reports whether e's session sent the Planner a
 // cross-session message in the turn e ended (from its previous turn's end
 // to endGrace after this one's, the message landing a moment after it was
-// sent): a session dispatched on the report block's prompt still does at
-// times, and the Planner answered that message in a turn of its own.
+// sent): a dispatched session still does at times, and the Planner answered
+// that message in a turn of its own.
 func (r *Runner) peerReported(e ended, now time.Time) bool {
 	if r.cfg.Reports == nil {
 		return false
@@ -1267,26 +1247,6 @@ func (r *Runner) background(key string) bgtask.State {
 		return bgtask.State{}
 	}
 	return r.cfg.Background(key)
-}
-
-// reports is Config.Reports, nil-safe, less the sessions that report in a
-// report block (sidecar.Meta.ReportBlock): the prompt they were dispatched
-// on has them SendMessage the Planner to ask on the way, so a message of
-// theirs is no report, and counting it would drop the receipt of a turn
-// that ended without a block and remind the Planner of a question as of a
-// report. A session dispatched before still reports by SendMessage.
-func (r *Runner) reports(from, to time.Time) []string {
-	if r.cfg.Reports == nil {
-		return nil
-	}
-	keys := r.cfg.Reports(from, to)
-	if r.cfg.Sessions == nil {
-		return keys
-	}
-	return slices.DeleteFunc(slices.Clone(keys), func(k string) bool {
-		m, ok := r.cfg.Sessions.Get(k)
-		return ok && m.ReportBlock
-	})
 }
 
 // hold holds e, the session's latest turn end, to end, its quiet window's
@@ -1730,35 +1690,25 @@ func blockLabel(b Block) string {
 // they do not wait on another report. A doing or failed block is the
 // Planner's answer, so the promises waiting on the task are left alone.
 //
-// A session dispatched on the prompt of before the report block reports by
-// SendMessage, which the gateway cannot read a state from: its task still
-// 进行中 with no status block for it is asked for one, as it always was.
-//
 // It runs after the reply's blocks, so what they closed is not asked about.
 // The receipt's own turn takes no report, so a report gets at most one.
 func (r *Runner) checkReports(rep reply, statused map[string]string) {
 	if r.cfg.Tasks == nil {
 		return
 	}
-	// reported are the senders of the turn's cross-session reports, done the
-	// tasks whose done report's line was told before the reply came: it
-	// started the reply's turn (checkReport waits for an idle Planner).
-	var reported, done []string
-	if !rep.to.IsZero() {
-		reported = r.reports(rep.from, rep.to)
+	// done are the tasks whose done report's line was told before the reply
+	// came: it started the reply's turn (checkReport waits for an idle
+	// Planner).
+	var done []string
+	if !rep.at.IsZero() {
 		for _, k := range slices.Sorted(maps.Keys(r.reportTold)) {
-			if !r.reportTold[k].After(rep.to) {
+			if !r.reportTold[k].After(rep.at) {
 				delete(r.reportTold, k)
 				done = append(done, k)
 			}
 		}
 	}
-	// A report re-arms the turn-end receipt as a status block does (settle).
-	for _, k := range reported {
-		delete(r.endTold, k)
-		delete(r.doingAt, k)
-	}
-	keys := slices.Concat(reported, done)
+	keys := slices.Clone(done)
 	for _, k := range slices.Sorted(maps.Keys(statused)) {
 		if statused[k] == string(task.Done) && !r.doneTold[k] && !slices.Contains(keys, k) {
 			keys = append(keys, k)
@@ -1767,8 +1717,8 @@ func (r *Runner) checkReports(rep reply, statused map[string]string) {
 	if len(keys) == 0 {
 		return
 	}
-	// A session the user opened (你开的) may message the Planner too; it is
-	// no task of the Planner's to mark, and a receipt would wake it again.
+	// A session the user opened (你开的) is no task of the Planner's to
+	// mark, and a receipt would wake it again.
 	sessions := map[string]task.Task{}
 	for _, t := range r.cfg.Tasks.List() {
 		if t.Kind == task.KindSession && t.Group != task.GroupYours {
@@ -1780,41 +1730,31 @@ func (r *Runner) checkReports(rep reply, statused map[string]string) {
 		open, _ = r.cfg.Promises.List(0)
 	}
 	var lines []string
-	seen := map[string]bool{}
 	patrol := false
 	for _, key := range keys {
 		t, ok := sessions[key]
-		if !ok || seen[key] {
+		if !ok {
 			continue
 		}
-		seen[key] = true
 		var ids []string
 		for _, p := range open {
 			if statused[p.ID] == "" && p.Cites(key) {
 				ids = append(ids, p.ID)
 			}
 		}
-		var line string
 		// Done by its own report, the reply saying nothing of its state: the
 		// gateway's mark stands. One no longer done (the user reopened it
 		// meanwhile) is theirs, and asks nothing.
 		byReport := slices.Contains(done, key) && t.State == task.Done && statused[key] == ""
-		switch {
-		case t.State == task.Doing && statused[key] == "" && slices.Contains(reported, key):
-			line = key + "（" + t.Title + "）刚向你汇报，它在任务里仍是进行中；完成了就用 status 标 done，没完成用 doing 并说明原因（" + statusFormat(key) + "）"
-			if len(ids) > 0 {
-				line += "；相关的承诺 " + strings.Join(ids, "、") + " 也一并处理，task 填承诺 ID"
-			}
-		case (statused[key] == string(task.Done) || byReport) && len(ids) > 0:
-			line = key + "（" + t.Title + "）刚向你汇报"
-			if !slices.Contains(reported, key) && !slices.Contains(done, key) {
-				line = "你刚把 " + key + "（" + t.Title + "）标为已完成"
-			}
-			r.doneTold[key] = true
-			line += "；相关的承诺 " + strings.Join(ids, "、") + " 还没完成，条件满足了就用 status 标 done（" + statusFormat(ids[0]) + "）"
-		default:
+		if statused[key] != string(task.Done) && !byReport || len(ids) == 0 {
 			continue
 		}
+		line := key + "（" + t.Title + "）刚向你汇报"
+		if !slices.Contains(done, key) {
+			line = "你刚把 " + key + "（" + t.Title + "）标为已完成"
+		}
+		r.doneTold[key] = true
+		line += "；相关的承诺 " + strings.Join(ids, "、") + " 还没完成，条件满足了就用 status 标 done（" + statusFormat(ids[0]) + "）"
 		lines = append(lines, line+"。")
 		patrol = patrol || r.patrolTask(key)
 	}
@@ -2626,7 +2566,7 @@ func (r *Runner) spawn(d Dispatch, from string) (key string, w workspace.Workspa
 	key = sidecar.TaskKey()
 	if err := r.cfg.Sessions.Put(sidecar.Meta{
 		Key: key, Purpose: sidecar.PurposeTask, Parent: from, Title: d.Title, Workspace: w.ID,
-		Dir: dir, Model: d.Model, MCPTools: d.MCPTools, Ultracode: d.Ultracode, Finding: d.Finding, ReportBlock: true,
+		Dir: dir, Model: d.Model, MCPTools: d.MCPTools, Ultracode: d.Ultracode, Finding: d.Finding,
 		Custody: &sidecar.Custody{On: true, By: custody.ByAuto, At: r.cfg.Now()},
 	}); err != nil {
 		return "", w, fmt.Errorf("记不下会话信息（%v）", err)
@@ -3205,20 +3145,12 @@ func (r *Runner) expiry(key string, asked time.Time) string {
 }
 
 // askTask is the session open ask it names, "" for none or for an item
-// that is no ask: its Task, or, for a card opened before it was kept
-// there, its payload's.
+// that is no ask.
 func askTask(it notify.Item) string {
 	if !strings.HasPrefix(it.Source, askSourcePrefix) || it.State != notify.StateOpen {
 		return ""
 	}
-	if it.Task != "" || it.Decision == nil {
-		return it.Task
-	}
-	var c askCard
-	if json.Unmarshal(it.Decision.Payload, &c) != nil {
-		return ""
-	}
-	return c.Task
+	return it.Task
 }
 
 // AskFinding is the patrol finding open ask it is about, "" for none or

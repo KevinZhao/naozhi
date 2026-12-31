@@ -30,7 +30,7 @@ func TestLoadHistoryTail_LimitHonored(t *testing.T) {
 	}
 	makeSessionJSONL(t, claudeDir, dirName, sessionID, lines)
 
-	entries, err := LoadHistoryTailCtx(context.Background(), claudeDir, sessionID, cwd, 10)
+	entries, err := LoadHistoryTailBeforeCtx(context.Background(), claudeDir, sessionID, cwd, 0, 10)
 	if err != nil {
 		t.Fatalf("loadHistoryTail error: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestLoadHistoryTail_SpanningChunks(t *testing.T) {
 	}
 	makeSessionJSONL(t, claudeDir, dirName, sessionID, lines)
 
-	entries, err := LoadHistoryTailCtx(context.Background(), claudeDir, sessionID, cwd, 10)
+	entries, err := LoadHistoryTailBeforeCtx(context.Background(), claudeDir, sessionID, cwd, 0, 10)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -99,7 +99,7 @@ func TestLoadHistoryTail_LimitZeroFallsBack(t *testing.T) {
 	makeSessionJSONL(t, claudeDir, dirName, sessionID, lines)
 
 	// limit <= 0 must delegate to the legacy LoadHistory implementation.
-	entries, err := LoadHistoryTailCtx(context.Background(), claudeDir, sessionID, cwd, 0)
+	entries, err := LoadHistoryTailBeforeCtx(context.Background(), claudeDir, sessionID, cwd, 0, 0)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestLoadHistoryTail_LimitZeroFallsBack(t *testing.T) {
 func TestLoadHistoryTail_MissingFile(t *testing.T) {
 	t.Parallel()
 	claudeDir := makeClaudeDir(t)
-	entries, err := LoadHistoryTailCtx(context.Background(), claudeDir, "does-not-exist", "", 50)
+	entries, err := LoadHistoryTailBeforeCtx(context.Background(), claudeDir, "does-not-exist", "", 0, 50)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestLoadHistoryTail_SkipsMalformed(t *testing.T) {
 	}
 	makeSessionJSONL(t, claudeDir, dirName, sessionID, lines)
 
-	entries, err := LoadHistoryTailCtx(context.Background(), claudeDir, sessionID, cwd, 10)
+	entries, err := LoadHistoryTailBeforeCtx(context.Background(), claudeDir, sessionID, cwd, 0, 10)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -171,7 +171,7 @@ func TestLoadHistoryTail_SkipsMalformed(t *testing.T) {
 // misbehaving mount to guarantee bounded work).
 // Note: NOT t.Parallel() — this test swaps the package-level
 // maxTailReadBytes var to shrink the budget, and any concurrent test
-// that reads that var (LoadHistoryTailCtx, etc.) races with the write.
+// that reads that var (LoadHistoryTailBeforeCtx, etc.) races with the write.
 func TestParseTail_ScanBudgetBoundsIterations(t *testing.T) {
 	claudeDir := makeClaudeDir(t)
 	cwd := "/tmp/tail-budget"
@@ -242,7 +242,7 @@ func TestLoadHistoryTail_CancelledCtx(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := LoadHistoryTailCtx(ctx, claudeDir, sessionID, cwd, 10)
+	_, err := LoadHistoryTailBeforeCtx(ctx, claudeDir, sessionID, cwd, 0, 10)
 	if err == nil {
 		t.Fatal("expected error from cancelled ctx, got nil")
 	}
@@ -274,7 +274,7 @@ func TestLoadHistoryChainTail_Budget(t *testing.T) {
 	}
 
 	// Budget 4: the newest session alone covers it.
-	entries := LoadHistoryChainTailCtx(context.Background(), claudeDir, ids, cwd, 4)
+	entries := LoadHistoryChainBeforeCtx(context.Background(), claudeDir, ids, cwd, 0, 4)
 	if len(entries) != 4 {
 		t.Fatalf("budget 4: %d entries", len(entries))
 	}
@@ -284,7 +284,7 @@ func TestLoadHistoryChainTail_Budget(t *testing.T) {
 		}
 	}
 	// Budget 12: c gives 5, b 5, a 2.
-	entries = LoadHistoryChainTailCtx(context.Background(), claudeDir, ids, cwd, 12)
+	entries = LoadHistoryChainBeforeCtx(context.Background(), claudeDir, ids, cwd, 0, 12)
 	if len(entries) != 12 {
 		t.Fatalf("budget 12: %d entries", len(entries))
 	}
@@ -297,13 +297,13 @@ func TestLoadHistoryChainTail_EmptyInputs(t *testing.T) {
 	t.Parallel()
 	claudeDir := makeClaudeDir(t)
 
-	if got := LoadHistoryChainTailCtx(context.Background(), claudeDir, nil, "/tmp/x", 10); got != nil {
+	if got := LoadHistoryChainBeforeCtx(context.Background(), claudeDir, nil, "/tmp/x", 0, 10); got != nil {
 		t.Errorf("expected nil for empty ids, got %d entries", len(got))
 	}
-	if got := LoadHistoryChainTailCtx(context.Background(), claudeDir, []string{"a", "b"}, "/tmp/x", 0); got != nil {
+	if got := LoadHistoryChainBeforeCtx(context.Background(), claudeDir, []string{"a", "b"}, "/tmp/x", 0, 0); got != nil {
 		t.Errorf("expected nil for limit=0, got %d entries", len(got))
 	}
-	if got := LoadHistoryChainTailCtx(context.Background(), "", []string{"a"}, "/tmp/x", 10); got != nil {
+	if got := LoadHistoryChainBeforeCtx(context.Background(), "", []string{"a"}, "/tmp/x", 0, 10); got != nil {
 		t.Errorf("expected nil for empty claudeDir, got %d entries", len(got))
 	}
 }
@@ -327,7 +327,7 @@ func TestLoadHistoryChainTail_SkipsMissing(t *testing.T) {
 		realID,
 		"missing-2", // non-UUID — skipped
 	}
-	entries := LoadHistoryChainTailCtx(context.Background(), claudeDir, ids, cwd, 10)
+	entries := LoadHistoryChainBeforeCtx(context.Background(), claudeDir, ids, cwd, 0, 10)
 	if len(entries) != 1 {
 		t.Fatalf("expected 1 entry, got %d", len(entries))
 	}
@@ -350,7 +350,7 @@ func TestLoadHistoryChainTail_RespectsCtxCancel(t *testing.T) {
 	// Sleep so the deadline definitely expires before the call starts.
 	time.Sleep(5 * time.Millisecond)
 
-	got := LoadHistoryChainTailCtx(ctx, claudeDir, []string{"ctx-id"}, cwd, 10)
+	got := LoadHistoryChainBeforeCtx(ctx, claudeDir, []string{"ctx-id"}, cwd, 0, 10)
 	if got != nil {
 		t.Errorf("expected nil on expired ctx, got %d entries", len(got))
 	}
@@ -464,8 +464,8 @@ func TestLoadHistoryTailBeforeCtx_FiltersByTime(t *testing.T) {
 }
 
 func TestLoadHistoryTailBeforeCtx_ZeroBeforeMatchesTail(t *testing.T) {
-	// beforeMS=0 should degenerate to the plain LoadHistoryTailCtx so callers
-	// that don't know a pagination cursor still get newest N.
+	// beforeMS=0 is no upper bound, so callers that don't know a pagination
+	// cursor still get newest N.
 	t.Parallel()
 	claudeDir := makeClaudeDir(t)
 	cwd := "/tmp/tail-before-zero"
@@ -548,9 +548,7 @@ func TestLoadHistoryChainBeforeCtx_WalksOlderSessions(t *testing.T) {
 }
 
 func TestLoadHistoryChainBeforeCtx_ZeroBeforeDelegates(t *testing.T) {
-	// beforeMS <= 0 must behave identically to LoadHistoryChainTailCtx so
-	// startup callers (which pass beforeMS=0 implicitly via the non-before
-	// helpers) keep their legacy semantics.
+	// beforeMS=0 is no upper bound: startup callers read the newest entries.
 	t.Parallel()
 	claudeDir := makeClaudeDir(t)
 	cwd := "/tmp/chain-before-zero"

@@ -295,9 +295,7 @@ func TestNearbyAndPause(t *testing.T) {
 		t.Fatalf("after leaving: err=%v sent=%v", err, r.sent)
 	}
 
-	if err := r.e.Pause(r.now.Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+	r.e.Pause(r.now.Add(time.Hour))
 	if p, until := r.e.Paused(); !p || !until.Equal(r.now.Add(time.Hour)) || !r.until.Equal(until) {
 		t.Fatalf("Paused = %v %v, the inbox's pause %v", p, until, r.until)
 	}
@@ -315,8 +313,8 @@ func TestNearbyAndPause(t *testing.T) {
 	if !errors.Is(r.e.Check("task:a"), ErrPaused) {
 		t.Error("the inbox's pause did not pause custody")
 	}
-	if err := r.e.Pause(time.Time{}); err != nil || !r.e.Allowed("task:a") {
-		t.Errorf("not allowed after resume: %v", err)
+	if r.e.Pause(time.Time{}); !r.e.Allowed("task:a") {
+		t.Error("not allowed after resume")
 	}
 }
 

@@ -100,12 +100,12 @@ func NoteTarget(router *session.Router) func(key string) error {
 
 // sessionReports are the times session m reported to the Planner: its
 // cross-session messages (peer) and the report block's line the gateway
-// told, the latest of which its sidecar keeps. A session dispatched on the
-// prompt with the report block (ReportBlock) SendMessages the Planner only
-// to ask, so its messages are no reports, as action's receipts count them.
+// told, the latest of which its sidecar keeps. A dispatched session
+// SendMessages the Planner only to ask, so its messages are no reports, as
+// action's receipts count them.
 func sessionReports(m sidecar.Meta, ok bool, peer func() []time.Time) []time.Time {
 	var out []time.Time
-	if !ok || !m.ReportBlock {
+	if !ok || m.Purpose != sidecar.PurposeTask {
 		out = peer()
 	}
 	if ok && m.Report != nil && !slices.Contains(out, m.Report.At) {

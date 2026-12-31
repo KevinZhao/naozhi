@@ -329,13 +329,12 @@ function defaultGitStates() {
  *   `tasksSeenFail` makes POST /api/tasks/seen answer 500 and clear nothing, `tasksStateFail`
  *   POST /api/tasks/state answer 500 and set nothing; the reads of
  *   GET /api/tasks are counted in tasksReads.
- * @param {object} [overrides.custody] - GET /api/custody body ({paused, paused_at, sessions}, the
+ * @param {object} [overrides.custody] - GET /api/custody body ({paused, sessions}, the
  *   custody.Status wire shape of the sessions in custody); ?key= answers {paused, session}. PUT
  *   /api/custody ({key, on}) sets the session's switch as the user's, ({key, watch}) its 观察 (a
  *   session with it off stays listed, with watch:false, and leaves overrides.tasks' 你开的), each
- *   landing in custodyCalls;
- *   PUT / DELETE /api/custody/pause set paused. A session in custody the tab last said it views
- *   (a viewing frame on the latest socket) reads as deferred, as the gateway holds it. POST
+ *   landing in custodyCalls; the inbox's pause sets paused. A session in custody the tab last
+ *   said it views (a viewing frame on the latest socket) reads as deferred, as the gateway holds it. POST
  *   /api/custody/undo ({key}) lands in custodyCalls as {undo: key} and answers {answer: undo}, or
  *   404 without overrides.custody.undo. Unset, the routes 404.
  * @param {object} [overrides.planner] - GET /api/planner body ({enabled, stopped, key, alive});
@@ -491,12 +490,10 @@ function startMockServer(overrides = {}) {
     const viewed = frames.length ? frames[frames.length - 1].key : '';
     return st.state === 'on' && viewed && st.key === viewed ? { ...st, state: 'deferred' } : st;
   };
-  // pauseCustody is custody's side of a pause (/api/custody/pause, or the
-  // inbox's that pauses both).
+  // pauseCustody is custody's side of the inbox's pause, which pauses both.
   const pauseCustody = (paused) => {
     if (!custodyData) return;
     custodyData.paused = paused;
-    custodyData.paused_at = paused ? new Date().toISOString() : undefined;
     for (const st of custodyData.sessions) if (st.state === 'on' || st.state === 'paused') st.state = paused ? 'paused' : 'on';
   };
   const plannerData = overrides.planner || null;
@@ -1800,11 +1797,10 @@ function startMockServer(overrides = {}) {
       return;
     }
 
-    // GET / PUT /api/custody and PUT / DELETE /api/custody/pause: opt-in via
-    // overrides.custody; changes edit the object in place.
+    // GET / PUT /api/custody: opt-in via overrides.custody; changes edit the object in place.
     if (pathname === NZ_CONTRACT.API.custody && custodyData && (req.method === 'GET' || req.method === 'PUT')) {
       if (!checkAuth()) return;
-      const pause = { paused: !!custodyData.paused, ...(custodyData.paused_at ? { paused_at: custodyData.paused_at } : {}) };
+      const pause = { paused: !!custodyData.paused };
       const statusOf = (key) => custodyShown(custodyData.sessions.find(x => x.key === key) || { key, on: false, state: 'off', sent: 0, max: 8 });
       if (req.method === 'GET') {
         const key = url.searchParams.get('key');
@@ -1849,15 +1845,6 @@ function startMockServer(overrides = {}) {
       });
       return;
     }
-    if (pathname === NZ_CONTRACT.API.custody_pause && custodyData && (req.method === 'PUT' || req.method === 'DELETE')) {
-      if (!checkAuth()) return;
-      pauseCustody(req.method === 'PUT');
-      custodyCalls.push({ pause: custodyData.paused });
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ paused: custodyData.paused, ...(custodyData.paused_at ? { paused_at: custodyData.paused_at } : {}) }));
-      return;
-    }
-
     // Transcribe route
     if (pathname === NZ_CONTRACT.API.transcribe && req.method === 'POST') {
       if (!checkAuth()) return;
