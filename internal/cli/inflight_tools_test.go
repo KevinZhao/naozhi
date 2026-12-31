@@ -115,7 +115,7 @@ func TestInflightTools_CodexStatuslessItemCloses(t *testing.T) {
 			t.Fatalf("ReadEvent(%s) = %+v, %v; want one event", step.method, evs, err)
 		}
 		tr.observe(evs[0], time.Unix(1000, 0))
-		if got, ok := tr.oldest(); ok != step.inFlight || (ok && got.name != "webSearch") {
+		if got, ok := tr.oldest(); ok != step.inFlight || (ok && got.name != "go") {
 			t.Errorf("after %s: oldest() = %+v, %v; want in flight = %v", step.method, got, ok, step.inFlight)
 		}
 	}

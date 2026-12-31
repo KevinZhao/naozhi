@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,7 +17,6 @@ import (
 	"github.com/naozhi/naozhi/internal/cli/clierr"
 	"github.com/naozhi/naozhi/internal/cli/clievent"
 	"github.com/naozhi/naozhi/internal/osutil"
-	"github.com/naozhi/naozhi/internal/textutil"
 )
 
 // codexHandshakeTimeout caps handshake RPC waits (initialize / thread/start /
@@ -35,14 +35,24 @@ type CodexProtocol struct {
 	// threadID is written once by Init (thread/start result.thread.id) and read
 	// concurrently; atomic.Pointer so reads never contend with textBuf writes under mu.
 	threadID atomic.Pointer[string]
-	// textBuf accumulates item/agentMessage/delta text, flushed at turn/completed. Guarded by mu.
-	textBuf strings.Builder
+	// turnText gathers item/agentMessage/delta text. Guarded by mu.
+	turnText
+	// turnID is the turn the app-server is running, "" for none: turn/interrupt
+	// must name it. Guarded by mu.
+	turnID string
+	// interruptIDs holds the RPC ids of unanswered turn/interrupt requests: an
+	// error answer to one is not the turn's. Guarded by mu.
+	interruptIDs map[int]struct{}
 	// BackendID labels per-backend metric increments (RFC multi-backend §10).
 	BackendID string
 }
 
 // ErrCodexRPC wraps a JSON-RPC error returned by codex app-server.
 var ErrCodexRPC = errors.New("codex rpc error")
+
+// errCodexTurnUnnamed is WriteInterrupt's error for a turn whose id has not
+// arrived: turn/interrupt cannot name it.
+var errCodexTurnUnnamed = errors.New("codex turn/interrupt: the turn has no id yet")
 
 // ErrCodexTimeout is returned when readUntilResponse times out on an id; treated as transient.
 var ErrCodexTimeout = errors.New("codex response timeout")
@@ -114,7 +124,7 @@ type codexThreadStartResult struct {
 type codexUserInput struct {
 	Type     string `json:"type"`
 	Text     string `json:"text,omitempty"`
-	ImageURL string `json:"image_url,omitempty"`
+	ImageURL string `json:"url,omitempty"`
 }
 
 type codexTurnStartParams struct {
@@ -124,6 +134,7 @@ type codexTurnStartParams struct {
 
 type codexTurnInterruptParams struct {
 	ThreadID string `json:"threadId"`
+	TurnID   string `json:"turnId"`
 }
 
 func (p *CodexProtocol) Init(rw *JSONRW, resumeID string, cwd string) (string, error) {
@@ -182,7 +193,8 @@ func (p *CodexProtocol) Init(rw *JSONRW, resumeID string, cwd string) (string, e
 func (p *CodexProtocol) WriteMessage(w io.Writer, text string, images []clievent.Attachment) error {
 	tid := p.loadThreadID()
 	p.mu.Lock()
-	p.textBuf.Reset()
+	p.turnText.reset()
+	p.turnID = ""
 	p.mu.Unlock()
 
 	text, inline := clievent.UserTextAndInline(text, images)
@@ -214,21 +226,40 @@ func (p *CodexProtocol) WriteMessage(w io.Writer, text string, images []clievent
 // WriteInterrupt sends a turn/interrupt request (unlike ACP's notification) to
 // abort the in-flight turn. Fire-and-forget under the caller-held write lock;
 // readLoop observes the resulting turn/completed. Returns
-// clierr.ErrInterruptUnsupported before a thread exists (callers fall back to SIGINT).
+// clierr.ErrInterruptUnsupported before a thread exists (callers fall back to
+// SIGINT), and a plain error while the app-server has not named the turn yet:
+// a SIGINT would take down the whole app-server.
 func (p *CodexProtocol) WriteInterrupt(w io.Writer, _ string) error {
 	tid := p.loadThreadID()
 	if tid == "" {
 		return clierr.ErrInterruptUnsupported
 	}
+	id := p.allocID()
+	p.mu.Lock()
+	turnID := p.turnID
+	if turnID != "" {
+		// Before the write: the answer may be read the instant it lands.
+		if p.interruptIDs == nil {
+			p.interruptIDs = make(map[int]struct{}, 1)
+		}
+		p.interruptIDs[id] = struct{}{}
+	}
+	p.mu.Unlock()
+	if turnID == "" {
+		return errCodexTurnUnnamed
+	}
 	req := RPCRequest{
-		JSONRPC: "2.0", ID: p.allocID(), Method: "turn/interrupt",
-		Params: codexTurnInterruptParams{ThreadID: tid},
+		JSONRPC: "2.0", ID: id, Method: "turn/interrupt",
+		Params: codexTurnInterruptParams{ThreadID: tid, TurnID: turnID},
 	}
 	data, err := json.Marshal(req)
 	if err != nil {
 		return fmt.Errorf("codex marshal turn/interrupt: %w", err)
 	}
 	if _, err := w.Write(append(data, '\n')); err != nil {
+		p.mu.Lock()
+		delete(p.interruptIDs, id)
+		p.mu.Unlock()
 		return fmt.Errorf("codex write turn/interrupt: %w", err)
 	}
 	return nil
@@ -252,21 +283,59 @@ func (p *CodexProtocol) Capabilities() Caps {
 
 type codexAgentMessageDelta struct {
 	ThreadID string `json:"threadId"`
+	TurnID   string `json:"turnId"`
 	ItemID   string `json:"itemId"`
 	Delta    string `json:"delta"`
 }
 
+type codexTurnStarted struct {
+	ThreadID string `json:"threadId"`
+	Turn     struct {
+		ID string `json:"id"`
+	} `json:"turn"`
+}
+
 type codexItemNotif struct {
 	ThreadID string          `json:"threadId"`
+	TurnID   string          `json:"turnId"`
 	Item     codexThreadItem `json:"item"`
 }
 
+// codexThreadItem is the union of the item fields read; which are set depends
+// on Type (see label).
 type codexThreadItem struct {
-	Type   string `json:"type"`
-	ID     string `json:"id"`
-	Text   string `json:"text,omitempty"`
-	Status string `json:"status,omitempty"`
-	Title  string `json:"title,omitempty"`
+	Type    string `json:"type"`
+	ID      string `json:"id"`
+	Status  string `json:"status"`
+	Command string `json:"command"` // commandExecution
+	Server  string `json:"server"`  // mcpToolCall
+	Tool    string `json:"tool"`    // mcpToolCall, dynamicToolCall
+	Query   string `json:"query"`   // webSearch
+	Changes []struct {
+		Path string `json:"path"`
+	} `json:"changes"` // fileChange
+}
+
+// label says what a tool item does: codex items have no title of their own.
+func (it codexThreadItem) label() string {
+	var s string
+	switch it.Type {
+	case "commandExecution":
+		s = it.Command
+	case "mcpToolCall":
+		s = it.Server + "/" + it.Tool
+	case "dynamicToolCall":
+		s = it.Tool
+	case "webSearch":
+		s = it.Query
+	case "fileChange":
+		paths := make([]string, len(it.Changes))
+		for i, c := range it.Changes {
+			paths[i] = c.Path
+		}
+		s = strings.Join(paths, ", ")
+	}
+	return sanitizeToolCallLabel(cmp.Or(s, it.Type))
 }
 
 type codexTurnCompleted struct {
@@ -319,19 +388,44 @@ func (p *CodexProtocol) ReadEvent(line string) ([]clievent.Event, bool, error) {
 		return nil, false, nil
 	}
 
-	// The only id-bearing response on the readLoop is the deferred turn/start
-	// reply. Success carries nothing visible, but an ERROR must close the turn
-	// or the session hangs in state=running (mirrors ACP).
-	if msg.IsResponse() && msg.Error != nil {
-		// Discard partial text and surface a synthetic error so readLoop closes the turn.
+	// Two requests are answered on the readLoop. turn/start: success carries
+	// nothing visible, but an ERROR must close the turn or the session hangs in
+	// state=running (mirrors ACP). turn/interrupt: an error means it stopped
+	// nothing, and the turn ends with its own turn/completed. A turn already
+	// under way tells them apart too, for a replayed answer whose request this
+	// instance did not write.
+	if msg.IsResponse() {
+		id, _ := msg.IDAsInt()
 		p.mu.Lock()
-		p.textBuf.Reset()
+		_, interrupt := p.interruptIDs[id]
+		delete(p.interruptIDs, id)
+		interrupt = interrupt || p.turnID != ""
 		p.mu.Unlock()
+		if msg.Error == nil {
+			return nil, false, nil
+		}
 		msgText := osutil.SanitizeForLog(msg.Error.Text(), rpcErrorTextMax)
-		return nil, true, &TurnRejectedError{Backend: p.BackendID, Code: msg.Error.Code, Message: msgText,
+		if interrupt {
+			slog.Warn("codex: turn/interrupt refused", "code", msg.Error.Code, "err", msgText)
+			return nil, false, nil
+		}
+		p.mu.Lock()
+		events, _ := p.turnText.finish(p.loadThreadID())
+		p.mu.Unlock()
+		return events, true, &TurnRejectedError{Backend: p.BackendID, Code: msg.Error.Code, Message: msgText,
 			Err: fmt.Errorf("%w %d: %s", ErrCodexRPC, msg.Error.Code, msgText)}
 	}
 	return nil, false, nil
+}
+
+// noteTurnLocked records the running turn's id. Every notification of a turn
+// names it, not only turn/started, which a reconnect may no longer see. A
+// sub-agent's thread runs turns of its own, which are not ours to interrupt.
+// Caller holds p.mu.
+func (p *CodexProtocol) noteTurnLocked(threadID, id string) {
+	if own := p.loadThreadID(); id != "" && (own == "" || own == threadID) {
+		p.turnID = id
+	}
 }
 
 func (p *CodexProtocol) handleNotification(msg RPCMessage) ([]clievent.Event, bool, error) {
@@ -342,18 +436,12 @@ func (p *CodexProtocol) handleNotification(msg RPCMessage) ([]clievent.Event, bo
 			slog.Warn("codex: agentMessage delta unmarshal failed", "err", err)
 			return nil, false, nil
 		}
+		p.mu.Lock()
+		p.noteTurnLocked(d.ThreadID, d.TurnID)
 		if d.Delta != "" {
-			p.mu.Lock()
-			if room := clievent.MaxAssistantMessageContentBytes - p.textBuf.Len(); room > 0 {
-				if len(d.Delta) <= room {
-					p.textBuf.WriteString(d.Delta)
-				} else {
-					n := textutil.TruncateAtRuneBoundary(d.Delta, room)
-					p.textBuf.WriteString(d.Delta[:n])
-				}
-			}
-			p.mu.Unlock()
+			p.turnText.addText(d.Delta)
 		}
+		p.mu.Unlock()
 		return []clievent.Event{{Type: "assistant", SessionID: d.ThreadID}}, false, nil
 
 	case "item/started", "item/completed":
@@ -361,7 +449,20 @@ func (p *CodexProtocol) handleNotification(msg RPCMessage) ([]clievent.Event, bo
 		if err := json.Unmarshal(msg.Params, &n); err != nil {
 			return nil, false, nil
 		}
+		p.mu.Lock()
+		p.noteTurnLocked(n.ThreadID, n.TurnID)
+		p.mu.Unlock()
 		switch n.Item.Type {
+		case "agentMessage":
+			if msg.Method == "item/started" {
+				return nil, false, nil
+			}
+			// One message of possibly several in the turn is complete: log it
+			// where it stands, ahead of the tool rows that follow.
+			p.mu.Lock()
+			events := p.turnText.flush(n.ThreadID)
+			p.mu.Unlock()
+			return events, false, nil
 		case "commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall":
 			subType, status := "tool_use", n.Item.Status
 			if msg.Method == "item/completed" {
@@ -371,6 +472,7 @@ func (p *CodexProtocol) handleNotification(msg RPCMessage) ([]clievent.Event, bo
 					status = "completed"
 				}
 			}
+			label := n.Item.label()
 			return []clievent.Event{{
 				Type:      "assistant",
 				SubType:   subType,
@@ -378,17 +480,17 @@ func (p *CodexProtocol) handleNotification(msg RPCMessage) ([]clievent.Event, bo
 				ToolUseID: n.Item.ID,
 				ToolCall: &clievent.ToolCall{
 					ID:     n.Item.ID,
-					Title:  sanitizeToolCallLabel(n.Item.Title),
+					Title:  label,
 					Kind:   sanitizeToolCallLabel(n.Item.Type),
 					Status: sanitizeToolCallLabel(status),
 				},
 				Message: &clievent.AssistantMessage{
-					Content: []clievent.ContentBlock{{Type: "tool_use", Name: sanitizeToolCallLabel(n.Item.Type)}},
+					Content: []clievent.ContentBlock{{Type: "tool_use", Name: label}},
 				},
 			}}, false, nil
 		default:
-			// userMessage / agentMessage / reasoning / plan lifecycle markers carry
-			// no visible payload (text streams via deltas); skip.
+			// userMessage / reasoning / plan lifecycle markers carry no visible
+			// payload; skip.
 			return nil, false, nil
 		}
 
@@ -414,24 +516,14 @@ func (p *CodexProtocol) handleNotification(msg RPCMessage) ([]clievent.Event, bo
 	case "turn/completed":
 		var c codexTurnCompleted
 		_ = json.Unmarshal(msg.Params, &c) // best-effort; even on decode failure the turn is over
-		p.mu.Lock()
-		text := p.textBuf.String()
-		p.textBuf.Reset()
-		p.mu.Unlock()
-
 		// Turn boundary emits up to TWO events (mirrors ACP): an assistant frame
-		// with the accumulated text — the ONLY place the visible reply materialises
-		// — and a result event whose Result feeds clievent.SendResult.Text only.
-		var events []clievent.Event
-		if text != "" {
-			events = append(events, clievent.Event{
-				Type:      "assistant",
-				SessionID: c.ThreadID,
-				Message: &clievent.AssistantMessage{
-					Content: []clievent.ContentBlock{{Type: "text", Text: text}},
-				},
-			})
-		}
+		// with the text no item/completed has flushed (an interrupted message has
+		// none) and a result event, whose Result is the whole turn's text and
+		// feeds clievent.SendResult.Text only.
+		p.mu.Lock()
+		events, text := p.turnText.finish(c.ThreadID)
+		p.turnID = ""
+		p.mu.Unlock()
 		result := clievent.Event{Type: "result", SessionID: c.ThreadID, Result: text}
 		if c.Turn.Status == "failed" && c.Turn.Error != nil {
 			// Failure reason goes in the result; the assistant frame keeps partial text.
@@ -454,7 +546,16 @@ func (p *CodexProtocol) handleNotification(msg RPCMessage) ([]clievent.Event, bo
 		slog.Warn("codex: error notification", "msg", osutil.SanitizeForLog(e.Error.Message, 256))
 		return nil, false, nil
 
-	case "thread/started", "turn/started", "thread/status/changed",
+	case "turn/started":
+		var s codexTurnStarted
+		if json.Unmarshal(msg.Params, &s) == nil {
+			p.mu.Lock()
+			p.noteTurnLocked(s.ThreadID, s.Turn.ID)
+			p.mu.Unlock()
+		}
+		return nil, false, nil
+
+	case "thread/started", "thread/status/changed",
 		"configWarning", "warning", "remoteControl/status/changed",
 		"item/reasoning/textDelta", "item/reasoning/summaryTextDelta",
 		"turn/plan/updated", "turn/diff/updated":

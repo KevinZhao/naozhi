@@ -87,11 +87,9 @@ func TestACPProtocol_WriteMessage_FileRefBecomesReadHint(t *testing.T) {
 			var req struct {
 				Params struct {
 					Prompt []struct {
-						Type   string `json:"type"`
-						Text   string `json:"text"`
-						Source *struct {
-							MediaType string `json:"media_type"`
-						} `json:"source"`
+						Type     string `json:"type"`
+						Text     string `json:"text"`
+						MimeType string `json:"mimeType"`
 					} `json:"prompt"`
 				} `json:"params"`
 			}
@@ -101,11 +99,7 @@ func TestACPProtocol_WriteMessage_FileRefBecomesReadHint(t *testing.T) {
 			var types, media, texts []string
 			for _, b := range req.Params.Prompt {
 				types = append(types, b.Type)
-				mt := ""
-				if b.Source != nil {
-					mt = b.Source.MediaType
-				}
-				media = append(media, mt)
+				media = append(media, b.MimeType)
 				if b.Type == "text" {
 					texts = append(texts, b.Text)
 				}
@@ -130,7 +124,7 @@ func TestCodexProtocol_WriteMessage_FileRefBecomesReadHint(t *testing.T) {
 					Input []struct {
 						Type     string `json:"type"`
 						Text     string `json:"text"`
-						ImageURL string `json:"image_url"`
+						ImageURL string `json:"url"`
 					} `json:"input"`
 				} `json:"params"`
 			}

@@ -298,7 +298,7 @@ Protocol 实现应直接提供 `Capabilities() Caps`，调用方也应优先读
 | 握手 | 无 (session ID 从 init 事件获取) | `initialize` + `session/new` or `session/load` |
 | 恢复 | `--resume {sessionId}` | `session/load` RPC |
 | 权限 | `--dangerously-skip-permissions` | auto-grant `session/request_permission`（optionId 从 request `options[].optionId` 读，**不要硬编码**） |
-| 文本 | result 事件直接携带 | 累积 `agent_message_chunk` 文本（实测 ~2.2 字符/chunk，buffer 至 turn 完成才 emit） |
+| 文本 | result 事件直接携带 | 累积 `agent_message_chunk` 文本（实测 ~2.2 字符/chunk，buffer 到下一次 tool_call 或 turn 结束才 emit；result 带整个 turn 的全文） |
 | 软中断 | `control_request` over stdin | `session/cancel` **notification**（无 id），原 prompt 立即回 `stopReason:"cancelled"` |
 | RPC ID 类型 | n/a | **必须** `json.RawMessage`（kiro 用 UUID 字符串，不是 int） |
 | 历史持久化 | `~/.claude/projects/**/*.jsonl` | `~/.kiro/sessions/cli/<sid>.{json,jsonl}`（kiro 自带，按消息聚合） |

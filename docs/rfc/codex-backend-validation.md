@@ -217,7 +217,7 @@ region = "us-east-2"
 | V3 单 turn | ✅ | 协议层完整；Bedrock gpt-oss agentic turn 受约束 2 影响 |
 | V4 流式 | ✅ | `item/agentMessage/delta` 事件存在（schema + 协议确认） |
 | V5 工具调用 | ⚠️ | commandExecution item 存在；Bedrock gpt-oss 拒 namespace 工具 |
-| V6 interrupt | ⏳ | `turn/interrupt` method 存在（schema 确认），运行时未单测 |
+| V6 interrupt | ✅ | 0.180.0 实测：`turn/interrupt` 必须带 `turnId`（缺了回 -32600，回合照跑），带上后 `turn/completed` status=`interrupted` |
 | V7 resume | ⏳ | `thread/resume` method 存在（schema 确认） |
 | V8 多 thread | ⏳ | 留 phase1 之后 |
 | V9 backpressure | ⏳ | `-32001` 路径未触发，复用现有重试 |

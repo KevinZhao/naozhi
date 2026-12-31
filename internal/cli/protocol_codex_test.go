@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -178,8 +179,22 @@ func TestCodexProtocol_WriteInterrupt(t *testing.T) {
 		t.Errorf("pre-handshake WriteInterrupt err = %v; want clierr.ErrInterruptUnsupported", err)
 	}
 
-	// Post-handshake: emits turn/interrupt request with threadId.
+	// The turn has no id yet: turn/interrupt could not name it, and a SIGINT
+	// fallback would hit the whole app-server.
 	p.storeThreadID("t-9")
+	if err := p.WriteInterrupt(&w0, "req-1"); err == nil || errors.Is(err, clierr.ErrInterruptUnsupported) || w0.Len() != 0 {
+		t.Errorf("WriteInterrupt before turn/started = %v, wrote %q; want a plain error and nothing written", err, w0.String())
+	}
+
+	// A sub-agent's turn runs in a thread of its own and is not the one to stop.
+	for _, line := range []string{
+		`{"method":"turn/started","params":{"threadId":"t-9","turn":{"id":"u-1","status":"inProgress"}}}`,
+		`{"method":"turn/started","params":{"threadId":"child","turn":{"id":"u-2","status":"inProgress"}}}`,
+	} {
+		if _, _, err := p.ReadEvent(line); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var w bytes.Buffer
 	if err := p.WriteInterrupt(&w, "req-2"); err != nil {
 		t.Fatalf("WriteInterrupt error: %v", err)
@@ -189,6 +204,94 @@ func TestCodexProtocol_WriteInterrupt(t *testing.T) {
 	}
 	if !strings.Contains(w.String(), `"threadId":"t-9"`) {
 		t.Errorf("turn/interrupt missing threadId; got %s", w.String())
+	}
+	if !strings.Contains(w.String(), `"turnId":"u-1"`) {
+		t.Errorf("turn/interrupt missing the running turn's id; got %s", w.String())
+	}
+}
+
+// TestCodexProtocol_InterruptErrorKeepsTurn: codex answers a turn/interrupt it
+// cannot act on with an error, which is not the turn's: the turn still ends
+// with its own turn/completed. The answer may also come after that, once the
+// next turn began. A turn/start error does end the turn.
+func TestCodexProtocol_InterruptErrorKeepsTurn(t *testing.T) {
+	t.Parallel()
+	p := &CodexProtocol{}
+	p.storeThreadID("t")
+	var w bytes.Buffer
+	read := func(line string) error {
+		evs, done, err := p.ReadEvent(line)
+		if err == nil && (done || len(evs) != 0) {
+			t.Errorf("ReadEvent(%s) = %+v, %v; want nothing", line, evs, done)
+		}
+		return err
+	}
+	lastID := func() string {
+		var req struct {
+			ID json.RawMessage `json:"id"`
+		}
+		lines := strings.Split(strings.TrimSpace(w.String()), "\n")
+		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &req); err != nil {
+			t.Fatal(err)
+		}
+		return string(req.ID)
+	}
+	const started = `{"method":"turn/started","params":{"threadId":"t","turn":{"id":"u"}}}`
+	refused := func(id string) string {
+		return `{"id":` + id + `,"error":{"code":-32600,"message":"no active turn to interrupt"}}`
+	}
+
+	_ = read(started)
+	if err := p.WriteInterrupt(&w, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := read(refused(lastID())); err != nil {
+		t.Errorf("interrupt refused mid-turn: err = %v, want the turn left alone", err)
+	}
+
+	if err := p.WriteInterrupt(&w, ""); err != nil {
+		t.Fatal(err)
+	}
+	interrupt := lastID()
+	if _, _, err := p.ReadEvent(`{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed"}}}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.WriteMessage(&w, "next", nil); err != nil {
+		t.Fatal(err)
+	}
+	start := lastID()
+	if err := read(refused(interrupt)); err != nil {
+		t.Errorf("interrupt refused after the turn ended: err = %v, want the next turn left alone", err)
+	}
+	if err := p.WriteInterrupt(&w, ""); err == nil {
+		t.Error("WriteInterrupt named a turn that is over")
+	}
+	if _, ok := rpcErrorTurnEnd(read(refused(start))); !ok {
+		t.Error("a turn/start error did not end the turn")
+	}
+}
+
+// TestCodexProtocol_ToolItemLabels: codex items carry no title; each type says
+// what it does in fields of its own (codex 0.180.0 schema).
+func TestCodexProtocol_ToolItemLabels(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ item, kind, want string }{
+		{`"type":"commandExecution","command":"/bin/zsh -lc 'go test'"`, "commandExecution", "/bin/zsh -lc 'go test'"},
+		{`"type":"mcpToolCall","server":"jira","tool":"search"`, "mcpToolCall", "jira/search"},
+		{`"type":"dynamicToolCall","namespace":null,"tool":"lookup"`, "dynamicToolCall", "lookup"},
+		{`"type":"webSearch","query":"go 1.27"`, "webSearch", "go 1.27"},
+		{`"type":"fileChange","changes":[{"path":"/w/a.go"},{"path":"/w/b.go"}]`, "fileChange", "/w/a.go, /w/b.go"},
+		{`"type":"webSearch","query":""`, "webSearch", "webSearch"},
+	} {
+		evs, _, err := (&CodexProtocol{}).ReadEvent(
+			`{"method":"item/started","params":{"threadId":"t","turnId":"u","item":{"id":"i1",` + tc.item + `}}}`)
+		if err != nil || len(evs) != 1 || evs[0].ToolCall == nil {
+			t.Fatalf("%s: events = %+v, %v; want one tool event", tc.item, evs, err)
+		}
+		tcall, name := evs[0].ToolCall, evs[0].Message.Content[0].Name
+		if tcall.Title != tc.want || name != tc.want || tcall.Kind != tc.kind {
+			t.Errorf("%s: title %q, name %q, kind %q; want %q, %q, %q", tc.item, tcall.Title, name, tcall.Kind, tc.want, tc.want, tc.kind)
+		}
 	}
 }
 

@@ -640,7 +640,13 @@ func (w *Wrapper) attachReconnected(ctx context.Context, handle *shim.ShimHandle
 	// reason: startReadLoop can deliver the late result before this function even
 	// returns, so nothing may be attached to that turn after this point.
 	// An unknown verdict is settled here, synchronously, for the same reason.
-	proc.applyReconnectVerdict(reconnectVerdict(replays, lastSeq, proto).settle(hooks.ResolveUnknown, handle.Hello.SessionID))
+	var verdict replayVerdict
+	if _, ok := reproto.(sessionReattacher); ok {
+		verdict, _ = replayTurn(replays, lastSeq, reproto)
+	} else {
+		verdict = reconnectVerdict(replays, lastSeq, proto)
+	}
+	proc.applyReconnectVerdict(verdict.settle(hooks.ResolveUnknown, handle.Hello.SessionID))
 	// The replayed frames were received too, and readLoop stores live seqs from
 	// here on: seed it now, or LastSeq reads 0 until the first live frame and a
 	// TurnWatermark taken then places every replayed result after it.
@@ -712,6 +718,68 @@ func reconnectVerdict(replays []shim.ServerMsg, lastSeq int64, proto Protocol) r
 	return replayVerdict{kind: verdictIdle}
 }
 
+// replayTurn is reconnectVerdict for a protocol that gathers a turn's text
+// itself (ACP, codex): it feeds proto the whole backlog in order, so the turn
+// in flight goes on with the text and turn id it had before the restart, and
+// its result is the full reply. The events themselves are dropped: the naozhi
+// that ran before logged them. texts are the last turn's text segments that
+// ended within the backlog, for a caller to log those it had not.
+func replayTurn(replays []shim.ServerMsg, lastSeq int64, proto Protocol) (v replayVerdict, texts []string) {
+	for i := range replays {
+		if replays[i].Type != "replay" {
+			continue
+		}
+		events, _, err := proto.ReadEvent(replays[i].Line)
+		if rejected, ok := rpcErrorTurnEnd(err); ok {
+			events = append(events, rejected.resultEvent())
+		} else if err != nil {
+			continue
+		}
+		for _, ev := range events {
+			if ev.Type == "" || isTurnNeutralEvent(ev) {
+				continue
+			}
+			if v.kind == verdictFinished {
+				texts = nil
+			}
+			if ev.Type != "result" {
+				v = replayVerdict{kind: verdictMidTurn}
+				if ev.Message != nil {
+					for _, b := range ev.Message.Content {
+						if b.Type == "text" {
+							texts = append(texts, b.Text)
+						}
+					}
+				}
+				continue
+			}
+			// ACP's session/load answer reads as a result too, and the CLI
+			// streams the old conversation before it; unlike a turn's answer
+			// it names no stop reason.
+			if _, acp := proto.(*ACPProtocol); acp && ev.SubType == "" {
+				ev.Result, texts = "", nil
+			}
+			v = replayVerdict{kind: verdictFinished, finished: &ev, finishedSeq: replays[i].Seq}
+		}
+	}
+	if v.kind == verdictIdle && replayWrapped(replays, lastSeq) {
+		v.kind = verdictUnknown
+	}
+	return v, texts
+}
+
+// ReplayedTurnTexts returns the text segments of the last turn in a shim
+// replay, and whether that turn ended in it. nil for a backend that writes
+// each text as a frame of its own (claude).
+func ReplayedTurnTexts(proto Protocol, replays []shim.ServerMsg) (texts []string, ended bool) {
+	p := proto.Clone()
+	if _, ok := p.(sessionReattacher); !ok {
+		return nil, false
+	}
+	v, texts := replayTurn(replays, 0, p)
+	return texts, v.kind == verdictFinished
+}
+
 // replayWrapped reports whether the shim ring evicted frames this replay
 // should have started with: its first frame sits past lastSeq+1.
 func replayWrapped(replays []shim.ServerMsg, lastSeq int64) bool {
@@ -775,9 +843,10 @@ func isTurnNeutralLine(line string) bool {
 // reconnectVerdict must skip it. Besides the background-task frames this is
 // control_ack, the receipt for a naozhi-originated control RPC (ModelSetter):
 // an idle session that switched models leaves it as the LAST buffered line,
-// and counting it would park the session in StateRunning after a restart.
+// and counting it would park the session in StateRunning after a restart. So
+// would metadata, a usage report kiro also writes after a turn it failed.
 func isTurnNeutralEvent(ev clievent.Event) bool {
-	if ev.Type == "control_ack" || ev.Type == commandLifecycleType {
+	if ev.Type == "control_ack" || ev.Type == "metadata" || ev.Type == commandLifecycleType {
 		return true
 	}
 	return ev.Type == "system" && slices.Contains(turnNeutralSystemSubtypes[:], ev.SubType)

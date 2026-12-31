@@ -146,13 +146,10 @@ type ACPProtocol struct {
 	// WriteInterrupt / readLoop turn-boundary reads never contend with the
 	// per-chunk textBuf writes mu serialises. Init stores it once per instance.
 	sessionID atomic.Pointer[string]
-	// textBuf accumulates agent_message_chunk text during a turn. Guarded by
-	// mu: mutated from readLoop, reset from WriteMessage / at turn boundary.
-	textBuf strings.Builder
-	// thoughtBuf accumulates agent_thought_chunk text during a turn. kiro streams
-	// reasoning in ~2-char chunks (100s per turn); flushing one "thinking" block
-	// at turn boundary avoids flooding ring.EventLog. Guarded by mu like textBuf.
-	thoughtBuf strings.Builder
+	// turnText gathers the agent_message_chunk and agent_thought_chunk text of
+	// a turn (kiro streams ~2-char chunks, 100s per turn). Guarded by mu:
+	// mutated from readLoop, reset from WriteMessage / at turn boundary.
+	turnText
 	// BackendID labels metric increments so protocol code stays independent of
 	// the cli/backend registry; empty falls back to LabelEmpty (unwired tests).
 	BackendID string
@@ -351,22 +348,16 @@ func (p *ACPProtocol) AvailableModels() []ModelInfo {
 	return nil
 }
 
-// acpImageSource is the inner "source" object of an ACP image content block;
-// a named struct so json.Marshal uses the reflect cache (no per-call boxing).
-type acpImageSource struct {
-	Type      string `json:"type"`
-	MediaType string `json:"media_type"`
-	Data      string `json:"data"`
-}
-
-// acpPromptBlock is one content block of an ACP session/prompt "prompt" array;
-// text and image variants are encoded in one struct via pointer fields. Text
-// is a *string so empty text still produces {"type":"text","text":""}
-// instead of being dropped by omitempty.
+// acpPromptBlock is one content block of an ACP session/prompt "prompt" array,
+// text or image. An image is ACP's flat shape, not Anthropic's nested
+// "source": kiro-cli exits on a block it cannot decode. Text is a *string so
+// empty text still produces {"type":"text","text":""} instead of being
+// dropped by omitempty.
 type acpPromptBlock struct {
-	Type   string          `json:"type"`
-	Source *acpImageSource `json:"source,omitempty"`
-	Text   *string         `json:"text,omitempty"`
+	Type     string  `json:"type"`
+	MimeType string  `json:"mimeType,omitempty"`
+	Data     string  `json:"data,omitempty"`
+	Text     *string `json:"text,omitempty"`
 }
 
 // acpPromptParams is the typed shape of session/prompt's params (no map boxing).
@@ -378,8 +369,7 @@ type acpPromptParams struct {
 func (p *ACPProtocol) WriteMessage(w io.Writer, text string, images []clievent.Attachment) error {
 	sid := p.loadSessionID()
 	p.mu.Lock()
-	p.textBuf.Reset()
-	p.thoughtBuf.Reset()
+	p.turnText.reset()
 	p.mu.Unlock()
 
 	text, inline := clievent.UserTextAndInline(text, images)
@@ -389,12 +379,9 @@ func (p *ACPProtocol) WriteMessage(w io.Writer, text string, images []clievent.A
 	prompt := make([]acpPromptBlock, 0, len(inline)+1)
 	for _, img := range inline {
 		prompt = append(prompt, acpPromptBlock{
-			Type: "image",
-			Source: &acpImageSource{
-				Type:      "base64",
-				MediaType: img.MimeType,
-				Data:      encodeImageBase64(img.Data),
-			},
+			Type:     "image",
+			MimeType: img.MimeType,
+			Data:     encodeImageBase64(img.Data),
 		})
 	}
 	if hasText || len(prompt) == 0 {
@@ -569,6 +556,14 @@ func (p *ACPProtocol) ReadEvent(line string) ([]clievent.Event, bool, error) {
 					clievent.MaxAssistantMessageContentBytes, n)
 			}
 		}
+		if ev.SubType == "tool_use" {
+			// The text so far came before this call: log it there, not at turn
+			// end behind every tool row, where a failed turn would also lose it.
+			p.mu.Lock()
+			events := p.turnText.flush(ev.SessionID)
+			p.mu.Unlock()
+			return append(events, ev), done, nil
+		}
 		return []clievent.Event{ev}, done, nil
 	}
 
@@ -598,7 +593,7 @@ func (p *ACPProtocol) ReadEvent(line string) ([]clievent.Event, bool, error) {
 		// Control-RPC interception (docs/rfc/dashboard-model-effort-control.md
 		// §4.4): a response matching an in-flight session/set_model id is an ack,
 		// NOT the session/prompt turn-end, and must be routed out BEFORE the
-		// turn-end handling below or a mid-turn set_model would flush textBuf and
+		// turn-end handling below or a mid-turn set_model would flush turnText and
 		// truncate the reply. Checked for both success and error shapes.
 		if id, ok := msg.IDAsInt(); ok {
 			if reqID, pending := p.takePendingControl(id); pending {
@@ -615,9 +610,13 @@ func (p *ACPProtocol) ReadEvent(line string) ([]clievent.Event, bool, error) {
 			// into slog attrs + the dashboard, so control chars / bidi are scrubbed.
 			// done=true: an error response to session/prompt closes that turn from
 			// kiro's POV; done=false would leave the session stuck in state=running.
-			// readLoop turns the TurnRejectedError into a synthetic result event.
+			// readLoop turns the TurnRejectedError into a synthetic result event,
+			// after what the turn had written by then.
 			msgText := osutil.SanitizeForLog(msg.Error.Text(), rpcErrorTextMax)
-			return nil, true, &TurnRejectedError{Backend: p.BackendID, Code: msg.Error.Code, Message: msgText,
+			p.mu.Lock()
+			events, _ := p.turnText.finish(p.loadSessionID())
+			p.mu.Unlock()
+			return events, true, &TurnRejectedError{Backend: p.BackendID, Code: msg.Error.Code, Message: msgText,
 				Err: fmt.Errorf("%w %d: %s", ErrACPRPC, msg.Error.Code, msgText)}
 		}
 
@@ -631,43 +630,21 @@ func (p *ACPProtocol) ReadEvent(line string) ([]clievent.Event, bool, error) {
 			_ = json.Unmarshal(msg.Result, &stop) // best-effort; missing => empty
 		}
 
-		p.mu.Lock()
-		text := p.textBuf.String()
-		p.textBuf.Reset()
-		thought := p.thoughtBuf.String()
-		p.thoughtBuf.Reset()
-		p.mu.Unlock()
-		// Read sid after releasing mu so the critical section stays textBuf-only.
 		sid := p.loadSessionID()
+		p.mu.Lock()
+		events, full := p.turnText.finish(sid)
+		p.mu.Unlock()
 
-		// Turn boundary emits up to THREE events: an optional "thinking" frame
-		// (thoughtBuf; per-chunk rows would flood ring.EventLog), an assistant "text"
-		// frame — the ONLY place the visible reply materialises, since chunks only
-		// feed textBuf — and a pure result event. Result still carries the text
-		// for clievent.SendResult.Text, but ring.EventLog treats result as turn metadata only.
-		var events []clievent.Event
-		if thought != "" {
-			events = append(events, clievent.Event{
-				Type:      "assistant",
-				SessionID: sid,
-				Message: &clievent.AssistantMessage{
-					Content: []clievent.ContentBlock{{Type: "thinking", Text: thought}},
-				},
-			})
-		}
-		if text != "" {
-			events = append(events, clievent.Event{
-				Type:      "assistant",
-				SessionID: sid,
-				Message: &clievent.AssistantMessage{
-					Content: []clievent.ContentBlock{{Type: "text", Text: text}},
-				},
-			})
-		}
+		// Turn boundary emits up to THREE events: the last segment's "thinking"
+		// and "text" frames — chunks only feed turnText, so this and the flush
+		// at each tool call are where the visible reply materialises — and a
+		// pure result event. Result carries the whole turn's text for
+		// clievent.SendResult.Text, but ring.EventLog treats result as turn
+		// metadata only.
 		events = append(events, clievent.Event{
 			Type:      "result",
 			SubType:   stop.StopReason,
-			Result:    text,
+			Result:    full,
 			SessionID: sid,
 		})
 		return events, true, nil
@@ -795,27 +772,14 @@ func (p *ACPProtocol) parseSessionUpdate(params json.RawMessage) (clievent.Event
 				"raw_len", len(update.Update.Content))
 		} else if content.Text != "" {
 			p.mu.Lock()
-			// Cap the streaming buffer at the finalised-message ceiling: without it
-			// a runaway ACP peer can stream chunks indefinitely before the turn-end
-			// clievent.ContentBytes check runs and OOM the process. Truncate silently; the
-			// downstream guard surfaces the size to logs.
-			if room := clievent.MaxAssistantMessageContentBytes - p.textBuf.Len(); room > 0 {
-				if len(content.Text) <= room {
-					p.textBuf.WriteString(content.Text)
-				} else {
-					// Rune-boundary split so a CJK / emoji codepoint straddling room
-					// never leaves invalid UTF-8 (bytes are forwarded verbatim to renderers).
-					n := textutil.TruncateAtRuneBoundary(content.Text, room)
-					p.textBuf.WriteString(content.Text[:n])
-				}
-			}
+			p.turnText.addText(content.Text)
 			p.mu.Unlock()
 		}
 		return clievent.Event{Type: "assistant", SessionID: update.SessionID}, false, nil
 
 	case "agent_thought_chunk":
-		// Reasoning stream: accumulate into thoughtBuf and flush one "thinking"
-		// block at turn boundary so the dashboard renders it like Claude's thinking.
+		// Reasoning stream: gathered so each segment leaves one "thinking"
+		// block, which the dashboard renders like Claude's thinking.
 		var content ACPTextContent
 		if err := json.Unmarshal(update.Update.Content, &content); err != nil {
 			slog.Warn("acp: agent_thought_chunk content unmarshal failed",
@@ -823,14 +787,7 @@ func (p *ACPProtocol) parseSessionUpdate(params json.RawMessage) (clievent.Event
 				"raw_len", len(update.Update.Content))
 		} else if content.Text != "" {
 			p.mu.Lock()
-			if room := clievent.MaxAssistantMessageContentBytes - p.thoughtBuf.Len(); room > 0 {
-				if len(content.Text) <= room {
-					p.thoughtBuf.WriteString(content.Text)
-				} else {
-					n := textutil.TruncateAtRuneBoundary(content.Text, room)
-					p.thoughtBuf.WriteString(content.Text[:n])
-				}
-			}
+			p.turnText.addThought(content.Text)
 			p.mu.Unlock()
 		}
 		return clievent.Event{Type: "assistant", SessionID: update.SessionID}, false, nil
