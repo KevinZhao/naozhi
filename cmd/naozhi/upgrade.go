@@ -48,6 +48,11 @@ Flags:
 	switch action {
 	case upgradeAlreadyLatest:
 		fmt.Print(msg)
+		restartCmd := "sudo systemctl restart naozhi"
+		if target := selfupdate.LaunchdServiceTarget(); target != "" {
+			restartCmd = selfupdate.LaunchdRestartCommand(target)
+		}
+		fmt.Print(alreadyLatestHint(selfupdate.ServiceRunning(), restartCmd))
 		return
 	case upgradeRefuse:
 		fmt.Fprint(os.Stderr, msg)
@@ -116,6 +121,17 @@ Flags:
 	if *noRestart || !serviceWasRunning {
 		fmt.Printf("  Restart the service manually to apply the new binary.\n")
 	}
+}
+
+// alreadyLatestHint covers a binary the background updater (or --no-restart)
+// already swapped: the version compared is this CLI's, the file on disk, while
+// the service may still run the old one. It only tells: the service is usually
+// current, and an automatic restart would interrupt sessions for nothing.
+func alreadyLatestHint(serviceRunning bool, restartCmd string) string {
+	if !serviceRunning {
+		return ""
+	}
+	return fmt.Sprintf("If the binary was replaced after the service started, the service still runs the old version until it is restarted:\n    %s\n", restartCmd)
 }
 
 // downloadAndReplace downloads rel into a temp dir and swaps it in at

@@ -318,3 +318,18 @@ func TestDoctor_IMAccess(t *testing.T) {
 		t.Errorf("unloadable config: im access = %+v, want a pass skip", f)
 	}
 }
+
+// Without -addr the probe goes where the config says naozhi listens.
+func TestDoctorConfiguredAddr(t *testing.T) {
+	for _, tc := range []struct{ name, config, want string }{
+		{"own port", "server:\n  addr: \"127.0.0.1:9999\"\n", "http://127.0.0.1:9999"},
+		{"every interface", "server:\n  addr: \":9998\"\n", "http://127.0.0.1:9998"},
+		{"addr omitted", "log:\n  level: info\n", "http://127.0.0.1:8080"},
+		{"config does not load", "server: [\n", doctorFallbackAddr},
+	} {
+		d := &doctor{configPath: writeDoctorConfig(t, tc.config)}
+		if got := d.configuredAddr(); got != tc.want {
+			t.Errorf("%s: configuredAddr = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

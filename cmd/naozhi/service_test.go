@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	osuser "os/user"
 	"path/filepath"
 	"runtime"
@@ -102,6 +103,9 @@ func TestGenerateSystemdUnit(t *testing.T) {
 	if !strings.Contains(unit, "Environment=HOME=/home/app") {
 		t.Error("HOME environment missing")
 	}
+	if !strings.Contains(unit, "\nEnvironmentFile=-/home/app/.naozhi/env\n") {
+		t.Error("EnvironmentFile missing: ${VAR} in config.yaml would stay unexpanded")
+	}
 	// The service-semantics directives are TestGenerateSystemdUnit_MatchesDeployTemplate's.
 
 	unit = generateSystemdUnit("/opt/my app/naozhi", "/home/user/my config/config.yaml", "user", "/home/user")
@@ -143,6 +147,7 @@ func TestGenerateSystemdUnit_MatchesDeployTemplate(t *testing.T) {
 		"KillMode=process",
 		"SendSIGKILL=no",
 		"TimeoutStopSec=5",
+		"EnvironmentFile=-",
 	}
 	for _, d := range sharedDirectives {
 		if !strings.Contains(unit, d) {
@@ -352,5 +357,71 @@ func TestPlanInstallSystemd_ForceOverridesByteEquality(t *testing.T) {
 	plan = planInstallSystemd("same", "same", nil, true, false)
 	if plan.UnitChanged {
 		t.Error("force=false + identical bytes must keep UnitChanged=false")
+	}
+}
+
+// TestServiceSubcmdHelper is the child of TestServiceCommands_LookOnly: the
+// commands under test exit the process.
+func TestServiceSubcmdHelper(t *testing.T) {
+	args := os.Getenv("NAOZHI_TEST_SERVICE_ARGS")
+	if args == "" {
+		t.Skip("child process of TestServiceCommands_LookOnly")
+	}
+	argv := strings.Fields(args)
+	findSubcmd(argv[0]).run(argv[1:])
+}
+
+// Asking what install would do, or how uninstall is used, must leave the
+// service and its plist alone.
+func TestServiceCommands_LookOnly(t *testing.T) {
+	cases := []struct {
+		name, args, wantOut string
+		darwinOnly          bool
+	}{
+		{"install dry run", "install -dry-run", "actions that would run:", true},
+		{"uninstall help", "uninstall --help", "Usage: naozhi uninstall", false},
+		{"uninstall stray argument", "uninstall now", "takes no arguments", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.darwinOnly && runtime.GOOS != "darwin" {
+				t.Skip("launchd only")
+			}
+			home, bin := t.TempDir(), t.TempDir()
+			calls := filepath.Join(bin, "calls")
+			for _, tool := range []string{"launchctl", "systemctl"} {
+				script := "#!/bin/sh\necho \"$0 $*\" >> " + calls + "\n"
+				if err := os.WriteFile(filepath.Join(bin, tool), []byte(script), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			plist := filepath.Join(home, "Library", "LaunchAgents", launchdLabel+".plist")
+			for path, body := range map[string]string{
+				plist: "hand-edited",
+				filepath.Join(home, ".naozhi", "config.yaml"): "{}\n",
+			} {
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			cmd := exec.Command(os.Args[0], "-test.run=^TestServiceSubcmdHelper$")
+			cmd.Env = append(os.Environ(), "HOME="+home, "SUDO_USER=",
+				"PATH="+bin+":/usr/bin:/bin", "NAOZHI_TEST_SERVICE_ARGS="+tc.args)
+			out, _ := cmd.CombinedOutput()
+
+			if !strings.Contains(string(out), tc.wantOut) {
+				t.Errorf("output lacks %q:\n%s", tc.wantOut, out)
+			}
+			if got, err := os.ReadFile(plist); err != nil || string(got) != "hand-edited" {
+				t.Errorf("plist touched: %q, %v", got, err)
+			}
+			if got, err := os.ReadFile(calls); err == nil {
+				t.Errorf("service manager called:\n%s", got)
+			}
+		})
 	}
 }

@@ -224,10 +224,16 @@ func (w *Wrapper) Probe(ctx context.Context) string {
 }
 
 // ResolveCLIPath is the binary a Wrapper built from (cliPath, backend) would
-// spawn; "" means nothing was found.
+// spawn; "" means nothing was found. A bare name (`path: "claude"`) is resolved
+// here, once, because enforceCLIPathSafe refuses it at spawn; one that is not
+// found stays as written, so the errors name what the config says.
 func ResolveCLIPath(cliPath, backend string) string {
 	if cliPath == "" {
 		cliPath = detectCLI(backend)
+	} else if !strings.ContainsRune(cliPath, filepath.Separator) {
+		if p := findBinary(cliPath); p != "" {
+			return p
+		}
 	}
 	return osutil.ExpandHome(cliPath)
 }
@@ -372,7 +378,11 @@ func detectCLI(backend string) string {
 	if !ok || name == "" {
 		name = "claude"
 	}
+	return findBinary(name)
+}
 
+// findBinary looks name up in candidatePaths, then in $PATH; "" when absent.
+func findBinary(name string) string {
 	for _, p := range candidatePaths(name) {
 		if _, err := os.Stat(p); err == nil {
 			return p

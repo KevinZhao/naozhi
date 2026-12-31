@@ -1,11 +1,13 @@
 package config
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"sort"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -156,10 +158,11 @@ func Load(path string) (*Config, error) {
 
 	var doc yaml.Node
 	if err := yaml.Unmarshal(expanded, &doc); err != nil {
-		// yaml.v3 echoes the offending line, which after ${VAR} expansion may
-		// contain secrets; keep the detail in logs only.
+		// yaml.v3 can echo file text, which after ${VAR} expansion may contain
+		// secrets, so only a line number is returned. "near": an unclosed quote
+		// is noticed only where the next one ends it.
 		slog.Debug("config yaml parse failed", "err", err)
-		return nil, fmt.Errorf("parse config: yaml syntax error (check naozhi logs for details)")
+		return nil, fmt.Errorf("parse config: yaml syntax error near line %d", yamlErrorLine(expanded, err))
 	}
 	var cfg Config
 	if err := doc.Decode(&cfg); err != nil {
@@ -187,6 +190,19 @@ func Load(path string) (*Config, error) {
 
 	cfg.Fingerprint = fp
 	return &cfg, nil
+}
+
+// yamlErrorLine is the line at which parsing data stops with parseErr: the end
+// of the shortest prefix that fails the same way. The line inside parseErr will
+// not do: for a bad indentation it is where the enclosing block starts, which
+// for a top-level section is the first key of the file.
+func yamlErrorLine(data []byte, parseErr error) int {
+	lines := bytes.SplitAfter(data, []byte("\n"))
+	return 1 + sort.Search(len(lines)-1, func(i int) bool {
+		var doc yaml.Node
+		err := yaml.Unmarshal(bytes.Join(lines[:i+1], nil), &doc)
+		return err != nil && err.Error() == parseErr.Error()
+	})
 }
 
 func applyDefaults(cfg *Config) {

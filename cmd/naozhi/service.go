@@ -60,7 +60,7 @@ func serviceUser() (user, home string) {
 
 func runInstall(args []string) {
 	fs, configPath := newSubFlagSet("install", "")
-	dryRun := fs.Bool("dry-run", false, "print what would change without writing unit file or invoking systemctl")
+	dryRun := fs.Bool("dry-run", false, "print what would change without writing the unit file / plist or touching the service")
 	// -force bypasses the unchanged-unit shortcut (hand-edited unit, or
 	// restart after a binary swap); orthogonal to -dry-run.
 	force := fs.Bool("force", false, "rewrite unit file and restart even if nothing changed (systemd only)")
@@ -94,19 +94,23 @@ func runInstall(args []string) {
 	case "linux":
 		installSystemd(binary, absConfig, *dryRun, *force)
 	case "darwin":
-		if *dryRun {
-			fmt.Println("note: -dry-run is a no-op on darwin (launchd path has no idempotency checks yet)")
-		}
 		if *force {
 			fmt.Println("note: -force is a no-op on darwin (launchd path always writes plist + reloads)")
 		}
-		installLaunchd(binary, absConfig)
+		installLaunchd(binary, absConfig, *dryRun)
 	default:
 		fatalf("unsupported OS: %s (supported: linux, darwin)", runtime.GOOS)
 	}
 }
 
-func runUninstall(_ []string) {
+func runUninstall(args []string) {
+	// Parsed although there are no flags: -h must print usage, not uninstall.
+	fs := newFlagSet("uninstall")
+	fs.Usage = func() { fmt.Fprintln(os.Stderr, "Usage: naozhi uninstall\n\nStop and remove the system service.") }
+	_ = fs.Parse(args)
+	if fs.NArg() > 0 {
+		fatalf("uninstall takes no arguments, got %q", fs.Args())
+	}
 	switch runtime.GOOS {
 	case "linux":
 		uninstallSystemd()
@@ -146,19 +150,27 @@ func generateLaunchdPlist(binary, configPath, logDir string) string {
 `, launchdLabel, xesc(binary), xesc(configPath), xesc(logDir), xesc(logDir))
 }
 
-func installLaunchd(binary, configPath string) {
+func installLaunchd(binary, configPath string, dryRun bool) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		fatalf("determine home directory: %v", err)
 	}
 	logDir := filepath.Join(home, ".naozhi", "log")
+	plist := generateLaunchdPlist(binary, configPath, logDir)
+	plistPath := launchdPlistPath()
+
+	if dryRun {
+		fmt.Printf("plist path:  %s\n\n%s\n", plistPath, plist)
+		fmt.Println("actions that would run:")
+		fmt.Println("  - write plist (replacing an existing one, hand-added keys included)")
+		fmt.Println("  - launchctl unload (if already installed), then launchctl load -w")
+		return
+	}
+
 	if err := os.MkdirAll(logDir, 0700); err != nil {
 		fatalf("create log dir: %v", err)
 	}
 
-	plist := generateLaunchdPlist(binary, configPath, logDir)
-
-	plistPath := launchdPlistPath()
 	if err := os.MkdirAll(filepath.Dir(plistPath), 0755); err != nil {
 		fatalf("create LaunchAgents dir: %v", err)
 	}
