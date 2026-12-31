@@ -432,7 +432,7 @@ alice 再来      -> --resume 恢复 (~2s)    [3/3 或排队]
 
 **并发安全性**：
 - `Reset()` 释放锁后再阻塞 Close()，避免死锁
-- `evictOldest()` 先从 map 中删除（设 process=nil），再释放锁后调用 Close()，保证其他 goroutine 不会选中该进程
+- `evictOldest()` 在同一事务里给被淘汰的 key 占住启动标记，再释放锁调用 Close()：并发的淘汰会另选一个会话，发给它的消息等旧进程退出后 `--resume`
 - `getSessionID()` 在 sendMu 下读取，避免 Send() 进行中时的数据竞争
 
 ```go

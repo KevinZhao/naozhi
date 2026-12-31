@@ -78,7 +78,9 @@ func takeoverHasSlot(v sessView, key string, maxProcs int, bgOpen func(*ManagedS
 			continue
 		}
 		alive++
-		evictable = evictable || !s.loadProcess().IsRunning() && !bgOpen(s)
+		if _, spawning := v.Ext().SpawnInFlight(k); !spawning {
+			evictable = evictable || !s.loadProcess().IsRunning() && !bgOpen(s)
+		}
 	}
 	pending, limit := int64(v.Ext().PendingSpawns()), int64(maxProcs)
 	return min(active, alive)+pending < limit || (evictable && alive-1+pending < limit)
@@ -114,9 +116,14 @@ func takeoverExemptRefusal(v sessView, key string) error {
 func (r *Router) evictOldest(tx sessTx) bool {
 	now := time.Now()
 	var oldest, oldestPinned *ManagedSession
-	for _, s := range tx.All() {
+	for k, s := range tx.All() {
 		if s.exempt {
 			continue // planner sessions are never evicted
+		}
+		// A key with a spawn in flight, this eviction's own included, is about
+		// to get another process, or is one a concurrent eviction already took.
+		if _, spawning := tx.Ext().spawns.SpawnInFlight(k); spawning {
+			continue
 		}
 		// turnOutstanding, not only IsRunning: a Send queued on sendMu or a
 		// passthrough still pending is a turn about to start on this CLI.
@@ -137,22 +144,18 @@ func (r *Router) evictOldest(tx sessTx) bool {
 	if oldest == nil {
 		return false
 	}
+	// Claimed before the lock is released: a concurrent eviction picks another
+	// session, and a message for this one waits for its CLI to exit, then
+	// resumes it.
+	guard, wait := beginCloseForRespawn(tx, oldest.key, oldest, DeathReasonEvicted)
+	if wait != nil {
+		return false
+	}
 	slog.Info("evicting oldest session", "key", oldest.key, "idle", time.Since(oldest.LastActive()))
-	// Do NOT decrement activeCount here: countActive() below recounts, and a
-	// manual -1 on top of that drifts when Close() flips Alive() asynchronously
-	// (#1645).
-	storeAtomicString(&oldest.deathReason, DeathReasonEvicted)
-	// Keep oldest.process non-nil so concurrent holders don't nil-panic; after
-	// Close(), Alive() is false and countActive() recounts. Eviction never
-	// re-spawns the same key, so waitSocketGoneForKey is deliberately skipped
-	// (add it if a caller starts re-spawning the evicted key immediately).
+	// oldest.process stays non-nil so concurrent holders don't nil-panic;
+	// closeForRespawn recounts, so activeCount is not decremented here (#1645).
 	proc := oldest.loadProcess()
-	tx.Unlocked(proc.Close)
-	// Broadcast under the lock: Shutdown's Wait predicate reads each
-	// process's IsRunning(), which Close() just flipped, so an unlocked
-	// Broadcast could be missed.
-	tx.Broadcast()
-	r.countActive(tx) // recount instead of manual decrement to avoid double-count races
+	tx.Unlocked(func() { r.closeForRespawn(oldest.key, proc, guard) })
 	// Dirty + bump version so the eviction persists on the next save and the
 	// dashboard's Version() poll refreshes; otherwise a crash inside the save
 	// interval re-spawns the evicted session on restart and the sidebar keeps

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/naozhi/naozhi/internal/eventlog/persist"
 	"github.com/naozhi/naozhi/internal/shim"
@@ -59,22 +60,56 @@ func TestShimNotAdoptedDuringClose(t *testing.T) {
 	}
 }
 
-// A stop marks the key closing for its close too, so a reconcile tick does
+// A stop holds the key's spawn marker for its close, so a reconcile tick does
 // not reattach the dying shim to the stopped session; its death reason stays
 // "stopped", which health does not read as a failure.
-func TestStopSessionMarksClosing(t *testing.T) {
+func TestStopSession_ShimLeftAloneDuringClose(t *testing.T) {
 	r := newTestRouter(4)
 	const key = "task:abc123"
-	var closing bool
-	s := injectSession(r, key, newHookCloseProc(func() { closing = r.closing.has(key) }))
+	var during shimTarget
+	s := injectSession(r, key, newHookCloseProc(func() {
+		r.ss.View(func(v sessView) { during = lookupShimTarget(v, shim.State{Key: key}) })
+	}))
 	if !r.StopSession(key) {
 		t.Fatal("not stopped")
 	}
-	if !closing || r.closing.has(key) {
-		t.Errorf("closing during the close=%v, after=%v; want true, false", closing, r.closing.has(key))
+	if !during.spawning {
+		t.Error("the reconcile would have taken the shim during the close")
+	}
+	if _, held := spawnInFlight(r, key); held {
+		t.Error("the marker outlived the stop")
 	}
 	if got := s.Snapshot().DeathReason; got != DeathReasonStopped {
 		t.Errorf("death reason = %q, want %q", got, DeathReasonStopped)
+	}
+}
+
+// A message sent while a stop closes the CLI waits for it and resumes the
+// session, instead of going to the CLI on its way out.
+func TestStopSession_ParksMessages(t *testing.T) {
+	r, _, _, opts := switchRouter(t)
+	const key = "dashboard:direct:stop:general"
+	old, closing, release := gatedCloseProc(t)
+	s := injectSession(r, key, old)
+	s.setSessionID("cc-sid-1")
+	stopped := make(chan bool, 1)
+	go func() { stopped <- r.StopSession(key) }()
+	<-closing
+	msg := spawnAsync(r, key)
+	select {
+	case res := <-msg:
+		t.Fatalf("a message got session %p (stopping %p, err %v) during the stop", res.s, s, res.err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	release()
+	if !<-stopped {
+		t.Fatal("not stopped")
+	}
+	if res := waitResult(t, msg); res.err != nil || res.s == s || !res.s.isAlive() {
+		t.Fatalf("message after the stop: session %p (stopped %p), err %v", res.s, s, res.err)
+	}
+	if so := opts(); len(so) != 1 || so[0].ResumeID != "cc-sid-1" {
+		t.Errorf("spawns = %+v, want one resume", so)
 	}
 }
 
