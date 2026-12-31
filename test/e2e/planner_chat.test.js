@@ -108,7 +108,7 @@ test('desktop: send to the Planner, cards, and a session opened in the middle co
     // 等你 is amber as its sidebar dot, not 失败's red (UX review 3).
     const tone = await card.locator('.hl-state').evaluate((el) => {
       const probe = (v) => { const p = document.createElement('span'); p.style.color = 'var(' + v + ')'; document.body.appendChild(p); const c = getComputedStyle(p).color; p.remove(); return c; };
-      return { got: getComputedStyle(el).color, amber: probe('--nz-amber'), red: probe('--nz-red') };
+      return { got: getComputedStyle(el).color, amber: probe('--nz-amber'), red: probe('--nz-err') };
     });
     expect(tone.got).toBe(tone.amber);
     expect(tone.got).not.toBe(tone.red);

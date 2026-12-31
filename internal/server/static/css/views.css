@@ -131,7 +131,7 @@ body:has(#abnav-settings-badge:not([hidden])) #settings-open-system>span::after{
 .sys-stats{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .sys-stat{font-size:var(--nz-fs-xs);color:var(--nz-text-mute);background:var(--nz-bg-2);border:1px solid var(--nz-border);border-radius:var(--nz-radius-sm);padding:2px 8px;font-variant-numeric:tabular-nums}
 .sys-stat b{color:var(--nz-text);font-weight:600}
-.sys-warn{color:var(--nz-red);font-size:var(--nz-fs-xs);margin-top:8px}
+.sys-warn{color:var(--nz-err);font-size:var(--nz-fs-xs);margin-top:8px}
 .system-empty{color:var(--nz-text-dim);font-size:var(--nz-fs-sm);text-align:center;padding:40px 20px}
 /* 全会话健康: the health state machine's table. On a phone the workspace
    column folds under the name (responsive.css); anything still too wide
@@ -161,7 +161,7 @@ body:has(#abnav-settings-badge:not([hidden])) #settings-open-system>span::after{
 .hl-num{font-variant-numeric:tabular-nums;color:var(--nz-text-mute)}
 .hl-state{display:inline-flex;align-items:center;gap:5px;color:var(--nz-text-mute)}
 .hl-state::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex-shrink:0}
-.hl-state.fail{color:var(--nz-red)}
+.hl-state.fail{color:var(--nz-err)}
 .hl-state.warn{color:var(--nz-amber)}
 .hl-state.run{color:var(--nz-accent)}
 .hl-state.idle{color:var(--nz-text-mute)}
@@ -373,7 +373,7 @@ body:has(#abnav-settings-badge:not([hidden])) #settings-open-system>span::after{
 .fr-fold:hover{color:var(--nz-text)}
 .fr-fold:focus-visible{outline:2px solid var(--nz-focus);outline-offset:1px}
 .tk-act{min-height:26px}
-.tk-stop{color:var(--nz-red)}
+.tk-stop{color:var(--nz-err)}
 /* New result (§15.12 ④): a round dot before the title, apart from the left
    edge 在跑 colours the same blue; never red (red is 等你's alone). */
 .tk-new{flex-shrink:0;width:8px;height:8px;margin:5px -1px 0 -3px;border-radius:50%;background:var(--nz-status-new);box-shadow:0 0 0 2px var(--nz-bg-0)}
@@ -471,7 +471,7 @@ body.pl-resizing{cursor:col-resize;user-select:none;-webkit-user-select:none}
 .pl-kind-of{min-width:0;margin-left:-4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pl-kind-of::before{content:"· "}
 .pl-k-decision .pl-kind,.pl-k-question .pl-kind{color:var(--nz-accent)}
-.pl-k-error .pl-kind{color:var(--nz-red)}
+.pl-k-error .pl-kind{color:var(--nz-err)}
 .pl-wait{flex-shrink:0;font-variant-numeric:tabular-nums}
 .pl-close{margin-left:auto;min-width:24px;min-height:24px;display:inline-flex;align-items:center;justify-content:center;font-size:var(--nz-fs-md);padding:0 2px;color:var(--nz-text-mute)}
 /* Over .btn-close's faint grey: the × keeps ≥3:1. */
@@ -621,7 +621,7 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
 .pl-act-opt{padding:1px 8px;border-radius:var(--nz-radius-pill);background:var(--nz-bg-2);color:var(--nz-text-mute);font-size:var(--nz-fs-xs)}
 .pl-act-bad{border-color:var(--nz-red)}
 .pl-act-bad + .pl-act,.pl-act:has(+ .pl-act-bad){border-color:var(--nz-red)}
-.pl-act-bad .pl-act-h{color:var(--nz-red)}
+.pl-act-bad .pl-act-h{color:var(--nz-err)}
 .pl-act-why{font-size:var(--nz-fs-xs);color:var(--nz-text-mute)}
 .pl-act-link{margin-top:4px;font-size:var(--nz-fs-xs)}
 .pl-act-raw{max-height:200px;overflow:auto;margin:6px 0 0;padding:6px 8px;border-radius:var(--nz-radius-sm);background:var(--nz-bg-0);font-family:var(--nz-font-mono);font-size:var(--nz-fs-xs);white-space:pre-wrap;word-break:break-all}
@@ -738,7 +738,7 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
 .tt-report{max-width:560px;margin-top:8px;padding:8px 12px;border:1px solid var(--nz-border);border-radius:var(--nz-radius-md);font-size:var(--nz-fs-sm2);line-height:1.55}
 .tt-report-k{margin-right:8px;font-size:var(--nz-fs-xs);font-weight:600;color:var(--nz-text-mute)}
 .tt-report[data-state="need_user"] .tt-report-k{color:var(--nz-status-warn)}
-.tt-report[data-state="blocked"] .tt-report-k{color:var(--nz-red)}
+.tt-report[data-state="blocked"] .tt-report-k{color:var(--nz-err)}
 .tt-report[data-state="done"] .tt-report-k{color:var(--nz-green)}
 .tt-report ul{margin:4px 0 0;padding-left:18px;font-size:var(--nz-fs-xs);color:var(--nz-text-mute)}
 .tt-cut{margin-top:6px;font-size:var(--nz-fs-xs);color:var(--nz-text-mute)}
@@ -847,7 +847,7 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
 .asset-search input::placeholder{color:var(--nz-text-placeholder)}
 .asset-list,.asset-cards{flex:1;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--nz-border) transparent;min-height:0}
 .asset-cards{padding:12px}
-.asset-empty{padding:24px;text-align:center;color:var(--nz-text-faint);font-size:var(--nz-fs-sm2)}
+.asset-empty{padding:24px;text-align:center;color:var(--nz-text-mute);font-size:var(--nz-fs-sm2)}
 .asset-grp{display:flex;align-items:center;gap:8px;padding:8px 14px;font-size:var(--nz-fs-sm);color:var(--nz-text-mute);background:var(--nz-bg-0);position:sticky;top:0;cursor:pointer;user-select:none;border-bottom:1px solid var(--nz-bg-2);z-index:1}
 .asset-grp .agchev{width:11px;height:11px;stroke:var(--nz-text-dim);fill:none;stroke-width:2.2;transition:transform .15s;flex-shrink:0}
 .asset-grp.collapsed .agchev{transform:rotate(-90deg)}
@@ -912,7 +912,7 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
 .files-droparea{flex:1;display:flex;flex-direction:column;min-height:0;border:2px dashed transparent;transition:border-color .15s,background .15s}
 .files-droparea.files-dragover{border-color:var(--nz-accent);background:var(--nz-rust-subtle)}
 .files-list{flex:1;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--nz-border) transparent;min-height:0}
-.files-empty{padding:24px;text-align:center;color:var(--nz-text-faint);font-size:var(--nz-fs-sm2)}
+.files-empty{padding:24px;text-align:center;color:var(--nz-text-mute);font-size:var(--nz-fs-sm2)}
 .files-row{display:flex;align-items:center;gap:9px;padding:8px 14px;border-bottom:1px solid var(--nz-bg-2);cursor:pointer;border-left:3px solid transparent}
 .files-row:hover{background:var(--nz-bg-1)}
 .files-row.files-link{cursor:default;opacity:.65}
@@ -1006,7 +1006,7 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
 .btn-close:hover{color:var(--nz-text)}
 .session-card .btn-dismiss{position:absolute;top:2px;right:4px;min-width:24px;min-height:24px;display:flex;align-items:center;justify-content:center;background:none;border:none;color:var(--nz-text-mute);font-size:17px;cursor:pointer;padding:0 4px;line-height:1;opacity:0;transition:opacity .15s}
 .session-card:hover .btn-dismiss{opacity:1}
-.session-card .btn-dismiss:hover{color:var(--nz-red)}
+.session-card .btn-dismiss:hover{color:var(--nz-err)}
 
 .badge{display:inline-block;padding:2px 7px;border-radius:10px;font-size:var(--nz-fs-sm);font-weight:600}
 .badge.running{background:#238636;color:#fff}
@@ -1056,7 +1056,7 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
 .main-header .detail-runstats{display:flex;align-items:center;gap:6px;margin-left:auto;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .main-header .detail-runstats:empty{display:none}
 .main-header .detail-runstats .srp-stat{white-space:nowrap}
-.main-header .detail-runstats .srp-stat.bad{color:var(--nz-red)}
+.main-header .detail-runstats .srp-stat.bad{color:var(--nz-err)}
 .main-header .detail-runstats .srp-stat-sep{opacity:.4}
 
 /* Multi-Backend RFC §8.4 — backend chip (D1 header / D2 sidebar). Color
@@ -1110,7 +1110,7 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
 .tc-status-pending{background:var(--nz-bg-2);color:var(--nz-text-mute)}
 .tc-status-in_progress{background:rgba(56,139,253,.18);color:var(--nz-accent)}
 .tc-status-completed{background:rgba(46,160,67,.18);color:var(--nz-green)}
-.tc-status-failed{background:rgba(248,81,73,.20);color:var(--nz-red)}
+.tc-status-failed{background:rgba(248,81,73,.20);color:var(--nz-err)}
 .tc-body{margin:0;padding:10px;background:var(--nz-bg-0);border-top:1px solid var(--nz-border);font-family:ui-monospace,Menlo,Monaco,Consolas,monospace;font-size:var(--nz-fs-sm);line-height:1.5;color:var(--nz-text);white-space:pre-wrap;word-break:break-word;max-height:400px;overflow:auto}
 
 /* Leaked tool-call fold: the model wrote <invoke …> tool-call syntax into a
@@ -1258,7 +1258,7 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
    not session events; the icon carries the tone. */
 .gw-note{display:flex;justify-content:center;align-items:baseline;flex-wrap:wrap;gap:6px;padding:6px 16px;color:var(--nz-text-dim);font-size:var(--nz-fs-sm);text-align:center;border-radius:var(--nz-radius-md)}
 .gw-note-icon{font-size:var(--nz-fs-xs);color:var(--nz-text-mute)}
-.gw-bad .gw-note-icon{color:var(--nz-red)}
+.gw-bad .gw-note-icon{color:var(--nz-err)}
 .gw-warn .gw-note-icon,.gw-inbox .gw-note-icon{color:var(--nz-amber)}
 .gw-ok .gw-note-icon{color:var(--nz-green)}
 .gw-planner .gw-note-icon{color:var(--nz-accent)}
@@ -1512,7 +1512,7 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
 .fv-body .fv-binary .fv-mime{display:block;margin-top:8px;font-family:'SF Mono',ui-monospace,monospace;font-size:var(--nz-fs-xs);color:var(--nz-text-dim)}
 .fv-body .fv-truncated{padding:8px 12px;background:rgba(210,153,34,.1);border-left:3px solid var(--nz-amber);color:var(--nz-amber);font-size:var(--nz-fs-sm);margin-bottom:10px;border-radius:var(--nz-radius-xs)}
 .fv-body .fv-loading,.fv-body .fv-error{padding:24px;text-align:center;color:var(--nz-text-mute);font-size:var(--nz-fs-sm2)}
-.fv-body .fv-error{color:var(--nz-red)}
+.fv-body .fv-error{color:var(--nz-err)}
 /* Phone: full-width, and follow the visualViewport vars like .main / .sidebar
    do so the iOS soft keyboard shrinks the drawer instead of covering its
    bottom. */
@@ -1609,7 +1609,7 @@ button.wf-row-btn:focus-visible{outline:2px solid var(--nz-focus);outline-offset
 .sa-grid{display:grid;grid-template-columns:1fr 1fr;gap:var(--nz-space-4)}
 @media (max-width:640px){.sa-grid{grid-template-columns:1fr}}
 .sa-col h3{font-size:var(--nz-fs-sm2);color:var(--nz-text-strong);font-weight:600;margin-bottom:var(--nz-space-2)}
-.sa-file{font-weight:400;color:var(--nz-text-faint);font-size:var(--nz-fs-xs);margin-left:4px}
+.sa-file{font-weight:400;color:var(--nz-text-mute);font-size:var(--nz-fs-xs);margin-left:4px}
 .sa-row{display:flex;align-items:center;gap:var(--nz-space-2);padding:6px 0;border-bottom:1px solid var(--nz-border)}
 .sa-row.is-editing{display:block}
 .sa-main{flex:1;min-width:0}
@@ -1629,7 +1629,7 @@ button.wf-row-btn:focus-visible{outline:2px solid var(--nz-focus);outline-offset
 .sa-field span{width:72px;flex-shrink:0}
 .sa-field input,.sa-field select{flex:1;min-width:0;background:var(--nz-bg-0);color:var(--nz-text);border:1px solid var(--nz-border);border-radius:var(--nz-radius-sm);padding:4px 6px;font-family:inherit;font-size:var(--nz-fs-xs)}
 .sa-actions{display:flex;gap:var(--nz-space-2);justify-content:flex-end}
-.sa-hint{font-size:var(--nz-fs-xs);color:var(--nz-text-faint);margin-top:var(--nz-space-2)}
+.sa-hint{font-size:var(--nz-fs-xs);color:var(--nz-text-mute);margin-top:var(--nz-space-2)}
 
 /* Meeting recording (meetings.js, docs/rfc/meeting-notes.md §6–§7.1). One small
    chip for every recording, in the rail's foot on a desktop (the middle of the
@@ -1651,7 +1651,7 @@ button.wf-row-btn:focus-visible{outline:2px solid var(--nz-focus);outline-offset
 .rec-pill[data-state="idle"] .rec-mic{display:block}
 .rec-pill[data-state="idle"] .rec-pill-btn{opacity:.75}
 .rec-time{font-variant-numeric:tabular-nums;white-space:nowrap}
-.rec-pill[data-state="offer"] .rec-time{color:var(--nz-blue)}
+.rec-pill[data-state="offer"] .rec-time{color:var(--nz-accent)}
 .rec-pop{position:absolute;left:56px;bottom:0;width:260px;padding:10px 12px;background:var(--nz-bg-0);border:1px solid var(--nz-border);border-radius:var(--nz-radius-md);box-shadow:var(--nz-shadow-2);color:var(--nz-text);font-size:var(--nz-fs-sm,12px)}
 .rec-pop[hidden],.rec-pop-acts[hidden]{display:none}
 .rec-pop-head{display:flex;align-items:center;justify-content:space-between;color:var(--nz-text-mute)}
@@ -1660,7 +1660,7 @@ button.wf-row-btn:focus-visible{outline:2px solid var(--nz-focus);outline-offset
 .rec-pop-acts{display:flex;flex-wrap:wrap;gap:6px}
 .rec-pop-acts button{padding:3px 10px;border:1px solid var(--nz-border);border-radius:var(--nz-radius-pill);background:none;color:inherit;font:inherit;cursor:pointer}
 .rec-pop-acts button:hover{background:var(--nz-bg-2)}
-.rec-pop-acts .rec-pop-stop{border-color:color-mix(in srgb,var(--nz-red) 50%,var(--nz-border));color:var(--nz-red)}
+.rec-pop-acts .rec-pop-stop{border-color:color-mix(in srgb,var(--nz-red) 50%,var(--nz-border));color:var(--nz-err)}
 .rec-pop-acts .rec-pop-go{font-weight:600}
 .rec-pop-hint{margin:8px 0 0;color:var(--nz-text-dim);line-height:1.45}
 .mtg-manual{display:inline-block;padding:0 6px;border:1px solid var(--nz-border);border-radius:var(--nz-radius-pill);font-size:var(--nz-fs-xs);line-height:16px}
@@ -1682,8 +1682,8 @@ button.wf-row-btn:focus-visible{outline:2px solid var(--nz-focus);outline-offset
 .mtg-row-title{font-weight:600}
 .mtg-row-meta{grid-column:1;opacity:.7;font-size:var(--nz-fs-sm,12px)}
 .mtg-state{grid-row:1 / span 2;grid-column:2;align-self:center;font-size:var(--nz-fs-sm,12px)}
-.mtg-failed,.mtg-err{color:var(--nz-red)}
-.mtg-recording{color:var(--nz-red);font-weight:600}
+.mtg-failed,.mtg-err{color:var(--nz-err)}
+.mtg-recording{color:var(--nz-err);font-weight:600}
 .mtg-meta{opacity:.7;font-size:var(--nz-fs-sm,12px);margin-bottom:8px}
 .mtg-err{margin:6px 0}
 .mtg-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0 12px}
@@ -1691,12 +1691,12 @@ button.wf-row-btn:focus-visible{outline:2px solid var(--nz-focus);outline-offset
 .mtg-keep{opacity:.75;font-size:var(--nz-fs-sm,12px)}
 .mtg-sub{margin:20px 0 8px;font-size:var(--nz-fs-base)}
 .mtg-line{display:grid;grid-template-columns:auto auto 1fr;gap:8px;padding:3px 0;line-height:1.5}
-.mtg-ts{border:none;background:none;color:var(--nz-blue);font-variant-numeric:tabular-nums;cursor:pointer;padding:0}
+.mtg-ts{border:none;background:none;color:var(--nz-accent);font-variant-numeric:tabular-nums;cursor:pointer;padding:0}
 .mtg-ts:disabled{color:inherit;opacity:.5;cursor:default}
 .mtg-spk{font-weight:600;white-space:nowrap}
-.mtg-spk-me{color:var(--nz-blue)}
+.mtg-spk-me{color:var(--nz-accent)}
 .mtg-hint{opacity:.8;font-size:var(--nz-fs-sm,12px);line-height:1.5}
 .mtg-auth-authorized{color:var(--nz-green)}
-.mtg-auth-denied{color:var(--nz-red)}
+.mtg-auth-denied{color:var(--nz-err)}
 .mtg-libro{display:block;width:100%;padding:10px 12px;margin-bottom:6px;border:1px solid var(--nz-bg-2);border-radius:var(--nz-radius-md);background:none;color:inherit;text-align:left;font-weight:600;cursor:pointer}
-.rec-mine-paused{background:#fff;color:var(--nz-red)!important}
+.rec-mine-paused{color:var(--nz-err)!important}

@@ -3,7 +3,7 @@
 :root{
   --nz-bg-0:#0d1117;--nz-bg-1:#161b22;--nz-bg-2:#21262d;--nz-border:#30363d;
   --nz-text:#c9d1d9;--nz-text-strong:#f0f6fc;--nz-text-mute:#8b949e;
-  --nz-text-dim:#6e7681;--nz-text-faint:#484f58;
+  --nz-text-dim:#7d8590;--nz-text-faint:#484f58;
   /* Placeholder/empty-hint text. Must clear WCAG AA 4.5:1 on --nz-bg-1.
      text-faint (#484f58, 2.28:1 on bg-0) is too low for input placeholders,
      so placeholders use a dedicated token instead of the decorative faint. */
@@ -215,9 +215,11 @@
   --nz-backend-chip-fg:#fff;
   --nz-backend-chip-shadow:0 1px 1px rgba(0,0,0,.35);
   --nz-backend-chip-border:rgba(0,0,0,.18);
-  /* Semantic status aliases (workflow panel, exit chips) — inherit the light remap
-     of green / amber / red, so no per-theme redefinition needed. */
-  --nz-ok:var(--nz-green);--nz-warn:var(--nz-amber);--nz-err:var(--nz-red);
+  /* Semantic status text. ok / warn inherit the light remap of green / amber.
+     err is the red for text: --nz-red carries white text on buttons and badges,
+     so on the dark surfaces it is under 4.5:1. The light blocks point err back
+     at --nz-red, which is readable there. */
+  --nz-ok:var(--nz-green);--nz-warn:var(--nz-amber);--nz-err:#f85149;
   /* history-popover project label gold. Was a bare #d4a017 in
      the .hp-project rule with no light override; on a white surface the dark
      gold dropped below AA. Tokenised here (dark default preserves the original)
@@ -249,7 +251,7 @@
      is only ~2.0:1 here, so placeholders use this dedicated token. */
   --nz-text-placeholder:#6e7781;
   --nz-accent:#0969da;--nz-blue:#0969da;--nz-green:#1a7f37;
-  --nz-red:#cf222e;--nz-amber:#9a6700;
+  --nz-red:#cf222e;--nz-err:var(--nz-red);--nz-amber:#9a6700;
   --nz-purple:#8250df;
   --nz-focus:#0969da;
   --nz-status-running:var(--nz-blue);
@@ -297,7 +299,7 @@
     --nz-text-dim:#6e7781;--nz-text-faint:#afb8c1;
     --nz-text-placeholder:#6e7781;
     --nz-accent:#0969da;--nz-blue:#0969da;--nz-green:#1a7f37;
-    --nz-red:#cf222e;--nz-amber:#9a6700;
+    --nz-red:#cf222e;--nz-err:var(--nz-red);--nz-amber:#9a6700;
     --nz-focus:#0969da;
     --nz-status-running:var(--nz-blue);
     --nz-status-ready:var(--nz-text-mute);

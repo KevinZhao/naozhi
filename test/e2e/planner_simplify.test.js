@@ -101,10 +101,10 @@ async function shot(page, name) {
   }
 }
 
-// red is the colour the --nz-red token computes to, for "not red".
+// red is the colour the --nz-err token (red text) computes to, for "not red".
 const red = (page) => page.evaluate(() => {
   const el = document.createElement('span');
-  el.style.color = 'var(--nz-red)';
+  el.style.color = 'var(--nz-err)';
   document.body.appendChild(el);
   const c = getComputedStyle(el).color;
   el.remove();

@@ -122,7 +122,7 @@ body.mobile-chat-view:not([class*="nz-view-"]):has(#main > .main-header)
 | 会话预览 | 14 |
 | 时间、标签 | 不小于 12（`--nz-fs-2xs`、`--nz-fs-xs` 在手机上都是 12） |
 
-提问卡片的说明与标题、会话卡片的分组名由 `--nz-text-faint` 改为 `--nz-text-mute`（卡片上的对比度深色 5.6、浅色 4.9，标准为 4.5）。输入框不得小于 16，否则 iOS 聚焦时放大页面。测试在 `mobile_layout.test.js`。
+提问卡片的说明与标题（桌面同样）、会话卡片的分组名由 `--nz-text-faint` 改为 `--nz-text-mute`（卡片上的对比度深色 5.6、浅色 4.9，标准为 4.5）。输入框不得小于 16，否则 iOS 聚焦时放大页面。测试在 `mobile_layout.test.js`。
 
 ### 阅读排版
 同样只在手机上，规则紧跟在字号之后：
