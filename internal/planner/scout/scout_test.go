@@ -263,8 +263,8 @@ func TestSessionOpts(t *testing.T) {
 	if opts.PermissionMode != "dontAsk" || !opts.StrictMCPConfig || opts.MCPConfig != "/s/scout-mcp.json" || opts.Model != Model || opts.PromptCacheTTL != "" {
 		t.Errorf("opts = %+v", opts)
 	}
-	if !slices.Equal(opts.Tools, opts.PermissionsAllow) {
-		t.Errorf("tools %q, allow %q: want the same read list", opts.Tools, opts.PermissionsAllow)
+	if !slices.Equal(opts.Tools, append(slices.Clone(opts.PermissionsAllow), "ToolSearch")) {
+		t.Errorf("tools %q, allow %q: want the same read list, and ToolSearch to load it", opts.Tools, opts.PermissionsAllow)
 	}
 	for _, want := range []string{"mcp__aws-outlook-mcp__email_inbox", "mcp__aws-outlook-mcp__calendar_view", "mcp__slack-mcp__get_unread_counts",
 		"mcp__slack-mcp__get_thread", "mcp__enterprise-asana-mcp__asana___GetUserTasks", "mcp__enterprise-asana-mcp__asana___SearchTasksInWorkspace",
@@ -278,7 +278,7 @@ func TestSessionOpts(t *testing.T) {
 	if slices.Contains(opts.Tools, "mcp__slack-mcp__get_unreads") {
 		t.Errorf("tools hold get_unreads")
 	}
-	for _, tool := range opts.Tools {
+	for _, tool := range opts.PermissionsAllow {
 		if !strings.HasPrefix(tool, "mcp__") || slices.Contains(opts.PermissionsDeny, tool) {
 			t.Errorf("tool %s: not an MCP tool, or denied", tool)
 		}
@@ -291,10 +291,32 @@ func TestSessionOpts(t *testing.T) {
 	}
 	// A server not configured gets neither.
 	only := sessionOpts("/w", "/m", []string{ServerSlack})
-	for _, r := range append(slices.Clone(only.Tools), only.PermissionsDeny...) {
+	for _, r := range append(slices.Clone(only.PermissionsAllow), only.PermissionsDeny...) {
 		if !strings.HasPrefix(r, "mcp__slack-mcp__") {
 			t.Errorf("slack-only session has %s", r)
 		}
+	}
+}
+
+// The CLI defers the MCP tools' definitions, so both prompts have the session
+// load the tools it is allowed, exactly those and only of the servers it has;
+// the search is not reported as a tool outside the list.
+func TestPromptsLoadTheReadTools(t *testing.T) {
+	now := time.Date(2026, 11, 2, 10, 0, 0, 0, time.Local)
+	for _, servers := range [][]string{Servers, {ServerSlack}} {
+		want := "select:" + strings.Join(sessionOpts("/w", "/m", servers).PermissionsAllow, ",") + "。"
+		for name, p := range map[string]string{
+			"scout":   prompt(now, servers, Cursors{}, true),
+			"meeting": meetingPrompt(now, servers, Event{Title: "t"}),
+		} {
+			if strings.Count(p, "ToolSearch，query 写 "+want) != 1 || strings.Contains(p, "%!") {
+				t.Errorf("%s prompt for %q lacks %q:\n%s", name, servers, want, p)
+			}
+		}
+	}
+	tools := []string{"ToolSearch", "mcp__slack-mcp__get_messages", "mcp__slack-mcp__list_lists"}
+	if got := unlisted(tools, []string{ServerSlack}); !slices.Equal(got, []string{"mcp__slack-mcp__list_lists"}) {
+		t.Errorf("unlisted = %q", got)
 	}
 }
 

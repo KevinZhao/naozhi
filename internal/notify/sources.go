@@ -193,13 +193,13 @@ func (n *Notifier) Check() {
 // settle closes the open auto-close items whose condition cleared and those
 // settledLocked finds no longer need saying, opens the conditions not open
 // yet, nor closed by the user since they began, retitles the open ones whose
-// title changed (more loops stale), and pushes the held items that may go
-// out now.
+// title changed (more loops stale), and last pushes the held items that may
+// go out now: only those still open, as they now read.
 func (n *Notifier) settle(snap health.Snapshot, conds []condition, active map[string]bool, judged []string) effects {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	now := n.cfg.Clock.Now()
-	fx := n.releaseLocked(now)
+	var fx effects
 	closed := n.settledLocked(snap, now)
 	for i := range n.items {
 		it := &n.items[i]
@@ -222,13 +222,16 @@ func (n *Notifier) settle(snap health.Snapshot, conds []condition, active map[st
 			fx.merge(n.changedLocked())
 		}
 	}
+	fx.merge(n.releaseLocked(now))
 	return fx
 }
 
 // midwayItem is the notice of the Midway session expiring at exp: what
-// fails without it, and the one command that renews it.
+// fails without it, and the one command that renews it. The session mostly
+// expires at night: Uncapped, so the push the quiet hours hold goes out in the
+// morning, before the work that needs it fails.
 func midwayItem(exp, now time.Time) Item {
-	it := Item{Kind: KindNotice, Level: LevelTimely, Source: midwaySource,
+	it := Item{Kind: KindNotice, Level: LevelTimely, Source: midwaySource, Uncapped: true,
 		Title: "Midway 凭证 " + exp.In(now.Location()).Format("15:04") + " 到期",
 		Why:   "到期后要访问内部服务的会话会失败；运行 mwinit 续期，因凭证失败的会话会在续期后自动续上"}
 	if !exp.After(now) {

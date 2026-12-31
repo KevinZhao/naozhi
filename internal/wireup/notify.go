@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/naozhi/naozhi/internal/cron"
+	"github.com/naozhi/naozhi/internal/planner/scout"
 	"github.com/naozhi/naozhi/internal/session"
 	"github.com/naozhi/naozhi/internal/sessionkey"
 	"github.com/naozhi/naozhi/internal/textutil"
@@ -14,13 +15,25 @@ import (
 // unitNameRunes caps a unit's name in an inbox item or a push.
 const unitNameRunes = 40
 
-// UnitNames is notify.Config.Name: a cron job's title, a session's label,
+// UnitNames is notify.Config.Name: a fixed name for the gateway's own units
+// (the Planner's two sessions, the scout), a cron job's title, a session's label,
 // summary or latest prompt's first sentence (the dashboard's title of a
 // session never named), or a remote node's session's ("node/key") from
 // remote, the nodes' cached session rows (nil when there are none); "" when
 // none knows the unit.
 func UnitNames(router *session.Router, sched *cron.Scheduler, remote func() (map[string][]map[string]any, map[string]string)) func(unit string) string {
 	return func(unit string) string {
+		// As the health table names them (static/system_view.js
+		// healthUnitName): a Planner session's latest prompt is the gateway's
+		// snapshot envelope, and the scout is no session.
+		switch unit {
+		case sessionkey.PlannerMainKey:
+			return "Planner"
+		case sessionkey.PlannerBgKey:
+			return "Planner 后台"
+		case scout.UnitID:
+			return "巡检"
+		}
 		var name string
 		if sessionkey.IsCronKey(unit) && sched != nil {
 			if j, ok := sched.GetJob(sessionkey.CronJobIDFromKey(unit)); ok {

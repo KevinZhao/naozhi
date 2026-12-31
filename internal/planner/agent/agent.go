@@ -106,14 +106,21 @@ const (
 	sizeShiftIdle   = 5 * time.Minute
 	sizeShiftGap    = 2 * time.Hour
 	// The back's holds nothing that is not in a file (ledger, digests, logs,
-	// sidecars), so it starts over, with no summary, once it grew backGrowTokens
-	// or is a day old and nothing runs or waits (§15.24, D148). The growth is
-	// counted from the conversation's first call, whose size is the prompt's and
-	// the tools' and says nothing of how much was talked since.
+	// sidecars), so it starts over, with no summary, once it grew backGrowTokens,
+	// is a day old, or its prompt cache expired with more than backColdGrow on
+	// it, and nothing runs or waits (§15.24, D148). The growth is counted from
+	// the conversation's first call, whose size is the prompt's and the tools'
+	// and says nothing of how much was talked since.
 	backGrowTokens = 60_000
 	backSizeIdle   = time.Minute
 	backSizeGap    = 15 * time.Minute
 	backMaxAge     = 24 * time.Hour
+	// backCacheIdle is PromptCacheTTL as a duration: a conversation quiet for
+	// as long is written to the cache whole by its next call, at the dearest
+	// rate, where a new one writes only what every conversation begins with.
+	// Under backColdGrow a new one saves too little to be worth it.
+	backCacheIdle = time.Hour
+	backColdGrow  = 15_000
 	// reviveBackoff doubles from its base after each failed revival, up to
 	// its cap.
 	reviveBackoffBase = time.Minute
@@ -1017,9 +1024,9 @@ func (a *Agent) idle(st SessionState) bool {
 }
 
 // backStale reports whether the back's conversation is due to start over: its
-// prompt version is not the current one, it is a day old, or its context grew
-// backGrowTokens. One that has said nothing yet (no session ID) has nothing
-// to start over from.
+// prompt version is not the current one, it is a day old, its context grew
+// backGrowTokens, or its cache expired (backCacheIdle). One that has said
+// nothing yet (no session ID) has nothing to start over from.
 func (a *Agent) backStale(now time.Time, sessionID string, prompt int) bool {
 	if sessionID == "" {
 		return false
@@ -1035,27 +1042,42 @@ func (a *Agent) backStale(now time.Time, sessionID string, prompt int) bool {
 		slog.Info("planner: back conversation a day old; starting a new one")
 		return true
 	}
+	if r, ok := a.quietContext(now, sessionID); ok && now.Sub(r.mod) >= backCacheIdle && r.tokens-r.base > backColdGrow {
+		slog.Info("planner: back conversation's cache expired; starting a new one", "tokens", r.tokens, "from", r.base)
+		return true
+	}
 	return a.oversized(now, sessionID)
 }
 
 // oversized reports whether the conversation sessionID is due a change of
 // shift by size: its last call's context past the policy's sizeTokens (counted
-// from its first call's with fromStart), its transcript untouched for sizeIdle
-// and its shift sizeGap old.
+// from its first call's with fromStart).
 func (a *Agent) oversized(now time.Time, sessionID string) bool {
-	if sessionID == "" || a.cfg.ClaudeDir == "" {
+	r, ok := a.quietContext(now, sessionID)
+	if !ok || r.tokens-r.base <= a.pol.sizeTokens {
 		return false
+	}
+	slog.Info("planner: context past the size limit; changing shift", "key", a.key, "tokens", r.tokens, "from", r.base)
+	return true
+}
+
+// quietContext is the context size of the conversation sessionID; false when
+// it cannot be read, its transcript was written within sizeIdle or its shift
+// began within sizeGap.
+func (a *Agent) quietContext(now time.Time, sessionID string) (ctxReading, bool) {
+	if sessionID == "" || a.cfg.ClaudeDir == "" {
+		return ctxReading{}, false
 	}
 	a.mu.Lock()
 	since := a.state.ShiftAt
 	a.mu.Unlock()
 	if !since.IsZero() && now.Sub(since) < a.pol.sizeGap {
-		return false
+		return ctxReading{}, false
 	}
 	path := claudefs.LocateSessionJSONL(a.cfg.ClaudeDir, a.workDir(), sessionID)
 	fi, err := os.Stat(path)
 	if err != nil || now.Sub(fi.ModTime()) < a.pol.sizeIdle {
-		return false
+		return ctxReading{}, false
 	}
 	a.mu.Lock()
 	seen := a.ctxSeen
@@ -1064,7 +1086,7 @@ func (a *Agent) oversized(now time.Time, sessionID string) bool {
 		tokens, found, err := claudefs.LastContextTokens(path)
 		if err != nil {
 			slog.Warn("planner: read context size", "path", path, "err", err)
-			return false
+			return ctxReading{}, false
 		}
 		seen = ctxReading{path: path, size: fi.Size(), mod: fi.ModTime(), tokens: tokens, present: found}
 		if found && a.pol.fromStart {
@@ -1072,18 +1094,14 @@ func (a *Agent) oversized(now time.Time, sessionID string) bool {
 			// conversation is kept, and replaced when it is a day old.
 			if seen.base, seen.present, err = claudefs.FirstContextTokens(path); err != nil {
 				slog.Warn("planner: read the conversation's first context size", "path", path, "err", err)
-				return false
+				return ctxReading{}, false
 			}
 		}
 		a.mu.Lock()
 		a.ctxSeen = seen
 		a.mu.Unlock()
 	}
-	if seen.present && seen.tokens-seen.base > a.pol.sizeTokens {
-		slog.Info("planner: context past the size limit; changing shift", "key", a.key, "tokens", seen.tokens, "from", seen.base)
-		return true
-	}
-	return false
+	return seen, seen.present
 }
 
 // sizeShiftName names a change by size: the shift day and the first

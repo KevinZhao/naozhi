@@ -529,9 +529,10 @@ func summary(r Run) string {
 	return fmt.Sprintf("巡检：%d 条发现，%d 条新", len(r.Findings), r.New)
 }
 
-// unlisted is the tools called that are not in the read list.
+// unlisted is the tools called that are neither in the read list nor the
+// search that loads it.
 func unlisted(tools, servers []string) []string {
-	read := toolNames(readTools, servers)
+	read := append(toolNames(readTools, servers), toolSearch)
 	var out []string
 	for _, t := range tools {
 		if t = strings.TrimSuffix(t, MarkAsSuffix); !slices.Contains(read, t) && !slices.Contains(out, t) {

@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -42,6 +43,49 @@ func TestMidwayNotice(t *testing.T) {
 	}
 	if _, closed := n.List(10); len(closed) != 1 || closed[0].ClosedBy != ClosedByAuto {
 		t.Errorf("closed = %+v, want the notice closed by itself", closed)
+	}
+}
+
+// A Midway session that expires in the night is pushed once, in the morning,
+// as it then stands; one renewed by then, even as late as the check that
+// would push it, is not.
+func TestMidwayHeldOverNight(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		renew time.Time // zero for never
+		want  []string
+	}{
+		{"not renewed", time.Time{}, []string{"Midway 凭证已过期"}},
+		{"renewed before the morning", local(7, 30), nil},
+		{"renewed at the morning's check", local(8, 0), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, clock, b := newTest(t, local(4, 0), datadir.Layout{})
+			n.cfg.Midway = func() time.Time {
+				if now := clock.Now(); !tc.renew.IsZero() && !now.Before(tc.renew) {
+					return now.Add(20 * time.Hour)
+				}
+				return local(4, 20)
+			}
+			n.Check()
+			if open, _ := n.List(0); len(open) != 1 || len(b.titles()) != 0 {
+				t.Fatalf("at 04:00: open %+v, pushed %q; want it open and held", open, b.titles())
+			}
+			// Asleep until 07:30: the first check that may push is also the
+			// first to see it expired.
+			if !tc.renew.IsZero() {
+				clock.advance(3*time.Hour + 30*time.Minute)
+				n.Check()
+				clock.advance(30 * time.Minute)
+			} else {
+				clock.advance(4 * time.Hour)
+			}
+			n.Check()
+			n.Check()
+			if got := b.titles(); !slices.Equal(got, tc.want) {
+				t.Errorf("at 08:00 pushed %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
