@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,20 +61,25 @@ func TestDescribeDecodeErrorDropsFileText(t *testing.T) {
 }
 
 // A syntax error names its line, and nothing else of the file: after ${VAR}
-// expansion any of it may be a secret.
+// expansion any of it may be a secret. The line is the bad one, not the start
+// of the enclosing block that yaml.v3 names for a wrong indentation.
 func TestLoadSyntaxErrorNamesLine(t *testing.T) {
 	t.Setenv("NAOZHI_TEST_SYNTAX_SECRET", "sk-SECRET-VALUE-1234")
-	for _, tc := range []struct{ name, body, want string }{
-		{"bad indentation", "server:\n  addr: \"127.0.0.1:1\"\n  dashboard_token: ${NAOZHI_TEST_SYNTAX_SECRET}\n    trusted_proxy: true\n", "yaml syntax error near line "},
-		{"tab", "server:\n\taddr: ${NAOZHI_TEST_SYNTAX_SECRET}\n", "yaml syntax error near line "},
-		{"no line, echoes the anchor", "server:\n  addr: *sk-ANCHOR\n", "yaml syntax error"},
+	const head = "# comment\nserver:\n  addr: \"127.0.0.1:1\"\nlog:\n  level: info\n"
+	for _, tc := range []struct {
+		name, body string
+		line       int
+	}{
+		{"nested key too deep", "server:\n  addr: \"127.0.0.1:1\"\n  dashboard_token: ${NAOZHI_TEST_SYNTAX_SECRET}\n    trusted_proxy: true\n", 4},
+		{"top-level key indented", head + " cron:\n  notify: ${NAOZHI_TEST_SYNTAX_SECRET}\nsession:\n  ttl: 1h\n", 6},
+		{"tab", head + "session:\n\tttl: ${NAOZHI_TEST_SYNTAX_SECRET}\n", 7},
+		{"unclosed bracket", head + "session: [${NAOZHI_TEST_SYNTAX_SECRET}\ncron:\n  a: b\n", 6},
+		{"undefined anchor, echoed by yaml.v3", head + "session: *sk-ANCHOR\ncron:\n  a: b\n", 6},
+		{"last line, no newline", head + "session: \"${NAOZHI_TEST_SYNTAX_SECRET}", 6},
 	} {
 		_, err := Load(writeCfg(t, tc.body))
-		if err == nil {
-			t.Fatalf("%s: Load succeeded, want a syntax error", tc.name)
-		}
-		if !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "sk-") {
-			t.Errorf("%s: err = %q, want %q and no file text", tc.name, err, tc.want)
+		if want := fmt.Sprintf("parse config: yaml syntax error near line %d", tc.line); err == nil || err.Error() != want {
+			t.Errorf("%s: err = %v, want %q", tc.name, err, want)
 		}
 	}
 }

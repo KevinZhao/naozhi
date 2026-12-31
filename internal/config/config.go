@@ -1,12 +1,13 @@
 package config
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
-	"regexp"
+	"sort"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -158,13 +159,10 @@ func Load(path string) (*Config, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(expanded, &doc); err != nil {
 		// yaml.v3 can echo file text, which after ${VAR} expansion may contain
-		// secrets, so only the line number is returned. "near": for an unclosed
-		// quote or bracket yaml.v3 names a line some way off.
+		// secrets, so only a line number is returned. "near": an unclosed quote
+		// is noticed only where the next one ends it.
 		slog.Debug("config yaml parse failed", "err", err)
-		if m := yamlErrorLineRe.FindStringSubmatch(err.Error()); m != nil {
-			return nil, fmt.Errorf("parse config: yaml syntax error near line %s", m[1])
-		}
-		return nil, fmt.Errorf("parse config: yaml syntax error")
+		return nil, fmt.Errorf("parse config: yaml syntax error near line %d", yamlErrorLine(expanded, err))
 	}
 	var cfg Config
 	if err := doc.Decode(&cfg); err != nil {
@@ -194,7 +192,18 @@ func Load(path string) (*Config, error) {
 	return &cfg, nil
 }
 
-var yamlErrorLineRe = regexp.MustCompile(`^yaml: line (\d+):`)
+// yamlErrorLine is the line at which parsing data stops with parseErr: the end
+// of the shortest prefix that fails the same way. The line inside parseErr will
+// not do: for a bad indentation it is where the enclosing block starts, which
+// for a top-level section is the first key of the file.
+func yamlErrorLine(data []byte, parseErr error) int {
+	lines := bytes.SplitAfter(data, []byte("\n"))
+	return 1 + sort.Search(len(lines)-1, func(i int) bool {
+		var doc yaml.Node
+		err := yaml.Unmarshal(bytes.Join(lines[:i+1], nil), &doc)
+		return err != nil && err.Error() == parseErr.Error()
+	})
+}
 
 func applyDefaults(cfg *Config) {
 	if cfg.SchemaVersion == 0 {

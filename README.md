@@ -385,6 +385,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/naozhi ./cmd/naozhi/
 scp bin/naozhi server:/usr/local/bin/
 
 # 以下在服务器上执行。配置放在 ~/.naozhi/config.yaml（权限 600），凭据放在 ~/.naozhi/env
+mkdir -p ~/.naozhi
 cat > ~/.naozhi/env << 'EOF'
 FEISHU_APP_ID=your_app_id
 FEISHU_APP_SECRET=your_app_secret
