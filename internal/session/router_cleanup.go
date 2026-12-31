@@ -246,34 +246,30 @@ func (r *Router) Archive(key string) (ArchivedSession, bool) {
 // ends what the CLI runs in the background (a Bash run_in_background, whose
 // completion would otherwise start a turn). False when key has no live
 // process. Its death reason says it was stopped, not that it failed, also
-// for a turn the close cuts short (mapSendError keeps it). The close runs
-// outside the lock and the count is recounted, as in evictOldest; the
-// bounded socket wait keeps a resume right after off the shim's "refusing
-// to clobber" guard, as in ReleaseIdleProcess.
+// for a turn the close cuts short (mapSendError keeps it). A message sent
+// during the close waits it out and resumes the session (closeForRespawn),
+// and the stop itself waits out a spawn of the key in flight.
 func (r *Router) StopSession(key string) bool {
-	stopped := false
-	r.ss.Update(func(tx sessTx) {
+	var guard chan struct{}
+	var proc processIface
+	err := r.updatePastSpawn(context.Background(), func(tx sessTx) (wait chan struct{}) {
 		s := tx.Get(key)
 		if s == nil || !s.isAlive() {
-			return
+			return nil
 		}
-		storeAtomicString(&s.deathReason, DeathReasonStopped)
-		r.closing.begin(key)
-		tx.Unlocked(s.loadProcess().Close)
-		tx.Broadcast()
-		r.countActive(tx)
-		tx.MarkChanged()
-		stopped = true
+		if guard, wait = beginCloseForRespawn(tx, key, s, DeathReasonStopped); wait == nil {
+			proc = s.loadProcess()
+			tx.MarkChanged()
+		}
+		return wait
 	})
-	if stopped {
-		if !waitSocketGoneForKey(key) {
-			slog.Warn("session stop: shim socket still bound after close; the next spawn may be refused", "key", key)
-		}
-		r.closing.end(key)
-		logSessionLifecycle("stopped", key)
-		r.notifyChange()
+	if err != nil || proc == nil {
+		return false
 	}
-	return stopped
+	r.closeForRespawn(key, proc, guard)
+	logSessionLifecycle("stopped", key)
+	r.notifyChange()
+	return true
 }
 
 // dropEventLogForKey removes a session's persisted event log files (.log +

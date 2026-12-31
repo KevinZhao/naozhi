@@ -559,15 +559,21 @@ func (r *Router) reserveSpawn(tx sessTx, res *spawnReservation, key, resumeID st
 		if tx.Active()+pending64 >= maxProcs64 {
 			r.countActive(tx)
 		}
-		if tx.Active()+pending64 >= maxProcs64 {
+		for tx.Active()+pending64 >= maxProcs64 {
+			active := tx.Active()
+			oneOver := active+pending64 == maxProcs64
 			if !r.evictOldest(tx) {
 				return fmt.Errorf("%w (%d), all busy", ErrMaxProcs, r.maxProcs)
 			}
-			// evictOldest releases the lock around the victim's Close(), so
+			// evictOldest releases the lock around the victim's close, so
 			// pendingSpawns may have changed; re-read it or a stale value
 			// over-spawns past maxProcs / falsely refuses (#2082).
 			pending64 = int64(tx.Ext().spawns.PendingSpawns())
-			if tx.Active()+pending64 >= maxProcs64 {
+			// One eviction was enough and freed its slot, yet there is none:
+			// another spawn took it (one parked on the victim's key wakes
+			// first), so evict again. Otherwise one eviction is all a spawn gets.
+			taken := oneOver && tx.Active() < active
+			if tx.Active()+pending64 >= maxProcs64 && !taken {
 				return fmt.Errorf("%w (%d), all busy", ErrMaxProcs, r.maxProcs)
 			}
 		}
