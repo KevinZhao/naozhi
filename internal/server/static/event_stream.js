@@ -78,11 +78,11 @@ export async function fetchEvents(full) {
   }
 }
 
-const AUTO_PAGEBACK_MAX = 3;
+const AUTO_PAGEBACK_MAX = 1;
 
 // maybeAutoPageBack fires one bounded loadEarlierEvents when the events pane
-// rendered blank (every event was internal-filtered). Stops once a real bubble
-// appears, the cap is reached, or pagination reports it's exhausted. Safe to
+// rendered blank (every event was internal-filtered): the walk a click on the
+// button makes, which stops at the first page with a real bubble. Safe to
 // call when no placeholder is showing — it no-ops unless the scroller has zero
 // `.event` children.
 export function maybeAutoPageBack() {
@@ -94,17 +94,12 @@ export function maybeAutoPageBack() {
   if (transcript.earlierLoading) return;
   if (!transcript.oldestFetchedEventTime) return; // no cursor → cannot page back
   transcript.autoPageBackCount++;
-  // loadEarlierEvents prepends older events and, when they include a visible
-  // bubble, the placeholder is removed by prependEvents. If the new page is
-  // still all-internal, chain another attempt (still bounded by the counter).
-  Promise.resolve(loadEarlierEvents(1)).then(() => {
-    const ev = document.getElementById('events-scroll');
-    if (ev && !ev.querySelector('.event')) maybeAutoPageBack();
-    else transcript.autoPageBackCount = 0;
+  Promise.resolve(loadEarlierEvents()).then(() => {
+    if (document.getElementById('events-scroll')?.querySelector('.event')) transcript.autoPageBackCount = 0;
   });
 }
 
-// EARLIER_SKIP_MAX_PAGES bounds the pages one click walks while each is all
+// EARLIER_SKIP_MAX_PAGES bounds the pages one walk takes while each is all
 // internal (an agent team leaves thousands of task_progress in a row); the
 // cursor keeps advancing, so an exhausted budget still helps the next click.
 const EARLIER_SKIP_MAX_PAGES = 10;

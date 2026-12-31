@@ -30,6 +30,14 @@ func storeAtomicString(v *atomic.Pointer[string], s string) {
 	textutil.StoreAtomicString(v, s)
 }
 
+// fillAtomicString sets v to s only while v is empty; a value a concurrent
+// Send stores meanwhile stays.
+func fillAtomicString(v *atomic.Pointer[string], s string) {
+	if old := v.Load(); s != "" && (old == nil || *old == "") {
+		v.CompareAndSwap(old, &s)
+	}
+}
+
 // loadTotalCost reads the float64 cumulative cost from an atomic.Uint64
 // field (IEEE-754 bits). An unwritten field loads as 0 → float64 zero.
 // Package-local until a second call site appears.

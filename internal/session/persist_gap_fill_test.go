@@ -379,6 +379,44 @@ func gapLoaderRouter(t *testing.T, key string, records []string, times []int64, 
 	return r, s
 }
 
+// A tail of subagent events alone holds no user message and no reply; the
+// title and preview still come back after a restart, from further up the log.
+func TestInjectEventLogHistory_SummariesFromBeyondTheTail(t *testing.T) {
+	t.Parallel()
+	const key = "dashboard:direct:longtail:general"
+	records := []string{
+		`{"uuid":"u","time":1000,"type":"user","summary":"问题","detail":"问题"}`,
+		`{"uuid":"t","time":2000,"type":"text","summary":"回复","detail":"回复"}`,
+	}
+	times := []int64{1000, 2000}
+	for i := range int64(600) {
+		at := 3000 + i
+		records = append(records, fmt.Sprintf(`{"uuid":"p%d","time":%d,"type":"task_progress","summary":"p"}`, i, at))
+		times = append(times, at)
+	}
+	fb := &blockingFallback{release: make(chan struct{})}
+	close(fb.release)
+
+	r, s := gapLoaderRouter(t, key, records, times, fb)
+	if found, injected := r.hist.injectEventLogHistory(context.Background(), s, restoreViaStartup); !found || !injected {
+		t.Fatalf("found %v injected %v, want both", found, injected)
+	}
+	if p, a := loadAtomicString(&s.lastPrompt), loadAtomicString(&s.lastResponse); p != "问题" || a != "回复" {
+		t.Errorf("lastPrompt %q lastResponse %q, want 问题 / 回复", p, a)
+	}
+	if n := len(s.persistedHistory); n != maxPersistedHistory {
+		t.Errorf("persistedHistory holds %d entries, want %d", n, maxPersistedHistory)
+	}
+
+	// What a Send already stored is newer than anything in the log.
+	r, s = gapLoaderRouter(t, key, records, times, fb)
+	storeAtomicString(&s.lastPrompt, "刚发的")
+	r.hist.injectEventLogHistory(context.Background(), s, restoreViaStartup)
+	if p, a := loadAtomicString(&s.lastPrompt), loadAtomicString(&s.lastResponse); p != "刚发的" || a != "回复" {
+		t.Errorf("after a send: lastPrompt %q lastResponse %q, want 刚发的 / 回复", p, a)
+	}
+}
+
 // TestPersistGapFill_InjectDoesNotWait: tier 1 injects the event-log tail
 // before it reads the fallback, so a slow transcript cannot hand the startup
 // race to another loader. With the fallback blocked the session must already

@@ -260,23 +260,30 @@ func (h *HistoryIO) injectRestoredHistory(ctx context.Context, s *ManagedSession
 
 // injectEventLogHistory injects the event-log tail into an empty s, then reads
 // the persist_gap fill for it. found reports the log had rows; the inject may
-// still lose to another reader of the same log.
+// still lose to another reader of the same log. The sidebar's title and preview
+// come from the whole log: a run of subagent events can fill the tail with
+// neither a user message nor a reply in it.
 func (h *HistoryIO) injectEventLogHistory(ctx context.Context, s *ManagedSession, via string) (found, injected bool) {
 	if h.persister == nil {
 		return false, false
 	}
-	all, err := newEventLogLocalSource(h.eventLogDir, s.key).LoadLatest(ctx, 2*maxPersistedHistory)
+	all, err := newEventLogLocalSource(h.eventLogDir, s.key).LoadLatest(ctx, math.MaxInt)
 	if err != nil || len(all) == 0 {
 		return false, false
 	}
-	// The extra look-back lets a gap record just below the cut count.
 	entries := all[max(0, len(all)-maxPersistedHistory):]
 	if !s.InjectHistoryIfEmpty(entries) {
 		return true, false
 	}
 	slog.Info("loaded session history from naozhi event log",
 		"key", s.key, "entries", len(entries), "via", via)
-	s.fillPersistGaps(ctx, all, entries[0].Time)
+	if len(all) > len(entries) && (loadAtomicString(&s.lastPrompt) == "" || loadAtomicString(&s.lastResponse) == "") {
+		prompt, _, response := scanLastSummaries(all)
+		fillAtomicString(&s.lastPrompt, prompt)
+		fillAtomicString(&s.lastResponse, response)
+	}
+	// The extra look-back lets a gap record just below the cut count.
+	s.fillPersistGaps(ctx, all[max(0, len(all)-2*maxPersistedHistory):], entries[0].Time)
 	return true, true
 }
 
