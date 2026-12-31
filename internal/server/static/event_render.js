@@ -265,7 +265,7 @@ function shouldHideEvent(e, includeInternal) {
   if (NO_BUBBLE_EVENT_TYPES.has(e.type) || (!includeInternal && isInternalEvent(e))) return true;
   if (isBareSubtype(e)) return true;
   const raw = e.detail || e.summary || '';
-  if (e.type === 'user' && /^<(task-notification|system-reminder|local-command|command-name|available-deferred-tools)[\s>]/.test(raw)) return true;
+  if (e.type === 'user' && /^<(task-notification|system-reminder|local-command(?:-[a-z]+)?|command-name|available-deferred-tools)[\s>]/.test(raw)) return true;
   if (e.type === 'user' && (raw === '[Request interrupted by user]' || raw === '[Request interrupted by user for tool use]')) return true;
   return false;
 }

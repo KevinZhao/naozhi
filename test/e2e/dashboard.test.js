@@ -1,3 +1,4 @@
+const fs = require('fs');
 const { test, expect } = require('@playwright/test');
 const { startMockServer } = require('./mock-server');
 
@@ -167,6 +168,32 @@ test.describe('Session selection & events', () => {
     await expect(page.locator('.md-code-wrap .md-copy-btn').first()).toHaveText('复制');
 
     await ctx.close();
+  });
+
+  test('a slash command\'s output is no message of the user\'s, on screen or exported', async ({ browser }) => {
+    const key = 'dashboard:direct:2026-01-01-120000-1:myproject';
+    const at = Date.now() - 60000;
+    const own = await startMockServer({ keyEvents: { [key]: [
+      { type: 'user', detail: '<local-command-stdout>Set model to X</local-command-stdout>', time: at, uuid: 'lc-1' },
+      { type: 'user', detail: 'iso 继续', time: at + 1, uuid: 'lc-2' },
+      { type: 'text', detail: '好', time: at + 2, uuid: 'lc-3' },
+    ] } });
+    const ctx = await browser.newContext({ ...desktop });
+    const page = await ctx.newPage();
+    try {
+      await page.goto(own.url + '/dashboard');
+      await page.click('.session-card[data-key="' + key + '"]');
+      await expect(page.locator('#events-scroll .event.text')).toHaveCount(1);
+      await expect(page.locator('#events-scroll .event.user')).toHaveCount(1);
+      const saved = page.waitForEvent('download');
+      await page.click('[data-action="session-download-md"]');
+      const md = fs.readFileSync(await (await saved).path(), 'utf8');
+      expect(md).toContain('iso 继续');
+      expect(md).not.toContain('Set model to X');
+    } finally {
+      await ctx.close();
+      own.server.close();
+    }
   });
 
   test('main header shows session info when selected', async ({ browser }) => {

@@ -317,6 +317,7 @@ func TestHandleFrontTalk(t *testing.T) {
 		ev(r.ms(10*time.Minute), clievent.KindText, "在查"),
 	}}
 	r.router.records[kYours] = Record{Entries: []clievent.EventEntry{
+		ev(r.ms(3*h)-1, clievent.KindUser, "<local-command-stdout>Set model to X</local-command-stdout>"), // nobody's words
 		ev(r.ms(3*h), clievent.KindUser, "账单在哪看"),
 		ev(r.ms(3*h)+1, clievent.KindAskQuestion, "看哪个账号？"),
 	}}

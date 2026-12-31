@@ -103,7 +103,7 @@ type Milestone struct {
 // injectedUserRE is a "user" entry the CLI or the gateway wrote into the
 // transcript rather than anyone saying it; the dashboard hides the same
 // (event_render.js shouldHideEvent).
-var injectedUserRE = regexp.MustCompile(`^<(task-notification|system-reminder|local-command|command-name|available-deferred-tools)[\s>]`)
+var injectedUserRE = regexp.MustCompile(`^<(task-notification|system-reminder|local-command(?:-[a-z]+)?|command-name|available-deferred-tools)[\s>]`)
 
 // said is what a "user" entry says as the dashboard reads it.
 func said(e clievent.EventEntry) string { return cmp.Or(e.Detail, e.Summary) }
