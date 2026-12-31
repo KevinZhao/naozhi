@@ -213,6 +213,16 @@ func sessionFact(snap session.SessionSnapshot, s *session.ManagedSession, logDir
 	return f
 }
 
+// cronErrText is a run's recorded error as health reads it: the backend's own
+// text without the cause cron puts before it, an API error being known by how
+// it starts.
+func cronErrText(msg string) string {
+	if _, raw, ok := strings.Cut(msg, " · "); ok && apierr.IsEnvelope(raw) {
+		return raw
+	}
+	return msg
+}
+
 func cronFact(j cron.Job, running bool, now, started, since time.Time) health.Fact {
 	f := health.Fact{
 		ID:         sessionkey.CronKey(j.ID),
@@ -226,10 +236,10 @@ func cronFact(j cron.Job, running bool, now, started, since time.Time) health.Fa
 	}
 	switch {
 	case j.Paused && cron.IsAutoPausedReason(j.PausedReason):
-		f.Failed, f.ErrText = "auto-paused ("+j.PausedReason+")", j.LastError
+		f.Failed, f.ErrText = "auto-paused ("+j.PausedReason+")", cronErrText(j.LastError)
 	case j.Paused:
 	case j.LastError != "" && cronRunFailed(j.LastErrorClass):
-		f.Failed, f.ErrText = "last run failed ("+cmp.Or(string(j.LastErrorClass), "error")+")", j.LastError
+		f.Failed, f.ErrText = "last run failed ("+cmp.Or(string(j.LastErrorClass), "error")+")", cronErrText(j.LastError)
 	case running:
 		// LastRunAt moves only when a run ends: a long run, or the catch-up
 		// after a wake, is not a miss.

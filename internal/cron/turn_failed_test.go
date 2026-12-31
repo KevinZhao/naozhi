@@ -85,7 +85,7 @@ func TestExecuteOpt_TurnFailedIsAFailedRun(t *testing.T) {
 	if j.ConsecutiveFailures != 0 || j.RunCounters.Failed != 1 {
 		t.Errorf("ConsecutiveFailures = %d, failed = %d, want 0 and 1: a transient backend failure is a failed run outside the streak", j.ConsecutiveFailures, j.RunCounters.Failed)
 	}
-	if !strings.Contains(j.LastError, "turn failed") || !strings.Contains(j.LastError, "-32001") {
+	if !strings.HasPrefix(j.LastError, "执行失败（后端服务负载较高） · ") || !strings.Contains(j.LastError, "-32001") {
 		t.Errorf("LastError = %q, want the turn-failure detail for run history", j.LastError)
 	}
 	if j.LastResult != "" {
@@ -254,7 +254,7 @@ func TestAdoption_FailedTurnRecordsTurnFailed(t *testing.T) {
 	if got.State != RunStateFailed || got.ErrorClass != ErrClassTurnFailed {
 		t.Errorf("got (%s, %s), want (failed, turn_failed)", got.State, got.ErrorClass)
 	}
-	if !strings.HasPrefix(got.ErrorMsg, "send error: cron: turn failed") || !strings.Contains(got.ErrorMsg, "error_max_turns") {
+	if !strings.HasPrefix(got.ErrorMsg, "执行失败（后端报告本轮出错） · ") || !strings.Contains(got.ErrorMsg, "error_max_turns") {
 		t.Errorf("ErrorMsg = %q, want the local path's shape with the failure detail", got.ErrorMsg)
 	}
 	s.gcWG.Wait()
@@ -333,5 +333,26 @@ func TestAdoption_TransientTurnFailureLeavesStreak(t *testing.T) {
 	}
 	if got := ns.noticesAfter(s); len(got) != 0 {
 		t.Errorf("notices = %q, want none", got)
+	}
+}
+
+// TestRunErrMsg: a failed turn's record starts with its cause in words and
+// keeps the backend's text, without cron's own prefix; any other send error
+// keeps its shape.
+func TestRunErrMsg(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("%w: API Error: Could not load AWS credentials", &TurnFailedError{Cause: TurnCauseCredentialExpired}),
+			"执行失败（凭证已过期） · API Error: Could not load AWS credentials"},
+		{fmt.Errorf("%w (error_max_turns)", &TurnFailedError{Cause: TurnCauseMaxTurns}), "执行未完成（已达到最大执行步数） · (error_max_turns)"},
+		{&TurnFailedError{Cause: TurnCauseQuota}, "执行失败（API 额度已用尽）"},
+		{errors.New("connect 10.0.0.2: refused"), "send error: connect [redacted-addr]: refused"},
+	} {
+		if got := runErrMsg(tc.err); got != tc.want {
+			t.Errorf("runErrMsg(%v) = %q, want %q", tc.err, got, tc.want)
+		}
 	}
 }

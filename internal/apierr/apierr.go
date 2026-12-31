@@ -7,6 +7,7 @@
 package apierr
 
 import (
+	"cmp"
 	"log/slog"
 	"strings"
 )
@@ -25,22 +26,38 @@ const (
 	KindPermission
 	KindTimeout
 	KindNetwork
+	// KindCredentialExpired: the credential process found no usable credential.
+	KindCredentialExpired
+	// KindRegion: the request came from an unsupported country or region.
+	KindRegion
+	// KindRefusal: the model's safeguards stopped the request.
+	KindRefusal
 )
 
-// kinds holds each Kind's friendly text and its slog "category" label, a
-// short non-sensitive name so logs never carry the raw error text (sk-ant-
-// keys, request_ids, internal hostnames).
-var kinds = [...]struct{ friendly, category string }{
-	KindUnrecognized:  {"⚠️ Claude API 返回了一个未识别的错误，已记录日志，请联系管理员。", "unknown"},
-	KindRateLimit:     {"⏱️ Claude API 调用过于频繁，请稍候一分钟再试。", "rate_limit"},
-	KindOverloaded:    {"🌊 Claude 服务当前负载较高，请稍后重试。", "overloaded"},
-	KindAuth:          {"🔑 Claude API 密钥无效或已过期，请联系管理员检查配置。", "invalid_api_key"},
-	KindQuota:         {"💳 Claude API 额度已用尽，请联系管理员充值后重试。", "insufficient_quota"},
-	KindContextLength: {"📏 对话上下文已超出模型上限，请发送 /new 开启新会话。", "context_length"},
-	KindPermission:    {"🚫 Claude 拒绝了本次请求（权限或内容策略），请调整后重试。", "permission_error"},
-	KindTimeout:       {"⏱️ 连接 Claude API 超时，请稍后重试。", "timeout"},
-	KindNetwork:       {"🌐 与 Claude API 的网络连接出现问题，请稍后重试。", "network"},
+// kinds holds each Kind's friendly text, its slog "category" label, a short
+// non-sensitive name so logs never carry the raw error text (sk-ant- keys,
+// request_ids, internal hostnames), and its Class ("" for ClassOther).
+var kinds = [...]struct{ friendly, category, class string }{
+	KindUnrecognized:      {"⚠️ Claude API 返回了一个未识别的错误，已记录日志，请联系管理员。", "unknown", ""},
+	KindRateLimit:         {"⏱️ Claude API 调用过于频繁，请稍候一分钟再试。", "rate_limit", "rate_limit"},
+	KindOverloaded:        {"🌊 Claude 服务当前负载较高，请稍后重试。", "overloaded", ""},
+	KindAuth:              {"🔑 Claude API 密钥无效或已过期，请联系管理员检查配置。", "invalid_api_key", "auth"},
+	KindQuota:             {"💳 Claude API 额度已用尽，请联系管理员充值后重试。", "insufficient_quota", ""},
+	KindContextLength:     {"📏 对话上下文已超出模型上限，请发送 /new 开启新会话。", "context_length", ""},
+	KindPermission:        {"🚫 Claude 拒绝了本次请求（权限或内容策略），请调整后重试。", "permission_error", "auth"},
+	KindTimeout:           {"⏱️ 连接 Claude API 超时，请稍后重试。", "timeout", "network"},
+	KindNetwork:           {"🌐 与 Claude API 的网络连接出现问题，请稍后重试。", "network", "network"},
+	KindCredentialExpired: {"🔑 凭证已过期，请运行 mwinit 续期后重发。", "credential_expired", "credential_expired"},
+	KindRegion:            {"🌐 当前网络出口所在地区不受支持，请检查网络出口或 VPN 后重发。", "region", "region"},
+	KindRefusal:           {"🚫 模型的安全策略拦下了本次请求，请换个说法或换个模型后重发。", "refusal", "refusal"},
 }
+
+// ClassOther is the Class of a Kind the health ledger has no name for.
+const ClassOther = "other"
+
+// Class is k as health.ErrorClass names it: the one vocabulary the ledger,
+// the journal and the dashboard share.
+func (k Kind) Class() string { return cmp.Or(kinds[k].class, ClassOther) }
 
 // envelopePrefixScanBytes bounds how many leading bytes are lowercased when
 // probing for an API-error envelope, avoiding an O(N) copy per normal reply.
@@ -92,8 +109,13 @@ func ClassifyError(text string) (Kind, bool) {
 }
 
 // IsEnvelope reports whether text, as an assistant reply, is an API-error
-// envelope ("API Error: …") rather than prose that mentions one.
+// envelope ("API Error: …", or the CLI's own timeout sentence) rather than
+// prose that mentions one.
 func IsEnvelope(text string) bool { return isEnvelope(strings.TrimSpace(text)) }
+
+// cliTimeoutPrefix starts the Claude CLI's whole reply once its own retries
+// timed out: the one API error it writes without the "API Error" prefix.
+const cliTimeoutPrefix = "request timed out. if the api"
 
 // isEnvelope reports whether trimmed starts with an API-error prefix.
 // Lowercases only the leading bytes; replies can be tens of KB.
@@ -104,7 +126,8 @@ func isEnvelope(trimmed string) bool {
 	}
 	lowerPrefix := strings.ToLower(prefix)
 	return strings.HasPrefix(lowerPrefix, "api error") ||
-		strings.HasPrefix(lowerPrefix, "anthropic api error")
+		strings.HasPrefix(lowerPrefix, "anthropic api error") ||
+		strings.HasPrefix(lowerPrefix, cliTimeoutPrefix)
 }
 
 // classify picks the Kind of a lowercased error. An envelope always gets one
@@ -112,6 +135,11 @@ func isEnvelope(trimmed string) bool {
 // categories, whose words are common in ordinary tool errors, and returns
 // ok=false when nothing matched.
 func classify(lower string, envelope bool) (Kind, bool) {
+	if envelope {
+		if k, ok := classifyCLIText(lower); ok {
+			return k, true
+		}
+	}
 	switch {
 	case strings.Contains(lower, "rate_limit") || strings.Contains(lower, "rate limit"):
 		return KindRateLimit, true
@@ -136,6 +164,24 @@ func classify(lower string, envelope bool) (Kind, bool) {
 	default:
 		return KindUnrecognized, true
 	}
+}
+
+// classifyCLIText picks the Kind of the sentences the Claude CLI words
+// itself, with no Anthropic error code in them. Only for an envelope: a
+// reply may well talk about any of these.
+func classifyCLIText(lower string) (Kind, bool) {
+	switch {
+	case strings.Contains(lower, "safeguards flagged"):
+		return KindRefusal, true
+	case strings.Contains(lower, "could not load aws credentials"):
+		return KindCredentialExpired, true
+	case strings.Contains(lower, "unsupported countr"):
+		return KindRegion, true
+	case strings.Contains(lower, "enotfound") || strings.Contains(lower, "can't reach the api server") ||
+		strings.Contains(lower, "stopped arriving") || strings.Contains(lower, "went to sleep mid-response"):
+		return KindNetwork, true
+	}
+	return KindUnrecognized, false
 }
 
 // logLocalized records a localization by category only; the raw error may

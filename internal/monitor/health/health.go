@@ -770,7 +770,8 @@ func (m *Machine) trackNodes(down map[string]bool, mono time.Duration) {
 // faultEvents opens a systemic fault for each error class FaultMin units
 // entered within FaultWindow, and resolves an open one once no unit has or
 // is about to confirm its class. ErrOther never merges: two unrelated
-// failures share it. recent are the units per class that failed within
+// failures share it. Nor does ErrRefusal, which is about what each session
+// said, not something they have in common. recent are the units per class that failed within
 // FaultWindow.
 func (m *Machine) faultEvents(now time.Time) (out []Event, recent map[ErrorClass][]string) {
 	recent = map[ErrorClass][]string{}
@@ -782,7 +783,7 @@ func (m *Machine) faultEvents(now time.Time) (out []Event, recent map[ErrorClass
 			}
 			continue
 		}
-		if u.ErrClass == ErrNone || u.ErrClass == ErrOther {
+		if u.ErrClass == ErrNone || u.ErrClass == ErrOther || u.ErrClass == ErrRefusal {
 			continue
 		}
 		current[u.ErrClass] = true

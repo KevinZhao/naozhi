@@ -37,3 +37,36 @@ test('a model fallback shows both models and why', async ({ page }) => {
     mock.server.close();
   }
 });
+
+// An API error the CLI wrote as its reply (error_class) says so in words,
+// the original below it; an answer that talks about one, or an entry logged
+// before the field, reads as before.
+test('an API error reply names its cause in words', async ({ page }) => {
+  const raw = 'API Error: Could not load AWS credentials · Could not load credentials from any providers.';
+  const mock = await startMockServer({ ws: true });
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await waitForWs(page, 'CONNECTED');
+    await openSessionCard(page, page.locator(`.session-card[data-key="${A}"]`));
+    const conn = mock.wsConnections[mock.wsConnections.length - 1];
+    await expect.poll(() => conn.messages.filter((m) => m.type === 'subscribe' && m.key === A).length).toBe(1);
+    conn.send({ type: 'subscribed', key: A, state: 'ready' });
+    conn.send({ type: 'history', key: A, initial: true, events: [
+      { type: 'user', detail: '你好', time: now - 60000, uuid: 'u1' },
+      { type: 'text', detail: raw, error_class: 'credential_expired', time: now - 50000, uuid: 'e1' },
+      { type: 'text', detail: 'API Error: 529 overloaded_error', error_class: 'other', time: now - 40000, uuid: 'e2' },
+      { type: 'text', detail: raw, time: now - 30000, uuid: 't1' },
+    ] });
+
+    const rows = page.locator('#events-scroll .event.text .event-content');
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(0).locator('div').first()).toHaveText('接口错误 凭证过期 · 运行 mwinit 续期');
+    await expect(rows.nth(0).locator('.api-error-raw')).toContainText(raw);
+    await expect(rows.nth(1).locator('div').first()).toHaveText('接口错误');
+    await expect(rows.nth(1)).not.toContainText('undefined');
+    await expect(rows.nth(2)).not.toContainText('接口错误');
+    await page.screenshot({ path: test.info().outputPath('api-error.png') });
+  } finally {
+    mock.server.close();
+  }
+});

@@ -200,7 +200,12 @@ func turnFailure(r *clievent.SendResult) error {
 	if be := r.BackendError; be != nil {
 		return fmt.Errorf("%w (%s): %s rpc code %d: %s", tf, r.SubType, be.Backend, be.Code, be.Message)
 	}
-	if r.Text != "" {
+	switch {
+	case r.Text != "" && r.SubType == "success":
+		// claude's subtype for a turn an API error ended: said beside
+		// "failed" it only misleads.
+		return fmt.Errorf("%w: %s", tf, r.Text)
+	case r.Text != "":
 		return fmt.Errorf("%w (%s): %s", tf, r.SubType, r.Text)
 	}
 	return fmt.Errorf("%w (%s)", tf, r.SubType)
@@ -237,14 +242,17 @@ var turnCauseByClass = map[string]cron.TurnCause{
 
 // turnCauseByKind maps apierr's categories; KindUnrecognized is absent.
 var turnCauseByKind = map[apierr.Kind]cron.TurnCause{
-	apierr.KindRateLimit:     cron.TurnCauseBackendRateLimited,
-	apierr.KindOverloaded:    cron.TurnCauseBackendOverloaded,
-	apierr.KindAuth:          cron.TurnCauseBackendAuth,
-	apierr.KindQuota:         cron.TurnCauseQuota,
-	apierr.KindContextLength: cron.TurnCauseContextTooLong,
-	apierr.KindPermission:    cron.TurnCausePermission,
-	apierr.KindTimeout:       cron.TurnCauseBackendUnreachable,
-	apierr.KindNetwork:       cron.TurnCauseBackendUnreachable,
+	apierr.KindRateLimit:         cron.TurnCauseBackendRateLimited,
+	apierr.KindOverloaded:        cron.TurnCauseBackendOverloaded,
+	apierr.KindAuth:              cron.TurnCauseBackendAuth,
+	apierr.KindQuota:             cron.TurnCauseQuota,
+	apierr.KindContextLength:     cron.TurnCauseContextTooLong,
+	apierr.KindPermission:        cron.TurnCausePermission,
+	apierr.KindTimeout:           cron.TurnCauseBackendUnreachable,
+	apierr.KindNetwork:           cron.TurnCauseBackendUnreachable,
+	apierr.KindCredentialExpired: cron.TurnCauseCredentialExpired,
+	apierr.KindRegion:            cron.TurnCauseRegion,
+	apierr.KindRefusal:           cron.TurnCauseRefused,
 }
 
 // BeginCostWindow and EndCostWindow satisfy cron.CostWindow: the run books

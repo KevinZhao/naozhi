@@ -6,6 +6,7 @@
 package cron
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -146,6 +147,8 @@ var turnFailedNotices = map[TurnCause]string{
 	TurnCauseBackendOverloaded:  "执行失败（后端服务负载较高），请检查执行历史",
 	TurnCauseBackendRateLimited: "执行失败（后端调用过于频繁），请检查执行历史",
 	TurnCauseBackendAuth:        "执行失败（后端认证失败或凭证已过期），请联系管理员",
+	TurnCauseCredentialExpired:  "执行失败（凭证已过期），请运行 mwinit 续期",
+	TurnCauseRegion:             "执行失败（当前网络出口所在地区不受支持），请检查网络出口或 VPN",
 	TurnCauseBackendInvalid:     "执行失败（后端无法处理本次请求），请检查执行历史",
 	TurnCauseBackendUnreachable: "执行失败（连接模型服务超时或网络异常），请检查执行历史",
 	TurnCauseResumeUnavailable:  "执行失败（上次会话无法恢复），下次执行将尝试开启新会话",
@@ -178,6 +181,21 @@ func turnFailedNotice(c TurnCause) string {
 		return s
 	}
 	return "执行失败（后端报告本轮出错），请检查执行历史"
+}
+
+// runErrMsg is the error a failed run records, sanitised for the history and
+// the job row. A failed turn's leads with the cause as its notice words it,
+// without the advice, then the backend's own text: the row has one line, so
+// the cause comes before anything else.
+func runErrMsg(err error) string {
+	if !errors.Is(err, ErrTurnFailed) {
+		return "send error: " + sanitiseRunErrMsg(err.Error())
+	}
+	msg, _, _ := strings.Cut(turnFailedNotice(turnCauseOf(err)), "，请")
+	if raw := strings.TrimLeft(strings.TrimPrefix(err.Error(), ErrTurnFailed.Error()), ": "); raw != "" {
+		msg += " · " + raw
+	}
+	return sanitiseRunErrMsg(msg)
 }
 
 // contextTooLongPersistentNotice is the context-too-long cause, sent to `to`,

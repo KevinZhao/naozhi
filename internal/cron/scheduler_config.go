@@ -118,6 +118,10 @@ const (
 	TurnCauseBackendOverloaded  TurnCause = "backend_overloaded"
 	TurnCauseBackendRateLimited TurnCause = "backend_rate_limited"
 	TurnCauseBackendAuth        TurnCause = "backend_auth"
+	// TurnCauseCredentialExpired is a credential to be renewed, apart from
+	// TurnCauseBackendAuth's rejected key, which stays wrong until edited.
+	TurnCauseCredentialExpired  TurnCause = "credential_expired"
+	TurnCauseRegion             TurnCause = "unsupported_region"
 	TurnCauseBackendInvalid     TurnCause = "backend_invalid_request"
 	TurnCauseBackendUnreachable TurnCause = "backend_unreachable"
 	TurnCauseResumeUnavailable  TurnCause = "resume_unavailable"

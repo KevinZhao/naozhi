@@ -771,7 +771,7 @@ func (s *Scheduler) execSendError(a execSendArgs, abort abortResult, err error, 
 	cause := turnCauseOf(err)
 	paused := s.finishRun(a.runCtx, runOutcome{
 		state: state, errClass: errClass, turnCause: cause,
-		errMsg:    "send error: " + sanitiseRunErrMsg(err.Error()), // strip IP:port/paths, mirrors lg.Error above
+		errMsg:    runErrMsg(err),
 		sessionID: sid, costInc: costInc,
 	})
 	s.deliverFailureNotice(a.runCtx, errClass, cause, state, a.jobTimeout, paused)

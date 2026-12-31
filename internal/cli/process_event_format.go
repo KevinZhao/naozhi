@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/naozhi/naozhi/internal/apierr"
 	"github.com/naozhi/naozhi/internal/cli/clievent"
 	"github.com/naozhi/naozhi/internal/textutil"
 )
@@ -246,6 +247,10 @@ func eventEntriesAt(ev clievent.Event, nowMS int64, root string) []clievent.Even
 				entry.Type = clievent.KindText
 				// Single-scan dual truncation; see the thinking branch.
 				entry.Summary, entry.Detail = textutil.TruncateRunesPair(block.Text, 120, 16000)
+				if apierr.IsEnvelope(block.Text) {
+					k, _ := apierr.ClassifyError(block.Text)
+					entry.ErrorClass = k.Class()
+				}
 			}
 			// No default: the guard switch above already skips unknown block.Type.
 			out = append(out, entry)

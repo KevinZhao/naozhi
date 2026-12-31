@@ -582,3 +582,33 @@ test('要你处理 cards and the "⋯" menu say only what is needed', async ({ b
     }
   }
 });
+
+// A failed session's card keeps the item's own why when it says what to do,
+// as the push did; a why that only names the class, or none, gives way to
+// what the session itself knows of its failure.
+test('a failure card keeps the next step the item names', async ({ page }) => {
+  const hint = '凭证过期；需要你处理凭证后发「继续」';
+  const stopped = '托管重试了 3 次还是出错（网络断了）。发「继续」再试，或换个说法';
+  const S2 = 'dashboard:direct:2026-01-01-120001-2:otherproject';
+  const S3 = 'dashboard:direct:2026-01-01-120002-3:myproject';
+  const failed = (key) => ({ key, state: 'ready', platform: 'dashboard', agent: 'general', cli_name: 'claude', node: 'local',
+    workspace: '/home/user/workspace/myproject', project: 'myproject', last_prompt: 'iso', last_active: now - 600000,
+    health: { state: 'failed', since: now - 300000, error_class: 'credential_expired' } });
+  const item = (id, unit, why) => ({ id, kind: 'error', level: 'timely', unit, title: 'iso 失败', why, created: iso(now - 3 * 60000), state: 'open', source: 'failed:' + unit });
+  const mock = await startMockServer({
+    ws: true, plannerEvents: plannerEvents(), tasks: { tasks: [] },
+    sessions: { sessions: [failed(SESSION), failed(S2), failed(S3)], stats: { total: 3, version: 1, agents: ['general'], projects: [] }, nodes: { local: { display_name: 'Local', status: 'ok' } } },
+    inbox: { open: [item('in_1', SESSION, hint), item('in_2', S2, stopped), item('in_3', S3, '')], closed: [], counts: { open: 3, badge: 3 } },
+    planner: { enabled: true, stopped: false, key: PLANNER, alive: true },
+  });
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await waitForWs(page, 'CONNECTED');
+    await page.click('#abnav-planner');
+    await expect(page.locator('.pl-card[data-id="in_3"] .pl-card-why')).toHaveText('凭证过期');
+    await expect(page.locator('.pl-card[data-id="in_1"] .pl-card-why')).toHaveText(hint);
+    await expect(page.locator('.pl-card[data-id="in_2"] .pl-card-why')).toHaveText(stopped);
+  } finally {
+    mock.server.close();
+  }
+});

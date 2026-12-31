@@ -225,6 +225,9 @@ func TestSystemicFault(t *testing.T) {
 	auth := func(id string) Fact {
 		return owned(dir, Fact{ID: id, Failed: "api error", ErrText: "API Error: 403 permission_error"})
 	}
+	refused := func(id string) Fact {
+		return owned(dir, Fact{ID: id, Failed: "api error", ErrText: "API Error: Opus 5.5's safeguards flagged this session (https://www.anthropic.com/legal/aup). You may be seeing this for the first time."})
+	}
 	other := func(id string) Fact { return owned(dir, Fact{ID: id, Failed: "death_reason=cli_exited_code_1"}) }
 	idle := func(id string) Fact { return owned(dir, Fact{ID: id}) }
 	type fault struct {
@@ -241,6 +244,11 @@ func TestSystemicFault(t *testing.T) {
 		{"one unit is no fault", []step{
 			{facts: []Fact{auth("a"), idle("b")}},
 			{tick: Interval, facts: []Fact{auth("a"), idle("b")}},
+		}, nil, 0},
+		{"two refusals are no fault", []step{
+			{facts: []Fact{idle("a"), idle("b")}},
+			{tick: Interval, facts: []Fact{refused("a"), refused("b")}},
+			{tick: Interval, facts: []Fact{refused("a"), refused("b")}},
 		}, nil, 0},
 		{"failures older than the first sight do not merge", []step{
 			{facts: []Fact{auth("a"), auth("b")}},
@@ -649,6 +657,11 @@ func TestClassify(t *testing.T) {
 		{"ExpiredTokenException: The security token included in the request is expired", ErrCredentialExpired},
 		{"Midway credentials expired; run mwinit", ErrCredentialExpired},
 		{"API Error: Could not load AWS credentials · Could not load credentials from any providers. Check or refresh your AWS credentials and try again.", ErrCredentialExpired},
+		{"API Error: 400 Access to Anthropic models is not allowed from unsupported countries, regions, or territories. Please refer to https://www.anthropic.com/supported-countries for more information.", ErrRegion},
+		{"Request timed out. If the API is slow to answer, or a proxy or gateway holds responses, set API_TIMEOUT_MS above the limit in force (600000 by default).", ErrNetwork},
+		{"API Error: The response stopped arriving. The response above may be incomplete.", ErrNetwork},
+		{"API Error: Your computer went to sleep mid-response. The response above may be incomplete.", ErrNetwork},
+		{"API Error: Opus 5.5's safeguards flagged this session (https://www.anthropic.com/legal/aup). You may be seeing this for the first time.", ErrRefusal},
 		{"write /tmp/x: no space left on device", ErrDiskFull},
 		{"system/model_refusal_no_fallback", ErrRefusal},
 		{"API Error: 529 overloaded_error", ErrOther},

@@ -6,8 +6,8 @@ import "testing"
 // friendly text and a log category, so no classified error renders empty.
 func TestKinds_EveryKindIsWorded(t *testing.T) {
 	t.Parallel()
-	if len(kinds) != int(KindNetwork)+1 {
-		t.Fatalf("kinds has %d entries, want one per Kind (%d)", len(kinds), KindNetwork+1)
+	if len(kinds) != int(KindRefusal)+1 {
+		t.Fatalf("kinds has %d entries, want one per Kind (%d)", len(kinds), KindRefusal+1)
 	}
 	for k, info := range kinds {
 		if info.friendly == "" || info.category == "" {

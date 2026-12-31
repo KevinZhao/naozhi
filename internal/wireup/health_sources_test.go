@@ -187,3 +187,22 @@ func TestCronFact(t *testing.T) {
 		}
 	}
 }
+
+// TestCronFactErrText: a cron run's recorded error, led by its cause in
+// words, still classifies as the backend's own text does.
+func TestCronFactErrText(t *testing.T) {
+	for _, tc := range []struct {
+		lastError string
+		want      health.ErrorClass
+	}{
+		{"执行失败（凭证已过期） · API Error: Could not load AWS credentials · Could not load credentials from any providers. Check or refresh your AWS credentials and try again.", health.ErrCredentialExpired},
+		{"执行失败（模型拒绝了本次请求） · API Error: Opus 5.5's safeguards flagged this session (https://www.anthropic.com/legal/aup). You may be seeing this for the first time.", health.ErrRefusal},
+		{"执行失败（连接模型服务超时或网络异常） · API Error: The response stopped arriving. The response above may be incomplete.", health.ErrNetwork},
+		{"执行未完成（已达到最大执行步数） · (error_max_turns)", health.ErrOther},
+	} {
+		f := cronFact(cron.Job{ID: "j", Schedule: "0 * * * *", LastError: tc.lastError, LastErrorClass: cron.ErrClassTurnFailed}, false, time.Time{}, time.Time{}, time.Time{})
+		if got := health.Classify(f.ErrText); got != tc.want {
+			t.Errorf("%q: class = %q, want %q", tc.lastError, got, tc.want)
+		}
+	}
+}

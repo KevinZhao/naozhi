@@ -136,6 +136,8 @@ func TestNextFailureStreak(t *testing.T) {
 		{RunStateFailed, ErrClassTurnFailed, TurnCauseBackendOverloaded, 3, 3},
 		{RunStateFailed, ErrClassTurnFailed, TurnCauseBackendRateLimited, 3, 3},
 		{RunStateFailed, ErrClassTurnFailed, TurnCauseBackendUnreachable, 3, 3},
+		{RunStateFailed, ErrClassTurnFailed, TurnCauseCredentialExpired, 3, 3},
+		{RunStateFailed, ErrClassTurnFailed, TurnCauseRegion, 3, 3},
 		{RunStateFailed, ErrClassTurnFailed, TurnCauseQuota, 3, 4},
 		{RunStateFailed, ErrClassTurnFailed, TurnCauseBackendAuth, 3, 4},
 		{RunStateFailed, ErrClassTurnFailed, TurnCauseCLIConfig, 3, 4},
