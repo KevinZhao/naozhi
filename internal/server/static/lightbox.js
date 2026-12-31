@@ -1,7 +1,9 @@
 // lightbox.js — the image lightbox: one persistent overlay paging through a
-// message's thumbnails (RFC lightbox-gallery-nav). A leaf: dashboard's module
-// body runs initLightbox(), which builds the overlay and adds its listeners.
+// message's thumbnails (RFC lightbox-gallery-nav). Dashboard's module body runs
+// initLightbox(), which builds the overlay and adds its listeners.
 import { ICONS } from './icons.js';
+import { mobileLayer } from './mobile_nav.js';
+import { stepOff } from './utilities.js';
 
 // lb: the overlay's elements (filled by initLightbox) and its view state.
 const lb = {
@@ -19,6 +21,13 @@ const lb = {
   // Touch gesture state; see the arbitration rules above onTouchEnd.
   iDist: 0, iScale: 1, lastTap: 0, sx: 0, sy: 0, swipeScale: 1, pinched: false, swipeAt: 0,
 };
+const isOpen = () => !!lb.ov && lb.ov.classList.contains('active');
+// A phone's back closes the image, not the page under it.
+const layer = mobileLayer('lightbox', isOpen, closeLightbox);
+// A forward, or a reload with an image open, lands on the entry of one that
+// is not shown: on to the page under it.
+const staleEntry = () => !!history.state && history.state.view === 'lightbox' && !isOpen();
+window.addEventListener('popstate', () => { if (staleEntry()) history.back(); });
 function showHint(text){lb.hint.textContent=text||(Math.round(lb.scale*100)+'%');lb.hint.classList.add('visible');clearTimeout(lb.ht);lb.ht=setTimeout(function(){lb.hint.classList.remove('visible')},1200)}
 function apply(){
   // Rotation always emits a transform — even at neutral pan/scale — because
@@ -37,6 +46,7 @@ function closeLightbox(){
   // clicked elsewhere, stealing focus back would be hostile.
   if(lb.lastFocus&&lb.ov.contains(document.activeElement)){try{lb.lastFocus.focus()}catch(_){/* detached node */}}
   lb.lastFocus=null;
+  layer.closed();
 }
 function zoomBy(f){lb.scale=Math.min(Math.max(lb.scale*f,.5),10);apply();showHint()}
 // ── Gallery group navigation (RFC lightbox-gallery-nav §3) ──
@@ -186,7 +196,7 @@ function openLightboxGroup(list,start){
   lb.items=(list&&list.length)?list:[];
   if(!lb.items.length)return;
   lb.preloaded={};
-  var wasOpen=lb.ov.classList.contains('active');
+  var wasOpen=isOpen();
   show(Math.min(Math.max(start||0,0),lb.items.length-1));
   lb.ov.classList.add('active');
   if(!wasOpen){
@@ -194,6 +204,7 @@ function openLightboxGroup(list,start){
     // where it came from so closeLightbox() can restore it.
     lb.lastFocus=document.activeElement;
     try{lb.ov.focus()}catch(_){/* focus can throw on detached roots */}
+    layer.opened();
   }
 }
 // openLightboxFromThumb(el) collects every sibling thumbnail inside the
@@ -288,4 +299,5 @@ export function initLightbox() {
     if(t)openLightboxFromThumb(t);
   });
   document.addEventListener('keydown',onKeydown);
+  if (staleEntry()) stepOff();
 }

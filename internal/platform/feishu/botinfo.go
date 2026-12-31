@@ -6,9 +6,15 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
+
+	larkcore "github.com/larksuite/oapi-sdk-go/v3/core"
+	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 
 	"github.com/naozhi/naozhi/internal/osutil"
 )
@@ -85,6 +91,62 @@ func (f *Feishu) isBotMentioned(count int, openIDAt func(i int) string) bool {
 		}
 	}
 	return false
+}
+
+// mentionTexts maps each mention's key, its placeholder in the content, to
+// what it reads as: "@name" for someone else, nothing for the bot. With
+// botOpenID unknown the bot cannot be told apart, so all read as nothing.
+func (f *Feishu) mentionTexts(mentions []*larkim.MentionEvent) map[string]string {
+	f.botInfoMu.RLock()
+	botID := f.botOpenID
+	f.botInfoMu.RUnlock()
+	texts := make(map[string]string, len(mentions))
+	for _, m := range mentions {
+		if m == nil || m.Key == nil || *m.Key == "" {
+			continue
+		}
+		text := ""
+		if botID != "" && m.Id != nil && larkcore.StringValue(m.Id.OpenId) != botID {
+			if name := larkcore.StringValue(m.Name); name != "" {
+				text = "@" + name
+			}
+		}
+		texts[*m.Key] = text
+	}
+	return texts
+}
+
+// replaceMentions puts each mention's text in place of its key.
+func replaceMentions(text string, texts map[string]string) string {
+	// Longest first: "@_user_1" is a prefix of "@_user_10".
+	keys := slices.SortedFunc(maps.Keys(texts), func(a, b string) int { return len(b) - len(a) })
+	pairs := make([]string, 0, len(keys)*2)
+	for _, k := range keys {
+		pairs = append(pairs, k, texts[k])
+	}
+	return strings.TrimSpace(strings.NewReplacer(pairs...).Replace(text))
+}
+
+// commandAfterMentions drops the names a message opens with when a slash
+// command follows them, which is only read at the very start.
+func commandAfterMentions(text string, texts map[string]string) string {
+	rest := text
+	for {
+		name := "" // the longest: one name can begin another
+		for _, t := range texts {
+			if len(t) > len(name) && strings.HasPrefix(rest, t) {
+				name = t
+			}
+		}
+		if name == "" {
+			break
+		}
+		rest = strings.TrimSpace(rest[len(name):])
+	}
+	if strings.HasPrefix(rest, "/") {
+		return rest
+	}
+	return text
 }
 
 // botInfoRefreshCooldown rate-limits the self-heal re-fetch: short enough to

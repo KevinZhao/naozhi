@@ -35,6 +35,7 @@ type postElement struct {
 	Href     string `json:"href"`
 	ImageKey string `json:"image_key"`
 	Language string `json:"language"`
+	UserID   string `json:"user_id"` // of an "at": the mention's key, not an open_id
 }
 
 // postBody is a post's title and paragraphs, each a run of inline elements.
@@ -44,10 +45,10 @@ type postBody struct {
 }
 
 // parsePostContent renders a post message's content to plain text and
-// collects the image_keys of its inline pictures, in order. @-mentions are
-// dropped like the text path strips their keys; malformed image keys are
-// skipped with a warning.
-func parsePostContent(raw string) (text string, imageKeys []string, err error) {
+// collects the image_keys of its inline pictures, in order. An @-mention
+// reads as mentions (mentionTexts) has it; malformed image keys are skipped
+// with a warning.
+func parsePostContent(raw string, mentions map[string]string) (text string, imageKeys []string, err error) {
 	var body postBody
 	if err := json.Unmarshal([]byte(raw), &body); err != nil {
 		return "", nil, err
@@ -74,6 +75,8 @@ func parsePostContent(raw string) (text string, imageKeys []string, err error) {
 				}
 			case "code_block":
 				b.WriteString("```" + strings.ToLower(el.Language) + "\n" + strings.TrimSuffix(el.Text, "\n") + "\n```")
+			case "at":
+				b.WriteString(mentions[el.UserID])
 			case "hr":
 				b.WriteString("---")
 			case "img":
@@ -84,8 +87,8 @@ func parsePostContent(raw string) (text string, imageKeys []string, err error) {
 				}
 				imageKeys = append(imageKeys, el.ImageKey)
 			}
-			// "at" is dropped, as are elements with nothing to read
-			// ("emotion", inline "media").
+			// Elements with nothing to read ("emotion", inline "media") are
+			// dropped.
 		}
 		b.WriteByte('\n')
 	}

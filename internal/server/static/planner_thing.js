@@ -70,7 +70,7 @@ import { frontCounts, frontsWritable, mountThingPanel, showThingPanel, thingInfo
 import { clearPending, closePlannerSession, repaintComposer, setThingTarget, showPlannerHome, showPlannerLeft } from './planner_chat.js';
 import { hostName, hostRemote, isLocalNode, nodeAPI, plannerAPI, plannerHost } from './planner_host.js';
 import { followPane, notePane, paneFollows, placedPane, settlePane } from './scroll_follow.js';
-import { EVENT_DIVIDER_GAP_MS, formatAbsTime, formatTimeFull, formatTimeShort, isMobile, timeDividerHtml } from './utilities.js';
+import { EVENT_DIVIDER_GAP_MS, coverView, formatAbsTime, formatTimeFull, formatTimeShort, isMobile, timeDividerHtml } from './utilities.js';
 import { isPreviewableOutput, mimeForPath, outputRowsHtml } from './file_rows.js';
 import { openFilePreview } from './file_refs.js';
 import { followPlannerSubject, previewRef } from './workbench_panes.js';
@@ -1195,6 +1195,9 @@ document.addEventListener('visibilitychange', () => { if (inView()) poll(); });
 // The workbench opened or closed: the panel yields to it or comes back.
 nzBus.addEventListener('workbench:open', () => { if (th.id) paintPanel(); });
 nzBus.addEventListener('workbench:close', () => { if (th.id) paintPanel(); });
+
+// A phone's back closes the panel over the line, not the line with it.
+coverView((view) => view === 'pl-thing' && !!th.id && panelOpen, () => { panelOpen = false; paintPanel(); });
 
 registerActions({
   'thing-panel': () => {

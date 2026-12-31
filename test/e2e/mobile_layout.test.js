@@ -681,6 +681,22 @@ test('a phone\'s reply: a heading sits on its text, blank lines beside a block a
   });
 });
 
+test('a table with a long path scrolls: the Chinese columns beside it keep a readable width', async ({ browser }) => {
+  const path = '`internal/server/static/planner_chat_and_more.js`';
+  const text = ['| 文件 | 问题 | 处理 |', '|---|---|---|', '| ' + path + ' | 滚动位置在重连以后会跳到最上面 | 重连以后保留原来的滚动位置 |'].join('\n');
+  await phone(browser, async (page, mock) => {
+    await open(page);
+    send(mock, { type: 'subscribed', key: A, state: 'ready' });
+    send(mock, { type: 'history', key: A, initial: true, events: [{ uuid: 'tb-1', type: 'text', time: now - 1000, detail: text }] });
+    const wrap = page.locator('.event[data-uuid="tb-1"] .md-table-wrap');
+    await expect(wrap).toBeVisible();
+    const m = await wrap.evaluate((el) => ({ cols: [...el.querySelectorAll('tr:last-child td')].map((c) => c.getBoundingClientRect().width), scroll: el.scrollWidth - el.clientWidth }));
+    expect(Math.min(...m.cols)).toBeGreaterThanOrEqual(60);
+    expect(m.scroll).toBeGreaterThan(0);
+    await shot(page, 'table');
+  });
+});
+
 test('a phone\'s code: 复制 is over no code, 44px to touch, and a one-line command is all in view', async ({ browser }) => {
   await phone(browser, async (page, mock) => {
     await open(page);

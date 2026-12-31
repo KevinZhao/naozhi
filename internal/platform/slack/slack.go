@@ -212,9 +212,29 @@ func (s *Slack) Reply(ctx context.Context, msg platform.OutgoingMessage) (string
 	}
 	_, ts, _, err := s.api.SendMessageContext(ctx, msg.ChatID, opts...)
 	if err != nil {
+		waitRateLimit(ctx, err)
 		return "", fmt.Errorf("slack send: %w", err)
 	}
 	return platform.EncodeMessageRef(msg.ChatID, ts), nil
+}
+
+// maxRateLimitWait bounds how long a rate-limited reply holds up its chat.
+const maxRateLimitWait = 30 * time.Second
+
+// waitRateLimit waits out the Retry-After of a rate-limited call, so the
+// caller's next try, or the next part of a long reply, is not spent inside
+// the same window. It returns at once for any other error.
+func waitRateLimit(ctx context.Context, err error) {
+	var rl *slack.RateLimitedError
+	if !errors.As(err, &rl) {
+		return
+	}
+	timer := time.NewTimer(min(rl.RetryAfter, maxRateLimitWait))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
 }
 
 // defuseBroadcasts escapes the "<" of Slack's special mentions (<!channel>,
@@ -469,7 +489,13 @@ func (s *Slack) maybeHealBotID() {
 var entityUnescaper = strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&")
 
 func (s *Slack) handleMessage(ev *slackevents.MessageEvent) {
-	if ev.BotID != "" || (ev.SubType != "" && ev.SubType != subtypeFileShare) {
+	if ev.BotID != "" {
+		return
+	}
+	switch ev.SubType {
+	// thread_broadcast is a thread reply also sent to the channel.
+	case "", subtypeFileShare, slack.MsgSubTypeThreadBroadcast:
+	default:
 		return
 	}
 	// The bot's own uploads come back as file_share events with no bot_id,

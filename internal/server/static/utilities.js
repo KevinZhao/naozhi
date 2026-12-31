@@ -5,7 +5,7 @@ import { NZ_CONTRACT } from './contract.js';
 import { composer, perSession, selection, serverInfo, sessionList, timers, transcript, ui } from './state.js';
 import { esc, escAttr, isComposingKey, showToast, trapFocus, sessionDot, sessionExitChipHtml, sessionTitleText } from './nz_util.js';
 import { wsm } from './ws_manager.js';
-import { lsSet } from './platform.js';
+import { lsGet, lsSet } from './platform.js';
 import { sid } from './session_ident.js';
 import { shell } from './shell.js';
 import { featureForBackend, pendingBackendID } from './features.js';
@@ -1193,18 +1193,52 @@ export function isMobile() { return mobileQuery().matches; }
 // handler whose entry was just left. This listener is registered before
 // those of the modules importing this one. Optional chaining: the node tests
 // import this module without a browser's history.
+// Each entry pushed also holds its depth, which tells a forward from a back.
 const viewOf = (s) => (s && s.view) || '';
-const nav = { view: viewOf(globalThis.history?.state), popped: '' };
-globalThis.addEventListener?.('popstate', () => { nav.popped = nav.view; nav.view = viewOf(history.state); });
+const depthOf = (s) => (s && s.depth) || 0;
+const nav = { view: viewOf(globalThis.history?.state), depth: depthOf(globalThis.history?.state), popped: '', quiet: false, own: false };
+const covers = [];
+globalThis.addEventListener?.('popstate', (e) => {
+  const left = nav.view;
+  const back = !nav.own && depthOf(history.state) <= nav.depth;
+  nav.own = false;
+  nav.view = viewOf(history.state);
+  nav.depth = depthOf(history.state);
+  if (nav.quiet) { nav.quiet = false; e.stopImmediatePropagation(); return; }
+  // A link followed in the page pops too, with its hash in the address.
+  const cover = back && left && !location.hash && isMobile() && covers.find((c) => c.over(left));
+  if (cover) {
+    // Forward onto the entry just left, rather than a new one: a browser
+    // skips, on the next back, an entry that was pushed from without a tap.
+    e.stopImmediatePropagation();
+    nav.quiet = true;
+    history.forward();
+    cover.close();
+    return;
+  }
+  nav.popped = left;
+});
 export const poppedView = () => nav.popped;
-export function pushView(state) { history.pushState(state, ''); nav.view = viewOf(state); }
-export function replaceView(state) { history.replaceState(state, ''); nav.view = viewOf(state); }
+// coverView registers what can lie over a phone's view with no history entry
+// of its own (a dialog, a line's panel): the user's back while over(view)
+// holds for the view it leaves closes that and stays on the view.
+export function coverView(over, close) { covers.push({ over, close }); }
+// stepOff goes back from an entry with nothing to show, telling no one: at a
+// reload the pop may come after the page is back where it was, and would read
+// as leaving that.
+export function stepOff() { nav.quiet = true; history.back(); }
+// dropView takes back the entry of a view the page closed itself: what lies
+// over it then, a dialog say, is not what that back is for.
+export function dropView() { nav.own = true; history.back(); }
+export function pushView(state) { history.pushState({ ...state, depth: ++nav.depth }, ''); nav.view = viewOf(state); }
+export function replaceView(state) { history.replaceState({ ...state, depth: nav.depth }, ''); nav.view = viewOf(state); }
 
 export function mobileEnterChat() {
   if (!isMobile()) return;
   // Switching sessions while already in chat view must not stack
-  // another entry — replace ours so a single back press leaves chat.
-  if (history.state && history.state.view === 'chat') replaceView({ view: 'chat' });
+  // another entry — replace ours so a single back press leaves chat. An
+  // image's entry goes the same way: a clicked notification opened this.
+  if (history.state && (history.state.view === 'chat' || history.state.view === 'lightbox')) replaceView({ view: 'chat' });
   else pushView({ view: 'chat' });
   document.body.classList.remove('mobile-list-view');
   document.body.classList.add('mobile-chat-view');
@@ -1342,19 +1376,32 @@ function writeLabel(key, node, label) {
 export const PENDING_LS_KEY = 'pending_sessions';
 const PENDING_LS_MAX = 64; // bound localStorage size — far above realistic un-sent backlog
 
-// persistPending snapshots the in-memory pending maps to localStorage. Called
+// storedPending is the stored sessions this page knows: those restored at boot
+// and those it wrote. Another tab's are left as they are.
+export const storedPending = new Set();
+
+// persistPending writes this page's pending maps into localStorage. Called
 // after every mutation of the three maps. lsSet swallows quota/disabled errors.
 export function persistPending() {
-  const keys = Object.keys(perSession.workspaces).slice(0, PENDING_LS_MAX);
-  const obj = {};
-  for (const k of keys) {
+  const saved = lsGet(PENDING_LS_KEY, {});
+  const obj = saved && typeof saved === 'object' ? saved : {};
+  for (const k of storedPending) {
+    if (perSession.workspaces[k] !== undefined) continue;
+    delete obj[k];
+    storedPending.delete(k);
+  }
+  for (const k of Object.keys(perSession.workspaces)) {
+    // Sent or removed in another tab since: not to be brought back.
+    if (storedPending.has(k) && !obj[k]) continue;
     const entry = { ws: perSession.workspaces[k] };
     if (perSession.nodes[k] && perSession.nodes[k] !== 'local') entry.node = perSession.nodes[k];
     if (perSession.backends[k]) entry.backend = perSession.backends[k];
     if (perSession.accessProfiles[k]) entry.access_profile = perSession.accessProfiles[k];
     obj[k] = entry;
   }
-  lsSet(PENDING_LS_KEY, obj);
+  const kept = Object.entries(obj).slice(0, PENDING_LS_MAX);
+  if (!lsSet(PENDING_LS_KEY, Object.fromEntries(kept))) return;
+  for (const [k] of kept) if (perSession.workspaces[k] !== undefined) storedPending.add(k);
 }
 
 // eagerBindWorkspace tells the backend the chosen workspace the moment a

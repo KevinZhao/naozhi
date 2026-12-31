@@ -22,7 +22,7 @@ const docPost = `{"title":"我是一个标题","content":[` +
 
 func TestParsePostContent(t *testing.T) {
 	t.Parallel()
-	text, keys, err := parsePostContent(docPost)
+	text, keys, err := parsePostContent(docPost, nil)
 	if err != nil {
 		t.Fatalf("parsePostContent: %v", err)
 	}

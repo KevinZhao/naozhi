@@ -10,7 +10,7 @@ import { NEEDS_YOU, backgroundTasksText, esc, escAttr, fetchJSON, nzBus, patchCa
 import { setHeaderEffortChip, setHeaderOverlayDriftChip, setHeaderPRChip, setHeaderSpawnDiagChip } from './session_header.js';
 import { deselectNodeSession, reconcileSelectedNode } from './system_view.js';
 import { turnState, updateSendButton } from './running_banner.js';
-import { PENDING_LS_KEY, announce, formatAbsTime, persistPending, refreshSidebarTimes, renderRecentSessionsPanel, setActiveSessionCard, showAuthModal, sidebarHidden, timeAgo } from './utilities.js';
+import { PENDING_LS_KEY, announce, formatAbsTime, persistPending, refreshSidebarTimes, renderRecentSessionsPanel, setActiveSessionCard, showAuthModal, sidebarHidden, storedPending, timeAgo } from './utilities.js';
 import { scanDiscovered } from './discovery.js';
 import { invalidateGitState } from './tuning.js';
 import { NODE_GROUP_PREFIX, nodeHeaderHtml, sectionHeaderFallbackHtml, sectionHeaderHtml, withPendingFavorites } from './sidebar_project.js';
@@ -55,6 +55,7 @@ export function restorePending() {
   if (!saved || typeof saved !== 'object') return;
   for (const [k, v] of Object.entries(saved)) {
     if (typeof k !== 'string' || !k) continue;
+    storedPending.add(k); // a rejected one too: the next write drops it
     if (!v || typeof v !== 'object' || typeof v.ws !== 'string' || !v.ws) continue;
     if (v.ws[0] !== '/' && v.ws[0] !== '~') continue; // reject relative / junk
     perSession.workspaces[k] = v.ws;

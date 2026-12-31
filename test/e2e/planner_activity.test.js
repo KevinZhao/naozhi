@@ -454,3 +454,29 @@ test('后台动态 is not offered with the Planner off, and the header says noth
     mock.server.close();
   }
 });
+
+test('phone: scrolled to its end, the panel shows its last row above the tab bar', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  const many = Array.from({ length: 40 }, (_, i) => act('m' + i, i + 1, 'ledger', 'iso 第 ' + i + ' 条'));
+  const mock = await startMockServer({ ws: true, planner, inbox: noInbox(), tasks: tasks(), fronts: ledger(), frontActivity: { cost: many }, frontSend: {}, plannerEvents: [] });
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await waitForWs(page, 'CONNECTED');
+    await page.locator('#abnav-planner').tap();
+    await page.locator('#pl-left-toggle').tap();
+    await page.locator('#pl-front .th-row[data-id="cost"] .th-main').tap();
+    await page.locator('#pl-thing-more > summary').tap();
+    await page.locator('#pl-thing-tools [data-action="thing-panel"]').tap();
+    await page.locator('#pl-tab-act').tap();
+    const last = page.locator('#pl-panel-act').getByText('iso 第 39 条');
+    await expect(last).toHaveCount(1);
+    await page.locator('.pl-panel-body').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    const row = await last.boundingBox();
+    expect(row.y + row.height).toBeLessThanOrEqual((await page.locator('.activity-bar').boundingBox()).y);
+    await page.screenshot({ path: test.info().outputPath('panel-end.png') });
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
