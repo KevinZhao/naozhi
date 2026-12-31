@@ -122,10 +122,11 @@ const toolSearch = "ToolSearch"
 
 // loadRule is a prompt's rule for loading the read tools of servers, which a
 // session with toolSearch begins without. A server may still be connecting at
-// the first search, hence the second.
+// the first search, hence the second, put off until the loaded sources are
+// read to give it the time.
 func loadRule(servers []string) string {
 	return "工具要先载入才能用：第一步只调一次 " + toolSearch + "，query 写 select:" + strings.Join(toolNames(readTools, servers), ",") +
-		"。没载入的用同样写法再搜一次；还没有就当没有这个工具，用同一来源的其他工具，一个都没有的来源算没看成，继续看其他来源，不要因此停下。"
+		"。没载入的先放下，看完已载入的来源再用同样写法搜一次；还没有就当没有这个工具，用同一来源的其他工具，一个都没有的来源算没看成，继续看其他来源，不要因此停下。"
 }
 
 // sessionOpts is a scout session's launch spec (§15.6 侦察会话): the read

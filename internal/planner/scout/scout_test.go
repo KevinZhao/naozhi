@@ -312,6 +312,10 @@ func TestPromptsLoadTheReadTools(t *testing.T) {
 			if strings.Count(p, "ToolSearch，query 写 "+want) != 1 || strings.Contains(p, "%!") {
 				t.Errorf("%s prompt for %q lacks %q:\n%s", name, servers, want, p)
 			}
+			// A server still connecting gets the other sources' time.
+			if !strings.Contains(p, want+"没载入的先放下，看完已载入的来源再用同样写法搜一次") {
+				t.Errorf("%s prompt for %q does not search again after the loaded sources", name, servers)
+			}
 		}
 	}
 	tools := []string{"ToolSearch", "mcp__slack-mcp__get_messages", "mcp__slack-mcp__list_lists"}
