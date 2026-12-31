@@ -318,9 +318,7 @@ func TestSplitBackReceiptsNameNoConversation(t *testing.T) {
 }
 
 // The result of either session is a reply; another key's is not. A reply is
-// judged by the turn state of its own session, and the time its turn ran in
-// is counted from that session's last reply: two sessions answering by turns
-// do not take each other's span.
+// judged by the turn state of its own session.
 func TestSplitResultByKey(t *testing.T) {
 	s := newSplit(t)
 	r := s.r
@@ -330,10 +328,6 @@ func TestSplitResultByKey(t *testing.T) {
 	s.words[frontKey] = []Words{{Text: "做吧"}}
 	text := block(`{"type":"note","key":"x","text":"y"}`)
 
-	clock := r.cfg.Now()
-	startFront, startBack := r.last[frontKey], r.last[backKey]
-	step := 0
-	r.cfg.Now = func() time.Time { step++; return clock.Add(time.Duration(step) * time.Minute) }
 	r.Result(frontKey, text)
 	f1 := <-r.ch
 	r.Result(backKey, text)
@@ -353,9 +347,6 @@ func TestSplitResultByKey(t *testing.T) {
 	}
 	if len(f1.words) != 1 || len(b1.words) != 0 || b1.patrol != true || f1.patrol {
 		t.Errorf("turn state mixed up: front %+v back %+v", f1, b1)
-	}
-	if !f1.from.Equal(startFront) || !b1.from.Equal(startBack) || !f2.from.Equal(f1.to) || b1.from.Equal(f1.to) {
-		t.Errorf("spans: f1 %v..%v b1 %v..%v f2 %v..%v", f1.from, f1.to, b1.from, b1.to, f2.from, f2.to)
 	}
 	if !slices.Contains(asked, "patrol:"+frontKey) || !slices.Contains(asked, "patrol:"+backKey) {
 		t.Errorf("asked = %q", asked)

@@ -402,11 +402,9 @@ type Runner struct {
 	// after runs f once d passes (time.AfterFunc): the turn ends wait on it.
 	after func(d time.Duration, f func())
 
-	// last is when the previous reply of each Planner session came: the next
-	// one's turn ran after it. mu also serializes the dispatched sessions'
-	// turn ends as their sidecars record them.
-	mu   sync.Mutex
-	last map[string]time.Time
+	// mu also serializes the dispatched sessions' turn ends as their
+	// sidecars record them.
+	mu sync.Mutex
 	// reopened are the tasks the gateway reopened (reachable, custody) since
 	// the handling goroutine last looked, under mu: an answer reopens one on
 	// the inbox's goroutine. A reopened task starts afresh: no receipt told,
@@ -527,7 +525,7 @@ const (
 type reply struct {
 	key        string
 	text       string
-	from, to   time.Time
+	at         time.Time // when it came
 	outside    string
 	unrunTurn  bool
 	watch      bool
@@ -571,7 +569,7 @@ func New(cfg Config) *Runner {
 	// Reports older than the runner (history restored at startup) were the
 	// previous run's to check.
 	r := &Runner{cfg: cfg, ch: make(chan reply, queueLen), endCh: make(chan ended, queueLen), watchCh: make(chan ended, watchQueue), grace: endGrace, reportGrace: endReportGrace,
-		after: func(d time.Duration, f func()) { time.AfterFunc(d, f) }, last: map[string]time.Time{cfg.Planner: cfg.Now(), cfg.Back: cfg.Now()}, doneTold: map[string]bool{}, endTold: map[string]time.Time{}, doingAt: map[string]time.Time{},
+		after: func(d time.Duration, f func()) { time.AfterFunc(d, f) }, doneTold: map[string]bool{}, endTold: map[string]time.Time{}, doingAt: map[string]time.Time{},
 		quiet: map[string]ended{}, custodyTold: map[string]time.Time{}, reopened: map[string]bool{}, reportTold: map[string]time.Time{}, relayedAt: map[string]time.Time{}, watchReceipt: map[string]time.Time{}}
 	if cfg.Inbox != nil {
 		cfg.Inbox.HandleDecisions(HandlerAsk, r.decideAsk)
@@ -624,10 +622,7 @@ func (r *Runner) Result(key, text string) {
 	if r.cfg.Words != nil {
 		words = r.cfg.Words(key)
 	}
-	r.mu.Lock()
-	rep := reply{key: key, text: text, from: r.last[key], to: r.cfg.Now(), outside: outside, unrunTurn: unrunTurn, watch: watch, patrol: patrol, patrolTask: patrolTask, words: words}
-	r.last[key] = rep.to
-	r.mu.Unlock()
+	rep := reply{key: key, text: text, at: r.cfg.Now(), outside: outside, unrunTurn: unrunTurn, watch: watch, patrol: patrol, patrolTask: patrolTask, words: words}
 	if r.cfg.Tasks == nil && !strings.Contains(text, Fence) {
 		return
 	}
@@ -1213,8 +1208,8 @@ func (r *Runner) checkReport(e ended, tasks []task.Task, i int, now time.Time) {
 // peerReported reports whether e's session sent the Planner a
 // cross-session message in the turn e ended (from its previous turn's end
 // to endGrace after this one's, the message landing a moment after it was
-// sent): a session dispatched on the report block's prompt still does at
-// times, and the Planner answered that message in a turn of its own.
+// sent): a dispatched session still does at times, and the Planner answered
+// that message in a turn of its own.
 func (r *Runner) peerReported(e ended, now time.Time) bool {
 	if r.cfg.Reports == nil {
 		return false
@@ -1705,9 +1700,9 @@ func (r *Runner) checkReports(rep reply, statused map[string]string) {
 	// came: it started the reply's turn (checkReport waits for an idle
 	// Planner).
 	var done []string
-	if !rep.to.IsZero() {
+	if !rep.at.IsZero() {
 		for _, k := range slices.Sorted(maps.Keys(r.reportTold)) {
-			if !r.reportTold[k].After(rep.to) {
+			if !r.reportTold[k].After(rep.at) {
 				delete(r.reportTold, k)
 				done = append(done, k)
 			}
@@ -1735,14 +1730,12 @@ func (r *Runner) checkReports(rep reply, statused map[string]string) {
 		open, _ = r.cfg.Promises.List(0)
 	}
 	var lines []string
-	seen := map[string]bool{}
 	patrol := false
 	for _, key := range keys {
 		t, ok := sessions[key]
-		if !ok || seen[key] {
+		if !ok {
 			continue
 		}
-		seen[key] = true
 		var ids []string
 		for _, p := range open {
 			if statused[p.ID] == "" && p.Cites(key) {

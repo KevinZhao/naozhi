@@ -250,9 +250,9 @@ function refreshAfter() {
 // holdCustodyPaused shows custody paused (or resumed) at once, for the
 // request that does it (the one pause's PUT / DELETE). done() once it
 // answered reads the list again and resolves after; undo() puts back what
-// the gateway last said and reads it again. Over a hold still unanswered (恢复 while the pause is out)
-// what shows is only that one's prediction: its prior is taken over, so a
-// failure never puts back a pause that never was.
+// the gateway last said and reads it again. Over a hold still unanswered
+// (恢复 while the pause is out) what shows is only that one's prediction: its
+// prior is taken over, so a failure never puts back a pause that never was.
 export function holdCustodyPaused(paused) {
   const prev = pauseHold && pauseHold.upTo === Infinity ? pauseHold : null;
   const was = showPaused(paused);

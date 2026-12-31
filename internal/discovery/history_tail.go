@@ -43,11 +43,11 @@ func LoadHistoryTailBeforeCtx(ctx context.Context, claudeDir, sessionID, cwd str
 }
 
 // LoadTurnsTailCtx is the reply search's tail read: like
-// LoadHistoryTailBeforeCtx with no upper bound, but it stops once it has passed `turns` user entries and leaves out the
-// tool_result screenshots. The search keeps only the text after the
-// turns-th newest user entry, so neither the older lines nor the thumbnails
-// (a full image decode each) change what it finds, and a tool-heavy
-// transcript is no longer read back to its head.
+// LoadHistoryTailBeforeCtx with no upper bound, but it stops once it has
+// passed `turns` user entries and leaves out the tool_result screenshots. The
+// search keeps only the text after the turns-th newest user entry, so neither
+// the older lines nor the thumbnails (a full image decode each) change what
+// it finds, and a tool-heavy transcript is no longer read back to its head.
 func LoadTurnsTailCtx(ctx context.Context, claudeDir, sessionID, cwd string, limit, turns int) ([]clievent.EventEntry, error) {
 	if limit <= 0 || turns <= 0 {
 		return nil, nil

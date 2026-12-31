@@ -435,7 +435,7 @@ func TestStatus(t *testing.T) {
 func TestStatusOfYours(t *testing.T) {
 	const chat, other = "dashboard:direct:u:general", "dashboard:direct:u:other"
 	r, g, _, side, _ := newRunner(t)
-	now := r.last[r.cfg.Planner]
+	now := r.cfg.Now()
 	r.cfg.Now = func() time.Time { return now }
 	var states []string
 	r.cfg.Tasks = task.New(task.Config{
@@ -518,7 +518,7 @@ func TestDoneBlockLeavesPromiseOpen(t *testing.T) {
 				t.Fatal(err)
 			}
 			r.cfg.Promises, r.cfg.Tasks = proms, task.New(task.Config{Sessions: side, Promises: proms})
-			now := r.last[r.cfg.Back]
+			now := r.cfg.Now()
 			r.cfg.Now = func() time.Time { return now }
 			for range 2 {
 				now = now.Add(2 * time.Second)
@@ -546,7 +546,7 @@ func TestYoursDoneGetsNoReceipt(t *testing.T) {
 	if _, err := proms.Add(promise.Promise{Text: chat + " 聊完后提醒我"}); err != nil {
 		t.Fatal(err)
 	}
-	now := r.last[r.cfg.Planner]
+	now := r.cfg.Now()
 	r.cfg.Now = func() time.Time { return now }
 	r.cfg.Promises = proms
 	r.cfg.Tasks = task.New(task.Config{

@@ -907,7 +907,7 @@ func TestPatrolTaskReceiptsSource(t *testing.T) {
 	}
 	// The reminder of the promise citing it, after a reply that left it
 	// open: the patrol's too.
-	e.r.handle(reply{key: backKey, text: "好的", from: e.now.Add(-time.Second), to: e.now})
+	e.r.handle(reply{key: backKey, text: "好的", at: e.now})
 	if len(*now) != 3 || !strings.Contains((*now)[2], "刚向你汇报；相关的承诺 "+cited.ID+" 还没完成") || len(e.g.told) != 0 {
 		t.Fatalf("the reminder of the citing promise: patrol %q, plain %q", *now, e.g.told)
 	}
