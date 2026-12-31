@@ -3,7 +3,7 @@
 // from it, with one history entry {view: 'sheet'} so the system back closes
 // the sheet and nothing under it.
 // Layering: imports utilities and nz_util only; what it shows is the caller's.
-import { nzBus, trapFocus } from './nz_util.js';
+import { isComposingKey, nzBus, trapFocus } from './nz_util.js';
 import { isMobile, mobileQuery, pushView, replaceView } from './utilities.js';
 
 const VIEW = 'sheet';
@@ -92,7 +92,7 @@ window.addEventListener('popstate', () => {
 // Ahead of the panes' own Esc, which close what is under the sheet; a dialog
 // opened over it (Ctrl+K, the login) takes its own first.
 window.addEventListener('keydown', (e) => {
-  if (!cur || e.key !== 'Escape' || e.isComposing) return;
+  if (!cur || e.key !== 'Escape' || isComposingKey(e)) return;
   if (document.querySelector('.modal-overlay, .cmd-palette-overlay')) return;
   e.preventDefault();
   e.stopPropagation();
