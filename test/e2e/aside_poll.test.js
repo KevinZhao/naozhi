@@ -74,6 +74,8 @@ test('two sends merged into one turn come back as the bubbles already drawn', as
       await page.fill('#ad-input', text);
       await page.press('#ad-input', 'Enter');
       await expect(page.locator('#ad-input')).toHaveValue('');
+      // Enter does nothing until the POST before it has its answer.
+      await expect(page.locator('#ad-send')).toBeEnabled();
     }
     await expect.poll(() => mock.sendCalls.length).toBe(2);
     // A turn was running: the server merged both into one user event
