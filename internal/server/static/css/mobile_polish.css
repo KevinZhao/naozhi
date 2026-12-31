@@ -40,6 +40,7 @@
   /* Its text buttons: N 件新结果, a card's 打开, and the "⋯" menu's rows
      (完整时间线's and 停用 Planner's whole labels, 懂你), a panel's tabs. */
   .pl-news>.pl-link,.pl-card .pl-link{min-height:32px}
+  .pl-card-meta>a.pl-link{display:flex;align-items:center}
   .pl-panel-tab{min-height:44px;padding:4px 12px}
   .pl-tool .pl-switch,.pl-tool>.pl-link{min-height:44px}
   /* The left column's folds (其他, 巡查, 未归事项, the tasks' three) and

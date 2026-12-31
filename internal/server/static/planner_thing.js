@@ -71,7 +71,7 @@ import { clearPending, closePlannerSession, repaintComposer, setThingTarget, sho
 import { hostName, hostRemote, isLocalNode, nodeAPI, plannerAPI, plannerHost } from './planner_host.js';
 import { followPane, notePane, paneFollows, placedPane, settlePane } from './scroll_follow.js';
 import { EVENT_DIVIDER_GAP_MS, coverView, formatAbsTime, formatTimeFull, formatTimeShort, isMobile, timeDividerHtml } from './utilities.js';
-import { isPreviewableOutput, mimeForPath, outputRowsHtml } from './file_rows.js';
+import { isPreviewableOutput, mimeForPath, outputRowsHtml, rowKeys } from './file_rows.js';
 import { openFilePreview } from './file_refs.js';
 import { followPlannerSubject, previewRef } from './workbench_panes.js';
 import { lsGet, lsSet } from './platform.js';
@@ -96,6 +96,9 @@ const OLDER_RETRY_MS = 5000;
 // kept it is open on a window at least PANEL_MIN_PX wide.
 const PANEL_KEY = 'plannerPanel';
 const PANEL_MIN_PX = 1280;
+// PANEL_ALONE_PX: up to this width the open panel takes the left column's
+// place (views.css).
+const PANEL_ALONE_PX = 1000;
 // OUTPUTS_MS is how long after a session's turn ended its outputs are read
 // again: the turn-end scan that lists them runs off the read loop.
 // OUTPUTS_AT_ONCE is how many sessions' lists are read at a time.
@@ -821,9 +824,10 @@ async function send(id, node, text, fileIDs, sendID) {
 
 // panelWanted is whether the panel is open for a line just shown: as this
 // device last left it, else by the window's width; a phone opens it only
-// from the menu.
+// from the menu. So does a window where the left column yields to it
+// (views.css): the row just chosen there would go with the column.
 function panelWanted() {
-  if (isMobile()) return false;
+  if (isMobile() || window.innerWidth <= PANEL_ALONE_PX) return false;
   const kept = lsGet(PANEL_KEY, null);
   return kept === null ? window.innerWidth >= PANEL_MIN_PX : !!kept;
 }
@@ -1276,4 +1280,5 @@ document.addEventListener('DOMContentLoaded', () => {
     followPlannerSubject(o.key);
     openFilePreview({ dataset: { project: ref.project, node, path: ref.path, mime: mimeForPath(ref.path), displayPath: o.path } });
   });
+  rowKeys($('pl-panel-out'));
 });

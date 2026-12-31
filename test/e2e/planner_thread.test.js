@@ -768,6 +768,37 @@ test('a window narrower than 1280 starts with the panel closed', async ({ browse
   }
 });
 
+test('a window with no room for three columns: the left one yields to the panel and is back once it closes', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 853, height: 800 } });
+  const page = await ctx.newPage();
+  // Left open on this device, in a wider window.
+  await page.addInitScript(() => localStorage.setItem('nz:plannerPanel', 'true'));
+  const mock = await open(page);
+  const left = page.locator('#pl-left');
+  try {
+    await pick(page, 'cost');
+    await expect(page.locator('#pl-thing-name')).toHaveText('费用跟踪');
+    await expect(page.locator('#pl-panel')).toBeHidden();
+    await expect(left).toBeVisible();
+    await page.locator('#pl-panel-b').click();
+    await expect(page.locator('#pl-panel')).toBeVisible();
+    await expect(left).toBeHidden();
+    await expect(page.locator('#pl-resizer')).toBeHidden();
+    expect((await page.locator('#pl-input').boundingBox()).width).toBeGreaterThan(250);
+    await page.locator('#pl-send').click({ trial: true });
+    await page.locator('#pl-panel-b').click();
+    await expect(left).toBeVisible();
+    // With the room for all three it stays.
+    await page.locator('#pl-panel-b').click();
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await expect(page.locator('#pl-panel')).toBeVisible();
+    await expect(left).toBeVisible();
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
 test('停止 in the header stops the session that runs; 结束 in "⋯" ends the line and goes back to the Planner', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();

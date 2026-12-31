@@ -19,7 +19,7 @@ import { selection, sessionList } from './state.js';
 import { REMOTE_FILES_UNSUPPORTED, nodeServesFiles, sid } from './session_ident.js';
 import { esc, escAttr, showToast, fetchJSON, nzBus, nzViews } from './nz_util.js';
 import { fileApiUrl, followPreview, followScrollState, renderSandboxedBlob, resetFollowScroll } from './file_refs.js';
-import { crumbsHtml, fileRowsHtml, isPreviewableOutput, outputRowsHtml } from './file_rows.js';
+import { crumbsHtml, fileRowsHtml, isPreviewableOutput, outputRowsHtml, rowKeys } from './file_rows.js';
 import { previewRef } from './workbench_panes.js';
 import { renderRich, runPendingAsync } from './render_md.js';
 
@@ -539,6 +539,7 @@ import { renderRich, runPendingAsync } from './render_md.js';
       if (kind === 'output') { previewOutput(state.outputs[+row.dataset.i]); }
       // symlink rows are inert; PR rows are links.
     });
+    rowKeys(list);
 
     var dl = $('files-download'); if (dl) dl.addEventListener('click', function () { download(); });
     var mt = $('files-md-toggle');

@@ -617,3 +617,36 @@ test('a failure card keeps the next step the item names', async ({ page }) => {
     mock.server.close();
   }
 });
+
+test('a long session name in a card is cut short, 打开 and 打开原文 after it stay whole', async ({ browser }) => {
+  const prompt = '把这个季度所有渠道的数据重新核对一遍然后整理成一份汇总表';
+  const data = { sessions: [{ key: SESSION, state: 'ready', platform: 'dashboard', agent: 'general', cli_name: 'claude', node: 'local',
+    workspace: '/home/user/workspace/customer-portal', project: 'customer-portal', last_prompt: prompt, last_active: now - 600000 }],
+  stats: { total: 1, version: 1, agents: ['general'], projects: [] }, nodes: { local: { display_name: 'Local', status: 'ok' } } };
+  for (const [name, viewport, extra] of [['desktop', { width: 1280, height: 800 }, {}], ['mobile', { width: 390, height: 844 }, { isMobile: true, hasTouch: true }]]) {
+    const ctx = await browser.newContext({ viewport, ...extra });
+    const page = await ctx.newPage();
+    const mock = await startMockServer({
+      ws: true, sessions: data, plannerEvents: plannerEvents(), tasks: { tasks: [] },
+      inbox: { open: [{ id: 'in_l', kind: 'error', level: 'timely', unit: SESSION, title: prompt.slice(0, 20) + '... 失败', link: 'https://example.com/x', created: iso(now - 60000), state: 'open', source: 'failed:' + SESSION }], closed: [], counts: { open: 1, badge: 1 } },
+      planner: { enabled: true, stopped: false, key: PLANNER, alive: true },
+    });
+    try {
+      await page.goto(mock.url + '/dashboard');
+      await waitForWs(page, 'CONNECTED');
+      await page.click('#abnav-planner');
+      if (name === 'mobile') await page.click('#pl-left-toggle');
+      const meta = page.locator('#pl-wait .pl-card[data-id="in_l"] .pl-card-meta');
+      await expect(meta).toHaveText(/^customer-portal · .+打开 · 打开原文$/);
+      await page.screenshot({ path: test.info().outputPath('planner-long-name-' + name + '.png') });
+      const right = (loc) => loc.evaluate((el) => el.getBoundingClientRect().right);
+      const edge = await right(meta);
+      for (const l of await meta.locator('.pl-link').all()) expect(await right(l)).toBeLessThanOrEqual(edge + 0.5);
+      await meta.getByText('打开', { exact: true }).click();
+      await page.waitForFunction((key) => window.nz.test.selectedKey === key, SESSION);
+    } finally {
+      await ctx.close();
+      mock.server.close();
+    }
+  }
+});

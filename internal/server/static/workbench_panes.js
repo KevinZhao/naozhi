@@ -15,7 +15,7 @@ import { HEALTH_STATES, esc, escAttr, fetchJSON, nzBus, registerActions, showToa
 import { PHONE_ICONS } from './icons.js';
 import { REMOTE_FILES_UNSUPPORTED, isDiscoveredKey, nodeServesFiles, sid } from './session_ident.js';
 import { notePreviewEvent, openFilePreview, resolveProjectForAbsPath } from './file_refs.js';
-import { crumbsHtml, fileRowsHtml, isPreviewableOutput, mimeForPath, outputRowsHtml } from './file_rows.js';
+import { crumbsHtml, fileRowsHtml, isPreviewableOutput, mimeForPath, outputRowsHtml, rowKeys } from './file_rows.js';
 import { formatAbsTime, formatTimeShort } from './utilities.js';
 import { workbench } from './workbench.js';
 import { plannerHost } from './planner_host.js';
@@ -272,12 +272,15 @@ registerActions({
 });
 
 document.addEventListener('DOMContentLoaded', () => {
-  document.getElementById('wb-outputs')?.addEventListener('click', (e) => {
+  const outputs = document.getElementById('wb-outputs');
+  outputs?.addEventListener('click', (e) => {
     const row = e.target.closest('.files-row[data-kind="output"]');
     if (!row) return;
     const o = st.outputs[+row.dataset.i];
     if (o && isPreviewableOutput(o)) openOutput(o);
   });
+  rowKeys(outputs);
   const files = document.querySelector('#fv-drawer [data-wb-pane="files"]');
   if (files) files.addEventListener('click', onFilesClick);
+  rowKeys(files);
 });

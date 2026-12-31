@@ -219,3 +219,52 @@ test('the status line follows the session as it works', async ({ browser }) => {
     mock.server.close();
   }
 });
+
+test('要你处理 repainted keeps the focus: on the same button, or on the card in the place of one handled', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const item = (n, ago) => ({ id: 'in_' + n, kind: 'error', level: 'timely', unit: 'cron:c' + n, title: 'iso 失败 ' + n, created: iso(now - ago * M), state: 'open', source: 'health:cron:c' + n });
+  const box = { open: [item(1, 50), item(2, 40), item(3, 30)], closed: [], counts: { open: 3, badge: 3 } };
+  const mock = await startMockServer({
+    ws: true, tasks: { tasks: [] }, plannerEvents: [], inbox: box,
+    planner: { enabled: true, stopped: false, key: PLANNER, alive: true },
+  });
+  const cards = page.locator('#pl-wait .pl-card');
+  const card = (n) => page.locator('#pl-wait .pl-card[data-id="in_' + n + '"]');
+  // More items come in, as the gateway pushes them.
+  const push = (...items) => {
+    box.open.push(...items);
+    box.counts = { open: box.open.length, badge: box.open.length };
+    for (const c of mock.wsConnections) c.send({ type: 'inbox_count', ...box.counts });
+  };
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await waitForWs(page, 'CONNECTED');
+    await page.click('#abnav-planner');
+    await expect(cards).toHaveCount(3);
+    await card(2).locator('.pl-close').focus();
+    push(item(0, 60));
+    await expect(cards).toHaveCount(4);
+    await expect(card(2).locator('.pl-close')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(card(2)).toHaveCount(0);
+    await expect(card(3)).toBeFocused();
+    // A key held down closes no other, and Tab goes on from there.
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    await expect(card(3).locator('.pl-close')).toBeFocused();
+    await expect(cards).toHaveCount(3);
+    // The last one handled: the one before it.
+    await page.keyboard.press('Enter');
+    await expect(card(1)).toBeFocused();
+
+    // The focus elsewhere is left where it is.
+    await page.locator('#pl-input').focus();
+    push(item(4, 20));
+    await expect(cards).toHaveCount(3);
+    await expect(page.locator('#pl-input')).toBeFocused();
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});

@@ -489,7 +489,9 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
 .pl-replied{margin-top:8px;font-size:var(--nz-fs-xs);color:var(--nz-text-mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pl-replied b{margin-right:6px;color:var(--nz-green)}
 .pl-card-why{margin-top:2px;color:var(--nz-text-mute);font-size:var(--nz-fs-xs);word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
-.pl-card-meta{margin-top:4px;color:var(--nz-text-dim);font-size:var(--nz-fs-xs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl-card-meta{display:flex;align-items:baseline;gap:4px;margin-top:4px;color:var(--nz-text-dim);font-size:var(--nz-fs-xs);overflow:hidden;white-space:nowrap}
+.pl-card-src{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.pl-card-meta .pl-link{flex-shrink:0}
 .pl-card-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 /* The answers a card keeps behind "⋯" (decision.more): opened, they join the row. */
 .pl-card-more{display:flex;flex-wrap:wrap;gap:6px}
@@ -759,6 +761,13 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
 /* The panel: a narrow column of its own right of the conversation. */
 .pl-panel{flex:0 0 300px;min-width:0;min-height:0;display:flex;flex-direction:column;border-left:1px solid var(--nz-border);background:var(--nz-bg-1)}
 .pl-panel[hidden]{display:none}
+/* No room for three columns: the left one yields to the open panel, and is
+   back once the panel closes or something in it is to be shown
+   (showPlannerLeft). Not a phone, whose panel covers the page, nor beside
+   the workbench, which takes the panel's place. */
+@media (min-width:769px) and (max-width:1000px) and (min-height:500.02px),(min-width:769px) and (max-width:1000px) and (pointer:fine){
+  body:not(.nz-split-open) .planner-main:not(.pl-left-open):has(>.pl-panel:not([hidden]))>:is(.pl-left,.pl-resizer){display:none}
+}
 .pl-panel-head{flex-shrink:0;height:48px;display:flex;align-items:center;gap:6px;padding:0 8px 0 12px;border-bottom:1px solid var(--nz-border)}
 .pl-panel-tabs{flex:1;min-width:0;display:flex;gap:2px}
 .pl-panel-tab{padding:4px 8px;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--nz-text-mute);font-family:inherit;font-size:var(--nz-fs-sm2);white-space:nowrap;cursor:pointer}
@@ -915,6 +924,8 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
 .files-empty{padding:24px;text-align:center;color:var(--nz-text-faint);font-size:var(--nz-fs-sm2)}
 .files-row{display:flex;align-items:center;gap:9px;padding:8px 14px;border-bottom:1px solid var(--nz-bg-2);cursor:pointer;border-left:3px solid transparent}
 .files-row:hover{background:var(--nz-bg-1)}
+/* Inside: the list scrolls and would clip a ring around the row. */
+.files-row:focus-visible{outline-offset:-2px}
 .files-row.files-link{cursor:default;opacity:.65}
 .files-ic{flex-shrink:0;width:18px;text-align:center}
 .files-name{flex:1;min-width:0;font-size:var(--nz-fs-sm2);color:var(--nz-text-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

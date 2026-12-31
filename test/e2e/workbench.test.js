@@ -133,13 +133,17 @@ test('tabs: 产出 previews and links PRs, 文件 browses the session tree, 详�
     await expect(rows.nth(0).locator('.wb-out-path')).toHaveText('site');
     await expect(rows.nth(2).locator('.wb-out-path')).toHaveCount(0);
     await expect(rows.nth(2)).toHaveAttribute('title', /^deck\.pptx/);
-    await rows.nth(0).click();
+    // From the keyboard; what the preview cannot show is no Tab stop.
+    await expect(rows.nth(2)).not.toHaveAttribute('tabindex');
+    await rows.nth(0).focus();
+    await page.keyboard.press('Enter');
     await expect(tab(page, 'preview')).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('#fv-body')).toContainText('content of site/index.md');
 
     await tab(page, 'files').click();
     await expect(page.locator('#wb-files-crumbs')).toHaveText('会话 · myproject');
-    await page.locator('#wb-files-list .files-row[data-name="docs"]').click();
+    await page.locator('#wb-files-list .files-row[data-name="docs"]').focus();
+    await page.keyboard.press('Enter');
     await expect(page.locator('#wb-files-crumbs')).toContainText('docs');
     await page.locator('#wb-files-list .files-row[data-name="notes.txt"]').click();
     await expect(tab(page, 'preview')).toHaveAttribute('aria-selected', 'true');
