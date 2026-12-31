@@ -54,7 +54,7 @@ import { shell } from './shell.js';
 import { unwatchSend, watchSend } from './late_failure.js';
 import { asLogged, logged } from './unacked_sends.js';
 import { followPane, notePane, settlePane } from './scroll_follow.js';
-import { getMsgValue, isMobile, pushView, replaceView, setMsgValue } from './utilities.js';
+import { dropView, getMsgValue, isMobile, pushView, replaceView, setMsgValue } from './utilities.js';
 import { MAYBE_SENT, noteMaybe, registerDrafts, saveDrafts, takeMaybe } from './draft_store.js';
 import { awaitPendingOrients, clearFiles, createFileTray, dropSentFiles, filesBlockSend, handleFiles, renderFilePreviews } from './composer_files.js';
 import { eventsURL, hostOnline, hostRemote, isLocalNode, nodeAPI, plannerAPI, plannerHost } from './planner_host.js';
@@ -234,7 +234,7 @@ function pushEntry(view, stack) {
   if (!isMobile() || cur === view) return;
   if (cur && cur !== ENTRY_LEFT && (view === ENTRY_LEFT || stack)) pushView({ view, over: cur });
   // Back onto the entry under the block, when it is one of what opens now.
-  else if (cur === ENTRY_LEFT && history.state.over === view) history.back();
+  else if (cur === ENTRY_LEFT && history.state.over === view) dropView();
   else if (cur) replaceView({ view });
   else pushView({ view });
 }
@@ -242,11 +242,13 @@ function pushEntry(view, stack) {
 // popEntry drops view's entry when the page closes it itself; leaving the
 // page leaves it (a back then would land on whatever view comes next).
 function popEntry(view) {
-  if (isMobile() && ownEntry() === view && ui.activeView === 'planner') history.back();
+  if (isMobile() && ownEntry() === view && ui.activeView === 'planner') dropView();
 }
 
 window.addEventListener('popstate', () => {
   if (!isMobile()) return;
+  // Forward onto a closed sheet or image, which steps back off it.
+  if (history.state?.view === 'sheet' || history.state?.view === 'lightbox') return;
   const v = ownEntry();
   if (st.sess && v !== ENTRY_SESS) closePlannerSession(false, true);
   if (st.thing && !st.sess && v !== ENTRY_THING && v !== ENTRY_LEFT) st.thing.close(false, true);
@@ -255,7 +257,7 @@ window.addEventListener('popstate', () => {
   // entry lay on it (popEntry drops the top one only) shows nothing: on to
   // the one before it, or this back would change nothing on screen. Not
   // while the page is not shown: coming back to it shows the line again.
-  if (ui.activeView === 'planner' && ((v === ENTRY_THING && !st.thing) || (v === ENTRY_SESS && !st.sess))) history.back();
+  if (ui.activeView === 'planner' && ((v === ENTRY_THING && !st.thing) || (v === ENTRY_SESS && !st.sess))) dropView();
 });
 
 // apiError is the user-facing text of a failed fetchJSON: the JSON error a

@@ -10,7 +10,7 @@ import { shell } from './shell.js';
 import { splitDock } from './split_view.js';
 import { dropSheet } from './phone_sheet.js';
 import { dismissSession, renameSession } from './tuning.js';
-import { copyText, coverView, isMobile, mobileQuery, poppedView, pushView } from './utilities.js';
+import { copyText, coverView, dropView, isMobile, mobileQuery, poppedView, pushView } from './utilities.js';
 
 /* ===== Mobile Navigation ===== */
 
@@ -44,7 +44,7 @@ function leaveChat() {
 // step; the popstate below sees list view already and no-ops.
 function mobileBack() {
   const ownsEntry = isMobile() && history.state && history.state.view === 'chat';
-  if (ownsEntry) history.back();
+  if (ownsEntry) dropView();
   leaveChat();
 }
 
@@ -82,7 +82,7 @@ export function mobileLayer(view, isOpen, close) {
   return {
     opened() { if (isMobile() && !mine()) pushView({ view }); },
     // Also once the window is no phone's any more (a tablet turned).
-    closed() { if (mine()) history.back(); },
+    closed() { if (mine()) dropView(); },
   };
 }
 

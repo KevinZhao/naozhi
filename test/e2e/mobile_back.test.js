@@ -19,15 +19,16 @@ async function phone(browser, fn) {
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => { if (!/access control checks/.test(e.message)) errors.push(e.message); });
+  const fronts = { writable: true, fronts: [line('cost', '费用跟踪')], items: [], loose: [] };
   const mock = await startMockServer({
     ws: true, planner: { enabled: true, stopped: false, key: 'planner:main', alive: true, workspaces: {} },
     plannerEvents: [picture('mb-2')], inbox: { open: [], closed: [], counts: { open: 0, badge: 0 } },
-    fronts: { writable: true, fronts: [line('cost', '费用跟踪')], items: [], loose: [] }, frontActivity: { cost: [] },
+    fronts, frontActivity: { cost: [] },
   });
   try {
     await page.goto(mock.url + '/dashboard');
     await waitForWs(page, 'CONNECTED');
-    await fn(page, mock);
+    await fn(page, mock, fronts);
     expect(errors).toEqual([]);
   } finally {
     await ctx.close();
@@ -197,5 +198,75 @@ test('back closes a line\'s panel, then the line; closed by its × it leaves no 
     await expect(page.locator('#pl-thing')).toBeHidden();
     await expect(page.locator('#pl-stream')).toBeVisible();
     expect(await viewState(page)).toBe('');
+  });
+});
+
+// overlay puts a dialog over the page, whichever view is under it.
+const overlay = (page) => page.evaluate(() => {
+  const el = document.createElement('div');
+  el.className = 'modal-overlay';
+  document.body.append(el);
+});
+
+test('a forward onto the entry of an image or sheet closed keeps the line or the dialog there is', async ({ browser }) => {
+  await phone(browser, async (page, mock) => {
+    await openThing(page);
+    await page.evaluate((src) => {
+      const box = document.createElement('div');
+      box.className = 'event-images';
+      box.innerHTML = '<img width="40" height="40" src="' + src + '" data-full="' + src + '">';
+      document.getElementById('pl-thing').prepend(box);
+      box.firstChild.click();
+    }, THUMB);
+    await expect(lightbox(page)).toBeVisible();
+    await page.goBack();
+    await expect(lightbox(page)).toHaveCount(0);
+    await expect.poll(() => viewState(page)).toBe('pl-thing');
+    await page.goForward();
+    await expect.poll(() => viewState(page)).toBe('pl-thing');
+    await expect(page.locator('#pl-thing')).toBeVisible();
+    await page.goBack();
+    await expect(page.locator('#pl-thing')).toBeHidden();
+    expect(await viewState(page)).toBe('');
+
+    await page.locator('#abnav-chat').tap();
+    await openChat(page, mock);
+    await openImage(page);
+    await page.goBack();
+    await openRename(page);
+    await page.goForward();
+    await expect.poll(() => viewState(page)).toBe('chat');
+    await expect(page.locator('.modal-overlay')).toHaveCount(1);
+    await page.goBack();
+    await expect(page.locator('.modal-overlay')).toHaveCount(0);
+    await expect.poll(() => viewState(page)).toBe('chat');
+    await chat(page);
+    await page.goBack();
+    await list(page);
+    expect(await viewState(page)).toBe('');
+  });
+});
+
+test('a line that ends under a dialog takes its own entry back and leaves the dialog', async ({ browser }) => {
+  await phone(browser, async (page, mock, fronts) => {
+    await openThing(page);
+    await overlay(page);
+    fronts.fronts.length = 0;
+    mock.wsConnections.at(-1).send({ type: 'event', key: 'planner:main', event: { type: 'result', time: Date.now(), uuid: 'mb-end' } });
+    await expect(page.locator('#pl-thing')).toBeHidden();
+    await expect.poll(() => viewState(page)).toBe('');
+    await expect(page.locator('.modal-overlay')).toHaveCount(1);
+  });
+});
+
+test('a dialog over a line\'s panel closes before it', async ({ browser }) => {
+  await phone(browser, async (page) => {
+    await openThing(page);
+    await openLinePanel(page);
+    await overlay(page);
+    await page.goBack();
+    await expect(page.locator('.modal-overlay')).toHaveCount(0);
+    await expect.poll(() => viewState(page)).toBe('pl-thing');
+    await expect(page.locator('#pl-panel')).toBeVisible();
   });
 });

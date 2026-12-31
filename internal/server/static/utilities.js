@@ -1193,15 +1193,20 @@ export function isMobile() { return mobileQuery().matches; }
 // handler whose entry was just left. This listener is registered before
 // those of the modules importing this one. Optional chaining: the node tests
 // import this module without a browser's history.
+// Each entry pushed also holds its depth, which tells a forward from a back.
 const viewOf = (s) => (s && s.view) || '';
-const nav = { view: viewOf(globalThis.history?.state), popped: '', quiet: false };
+const depthOf = (s) => (s && s.depth) || 0;
+const nav = { view: viewOf(globalThis.history?.state), depth: depthOf(globalThis.history?.state), popped: '', quiet: false, own: false };
 const covers = [];
 globalThis.addEventListener?.('popstate', (e) => {
   const left = nav.view;
+  const back = !nav.own && depthOf(history.state) <= nav.depth;
+  nav.own = false;
   nav.view = viewOf(history.state);
+  nav.depth = depthOf(history.state);
   if (nav.quiet) { nav.quiet = false; e.stopImmediatePropagation(); return; }
   // A link followed in the page pops too, with its hash in the address.
-  const cover = left && !location.hash && isMobile() && covers.find((c) => c.over(left));
+  const cover = back && left && !location.hash && isMobile() && covers.find((c) => c.over(left));
   if (cover) {
     // Forward onto the entry just left, rather than a new one: a browser
     // skips, on the next back, an entry that was pushed from without a tap.
@@ -1215,15 +1220,18 @@ globalThis.addEventListener?.('popstate', (e) => {
 });
 export const poppedView = () => nav.popped;
 // coverView registers what can lie over a phone's view with no history entry
-// of its own (a dialog, a line's panel): a back while over(view) holds for the
-// view it leaves closes that and stays on the view.
+// of its own (a dialog, a line's panel): the user's back while over(view)
+// holds for the view it leaves closes that and stays on the view.
 export function coverView(over, close) { covers.push({ over, close }); }
 // stepOff goes back from an entry with nothing to show, telling no one: at a
 // reload the pop may come after the page is back where it was, and would read
 // as leaving that.
 export function stepOff() { nav.quiet = true; history.back(); }
-export function pushView(state) { history.pushState(state, ''); nav.view = viewOf(state); }
-export function replaceView(state) { history.replaceState(state, ''); nav.view = viewOf(state); }
+// dropView takes back the entry of a view the page closed itself: what lies
+// over it then, a dialog say, is not what that back is for.
+export function dropView() { nav.own = true; history.back(); }
+export function pushView(state) { history.pushState({ ...state, depth: ++nav.depth }, ''); nav.view = viewOf(state); }
+export function replaceView(state) { history.replaceState({ ...state, depth: nav.depth }, ''); nav.view = viewOf(state); }
 
 export function mobileEnterChat() {
   if (!isMobile()) return;

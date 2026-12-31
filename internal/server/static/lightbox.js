@@ -26,8 +26,8 @@ const isOpen = () => !!lb.ov && lb.ov.classList.contains('active');
 const layer = mobileLayer('lightbox', isOpen, closeLightbox);
 // A forward, or a reload with an image open, lands on the entry of one that
 // is not shown: on to the page under it.
-function leaveStaleEntry() { if (history.state && history.state.view === 'lightbox' && !isOpen()) stepOff(); }
-window.addEventListener('popstate', leaveStaleEntry);
+const staleEntry = () => !!history.state && history.state.view === 'lightbox' && !isOpen();
+window.addEventListener('popstate', () => { if (staleEntry()) history.back(); });
 function showHint(text){lb.hint.textContent=text||(Math.round(lb.scale*100)+'%');lb.hint.classList.add('visible');clearTimeout(lb.ht);lb.ht=setTimeout(function(){lb.hint.classList.remove('visible')},1200)}
 function apply(){
   // Rotation always emits a transform — even at neutral pan/scale — because
@@ -299,5 +299,5 @@ export function initLightbox() {
     if(t)openLightboxFromThumb(t);
   });
   document.addEventListener('keydown',onKeydown);
-  leaveStaleEntry();
+  if (staleEntry()) stepOff();
 }

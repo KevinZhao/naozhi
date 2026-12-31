@@ -131,13 +131,17 @@ func replaceMentions(text string, texts map[string]string) string {
 // command follows them, which is only read at the very start.
 func commandAfterMentions(text string, texts map[string]string) string {
 	rest := text
-	for cut := true; cut; {
-		cut = false
-		for _, name := range texts {
-			if after, ok := strings.CutPrefix(rest, name); ok && name != "" {
-				rest, cut = strings.TrimSpace(after), true
+	for {
+		name := "" // the longest: one name can begin another
+		for _, t := range texts {
+			if len(t) > len(name) && strings.HasPrefix(rest, t) {
+				name = t
 			}
 		}
+		if name == "" {
+			break
+		}
+		rest = strings.TrimSpace(rest[len(name):])
 	}
 	if strings.HasPrefix(rest, "/") {
 		return rest

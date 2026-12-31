@@ -19,6 +19,7 @@ func TestParseSDKEvent_MentionNames(t *testing.T) {
 		mention("@_user_2", "张三", "ou_zhang"),
 		mention("@_user_3", "李四", "ou_li"),
 		mention("@_user_10", "王五", "ou_wang"),
+		mention("@_user_4", "张三丰", "ou_feng"),
 	}
 	text := func(s string) string { b, _ := json.Marshal(map[string]string{"text": s}); return string(b) }
 	at := func(key string) string { return `{"tag":"at","user_id":"` + key + `","user_name":"x"}` }
@@ -29,6 +30,7 @@ func TestParseSDKEvent_MentionNames(t *testing.T) {
 		{"post, a mention the event does not list", "ou_bot", "post", post(`{"tag":"text","text":"hi "},` + at("@_all")), "hi"},
 		{"bot unknown", "", "text", text("@_user_1 分给 @_user_2 做"), "分给  做"},
 		{"command after names", "ou_bot", "text", text("@_user_2 @_user_1 /new @_user_3"), "/new @李四"},
+		{"command after a name that begins another", "ou_bot", "text", text("@_user_4 @_user_2 /new"), "/new"},
 		{"command after a name, post", "ou_bot", "post", post(at("@_user_2") + `,{"tag":"text","text":" /new"}`), "/new"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
