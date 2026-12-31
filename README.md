@@ -265,7 +265,8 @@ go build -o bin/naozhi ./cmd/naozhi/
 仓库只提交 `config.example.yaml` 模板；部署时复制为 `config.yaml` 并填入你自己的值（`config.yaml` 在 `.gitignore` 中，避免提交环境特定数据）：
 
 ```bash
-cp config.example.yaml config.yaml
+cp config.example.yaml config.yaml   # 用安装脚本装的没有仓库，先 curl -fsSLO https://raw.githubusercontent.com/KevinZhao/naozhi/master/config.example.yaml
+chmod 600 config.yaml                # 必须：其他用户可读的配置会被拒绝加载
 # 编辑 config.yaml：填入 workspace 路径、IM 平台凭据、cron notify chat_id 等
 ```
 
@@ -300,6 +301,7 @@ naozhi --config ~/.naozhi/config.yaml
    ```bash
    export FEISHU_APP_ID=your_app_id
    export FEISHU_APP_SECRET=your_app_secret
+   export NAOZHI_DASHBOARD_TOKEN=your_dashboard_password   # 至少 8 位，可用 naozhi config token 生成
    naozhi --config config.yaml
    ```
 
@@ -382,21 +384,17 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/naozhi ./cmd/naozhi/
 # 上传到服务器
 scp bin/naozhi server:/usr/local/bin/
 
-# 安装 systemd service（推荐 `sudo naozhi install`，自动生成单元文件；
-# deploy/naozhi.service 是手动部署参考，与 cmd/naozhi/service_systemd.go 保持同步）
-sudo cp deploy/naozhi.service /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable naozhi
-
-# 配置凭据
+# 以下在服务器上执行。配置放在 ~/.naozhi/config.yaml（权限 600），凭据放在 ~/.naozhi/env
 cat > ~/.naozhi/env << 'EOF'
 FEISHU_APP_ID=your_app_id
 FEISHU_APP_SECRET=your_app_secret
-DASHBOARD_TOKEN=your_dashboard_password
+NAOZHI_DASHBOARD_TOKEN=your_dashboard_password
 EOF
 chmod 600 ~/.naozhi/env
 
-# 启动
-sudo systemctl start naozhi
+# 安装并启动 systemd service（自动生成单元文件；deploy/naozhi.service 是手动部署参考，
+# 与 cmd/naozhi/service_systemd.go 保持同步）
+sudo naozhi install
 journalctl -u naozhi -f
 ```
 

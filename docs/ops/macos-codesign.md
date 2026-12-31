@@ -22,7 +22,7 @@ scripts/macos-codesign-setup.sh            # 默认 ~/.local/bin/naozhi
 
 然后手动完成：
 
-1. 重启服务：`launchctl bootout` + `launchctl bootstrap`，不要用 `kickstart`。
+1. 重启服务：`launchctl bootout` + `launchctl bootstrap`（用文末那条带重试的命令：bootout 刚返回时 bootstrap 常会失败），不要用 `kickstart`。
 2. 系统设置 → 隐私与安全性 → 完全磁盘访问权限 → `+` → 选中 naozhi binary。这一项覆盖文稿、桌面、下载、网络卷、可移动卷和其他 App 的数据。云盘（File Provider）按域单独授权，签名固定后每个域最多点一次允许。
 3. `naozhi doctor` 的 `codesign` 一行显示 ✓。
 

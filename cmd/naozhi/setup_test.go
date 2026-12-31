@@ -93,8 +93,12 @@ func TestSetupWriteConfig_LoadableByConfig(t *testing.T) {
 	if cfg.Platforms.Weixin != nil && cfg.Platforms.Weixin.BaseURL != "https://sh.ilinkai.weixin.qq.com" {
 		t.Errorf("weixin base_url round-trip: got %q", cfg.Platforms.Weixin.BaseURL)
 	}
-	if cfg.CLI.Path != "claude" {
-		t.Errorf("cli.path: got %q, want %q", cfg.CLI.Path, "claude")
+	if cfg.CLI.Path != "" {
+		t.Errorf("cli.path: got %q, want empty (auto-detected)", cfg.CLI.Path)
+	}
+	// The port the README, doctor and config reload name.
+	if cfg.Server.Addr != "127.0.0.1:8180" {
+		t.Errorf("server.addr: got %q, want 127.0.0.1:8180", cfg.Server.Addr)
 	}
 	// cli.model is intentionally empty in the generated template so naozhi
 	// inherits the model from ~/.claude/settings.json (via --setting-sources
@@ -107,7 +111,7 @@ func TestSetupWriteConfig_LoadableByConfig(t *testing.T) {
 
 // TestSetupWriteConfig_AppliesRuntimeDefaults is the contract counterpart to
 // the above test: all the keys that USED to live in defaultConfigTemplate
-// (server.addr, session.{ttl,max_procs,prune_ttl,store_path}, log.level,
+// (session.{ttl,max_procs,prune_ttl,store_path}, log.level,
 // session.queue.{max_depth,collect_delay,mode}) must still be populated by
 // the time Load() returns. If applyDefaults stops filling one of these in
 // (or someone re-adds it to the template creating a drift source again),
@@ -132,7 +136,6 @@ func TestSetupWriteConfig_AppliesRuntimeDefaults(t *testing.T) {
 		got  any
 		zero any
 	}{
-		{"server.addr", cfg.Server.Addr, ""},
 		{"session.ttl", cfg.Session.TTL, ""},
 		{"session.prune_ttl", cfg.Session.PruneTTL, ""},
 		{"session.max_procs", cfg.Session.MaxProcs, 0},

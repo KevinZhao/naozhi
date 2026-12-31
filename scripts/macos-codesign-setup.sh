@@ -67,7 +67,7 @@ cat <<EOF
 
 Signed. Remaining steps:
   1. Restart the service so it runs the re-signed binary:
-       launchctl bootout gui/\$(id -u)/<label> && launchctl bootstrap gui/\$(id -u) ~/Library/LaunchAgents/<label>.plist
+       launchctl bootout gui/\$(id -u)/<label>; for i in \$(seq 30); do launchctl bootstrap gui/\$(id -u) ~/Library/LaunchAgents/<label>.plist && break; sleep 1; done
   2. System Settings → Privacy & Security → Full Disk Access → "+" → $BIN
   3. Check: naozhi doctor   (codesign should be ✓)
 EOF

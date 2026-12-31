@@ -390,3 +390,15 @@ func TestBlockPrivateDialContext_NilInTestMode(t *testing.T) {
 		t.Error("blockPrivateDialContext() should return nil in test mode (testHTTPTransport != nil)")
 	}
 }
+
+// A backup that fails halfway (disk full) is removed: left behind, it would
+// keep the volume full. A directory as source opens fine and fails on read.
+func TestCopyFileBackup_FailureLeavesNothing(t *testing.T) {
+	dst := filepath.Join(t.TempDir(), "naozhi"+backupSuffix)
+	if err := copyFileBackup(t.TempDir(), dst); err == nil {
+		t.Fatal("copyFileBackup of a directory succeeded")
+	}
+	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+		t.Errorf("partial backup left at %s (%v)", dst, err)
+	}
+}

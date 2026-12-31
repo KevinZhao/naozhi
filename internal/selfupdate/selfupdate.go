@@ -624,8 +624,14 @@ func copyFileBackup(src, dst string) error {
 	}
 	defer out.Close()
 
-	if _, err := io.Copy(out, in); err != nil {
+	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Sync()
+	}
+	if err != nil {
+		// Most likely a full disk: half a backup left behind would keep it full.
+		_ = os.Remove(dst)
 		return fmt.Errorf("copy %s to %s: %w", src, dst, err)
 	}
-	return out.Sync()
+	return nil
 }

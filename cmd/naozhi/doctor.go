@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/naozhi/naozhi/internal/wireup"
 )
 
 // runDoctor prints a one-shot diagnostic report. CLI-local (no new HTTP
@@ -21,8 +23,8 @@ import (
 // with icon ✓/⚠/✗ so scripts can filter on the leading byte.
 func runDoctor(args []string) {
 	fs, configPath := newSubFlagSet("doctor", "config.yaml")
-	addr := fs.String("addr", envDefault("NAOZHI_BASE_URL", "http://127.0.0.1:8180"),
-		"base URL for HTTP checks (NAOZHI_BASE_URL)")
+	addr := fs.String("addr", os.Getenv("NAOZHI_BASE_URL"),
+		"base URL for HTTP checks (NAOZHI_BASE_URL; default: server.addr of the config file, else "+doctorFallbackAddr+")")
 	tokenFlag := fs.String("token", "",
 		"dashboard token; defaults to NAOZHI_DASHBOARD_TOKEN env or ~/.naozhi/env")
 	timeout := fs.Duration("timeout", 5*time.Second,
@@ -33,6 +35,15 @@ func runDoctor(args []string) {
 		os.Exit(2)
 	}
 
+	d := &doctor{
+		timeout:    *timeout,
+		out:        os.Stdout,
+		json:       *jsonOut,
+		configPath: *configPath,
+	}
+	if *addr == "" {
+		*addr = d.configuredAddr()
+	}
 	cleanAddr := strings.TrimRight(*addr, "/")
 	if err := validateDoctorAddr(cleanAddr); err != nil {
 		fmt.Fprintf(os.Stderr, "doctor: %v\n", err)
@@ -56,18 +67,24 @@ func runDoctor(args []string) {
 		token = loadTokenBestEffort()
 	}
 
-	d := &doctor{
-		addr:       cleanAddr,
-		token:      token,
-		timeout:    *timeout,
-		out:        os.Stdout,
-		json:       *jsonOut,
-		configPath: *configPath,
-	}
+	d.addr, d.token = cleanAddr, token
 	d.run()
 	if d.hasFail {
 		os.Exit(1)
 	}
+}
+
+const doctorFallbackAddr = "http://127.0.0.1:8180"
+
+// configuredAddr is the base URL a naozhi started from d.configPath listens on,
+// or doctorFallbackAddr when that config does not load.
+func (d *doctor) configuredAddr() string {
+	if cfg, err := d.loadConfig(); err == nil {
+		if link := wireup.DashboardLink(cfg.Server.Addr); link != "" {
+			return strings.TrimSuffix(link, "/dashboard")
+		}
+	}
+	return doctorFallbackAddr
 }
 
 // validateDoctorAddr rejects anything but a well-formed http/https URL;

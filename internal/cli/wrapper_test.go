@@ -246,3 +246,35 @@ func TestWrapper_Probe_CtxCancelled(t *testing.T) {
 		t.Errorf("Probe with cancelled ctx must not populate CLIVersion, got %q", w.CLIVersion)
 	}
 }
+
+// A bare name in cli.path passes the --version probe but is refused at spawn,
+// so it has to become an absolute path up front, also when $PATH (launchd's)
+// lacks the install dir.
+func TestResolveCLIPath_BareName(t *testing.T) {
+	home := t.TempDir()
+	const name = "naozhi-test-cli"
+	want := filepath.Join(home, ".local", "bin", name)
+	if err := os.MkdirAll(filepath.Dir(want), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(want, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+
+	for _, path := range []string{"/usr/bin:/bin", filepath.Dir(want) + ":/usr/bin:/bin"} {
+		t.Setenv("PATH", path)
+		if got := ResolveCLIPath(name, "claude"); got != want {
+			t.Errorf("PATH=%s: ResolveCLIPath(%q) = %q, want %q", path, name, got, want)
+		}
+	}
+	for in, want := range map[string]string{
+		"naozhi-test-missing": "naozhi-test-missing",
+		"./" + name:           "./" + name,
+		"~/bin/" + name:       filepath.Join(home, "bin", name),
+	} {
+		if got := ResolveCLIPath(in, "claude"); got != want {
+			t.Errorf("ResolveCLIPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

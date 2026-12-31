@@ -145,3 +145,15 @@ func TestDownloadAndReplace_FailureRemovesTempDir(t *testing.T) {
 		t.Errorf("left behind in $TMPDIR: %s", e.Name())
 	}
 }
+
+// "Already at the latest version" is about the file on disk; a running service
+// may still be the old one, so the restart command goes with it.
+func TestAlreadyLatestHint(t *testing.T) {
+	const restart = "sudo systemctl restart naozhi"
+	if got := alreadyLatestHint(true, restart); !strings.Contains(got, restart) || !strings.HasSuffix(got, "\n") {
+		t.Errorf("hint with a running service = %q, want the restart command", got)
+	}
+	if got := alreadyLatestHint(false, restart); got != "" {
+		t.Errorf("hint without a service = %q, want none", got)
+	}
+}

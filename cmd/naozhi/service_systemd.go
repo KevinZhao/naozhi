@@ -35,13 +35,14 @@ Restart=always
 RestartSec=5
 User=%s
 Environment=HOME=%s
+EnvironmentFile=-%s/.naozhi/env
 KillMode=process
 SendSIGKILL=no
 TimeoutStopSec=5
 
 [Install]
 WantedBy=multi-user.target
-`, binary, configPath, home, user, home)
+`, binary, configPath, home, user, home, home)
 }
 
 // installSystemdPlan classifies the actions needed to converge the host into

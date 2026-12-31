@@ -196,7 +196,8 @@ install_naozhi() {
     fetch "$base/checksums.txt" "$tmp/checksums.txt"
 
     local expected
-    expected="$(grep "  ${asset}\$" "$tmp/checksums.txt" | awk '{print $1}')"
+    # || true: under pipefail a missing entry would end the script right here.
+    expected="$(grep "  ${asset}\$" "$tmp/checksums.txt" | awk '{print $1}' || true)"
     if [ -z "$expected" ]; then
         die "checksum entry for $asset missing from checksums.txt"
     fi
@@ -230,7 +231,7 @@ install_naozhi() {
     # binary when the release ships one. Optional: naozhi runs without it.
     if [ "$os" = "darwin" ]; then
         local helper="naozhi-audio-${os}-${arch}" hexp=""
-        hexp="$(grep "  ${helper}\$" "$tmp/checksums.txt" | awk '{print $1}')"
+        hexp="$(grep "  ${helper}\$" "$tmp/checksums.txt" | awk '{print $1}' || true)"
         if [ -n "$hexp" ] && fetch "$base/$helper" "$tmp/$helper" 2>/dev/null &&
             [ "$(shasum -a 256 "$tmp/$helper" | awk '{print $1}')" = "$hexp" ]; then
             chmod +x "$tmp/$helper"
@@ -259,8 +260,8 @@ install_naozhi() {
     esac
 
     log ""
-    log "Run ${BOLD}$BINARY${RESET} to start with defaults, or"
-    log "    ${BOLD}$BINARY --help${RESET} for options."
+    log "Next: ${BOLD}$BINARY setup weixin${RESET} generates a config for WeChat, or write your own"
+    log "    and start with ${BOLD}$BINARY --config <path>${RESET}."
     log ""
     log "${DIM}To uninstall:${RESET}"
     log "${DIM}  curl -fsSL https://raw.githubusercontent.com/$REPO/master/install.sh | bash -s -- --uninstall${RESET}"

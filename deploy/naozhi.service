@@ -47,7 +47,7 @@ Environment=PATH=/home/ec2-user/.local/bin:/home/ec2-user/.nvm/versions/node/v22
 # Do not set ANTHROPIC_* / AWS_REGION / CLAUDE_CODE_USE_BEDROCK here — keep a single
 # source of truth in settings.json to match TUI behavior.
 
-# Feishu credentials (create with deploy/setup-env.sh)
+# Variables config.yaml refers to as ${VAR}: IM credentials, dashboard token
 EnvironmentFile=-/home/ec2-user/.naozhi/env
 
 [Install]

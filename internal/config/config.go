@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"regexp"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -156,10 +157,14 @@ func Load(path string) (*Config, error) {
 
 	var doc yaml.Node
 	if err := yaml.Unmarshal(expanded, &doc); err != nil {
-		// yaml.v3 echoes the offending line, which after ${VAR} expansion may
-		// contain secrets; keep the detail in logs only.
+		// yaml.v3 can echo file text, which after ${VAR} expansion may contain
+		// secrets, so only the line number is returned. "near": for an unclosed
+		// quote or bracket yaml.v3 names a line some way off.
 		slog.Debug("config yaml parse failed", "err", err)
-		return nil, fmt.Errorf("parse config: yaml syntax error (check naozhi logs for details)")
+		if m := yamlErrorLineRe.FindStringSubmatch(err.Error()); m != nil {
+			return nil, fmt.Errorf("parse config: yaml syntax error near line %s", m[1])
+		}
+		return nil, fmt.Errorf("parse config: yaml syntax error")
 	}
 	var cfg Config
 	if err := doc.Decode(&cfg); err != nil {
@@ -188,6 +193,8 @@ func Load(path string) (*Config, error) {
 	cfg.Fingerprint = fp
 	return &cfg, nil
 }
+
+var yamlErrorLineRe = regexp.MustCompile(`^yaml: line (\d+):`)
 
 func applyDefaults(cfg *Config) {
 	if cfg.SchemaVersion == 0 {
