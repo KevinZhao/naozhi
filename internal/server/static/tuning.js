@@ -97,6 +97,9 @@ function wireTuningPopover(pop, anchor) {
   window.addEventListener('keydown', tuningPopoverKeyHandler, true);
   // Deferred: the click that opened the popover is still bubbling.
   setTimeout(() => {
+    // Dismissed before this ran: a listener added now is never removed, and
+    // closes every later popover on the click that opens it.
+    if (!pop.isConnected) return;
     tuningPopoverCloseHandler = (e) => {
       if (!pop.contains(e.target)) dismissTuningPopover();
     };

@@ -80,6 +80,7 @@ for (const vp of VIEWPORTS) {
     const data = tasks();
     const mock = await server(data);
     try {
+      await page.clock.install({ time: now });
       await page.goto(mock.url + '/dashboard');
       await waitForWs(page, 'CONNECTED');
       // The sidebar rows, one line each.
@@ -129,6 +130,7 @@ test('the task card says the progress line the session\'s notes say', async ({ p
   data.tasks[0].live.progress = progress;
   const mock = await server(data);
   try {
+    await page.clock.install({ time: now });
     await page.goto(mock.url + '/dashboard');
     await waitForWs(page, 'CONNECTED');
     await page.click('#abnav-planner');

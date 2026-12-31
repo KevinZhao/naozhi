@@ -78,6 +78,7 @@ for (const [name, vp] of [['desktop', DESKTOP], ['phone', PHONE]]) {
       custody: { paused: false, sessions: [] },
     });
     try {
+      await page.clock.install({ time: now });
       await page.goto(mock.url + '/dashboard');
       await waitForWs(page, 'CONNECTED');
       const row = (k) => page.locator('.session-card[data-key="' + k + '"]');

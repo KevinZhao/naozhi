@@ -131,6 +131,9 @@ func forwardPage(all []clievent.EventEntry, beforeMS int64, limit int) []clieven
 // the page a forward read of the whole file gives, for cursors all over the
 // transcript, on and between its timestamps.
 func TestTailBefore_SeekMatchesForwardRead(t *testing.T) {
+	if testing.Short() {
+		t.Skip("platform-neutral parsing; the Linux shards run it")
+	}
 	t.Parallel()
 	for seed := int64(1); seed <= 2; seed++ {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
@@ -255,6 +258,9 @@ func TestTailBefore_FindsMessageQueuedDuringASlowTool(t *testing.T) {
 // cap is dropped depends on where the chunk edges fall, so a seeked read must
 // keep the edges of a read from EOF.
 func TestTailBefore_SameLinesOverTheCarryCap(t *testing.T) {
+	if testing.Short() {
+		t.Skip("platform-neutral parsing; the Linux shards run it")
+	}
 	t.Parallel()
 	const base = 1767225600000
 	later := evenTranscript(400, base+3600_000)
@@ -347,6 +353,9 @@ func TestTailWindow_ReadsPastALineSteppedBack(t *testing.T) {
 // without a floor, a chain loses only entries older than it, also where a
 // resumed transcript repeats and overlaps the one it came from.
 func TestLoadHistoryChainWindow_OnlyLeavesOutBelowTheFloor(t *testing.T) {
+	if testing.Short() {
+		t.Skip("platform-neutral parsing; the Linux shards run it")
+	}
 	t.Parallel()
 	claudeDir := makeClaudeDir(t)
 	cwd := "/tmp/tail-window"

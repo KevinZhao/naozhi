@@ -118,10 +118,10 @@ test('a bare CLI subtype is no row; compaction reads in words', async ({ browser
 });
 
 test('■ shows 停止中 until the stopped turn ends', async ({ browser }) => {
-  test.setTimeout(60000);
   for (const vp of VIEWPORTS) {
     const { ctx, page, mock, conn } = await open(browser, vp, B);
     try {
+      await page.clock.install();
       conn.send({ type: 'subscribed', key: B, state: 'running' });
       conn.send({ type: 'history', key: B, initial: true, events: [
         { type: 'user', detail: '跑一下测试', time: now - 60000, uuid: 'u1' },
@@ -143,7 +143,8 @@ test('■ shows 停止中 until the stopped turn ends', async ({ browser }) => {
       expect(interrupts()).toBe(1);
 
       // Still running past STOP_SLOW_MS: told once, ■ offered again.
-      await expect(page.locator('.toast', { hasText: '回合还没停下' })).toBeVisible({ timeout: 15000 });
+      await page.clock.fastForward(10000);
+      await expect(page.locator('.toast', { hasText: '回合还没停下' })).toBeVisible();
       await expect(stop).toBeEnabled();
       await expect(stop).toHaveAttribute('title', '停止');
       await stop.click();

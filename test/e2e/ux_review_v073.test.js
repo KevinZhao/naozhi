@@ -111,11 +111,11 @@ for (const scheme of ['dark', 'light']) {
   });
 
   test(`× (${scheme}): removed at once, 撤销 brings it back, else DELETE after 5 s`, async ({ browser }) => {
-    test.setTimeout(45000);
     const ctx = await browser.newContext({ ...DESKTOP, colorScheme: scheme });
     const page = await ctx.newPage();
     const mock = await startMockServer({ sessions: sessions() });
     try {
+      await page.clock.install();
       await page.goto(mock.url + '/dashboard');
       const card = page.locator('.session-card[data-key="' + IDLE + '"]');
       await card.hover();
@@ -134,7 +134,8 @@ for (const scheme of ['dark', 'light']) {
       await toast.getByRole('button', { name: '撤销' }).click();
       await expect(toast).toBeHidden();
       await expect(card).toHaveCount(1);
-      await page.waitForTimeout(5500);
+      await page.clock.fastForward(5000);
+      await page.waitForTimeout(300);
       expect(mock.deleteCalls).toEqual([]);
       await expect(card).toHaveCount(1);
 
@@ -144,7 +145,8 @@ for (const scheme of ['dark', 'light']) {
       await expect(card).toHaveCount(0);
       await page.waitForTimeout(1000);
       expect(mock.deleteCalls).toEqual([]);
-      await expect.poll(() => mock.deleteCalls, { timeout: 8000 }).toEqual([{ key: IDLE }]);
+      await page.clock.fastForward(5000);
+      await expect.poll(() => mock.deleteCalls).toEqual([{ key: IDLE }]);
       await expect(toast).toBeHidden();
       await expect(card).toHaveCount(0);
 

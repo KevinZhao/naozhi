@@ -252,6 +252,15 @@ test.describe('session view UX review', () => {
       await waitForWs(page);
       const conn = await openSession(page, mock, B, [{ type: 'user', detail: 'iso 调研', time: now - 9000, uuid: 'u1' }], 'running');
 
+      // A busy page takes the keys before the popover's zero-delay timer
+      // runs: a popover closed by then must leave no click listener behind,
+      // which would close each later one as it opens.
+      await page.evaluate(() => {
+        for (let i = 0; i < 2; i++) {
+          document.getElementById('header-model').click();
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        }
+      });
       // Enter opens the model popover with an option focused; Esc closes it.
       await page.locator('#header-model').focus();
       await page.keyboard.press('Enter');

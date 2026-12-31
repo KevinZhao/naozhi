@@ -135,7 +135,6 @@ test('phone: the system back closes a session opened from 任务 and folds the l
 });
 
 test('要你处理 whose first read failed is read again with the socket up', async ({ browser }) => {
-  test.setTimeout(90000);
   const ctx = await browser.newContext(DESK);
   const page = await ctx.newPage();
   const errors = [];
@@ -145,6 +144,7 @@ test('要你处理 whose first read failed is read again with the socket up', as
     let failing = true;
     await page.route((u) => u.pathname === '/api/inbox', (route) =>
       failing ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }) : route.fallback());
+    await page.clock.install();
     await openPlanner(page, mock);
     const wait = page.locator('#pl-wait');
     await expect(wait.locator('.pl-none')).toHaveText('连上后显示');
@@ -152,7 +152,8 @@ test('要你处理 whose first read failed is read again with the socket up', as
 
     // The socket stays up and the list does not change: no frame re-reads it.
     failing = false;
-    await expect(wait).toContainText('iso 周报发给谁？', { timeout: 40000 });
+    await page.clock.runFor(30000);
+    await expect(wait).toContainText('iso 周报发给谁？');
     await expect(wait).not.toContainText('连上后显示');
     expect(errors).toEqual([]);
   } finally {

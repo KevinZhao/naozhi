@@ -81,7 +81,6 @@ const card = (page, key) => page.locator('#session-list .session-card[data-key="
 const groupHead = (page, name) => page.locator('#session-list .section-header [data-action="project-collapse"][data-key="local:' + name + '"]');
 
 test('× repaints the whole sidebar at once; 撤销 and a refused DELETE put it all back at once', async ({ page }) => {
-  test.setTimeout(60000);
   const data = sessionsOf([
     row(ALONE, 'alpha', 'iso 独苗会话', { health: { state: 'waiting', since: now - 5 * M } }),
     row(BETA1, 'beta', 'iso 乙一'),
@@ -92,6 +91,7 @@ test('× repaints the whole sidebar at once; 撤销 and a refused DELETE put it 
   page.on('pageerror', (e) => errors.push(e.message));
   try {
     await page.setViewportSize(DESKTOP.viewport);
+    await page.clock.install();
     await page.goto(mock.url + '/dashboard');
     await expect(card(page, ALONE)).toHaveCount(1);
     await expect(groupHead(page, 'alpha')).toHaveCount(1);
@@ -126,7 +126,8 @@ test('× repaints the whole sidebar at once; 撤销 and a refused DELETE put it 
     await expect(card(page, ALONE)).toHaveCount(0);
     await expect(groupHead(page, 'alpha')).toHaveCount(0);
     await expect(chip).toHaveCount(0);
-    await expect.poll(() => mock.deleteCalls, { timeout: 10000 }).toEqual([{ key: ALONE }]);
+    await page.clock.fastForward(5000);
+    await expect.poll(() => mock.deleteCalls).toEqual([{ key: ALONE }]);
     await expect(card(page, ALONE)).toHaveCount(0);
 
     // A refused DELETE puts the card back at once and says why.
@@ -135,7 +136,8 @@ test('× repaints the whole sidebar at once; 撤销 and a refused DELETE put it 
     await card(page, BETA1).hover();
     await card(page, BETA1).locator('.btn-dismiss').click();
     await expect(card(page, BETA1)).toHaveCount(0);
-    await expect.poll(() => del.held.length, { timeout: 10000 }).toBe(1);
+    await page.clock.fastForward(5000);
+    await expect.poll(() => del.held.length).toBe(1);
     await del.release(500);
     await expect(card(page, BETA1)).toHaveCount(1);
     await expect(page.locator('#toast')).toContainText('删除会话');

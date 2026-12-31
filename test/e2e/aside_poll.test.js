@@ -74,6 +74,8 @@ test('two sends merged into one turn come back as the bubbles already drawn', as
       await page.fill('#ad-input', text);
       await page.press('#ad-input', 'Enter');
       await expect(page.locator('#ad-input')).toHaveValue('');
+      // Enter does nothing until the POST before it has its answer.
+      await expect(page.locator('#ad-send')).toBeEnabled();
     }
     await expect.poll(() => mock.sendCalls.length).toBe(2);
     // A turn was running: the server merged both into one user event
@@ -188,8 +190,10 @@ test('a send while a poll is out leaves one poll running', async ({ browser }) =
     // One poll a second: two chains would make about twice as many.
     const from = Date.now();
     await page.waitForTimeout(6000);
+    // Against the time it really took: a loaded machine waits longer.
+    const s = (Date.now() - from) / 1000;
     const n = polls.filter((t) => t >= from).length;
-    expect(n, 'polls in 6s').toBeLessThanOrEqual(8);
+    expect(n, 'polls in ' + s.toFixed(1) + 's').toBeLessThanOrEqual(Math.ceil(s) + 1);
   } finally {
     await ctx.close();
     mock.server.close();

@@ -154,17 +154,24 @@ for (const [name, opts] of [['desktop', DESKTOP], ['phone', PHONE]]) {
       return failing ? r.fulfill(json({ error: 'bad gateway' }, 502)) : r.continue();
     });
     try {
+      await page.clock.install();
       await page.goto(mock.url + '/dashboard');
       await waitForWs(page);
       await expect(page.locator('#session-list .sl-load-err')).toHaveText('会话列表加载失败，重试中…');
       await shot(page, 'sessions-fail-' + name);
+      // The read the socket's connecting asked for fails too: only the poll is
+      // left to retry.
+      await page.clock.fastForward(1000);
+      await expect.poll(() => calls).toBeGreaterThan(1);
       failing = false;
-      await expect(page.locator('.session-card').first()).toBeVisible({ timeout: 8000 });
+      await page.clock.fastForward(5000);
+      await expect(page.locator('.session-card').first()).toBeVisible();
       await expect(page.locator('#session-list .sl-load-err')).toHaveCount(0);
       await shot(page, 'sessions-recovered-' + name);
       // Painted with the WS up: the fallback poll stops.
       const n = calls;
-      await page.waitForTimeout(5600);
+      await page.clock.fastForward(5000);
+      await page.waitForTimeout(300);
       expect(calls).toBe(n);
     } finally {
       await ctx.close();

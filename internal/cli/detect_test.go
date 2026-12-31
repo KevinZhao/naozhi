@@ -214,6 +214,9 @@ func TestKnowsFlag(t *testing.T) {
 	failing := script("failing", `printf '  --system-prompt-snapshot <on|off>  y\n'; exit 1`+"\n")
 	hanging := script("hanging", "sleep 10\n")
 	ctx := context.Background()
+	// macOS scans a new executable on its first run, which on a loaded machine
+	// can outlast KnowsFlag's own bound.
+	_ = exec.Command(newer.CLIPath, "--help").Run()
 	if !newer.KnowsFlag(ctx, flag) {
 		t.Error("a CLI whose help defines the flag: not known")
 	}
