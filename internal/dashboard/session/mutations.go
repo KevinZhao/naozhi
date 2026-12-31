@@ -71,6 +71,9 @@ func (h *Handlers) HandleDelete(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "session not found", http.StatusNotFound)
 			return
 		}
+		// The page trusts the first list read after the answer, so the cached
+		// rows must have the change by then.
+		h.deps.NodeCache.RefreshFor(req.Node)
 		httputil.WriteOK(w)
 		return
 	}
@@ -140,6 +143,7 @@ func (h *Handlers) HandleSetLabel(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "session not found", http.StatusNotFound)
 			return
 		}
+		h.deps.NodeCache.RefreshFor(req.Node) // before the answer, as in HandleDelete
 		// Parallel audit entry with the local-path slog.Info so journalctl shows
 		// every label change regardless of owning node; sanitised as above (#820).
 		slog.Info("session label updated",

@@ -161,8 +161,12 @@ export const sessionList = {
   onlyNeedsYou: false,
   nodesData: {},
   lastVersion: 0,
-  // statePushes: changes a poll must not undo, counted (n) and stamped per key (at).
-  statePushes: { n: 0, at: new Map() },
+  // statePushes: changes a poll must not undo, counted (n) and stamped per key
+  // by count (at) and by clock (when).
+  statePushes: {
+    n: 0, at: new Map(), when: new Map(),
+    mark(sKey) { this.at.set(sKey, ++this.n); this.when.set(sKey, Date.now()); },
+  },
   // lastETag is {etag, unpainted} for the last /api/sessions body handled
   // (see fetchSessionsPayload); null sends no If-None-Match.
   lastETag: null,

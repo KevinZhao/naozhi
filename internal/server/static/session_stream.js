@@ -106,6 +106,9 @@ export const sessionStream = {
 // stream after the last event this tab holds, else from an initial page.
 wsm.onReady(() => {
   if (timers.events) { clearInterval(timers.events); timers.events = null; }
+  // The last socket's subscription would pass for this one's: a subscribe its
+  // node is not back for yet is refused, and sessions_update must see none.
+  sessionStream.reset();
   if (selection.key) {
     if (transcript.lastEventTime > 0 && sessionStream.lastEventTimeWs === 0) {
       sessionStream.lastEventTimeWs = transcript.lastEventTime;
