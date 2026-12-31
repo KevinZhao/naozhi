@@ -35,9 +35,11 @@ type wsRelay struct {
 	conn      *websocket.Conn
 	connReady chan struct{} // non-nil while a dial is in progress; closed when done
 	book      subBook       // guarded by mu
-	// remoteDropped marks keys whose remote subscription the primary discarded
-	// (session_state{reason:"subscription_timeout"}) while a local sink still
-	// holds the key; without it Subscribe would take the alreadySubscribed branch
+	// remoteDropped marks keys the remote holds no subscription for while a
+	// local sink still holds the key: it gave one up
+	// (session_state{reason:"subscription_timeout"}), or never made one, the
+	// session having no process (subscribed{reason:"suspended"}) or not being
+	// there (an error naming the key). Without it Subscribe would take the alreadySubscribed branch
 	// and never rebuild the remote subscription. Single-shot: the next
 	// Subscribe re-sends `subscribe` and clears it (#2421).
 	remoteDropped map[string]bool
@@ -366,9 +368,14 @@ func (r *wsRelay) forwardEvent(data []byte) {
 	if header.Type == "event" {
 		r.book.observe(header.Key, header.Event.Time)
 	}
-	// The remote dropped OUR subscription for this key; mark it for rebuild,
-	// but only while a local subscriber still holds the key (no map growth).
-	if header.Type == "session_state" && header.Reason == "subscription_timeout" && r.book.has(header.Key) {
+	// The remote holds no subscription of OURS for this key; mark it for
+	// rebuild, but only while a local subscriber still holds the key (no map
+	// growth). The relay sends nothing but (un)subscribes, so an error naming
+	// a key is a subscribe refused.
+	dropped := header.Type == "session_state" && header.Reason == "subscription_timeout" ||
+		header.Type == "subscribed" && header.Reason == "suspended" ||
+		header.Type == "error"
+	if dropped && r.book.has(header.Key) {
 		r.remoteDropped[header.Key] = true
 	}
 	snap := r.book.snapshot(header.Key)

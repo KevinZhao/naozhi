@@ -245,3 +245,35 @@ func TestWSRelay_TimeoutMarker_IgnoredWithoutSubscribers(t *testing.T) {
 		t.Errorf("remoteDropped has %d entries after timeout on an unheld key, want 0", n)
 	}
 }
+
+// TestWSRelay_Resubscribe_AfterRemoteDeclined: the remote keeps no
+// subscription of a session with no process (it answers suspended) or not
+// there yet (an error), so the page's next subscribe must reach it; answered
+// from here, the page would wait for replies nobody sends.
+func TestWSRelay_Resubscribe_AfterRemoteDeclined(t *testing.T) {
+	const key = "feishu:group:declined"
+	for name, answer := range map[string]ServerMsg{
+		"no process": {Type: "subscribed", Key: key, State: "ready", Reason: "suspended"},
+		"not there":  {Type: "error", Key: key, Error: "session not found"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newRelayResubServer(t)
+			relay := newWSRelay(newRelayNode(fake.srv))
+			defer relay.Close()
+
+			sink := &mockSink{id: 1}
+			relay.Subscribe(sink, key, 0, 0)
+			waitFor(t, "first subscribe frame", func() bool { return fake.subscribes.Load() == 1 })
+			fake.inject(t, answer)
+			waitFor(t, "the answer forwarded to sink", func() bool { return len(sink.RawMsgs()) > 0 })
+
+			relay.Subscribe(sink, key, 0, 0)
+			waitFor(t, "second subscribe frame", func() bool { return fake.subscribes.Load() == 2 })
+			// Subscribed for real now: the next one is answered from here.
+			fake.inject(t, ServerMsg{Type: "subscribed", Key: key, State: "ready"})
+			waitFor(t, "the second answer", func() bool { return len(sink.RawMsgs()) > 1 })
+			relay.Subscribe(sink, key, 0, 0)
+			waitFor(t, "http history", func() bool { return fake.history.Load() == 1 })
+		})
+	}
+}
