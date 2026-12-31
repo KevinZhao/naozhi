@@ -363,6 +363,11 @@ func (h *HistoryIO) fillDowntime(parent context.Context, s *ManagedSession, key,
 	// startup loader from injecting the rest.
 	if s.hasInjectedHistory() {
 		s.InjectHistory(fill)
+		// The inject keeps the preview the older history set; without a
+		// process (drift) nothing else would move it to the reply restored.
+		if _, _, response := scanLastSummaries(fill); response != "" {
+			storeAtomicString(&s.lastResponse, response)
+		}
 	}
 	slog.Info("restored what the CLI wrote while naozhi was not attached", "key", key, "entries", len(fill))
 }

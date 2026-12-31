@@ -192,6 +192,7 @@ func TestReconnectShims_DriftKeepsWhatWasSaidWhileDown(t *testing.T) {
 		transcriptLine("assistant", "a-1", asked.Add(20*time.Second), "the answer"))
 	writeEventLog(t, r.hist.persister, key, []clievent.EventEntry{
 		{UUID: "u1", Time: asked.UnixMilli(), Type: clievent.KindUser, Summary: "question", Detail: "question"},
+		{UUID: "l1", Time: asked.UnixMilli() + 1000, Type: clievent.KindText, Summary: "working on it", Detail: "working on it"},
 	})
 	writeDriftedShim(t, dir, r, w, s)
 
@@ -199,9 +200,12 @@ func TestReconnectShims_DriftKeepsWhatWasSaidWhileDown(t *testing.T) {
 	if !r.drift.has(key) {
 		t.Fatal("precondition: the shim was not shut down as drifted")
 	}
-	want := []string{"question", "the answer"}
+	want := []string{"question", "working on it", "the answer"}
 	if got := shownDetails(s); !slices.Equal(got, want) {
 		t.Errorf("page = %q, want %q", got, want)
+	}
+	if got := s.Snapshot().LastResponse; got != "the answer" {
+		t.Errorf("sidebar preview = %q, want the restored reply", got)
 	}
 	if got := loggedDetails(t, r, key); !slices.Equal(got, want) {
 		t.Errorf("event log = %q, want %q", got, want)
