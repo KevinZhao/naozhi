@@ -135,7 +135,7 @@
   .pl-thing-title b{max-width:100%}
   .pl-thing-where{grid-column:1/-1;max-width:100%}
   .tt-sep,.tt-brief,.tt-sys,.tt-q{max-width:100%;padding:0 12px}
-  .pl-panel{position:fixed;inset:var(--vv-top,0) 0 auto 0;height:var(--vv-height,100%);z-index:var(--nz-z-drawer);flex:none;border-left:0;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
+  .pl-panel{position:fixed;inset:var(--vv-top,0) 0 auto 0;height:var(--vv-height,100%);z-index:var(--nz-z-drawer);flex:none;border-left:0;padding-top:env(safe-area-inset-top);padding-bottom:var(--nz-tabbar-h)}
   body.nz-split-open .pl-panel{display:none}
   /* 交给 alone, on one line: the input box keeps the width. */
   .btn-handoff{height:40px;padding:0 8px;font-size:var(--nz-fs-xs)}
@@ -277,6 +277,7 @@
      terminal's process has no ⋯, so its row keeps the ×. */
   .session-card:not(.sc-external) .btn-dismiss{display:none}
   .session-card .btn-dismiss{opacity:1}
+  .session-card:not(.sc-external) .sc-header{padding-right:0}
   .sc-external .sc-header{padding-right:38px}
   .sc-external .sc-group{margin-right:38px}
   /* 36px to see, 44px to touch: each button reaches 4px past the header,

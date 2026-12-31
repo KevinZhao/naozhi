@@ -379,3 +379,37 @@ test('desktop: a draft sent in one tab is gone from the other', async ({ browser
     expect(await boxText(other)).toBe('');
   });
 });
+
+test('two tabs each with a new session not yet sent: neither takes the other\'s off this device', async ({ browser }) => {
+  const s = defaultSessions();
+  s.stats.projects = ['alpha', 'beta'].map((name) => ({ name, path: '/w/' + name, favorite: false, github: false, git_remote_url: '' }));
+  await run(browser, DESKTOP, { sessions: s }, async (one, mock) => {
+    const start = async (page, project) => {
+      await page.click('#btn-new-session');
+      await page.locator('.cmd-palette-item', { hasText: project }).first().click();
+      await expect(page.locator('#msg-input')).toBeVisible();
+      return selected(page);
+    };
+    const stored = (page) => page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('nz:pending_sessions') || '{}')).sort());
+    const two = await one.context().newPage();
+    await two.goto(mock.url + '/dashboard');
+    await two.waitForSelector('.session-card');
+    const a = await start(one, 'alpha');
+    await one.locator('#msg-input').click();
+    await one.keyboard.insertText('iso 草稿一');
+    const b = await start(two, 'beta');
+    expect(await stored(two)).toEqual([a, b].sort());
+    // Reloaded, the first tab has both, and what was typed in its own.
+    await comeBack(one);
+    await expect(card(one, b)).toBeVisible();
+    await card(one, a).click();
+    expect(await boxText(one)).toBe('iso 草稿一');
+    // The second tab removes its own: it stays removed, also as the first,
+    // which still holds it, writes again; the first's is untouched.
+    await card(two, b).hover();
+    await card(two, b).locator('.btn-dismiss').click();
+    await expect.poll(() => stored(two)).toEqual([a]);
+    const c = await start(one, 'alpha');
+    expect(await stored(one)).toEqual([a, c].sort());
+  });
+});

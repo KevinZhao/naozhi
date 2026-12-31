@@ -151,7 +151,7 @@ func TestHandleMessage_FileShareWithoutCaption(t *testing.T) {
 
 func TestHandleMessage_OtherSubtypesIgnoreFiles(t *testing.T) {
 	t.Parallel()
-	for _, sub := range []string{"message_changed", "thread_broadcast", "bot_message"} {
+	for _, sub := range []string{"message_changed", "bot_message"} {
 		stub := &fileStub{resps: map[string]stubResp{"/a/x.pdf": {body: testPDF}}}
 		s := newFileSlack(stub)
 		ev := fileShare("hi", slack.File{Name: "x.pdf", URLPrivateDownload: slackURL("/a/x.pdf")})

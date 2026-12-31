@@ -10,7 +10,7 @@ import { shell } from './shell.js';
 import { splitDock } from './split_view.js';
 import { dropSheet } from './phone_sheet.js';
 import { dismissSession, renameSession } from './tuning.js';
-import { copyText, isMobile, mobileQuery, poppedView, pushView } from './utilities.js';
+import { copyText, coverView, isMobile, mobileQuery, poppedView, pushView } from './utilities.js';
 
 /* ===== Mobile Navigation ===== */
 
@@ -54,14 +54,22 @@ function mobileBack() {
 window.addEventListener('popstate', () => {
   const left = poppedView();
   if (left && left !== 'chat') return;
-  if (history.state?.view === 'sheet') return; // phone_sheet.js steps back off it
+  // Forward onto a closed sheet or image: phone_sheet.js, lightbox.js step
+  // back off it.
+  if (history.state?.view === 'sheet' || history.state?.view === 'lightbox') return;
   if (isMobile() && document.body.classList.contains('mobile-chat-view')) {
     leaveChat();
   }
 });
 
+// A back closes the dialog on top, as its Esc does. Not over the lightbox,
+// which lies over any dialog, nor the sheet, whose entry the page takes back
+// itself before what was picked in it opens one.
+const topDialog = () => [...document.querySelectorAll('.modal-overlay, .cmd-palette-overlay')].pop();
+coverView((view) => view !== 'sheet' && view !== 'lightbox' && !!topDialog(), () => topDialog().remove());
+
 // mobileLayer gives a phone layer over a view (the 追问 drawer, the
-// full-screen workbench) a history entry {view} while it is open, as the
+// full-screen workbench, the lightbox) a history entry {view} while it is open, as the
 // Planner page does for its session and left block, so the system back
 // closes it instead of leaving the dashboard. The returned opened / closed
 // run as it opens and as the app closes it: a layer closed in the app takes
@@ -73,7 +81,8 @@ export function mobileLayer(view, isOpen, close) {
   });
   return {
     opened() { if (isMobile() && !mine()) pushView({ view }); },
-    closed() { if (isMobile() && mine()) history.back(); },
+    // Also once the window is no phone's any more (a tablet turned).
+    closed() { if (mine()) history.back(); },
   };
 }
 

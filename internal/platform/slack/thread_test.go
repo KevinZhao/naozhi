@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/naozhi/naozhi/internal/platform"
 	"github.com/slack-go/slack"
@@ -36,6 +37,82 @@ func TestHandleMessage_ThreadTs(t *testing.T) {
 				t.Errorf("ThreadID, SelfThread = %q, %q; want %q, %q", m.ThreadID, m.SelfThread, tc.threadTs, tc.self)
 			}
 		})
+	}
+}
+
+// TestHandleMessage_ThreadBroadcast: a thread reply also sent to the channel
+// is answered in its thread; a bot's is not.
+func TestHandleMessage_ThreadBroadcast(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		bot  string
+		want int
+	}{{`null`, 1}, {`"B1"`, 0}} {
+		raw := `{"type":"message","subtype":"thread_broadcast","user":"U456","bot_id":` + tc.bot + `,` +
+			`"channel":"C789","channel_type":"channel","ts":"1700000000.000200",` +
+			`"thread_ts":"1700000000.000001","text":"<@UBOT> hi"}`
+		var ev slackevents.MessageEvent
+		if err := json.Unmarshal([]byte(raw), &ev); err != nil {
+			t.Fatal(err)
+		}
+		got := deliver(newFileSlack(&fileStub{}), &ev)
+		if len(got) != tc.want {
+			t.Fatalf("bot_id %s: handler called %d times, want %d", tc.bot, len(got), tc.want)
+		}
+		if len(got) == 1 && (got[0].Text != "hi" || !got[0].MentionMe || got[0].ThreadID != "1700000000.000001") {
+			t.Errorf("message = %+v, want hi, mentioning the bot, in the thread", got[0])
+		}
+	}
+}
+
+// TestReply_WaitsOutRateLimit: a part refused for the rate limit is sent once
+// Retry-After is over, so the reply arrives whole; a cancelled ctx ends the
+// wait.
+func TestReply_WaitsOutRateLimit(t *testing.T) {
+	t.Parallel()
+	const window = 2 * time.Second
+	var mu sync.Mutex
+	var until time.Time
+	var sent []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		mu.Lock()
+		defer mu.Unlock()
+		if until.IsZero() && len(sent) == 1 {
+			until = time.Now().Add(window)
+		}
+		if time.Now().Before(until) {
+			w.Header().Set("Retry-After", "2")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		sent = append(sent, r.PostForm.Get("text"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"channel":"C1","ts":"1.2"}`))
+	}))
+	t.Cleanup(srv.Close)
+	s := New(Config{BotToken: "xoxb-test", AppToken: "xapp-test"})
+	s.api = slack.New("xoxb-test", slack.OptionHTTPClient(slackHTTPClient), slack.OptionAPIURL(srv.URL+"/"))
+	for _, part := range []string{"a", "b", "c"} {
+		// Two tries: without the wait both fall inside the window.
+		if _, err := platform.ReplyWithRetry(context.Background(), s, platform.OutgoingMessage{ChatID: "C1", Text: part}, 2); err != nil {
+			t.Errorf("part %s: %v", part, err)
+		}
+	}
+	mu.Lock()
+	if strings.Join(sent, "") != "abc" {
+		t.Errorf("sent = %q, want a, b, c", sent)
+	}
+	until = time.Now().Add(time.Hour)
+	mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := s.Reply(ctx, platform.OutgoingMessage{ChatID: "C1", Text: "d"}); err == nil {
+		t.Error("Reply over a cancelled ctx: want an error")
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("a cancelled wait took %v", d)
 	}
 }
 

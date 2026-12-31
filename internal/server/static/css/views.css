@@ -1183,8 +1183,10 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
 .event-content{flex:1;font-size:15px;line-height:1.6;word-break:break-word;overflow-wrap:anywhere;min-width:0;white-space:normal;transition:box-shadow .3s ease}
 /* A table's cells break only between words: a wider table scrolls inside
    its .md-table-wrap instead of the content's overflow-wrap:anywhere
-   breaking it letter by letter. */
-.event-content th,.event-content td{overflow-wrap:normal;word-break:normal}
+   breaking it letter by letter. The least width is for Chinese, which breaks
+   between any two characters: beside a long path its column would shrink to
+   one. */
+.event-content th,.event-content td{overflow-wrap:normal;word-break:normal;min-width:5em}
 /* defaultEventChip's fallback label for persist_gap and any type the
    dashboard build does not recognise (S19-2, #3025). */
 .event-chip{display:inline-block;font-size:var(--nz-fs-2xs);padding:1px 8px;border-radius:var(--nz-radius-pill);border:1px solid var(--nz-border);background:var(--nz-bg-2);color:var(--nz-text-mute)}

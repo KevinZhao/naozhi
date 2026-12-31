@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"strings"
 	"time"
 
 	larkcore "github.com/larksuite/oapi-sdk-go/v3/core"
@@ -408,19 +407,8 @@ func (f *Feishu) parseSDKEvent(event *larkim.P2MessageReceiveV1) (parsedEvent, b
 				"size", len(text))
 			return parsedEvent{}, false
 		}
-		// Strip all @-mention tokens in a single pass.
-		if len(msg.Mentions) > 0 {
-			pairs := make([]string, 0, len(msg.Mentions)*2)
-			for _, m := range msg.Mentions {
-				if m.Key != nil {
-					pairs = append(pairs, *m.Key, "")
-				}
-			}
-			if len(pairs) > 0 {
-				text = strings.NewReplacer(pairs...).Replace(text)
-			}
-		}
-		text = strings.TrimSpace(text)
+		names := f.mentionTexts(msg.Mentions)
+		text = commandAfterMentions(replaceMentions(text, names), names)
 		if text == "" {
 			return parsedEvent{}, false
 		}
@@ -456,7 +444,8 @@ func (f *Feishu) parseSDKEvent(event *larkim.P2MessageReceiveV1) (parsedEvent, b
 		return pe, true
 
 	case "post":
-		text, imageKeys, err := parsePostContent(*msg.Content)
+		names := f.mentionTexts(msg.Mentions)
+		text, imageKeys, err := parsePostContent(*msg.Content, names)
 		if err != nil {
 			slog.Debug("feishu ws: post dropped",
 				"err", err, "msg_id", osutil.SanitizeForLog(messageID, 64))
@@ -465,7 +454,7 @@ func (f *Feishu) parseSDKEvent(event *larkim.P2MessageReceiveV1) (parsedEvent, b
 		if text == "" && len(imageKeys) == 0 {
 			return parsedEvent{}, false
 		}
-		result.Text = text
+		result.Text = commandAfterMentions(text, names)
 		if len(imageKeys) == 0 {
 			return parsedEvent{Msg: result}, true
 		}

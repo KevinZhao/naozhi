@@ -184,3 +184,21 @@ test('a desktop\'s cards are as they were', async ({ browser }) => {
     expect(ys[0] < ys[1] && ys[1] < ys[2]).toBe(true);
   }, { ctx: DESKTOP });
 });
+
+test('a tablet\'s × stays on screen clear of the time: a tap on the time opens the session', async ({ browser }) => {
+  for (const width of [820, 1180]) {
+    await list(browser, async (page) => {
+      const [time, x] = await Promise.all(['.sc-time', '.btn-dismiss'].map((s) => card(page, 2).locator(s).boundingBox()));
+      await expect(card(page, 2).locator('.btn-dismiss')).toHaveCSS('opacity', '1');
+      expect(time.x + time.width).toBeLessThanOrEqual(x.x);
+      await page.screenshot({ path: test.info().outputPath('tablet-' + width + '.png') });
+      await page.touchscreen.tap(time.x + time.width * 0.7, time.y + time.height / 2);
+      await expect.poll(() => page.evaluate(() => nz.test.selectedKey)).toBe(K(2));
+      await expect(page.locator('.session-card')).toHaveCount(4);
+    }, { ctx: { viewport: { width, height: 1000 }, hasTouch: true, isMobile: true } });
+  }
+  // A phone's card has no × to make room for.
+  await list(browser, async (page) => {
+    await expect(card(page, 2).locator('.sc-header')).toHaveCSS('padding-right', '0px');
+  });
+});
