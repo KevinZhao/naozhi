@@ -11,11 +11,9 @@ const ID = 'cron-001';
 const KEY = 'cron:' + ID;
 
 async function setup(browser) {
-  const mock = await startMockServer({
-    ws: true,
-    cronJobs: [{ id: ID, schedule: '0 6 * * *', prompt: 'daily digest', work_dir: '/w/p', paused: false,
-      created_at: Date.now() - 86400000, next_run: Date.now() + 3600000, recent_runs: [] }],
-  });
+  const job = { id: ID, schedule: '0 6 * * *', prompt: 'daily digest', work_dir: '/w/p', paused: false,
+    created_at: Date.now() - 86400000, next_run: Date.now() + 3600000, recent_runs: [] };
+  const mock = await startMockServer({ ws: true, cronJobs: [job] });
   const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
   const page = await ctx.newPage();
   await page.goto(mock.url + '/dashboard');
@@ -26,7 +24,7 @@ async function setup(browser) {
   await expect.poll(() => mock.wsConnections.length).toBeGreaterThan(0);
   const conn = mock.wsConnections.at(-1);
   const subs = () => conn.messages.filter(m => m.type === 'subscribe' && m.key === KEY);
-  return { mock, ctx, page, conn, subs };
+  return { mock, ctx, page, conn, subs, job };
 }
 
 const say = (time, text) => ({ type: 'text', time, uuid: 'u-' + time, summary: text, detail: text });
@@ -37,9 +35,9 @@ function start(conn, n) {
   return at;
 }
 
-async function end(page, conn, n) {
+async function end(page, conn, n, state = 'succeeded') {
   const refetched = page.waitForResponse(r => /\/api\/cron\?compact=1/.test(r.url()));
-  conn.send({ type: 'run_ended', subsystem: 'cron', owner_id: ID, run_id: 'run-' + n, state: 'succeeded', ended_at: Date.now() });
+  conn.send({ type: 'run_ended', subsystem: 'cron', owner_id: ID, run_id: 'run-' + n, state, ended_at: Date.now() });
   await refetched;
   await expect(page.locator(`.cj-row[data-cron-id="${ID}"]`)).not.toHaveClass(/is-running/);
 }
@@ -110,6 +108,50 @@ test('一分钟内接着跑下一轮：服务端从头补发时，上一轮的�
     conn.send({ type: 'history', key: KEY, events: [say(at + 1, 'first run line'), say(at2 + 10, 'second run line')] });
     await expect(live).toContainText('second run line');
     await expect(live).not.toContainText('first run line');
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('断线期间上一轮结束、下一轮起跑：重连后接上新的一轮；再断线时它结束了，就不再重新订阅', async ({ browser }) => {
+  const { mock, ctx, page, conn, subs, job } = await setup(browser);
+  const reconnect = async () => {
+    const n = mock.wsConnections.length;
+    mock.wsConnections.at(-1).close();
+    await expect.poll(() => mock.wsConnections.length, { timeout: 10000 }).toBe(n + 1);
+    const c = mock.wsConnections.at(-1);
+    return { c, subs: () => c.messages.filter(m => m.type === 'subscribe' && m.key === KEY) };
+  };
+  try {
+    const live = page.locator('#cron-live-events');
+    const at = start(conn, 1);
+    await expect.poll(() => subs().length).toBe(1);
+    conn.send({ type: 'subscribed', key: KEY, state: 'running' });
+    conn.send({ type: 'history', key: KEY, events: [say(at + 1, 'first run line')] });
+    await expect(live).toContainText('first run line');
+    // A failed run freezes its stream, which must not hold back the next one.
+    await end(page, conn, 1, 'failed');
+
+    const at2 = Date.now();
+    job.current_run = { run_id: 'run-2', started_at: at2, phase: 'sending', trigger: 'scheduled' };
+    let next = await reconnect();
+    await expect.poll(() => next.subs().at(-1)?.after).toBe(at2);
+    await expect(live).not.toContainText('first run line');
+    next.c.send({ type: 'subscribed', key: KEY, state: 'running' });
+    next.c.send({ type: 'history', key: KEY, events: [say(at2 + 10, 'second run line')] });
+    await expect(live).toContainText('second run line');
+
+    job.current_run = null;
+    next = await reconnect();
+    await expect(page.locator(`.cj-row[data-cron-id="${ID}"]`)).not.toHaveClass(/is-running/);
+    const made = next.subs().length;
+    if (made) next.c.send({ type: 'subscribed', key: KEY, state: 'ready', reason: 'suspended' });
+    next.c.send({ type: 'sessions_update' });
+    next.c.send({ type: 'sessions_update' });
+    await expect(page.locator('#cron-live-status')).toHaveText('已停止');
+    expect(next.subs().length).toBe(made);
+    await expect(live).toContainText('second run line');
   } finally {
     await ctx.close();
     mock.server.close();

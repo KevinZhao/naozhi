@@ -15,7 +15,7 @@ import {
   parseCronToFreq,
   cronTimezoneSuffix,
 } from './cron_schedule.js';
-import { cronLive, ensureCronLiveSubscription, setCronLiveStatus } from './cron_live.js';
+import { cronLive, ensureCronLiveSubscription, setCronLiveStatus, startCronLiveRun } from './cron_live.js';
 import {
   cronDrawerState,
   cronFrozenRuns,
@@ -841,14 +841,7 @@ function cronApplyRunStarted(msg) {
   // 更新成新 run 的 started_at，让 cron_live 的 onReady / onCronLiveSessionState
   // 的 re-sub 路径用正确的 after= 阈值。
   if (cronLive.jobId === msg.job_id) {
-    cronLive.events = [];
-    cronLive.lastEventTimeMs = 0;
-    cronLive.truncatedCount = 0;
-    cronLive.runStartedAt = msg.started_at || Date.now();
-    cronLive.status = 'pending';
-    // 上一轮的进程已经关掉，旧订阅接不上（或已超时撤掉）：等新进程起来重订。
-    cronLive.suspended = true;
-    setCronLiveStatus('pending');
+    startCronLiveRun(msg.started_at);
   }
   renderCronPanel();
   // cron-live RFC §3: drawer 已开 + 该 job 起跑 → 触发订阅。renderCronPanel
@@ -1967,8 +1960,11 @@ wsm.on(NZ_CONTRACT.WS.run_ended, (msg) => {
   fetchCronJobs().then(() => renderCronPanel()).catch(() => {});
   if (msg.owner_id) cronTimelineRefreshHeadDebounced(msg.owner_id);
 }, cronRun);
-// A reconnect with no live stream to resume re-checks whether the open drawer
-// should start one; cron_live's own onReady (registered first) resumes one.
-wsm.onReady(() => { if (!cronLive.jobId) ensureCronLiveSubscription(); });
+// Run frames sent during an outage are lost: with a drawer open, a reconnect
+// reads the list again, and the repaint starts, switches or stops the live
+// stream by it. cron_live's own onReady (registered first) resumes one.
+wsm.onReady(() => {
+  if (cronDrawerState.jobId) fetchCronJobs().then(() => renderCronPanel()).catch(() => {});
+});
 // dashboard cannot import cron_view, so it opens the panel over nz.bus.
 nzBus.addEventListener('cron:open-panel', () => openCronPanel());

@@ -19,7 +19,7 @@ import { CRON_LIVE_AGENT_ONLY_HTML, CRON_LIVE_MAX_EVENTS, EVENT_DIVIDER_GAP_MS, 
 import { eventHtml, renderEventsWithDividers } from './event_render.js';
 import { processEventsForDisplay, regroupAvatars } from './file_refs.js';
 import { isInternalEvent } from './session_ident.js';
-import { cronDrawerState, cronStore, isCronSessionFrozen } from './cron_state.js';
+import { cronDrawerState, cronFrozenRuns, cronStore, isCronSessionFrozen } from './cron_state.js';
 
 export const cronLive = {
   jobId: null,
@@ -91,6 +91,18 @@ function resubscribeCronLive() {
   const after = cronLive.lastEventTimeMs || cronLive.runStartedAt || 0;
   if (after > 0) subMsg.after = after;
   wsm.send(subMsg);
+}
+
+// startCronLiveRun 让已有的订阅换到新一轮：清掉上一轮的事件。上一轮的进程已经
+// 关掉，旧订阅接不上（或已超时撤掉），等新进程起来重订。
+export function startCronLiveRun(startedAtMs) {
+  cronLive.events = [];
+  cronLive.lastEventTimeMs = 0;
+  cronLive.truncatedCount = 0;
+  cronLive.runStartedAt = startedAtMs || Date.now();
+  cronLive.suspended = true;
+  cronLive.status = 'pending';
+  setCronLiveStatus('pending');
 }
 
 function isCronLiveJobRunning() {
@@ -273,7 +285,7 @@ function trimCronLiveDom(el) {
 // ensureCronLiveSubscription 是 cron live 订阅状态的中心协调器。语义：
 //   - drawer 关闭 → 撤销订阅
 //   - drawer 开 + 任务跑 + 未订阅 → 订阅
-//   - drawer 开 + 任务跑 + 已订阅同 jobId → no-op
+//   - drawer 开 + 任务跑 + 已订阅同 jobId → no-op；已是更新的一轮则换过去
 //   - drawer 开 + 任务跑 + 已订阅别的 jobId → 切换
 //   - drawer 开 + 任务空闲 → no-op（保留已订内容供回看；首次开 idle 任务则不订）
 // 故意不在 cronApplyRunEnded 钩 unsub —— 让操作员看完本轮事件，关 drawer 才撤。
@@ -284,9 +296,18 @@ export function ensureCronLiveSubscription() {
     return;
   }
   if (cronLive.jobId && cronLive.jobId !== jobId) unsubscribeCronLive();
-  if (cronLive.jobId === jobId) return;
   const job = cronStore.jobs.find(j => j && j.id === jobId);
   const isRunning = !!(job && job.current_run && job.current_run.started_at);
+  if (cronLive.jobId === jobId) {
+    // 断线时漏掉的 run_started / run_ended，在重连后重拉的列表里补上。
+    if (!isRunning) cronLive.status = 'stopped';
+    else if (job.current_run.started_at > cronLive.runStartedAt) {
+      cronFrozenRuns.delete(jobId); // 冻结的是上一轮
+      startCronLiveRun(job.current_run.started_at);
+      resubscribeCronLive();
+    }
+    return;
+  }
   if (!isRunning) return;
   subscribeCronLive(jobId, job.current_run.started_at);
 }
@@ -298,7 +319,8 @@ wsm.on(NZ_CONTRACT.WS.subscribed, (msg) => {
   cronLive.subscribedKey = msg.key;
   cronLive.pendingJobId = null;
   cronLive.suspended = msg.reason === 'suspended' || msg.state === 'dead';
-  cronLive.status = cronLive.suspended ? 'pending' : 'live';
+  // The run can end while its subscribe is on the way.
+  cronLive.status = !isCronLiveJobRunning() ? 'stopped' : cronLive.suspended ? 'pending' : 'live';
   setCronLiveStatus(cronLive.status);
 }, cronLivePending);
 wsm.on(NZ_CONTRACT.WS.error, () => {
