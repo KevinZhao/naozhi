@@ -2,16 +2,17 @@
 // workbench (workbench_panes.js) share: directory entries, breadcrumbs and
 // the outputs of GET /api/sessions/outputs (docs/rfc/planner.md §10.2).
 // A leaf: callers own the containers and the click delegation.
-import { esc, escAttr } from './nz_util.js';
+import { esc, escAttr, isComposingKey } from './nz_util.js';
 import { formatFileSize, historyDayLabel } from './utilities.js';
 
 // fileRowsHtml renders a /api/projects/files/list answer. Rows carry
 // data-kind (up / dir / file / symlink) and data-name; a folder row
-// navigates, a file row previews, a symlink row is inert.
+// navigates, a file row previews, a symlink row is inert
+// and no Tab stop.
 export function fileRowsHtml(res, dir) {
   const entries = (res && res.entries) || [];
   let html = dir
-    ? '<div class="files-row files-up" role="listitem" data-kind="up"><span class="files-ic">↑</span><span class="files-name">上级目录</span></div>'
+    ? '<div class="files-row files-up" role="listitem" tabindex="0" data-kind="up"><span class="files-ic">↑</span><span class="files-name">上级目录</span></div>'
     : '';
   // Keep the ↑ 上级目录 row (when present) so an empty subdirectory is
   // still navigable out of.
@@ -21,7 +22,7 @@ export function fileRowsHtml(res, dir) {
     const meta = e.is_dir ? '' : (e.symlink ? '链接' : formatFileSize(e.size));
     const cls = 'files-row' + (e.is_dir ? ' files-dir' : '') + (e.symlink ? ' files-link' : '');
     const kind = e.symlink ? 'symlink' : (e.is_dir ? 'dir' : 'file');
-    html += '<div class="' + cls + '" role="listitem" data-kind="' + kind + '" data-name="' + escAttr(e.name) + '">' +
+    html += '<div class="' + cls + '" role="listitem"' + (e.symlink ? '' : ' tabindex="0"') + ' data-kind="' + kind + '" data-name="' + escAttr(e.name) + '">' +
       '<span class="files-ic">' + icon + '</span>' +
       '<span class="files-name">' + esc(e.name) + '</span>' +
       '<span class="files-meta">' + esc(meta) + '</span></div>';
@@ -101,13 +102,25 @@ export function outputRowsHtml(outputs, sessionLabel) {
     // The directory only: the full path is the row's title already.
     const dir = o.path.slice(0, o.path.length - name.length).replace(/\/$/, '');
     const ok = isPreviewableOutput(o);
-    html += '<div class="files-row wb-out' + (ok ? '' : ' wb-out-off') + '" role="listitem" data-kind="output" data-i="' + i +
+    html += '<div class="files-row wb-out' + (ok ? '' : ' wb-out-off') + '" role="listitem"' + (ok ? ' tabindex="0"' : '') + ' data-kind="output" data-i="' + i +
       '" title="' + escAttr(o.path + (ok ? '' : '（不支持预览，可在文件里下载）')) + '">' +
       '<span class="files-ic">' + (IMG_EXT[(name.split('.').pop() || '').toLowerCase()] ? '🖼' : '📄') + '</span>' +
       '<span class="files-name">' + esc(name) + (dir ? '<span class="wb-out-path">' + esc(dir) + '</span>' : '') + '</span>' +
       '<span class="files-meta">' + meta + '</span></div>';
   });
   return html;
+}
+
+// rowKeys makes Enter / Space on a focused row of box act as its click. Only
+// the row itself: a button or link inside one keeps its own keys.
+export function rowKeys(box) {
+  if (!box) return;
+  box.addEventListener('keydown', (e) => {
+    if ((e.key !== 'Enter' && e.key !== ' ') || isComposingKey(e)) return;
+    if (!e.target.matches('.files-row[data-kind][tabindex]')) return;
+    e.preventDefault();
+    e.target.click();
+  });
 }
 
 // prName shortens a GitHub PR URL to "repo#N".

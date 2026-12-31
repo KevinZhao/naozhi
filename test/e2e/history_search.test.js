@@ -65,6 +65,7 @@ for (const [name, viewport] of [['desktop', { width: 1440, height: 900 }], ['mob
       const target = page.locator('#events-scroll .event[data-uuid="r-3"]');
       await expect(target).toHaveClass(/nav-highlight/);
       await expect(target).toBeInViewport();
+      await expect(page.locator('#btn-history')).not.toBeFocused();
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/history_search_${name}_jump.png` });
       await ctx.close();
     });
@@ -78,6 +79,7 @@ for (const [name, viewport] of [['desktop', { width: 1440, height: 900 }], ['mob
       await page.locator('#hp-search').focus();
       await page.keyboard.press('Escape');
       await expect(page.locator('.history-popover, .history-sheet')).toHaveCount(0);
+      await expect(page.locator('#btn-history')).toBeFocused();
       await expect(page.locator('.history-backdrop')).toHaveCount(0);
       await ctx.close();
     });

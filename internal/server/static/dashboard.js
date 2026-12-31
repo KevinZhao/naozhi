@@ -374,6 +374,15 @@ document.addEventListener('click', function(e) {
   }
 });
 
+// escHistoryPopover closes it on Esc, and the focus inside it goes back to its
+// button, not to the page's start. An item picked leaves the focus to the
+// session it opens.
+function escHistoryPopover() {
+  const held = ui.activePopover.contains(document.activeElement);
+  closeHistoryPopover();
+  if (held) document.getElementById('btn-history')?.focus({ preventScroll: true });
+}
+
 function toggleHistory() {
   if (ui.activePopover) { closeHistoryPopover(); return; }
 
@@ -464,7 +473,7 @@ function toggleHistory() {
     // The global Esc handler skips a focused input, and this one has the
     // focus from the moment the popover opens.
     searchInput.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && !isComposingKey(e)) { e.preventDefault(); closeHistoryPopover(); }
+      if (e.key === 'Escape' && !isComposingKey(e)) { e.preventDefault(); escHistoryPopover(); }
       // Enter opens the first match, as a click on it would.
       if (e.key === 'Enter' && !isComposingKey(e)) {
         const first = popover.querySelector('.history-popover-item');
@@ -951,7 +960,7 @@ document.addEventListener('keydown', function(e) {
   if (!inPopover && (tag === 'input' || tag === 'textarea' || e.target.isContentEditable)) return;
   let closed = false;
   if (escCloseVoiceOverlay()) closed = true;
-  if (ui.activePopover) { closeHistoryPopover(); closed = true; }
+  if (ui.activePopover) { escHistoryPopover(); closed = true; }
   if (document.getElementById('nav-list-popover')) { navDismissPopover(); closed = true; }
   if (nzViews.cron && nzViews.cron.escClose()) { closed = true; }
   if (closed) e.preventDefault();

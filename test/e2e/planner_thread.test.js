@@ -768,6 +768,56 @@ test('a window narrower than 1280 starts with the panel closed', async ({ browse
   }
 });
 
+test('a window with no room for three columns: the left one yields to the panel and is back once it closes', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 853, height: 800 } });
+  const page = await ctx.newPage();
+  // Left open on this device, in a wider window.
+  await page.addInitScript(() => localStorage.setItem('nz:plannerPanel', 'true'));
+  const list = tasks();
+  const fronts = ledger();
+  const box = noInbox();
+  const mock = await open(page, { tasks: list, fronts, inbox: box });
+  const left = page.locator('#pl-left');
+  try {
+    await pick(page, 'cost');
+    await expect(page.locator('#pl-thing-name')).toHaveText('费用跟踪');
+    await expect(page.locator('#pl-panel')).toBeHidden();
+    await expect(left).toBeVisible();
+    await page.locator('#pl-panel-b').click();
+    await expect(page.locator('#pl-panel')).toBeVisible();
+    await expect(left).toBeHidden();
+    await expect(page.locator('#pl-resizer')).toBeHidden();
+    expect((await page.locator('#pl-input').boundingBox()).width).toBeGreaterThan(250);
+    await page.locator('#pl-send').click({ trial: true });
+    // The column away, what its sessions do is followed all the same: 停止
+    // goes once none runs.
+    await expect(page.locator('#pl-thing-stop')).toBeVisible();
+    fronts.fronts[0].members[0].status = 'idle';
+    Object.assign(list.tasks[1], { health: 'idle', live: { running: false, last_active: iso(Date.now()) } });
+    for (const c of mock.wsConnections) c.send({ type: 'session_state', key: B, state: 'ready' });
+    await expect(page.locator('#pl-thing-stop')).toBeHidden();
+    await page.locator('#pl-panel-b').click();
+    await expect(left).toBeVisible();
+    // A card of it brought into view keeps it, until the panel is opened again.
+    box.open.push({ id: 'in_n', kind: 'error', level: 'timely', unit: 'cron:c1', title: '备份失败', created: iso(t(1)), state: 'open', source: 'health:cron:c1' });
+    box.counts = { open: 1, badge: 1 };
+    for (const c of mock.wsConnections) c.send({ type: 'inbox_count', ...box.counts });
+    await page.evaluate(() => { location.hash = 'planner&item=in_n'; });
+    await expect(page.locator('#pl-wait .pl-card[data-id="in_n"]')).toHaveClass(/inbox-lit/);
+    await page.locator('#pl-panel-b').click();
+    await expect(left).toBeHidden();
+    await page.locator('#pl-panel-b').click();
+    // With the room for all three it stays.
+    await page.locator('#pl-panel-b').click();
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await expect(page.locator('#pl-panel')).toBeVisible();
+    await expect(left).toBeVisible();
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
 test('停止 in the header stops the session that runs; 结束 in "⋯" ends the line and goes back to the Planner', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();

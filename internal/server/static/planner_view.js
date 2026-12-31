@@ -207,6 +207,13 @@ function unitTarget(unit, from) {
   return s ? { key, node, s, title: sessionTitleText(s) || key, project: s.project || '' } : null;
 }
 
+// srcHtml is a source's words in an element of their own: a long name is cut
+// short there, not 打开 after it (views.css).
+const srcHtml = (...parts) => {
+  const text = parts.filter(Boolean).map(esc).join(' · ');
+  return text && '<span class="pl-card-src">' + text + '</span>';
+};
+
 // metaHtml is where an item comes from: its session's workspace and name
 // (the name left out when the title says it) with 打开, else the workspace
 // and name of a unit that is not listed, never its ID (D92); the Planner's
@@ -216,12 +223,12 @@ function metaHtml(it) {
   const target = unitTarget(it.unit, it.node);
   if (target) {
     const name = title.includes(target.title) ? '' : target.title;
-    return [target.project, name].filter(Boolean).map(esc).join(' · ') +
+    return srcHtml(target.project, name) +
       ' <button type="button" class="pl-link" data-action="session-select" data-key="' + escAttr(target.key) + '" data-node="' + escAttr(target.node) + '">打开</button>';
   }
   if (!it.unit || it.unit === PLANNER_KEY) return '';
   const name = unitName(it.unit);
-  return [workspaceName(it.ws), title.includes(name) ? '' : name].filter(Boolean).map(esc).join(' · ');
+  return srcHtml(workspaceName(it.ws), title.includes(name) ? '' : name);
 }
 
 // timeHtml is how long a question or a decision has waited on you, or how
@@ -495,6 +502,36 @@ function replyInput() {
   return a && a.matches?.('#pl-wait .pl-reply input') ? a : null;
 }
 
+// heldFocus is where the focus is in 要你处理, null when it is elsewhere:
+// its card, by ref and by place, and what in it holds it.
+function heldFocus(box) {
+  const a = box.contains(document.activeElement) ? document.activeElement : null;
+  const card = a?.closest('.pl-card');
+  if (!card) return null;
+  const { action, act } = a.dataset;
+  return {
+    ref: card.dataset.id, at: [...box.querySelectorAll('.pl-card')].indexOf(card),
+    // A card has one each of what carries no action: the reply's input and
+    // its 发送, 打开原文, "⋯".
+    sel: a === card ? '' : a.localName + (action ? '[data-action="' + CSS.escape(action) + '"]' : ':not([data-action])') + (act ? '[data-act="' + CSS.escape(act) + '"]' : ''),
+  };
+}
+
+// refocus puts the focus back after a repaint: on the same button, else on
+// its card, or the card now in the place of one handled. The card itself and
+// not its ×: a held Enter would close one item after another.
+function refocus(box, was) {
+  const cards = [...box.querySelectorAll('.pl-card')];
+  const same = cards.find((c) => c.dataset.id === was.ref);
+  const btn = same && was.sel ? same.querySelector(was.sel) : null;
+  btn?.focus({ preventScroll: true });
+  if (btn && document.activeElement === btn) return;
+  const card = same || cards[Math.min(was.at, cards.length - 1)];
+  if (!card) return;
+  card.tabIndex = -1;
+  card.focus({ preventScroll: true });
+}
+
 // paintWaiting repaints 要你处理 and what counts it. While a reply is being
 // typed in one of its cards the cards wait (a repaint would end an IME
 // composition under the caret) until the input lets go; force repaints all
@@ -512,12 +549,14 @@ function paintWaiting(force) {
     // few seconds, and a card's "⋯" opened must not fold under the pointer.
     const html = waitListHtml();
     if (box._plHtml !== html) {
+      const held = heldFocus(box);
       box._plHtml = html;
       box.innerHTML = html;
       for (const f of box.querySelectorAll('.pl-reply')) {
         const text = replyDrafts.get(f.dataset.id);
         if (text) f.querySelector('input').value = text;
       }
+      if (held) refocus(box, held);
     }
   }
   paintInlineCards(sortedOpen());

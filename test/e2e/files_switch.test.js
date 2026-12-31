@@ -45,6 +45,28 @@ async function openFiles(page) {
 
 const toRoot = (page) => crumbs(page).locator('.files-crumb').first().click();
 
+test('the rows are Tab stops: Enter and Space open a directory, a symlink row is none', async ({ page }) => {
+  await page.route('**/api/projects/files/list?*', (route) => {
+    const dir = new URL(route.request().url()).searchParams.get('dir') || '';
+    return route.fulfill(json({ entries: dir ? [{ name: 'in.txt', size: 3 }] : [{ name: 'ln', symlink: true }, { name: 'docs', is_dir: true }] }));
+  });
+  await page.goto(mock.url + '/dashboard');
+  await page.click('#abnav-files');
+  await expect(row(page, 'docs')).toBeVisible();
+  await crumbs(page).locator('.files-crumb').last().focus();
+  await page.keyboard.press('Tab');
+  await expect(row(page, 'docs')).toBeFocused();
+  // An Enter that ends an IME composition is not the row's.
+  await row(page, 'docs').dispatchEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true });
+  await expect(row(page, 'docs')).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(row(page, 'in.txt')).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#files-list .files-up')).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(row(page, 'docs')).toBeVisible();
+});
+
 test('a batch upload stays in its directory when the view moves to another', async ({ page }) => {
   await openFiles(page);
   await row(page, 'a').click();

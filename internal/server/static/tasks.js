@@ -718,12 +718,12 @@ export function refreshTasks() {
 
 // ---- live: what a running session does, kept current ----
 
-// shown reports whether a mounted group's page is on screen: the left
-// column it is in showing (the folds may be folded: the rows and counts
-// around them read the same list) and the tab visible.
+// shown reports whether a mounted group's page is on screen, the tab
+// visible: the page and not the group (its fold may be folded, the left
+// column away for a line's panel), as the rest of it reads the same list.
 function shown() {
   if (document.hidden) return false;
-  for (const el of mounts) if (el.isConnected && (el.closest('.pl-left') || el).getClientRects().length) return true;
+  for (const el of mounts) if (el.isConnected && (el.closest('.planner-main') || el).getClientRects().length) return true;
   return false;
 }
 
