@@ -90,8 +90,9 @@ func TestMidwayHeldOverNight(t *testing.T) {
 }
 
 // A session's failure that is not retried for the user says what they do
-// about it; a cron job's says only its class, and nothing for a class that
-// says nothing (never "失败 · 其他").
+// about it; a cron job's says to run it again by hand, 「继续」 meaning
+// nothing to it, and nothing at all for a class that says nothing (never
+// "失败 · 其他").
 func TestFailHint(t *testing.T) {
 	for _, c := range []struct {
 		kind  health.Kind
@@ -101,8 +102,9 @@ func TestFailHint(t *testing.T) {
 		{health.KindSession, health.ErrRateLimit, "限流；托管不自动重试；过几分钟发「继续」"},
 		{health.KindSession, health.ErrCredentialExpired, "凭证过期；需要你处理凭证后发「继续」"},
 		{health.KindSession, health.ErrAuth, "凭证 / 权限拒绝；需要你处理凭证后发「继续」"},
-		{health.KindSession, health.ErrRefusal, "模型拒答"},
-		{health.KindCron, health.ErrRateLimit, "限流"},
+		{health.KindSession, health.ErrRefusal, "模型拒答；换个说法或换模型再发"},
+		{health.KindSession, health.ErrRegion, "地区限制；检查网络出口 / VPN 后发「继续」"},
+		{health.KindCron, health.ErrRateLimit, "限流；处理好后在自动化里点「运行」补跑"},
 		{health.KindCron, health.ErrNone, ""},
 		{health.KindCron, health.ErrOther, ""},
 	} {
@@ -111,6 +113,23 @@ func TestFailHint(t *testing.T) {
 			Unit: health.Unit{ID: "u", Kind: c.kind, State: health.Failed, ErrClass: c.class}}})
 		if open, _ := n.List(0); len(open) != 1 || open[0].Why != c.want {
 			t.Errorf("%s %s: open = %+v, want why %q", c.kind, c.class, open, c.want)
+		}
+	}
+}
+
+// A systemic fault says what to do about its class, when there is a thing to
+// name.
+func TestSystemicFaultHint(t *testing.T) {
+	for class, want := range map[health.ErrorClass]string{
+		health.ErrCredentialExpired: "2 个单元出现同一类错误：a、b；运行 mwinit 续期",
+		health.ErrRegion:            "2 个单元出现同一类错误：a、b；检查网络出口 / VPN",
+		health.ErrNetwork:           "2 个单元出现同一类错误：a、b；检查网络",
+		health.ErrAuth:              "2 个单元出现同一类错误：a、b",
+	} {
+		n := New(Config{System: func(string, string) error { return nil }})
+		n.HandleHealth(health.Event{Fault: &health.Fault{Class: class, Units: []string{"a", "b"}}})
+		if open, _ := n.List(0); len(open) != 1 || open[0].Why != want {
+			t.Errorf("%s: open = %+v, want why %q", class, open, want)
 		}
 	}
 }

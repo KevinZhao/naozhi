@@ -3,7 +3,7 @@
 // dedup helpers the transcript, cron and agent views share.
 import { NZ_CONTRACT } from './contract.js';
 import { selection, serverInfo, sessionList } from './state.js';
-import { esc, escAttr, sessionTitleText } from './nz_util.js';
+import { esc, escAttr, failureText, sessionTitleText } from './nz_util.js';
 import { renderMd } from './render_md.js';
 import { EVENT_DIVIDER_GAP_MS, formatTimeFull, timeDividerHtml } from './utilities.js';
 import { isFoldedAnswer, renderAskQuestionCard } from './ask_card.js';
@@ -298,12 +298,29 @@ function defaultTextContentHtml(e) {
   return esc(e.detail || e.summary || e.type);
 }
 
+// API_ERROR_HINT is what the user can do about an API error, by class.
+const API_ERROR_HINT = new Map([
+  ['credential_expired', '运行 mwinit 续期'],
+  ['region', '检查网络出口 / VPN'],
+]);
+
+// apiErrorHtml: an API error the CLI wrote as its reply (error_class). It
+// says so in words first, or it reads as an answer in English; the original
+// stays below, faint. Whether the turn goes on by itself is not said: that
+// is custody's to know.
+function apiErrorHtml(e, raw) {
+  const what = [failureText('', e.error_class), API_ERROR_HINT.get(e.error_class)].filter(Boolean).join(' · ');
+  return '<div><span class="refusal-tag">接口错误</span>' + (what ? ' ' + esc(what) : '') + '</div>' +
+    '<div class="api-error-raw">' + renderMd(raw) + '</div>';
+}
+
 // textOrUserContentHtml folds a leaked tool-call block (the model wrote
 // <invoke …> into a text turn) behind a collapsed warning instead of
 // breaking the bubble; esc() keeps it inert.
 function textOrUserContentHtml(e, cleanRaw) {
   // Pictures sent with no text: the thumbnails are the whole bubble.
   if (!cleanRaw && e.images && e.images.length > 0) return '';
+  if (e.error_class) return apiErrorHtml(e, cleanRaw);
   const leak = stripLeakedToolCalls(cleanRaw);
   if (!leak) return renderMd(cleanRaw || e.type);
   return renderMd(leak.prose || e.type) +

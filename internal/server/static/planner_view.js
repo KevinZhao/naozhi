@@ -177,14 +177,14 @@ function waitedText(ms) {
   return Math.floor(h / 24) + ' 天';
 }
 
-// itemWhy is a card's subtitle: for a failed session the cause in words
-// (its death reason, else its error class), else the item's own why. Items
-// opened before v0.4.1 wrote "失败 · 其他", which says nothing the title
-// does not; one a dispatched session opened before v0.11 ends by sending
-// you to that session, where its card now takes the reply.
+// itemWhy is a card's subtitle: the item's own why when it is a sentence,
+// which says what to do besides the cause; else for a failed session the
+// cause in words (its death reason, else its error class), which may know
+// more than a why that is a bare label or empty.
 function itemWhy(it, target) {
-  const cause = it.kind === 'error' && target ? sessionFailureText(target.s) : '';
-  return cause || (it.why === '失败' || it.why === '失败 · 其他' ? '' : (it.why || '').replace(/，请在该会话里回复$/, ''));
+  const why = it.why || '';
+  if (/[；。]/.test(why)) return why;
+  return (it.kind === 'error' && target ? sessionFailureText(target.s) : '') || why;
 }
 
 // unitTarget is the listed session an item is about, or null: a local one,

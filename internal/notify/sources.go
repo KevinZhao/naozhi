@@ -351,7 +351,7 @@ func (n *Notifier) HandleHealth(ev health.Event) {
 		}
 		n.Add(Item{Kind: KindError, Level: LevelUrgent, Source: systemicPrefix + string(f.Class), AutoClose: true,
 			Title: "系统性故障：" + ClassLabel(f.Class),
-			Why:   fmt.Sprintf("%d 个单元出现同一类错误：%s", len(f.Units), strings.Join(names, "、"))})
+			Why:   fmt.Sprintf("%d 个单元出现同一类错误：%s", len(f.Units), strings.Join(names, "、")) + faultHint(f.Class)})
 	case ev.Transition != nil && ev.Transition.Unit.State == health.Failed:
 		u := ev.Transition.Unit
 		if ev.Transition.InFault || n.covers != nil && n.covers(u) {
@@ -360,6 +360,8 @@ func (n *Notifier) HandleHealth(ev health.Event) {
 		why := failedWhy(u.ErrClass)
 		if h := FailHint(u.ErrClass); h != "" && u.Kind == health.KindSession {
 			why += "；" + h
+		} else if why != "" && u.Kind == health.KindCron {
+			why += "；处理好后在自动化里点「运行」补跑"
 		}
 		n.Add(Item{Kind: KindError, Level: LevelTimely, Unit: u.ID, WS: u.Workspace, Source: failedPrefix + u.ID, AutoClose: true,
 			Title: n.name(u.ID) + " 失败", Why: why})
@@ -375,8 +377,26 @@ func FailHint(c health.ErrorClass) string {
 	switch c {
 	case health.ErrRateLimit:
 		return "托管不自动重试；过几分钟发「继续」"
-	case health.ErrAuth, health.ErrCredentialExpired, health.ErrRegion:
+	case health.ErrAuth, health.ErrCredentialExpired:
 		return "需要你处理凭证后发「继续」"
+	case health.ErrRegion:
+		return "检查网络出口 / VPN 后发「继续」"
+	case health.ErrRefusal:
+		return "换个说法或换模型再发"
+	}
+	return ""
+}
+
+// faultHint is what the user does about a systemic fault of class c, led by
+// "；"; "" when there is nothing to name.
+func faultHint(c health.ErrorClass) string {
+	switch c {
+	case health.ErrCredentialExpired:
+		return "；运行 mwinit 续期"
+	case health.ErrRegion:
+		return "；检查网络出口 / VPN"
+	case health.ErrNetwork:
+		return "；检查网络"
 	}
 	return ""
 }

@@ -47,7 +47,7 @@ func TestTurnFailure(t *testing.T) {
 		{
 			name:   "unrequested aborted_* flagged is_error",
 			r:      clievent.SendResult{SubType: "success", IsError: true, TerminalReason: "aborted_streaming", Text: "partial"},
-			failed: true, detail: []string{"success", "partial"}, cause: cron.TurnCauseUnknown,
+			failed: true, detail: []string{"partial"}, cause: cron.TurnCauseUnknown,
 		},
 		{
 			name:   "max turns, empty text",
@@ -110,6 +110,31 @@ func TestTurnFailure(t *testing.T) {
 			failed: true, detail: []string{"timed out"}, cause: cron.TurnCauseBackendUnreachable,
 		},
 		{
+			name:   "claude's own timeout sentence",
+			r:      clievent.SendResult{SubType: "success", IsError: true, Text: "Request timed out. If the API is slow to answer, or a proxy or gateway holds responses, set API_TIMEOUT_MS above the limit in force (600000 by default)."},
+			failed: true, detail: []string{"API_TIMEOUT_MS"}, cause: cron.TurnCauseBackendUnreachable,
+		},
+		{
+			name:   "claude credential expired",
+			r:      clievent.SendResult{SubType: "success", IsError: true, Text: "API Error: Could not load AWS credentials · Could not load credentials from any providers. Check or refresh your AWS credentials and try again."},
+			failed: true, detail: []string{"AWS credentials"}, cause: cron.TurnCauseCredentialExpired,
+		},
+		{
+			name:   "claude unsupported region",
+			r:      clievent.SendResult{SubType: "success", IsError: true, Text: "API Error: 400 Access to Anthropic models is not allowed from unsupported countries, regions, or territories. Please refer to https://www.anthropic.com/supported-countries for more information."},
+			failed: true, detail: []string{"unsupported countries"}, cause: cron.TurnCauseRegion,
+		},
+		{
+			name:   "claude safeguards",
+			r:      clievent.SendResult{SubType: "success", IsError: true, Text: "API Error: Opus 5.5's safeguards flagged this session (https://www.anthropic.com/legal/aup). You may be seeing this for the first time."},
+			failed: true, detail: []string{"safeguards"}, cause: cron.TurnCauseRefused,
+		},
+		{
+			name:   "is_error with neither text nor a telling subtype",
+			r:      clievent.SendResult{SubType: "success", IsError: true},
+			failed: true, cause: cron.TurnCauseUnknown,
+		},
+		{
 			name:   "claude error text nobody recognises",
 			r:      clievent.SendResult{SubType: "success", IsError: true, Text: "Execution error"},
 			failed: true, detail: []string{"Execution error"}, cause: cron.TurnCauseUnknown,
@@ -153,7 +178,7 @@ func TestTurnFailure(t *testing.T) {
 			if !errors.Is(err, cron.ErrTurnFailed) {
 				t.Fatalf("turnFailure = %v, want it to wrap cron.ErrTurnFailed", err)
 			}
-			if !strings.HasPrefix(err.Error(), "cron: turn failed (") {
+			if !strings.HasPrefix(err.Error(), "cron: turn failed") || strings.Contains(err.Error(), "(success)") {
 				t.Errorf("error %q lost the run-history shape", err)
 			}
 			for _, d := range tc.detail {

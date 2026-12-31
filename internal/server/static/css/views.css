@@ -1336,6 +1336,7 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
 .pl-tool-hint{font-size:var(--nz-fs-2xs);color:var(--nz-text-faint)}
 .gw-note-time{font-size:var(--nz-fs-xs);color:var(--nz-text-faint)}
 .refusal-tag{display:inline-block;font-size:var(--nz-fs-2xs);padding:1px 8px;border-radius:var(--nz-radius-pill);border:1px solid var(--nz-warn);color:var(--nz-warn)}
+.api-error-raw{margin-top:4px;color:var(--nz-text-mute);font-size:var(--nz-fs-sm)}
 /* Hidden types (kept for safety) */
 .event.thinking .event-content{color:var(--nz-event-agent-fg);font-style:italic}
 .event.result{margin:2px 0}

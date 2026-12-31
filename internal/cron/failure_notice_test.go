@@ -71,6 +71,8 @@ func TestFailureNoticeBody_TurnCause(t *testing.T) {
 		{TurnCauseBackendOverloaded, "执行失败（后端服务负载较高），请检查执行历史 · run 1a2b3c4d"},
 		{TurnCauseBackendRateLimited, "执行失败（后端调用过于频繁），请检查执行历史 · run 1a2b3c4d"},
 		{TurnCauseBackendAuth, "执行失败（后端认证失败或凭证已过期），请联系管理员 · run 1a2b3c4d"},
+		{TurnCauseCredentialExpired, "执行失败（凭证已过期），请运行 mwinit 续期 · run 1a2b3c4d"},
+		{TurnCauseRegion, "执行失败（当前网络出口所在地区不受支持），请检查网络出口或 VPN · run 1a2b3c4d"},
 		{TurnCauseBackendInvalid, "执行失败（后端无法处理本次请求），请检查执行历史 · run 1a2b3c4d"},
 		{TurnCauseBackendUnreachable, "执行失败（连接模型服务超时或网络异常），请检查执行历史 · run 1a2b3c4d"},
 		{TurnCauseResumeUnavailable, "执行失败（上次会话无法恢复），下次执行将尝试开启新会话 · run 1a2b3c4d"},

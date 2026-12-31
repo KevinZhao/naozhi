@@ -78,13 +78,8 @@ func Classify(text string) ErrorClass {
 		return c
 	}
 	if k, ok := apierr.ClassifyError(text); ok {
-		switch k {
-		case apierr.KindRateLimit:
-			return ErrRateLimit
-		case apierr.KindAuth, apierr.KindPermission:
-			return ErrAuth
-		case apierr.KindNetwork, apierr.KindTimeout:
-			return ErrNetwork
+		if c := ErrorClass(k.Class()); c != ErrOther {
+			return c
 		}
 	}
 	if c := match(lower, fallbacks); c != ErrNone {

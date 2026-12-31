@@ -200,10 +200,16 @@ func turnFailure(r *clievent.SendResult) error {
 	if be := r.BackendError; be != nil {
 		return fmt.Errorf("%w (%s): %s rpc code %d: %s", tf, r.SubType, be.Backend, be.Code, be.Message)
 	}
-	if r.Text != "" {
-		return fmt.Errorf("%w (%s): %s", tf, r.SubType, r.Text)
+	var err error = tf
+	// "success" is claude's subtype for a turn an API error ended: said
+	// beside "failed" it only misleads.
+	if r.SubType != "success" {
+		err = fmt.Errorf("%w (%s)", tf, r.SubType)
 	}
-	return fmt.Errorf("%w (%s)", tf, r.SubType)
+	if r.Text != "" {
+		err = fmt.Errorf("%w: %s", err, r.Text)
+	}
+	return err
 }
 
 // turnCause sorts a failed result the way an IM reply does: usermsg's turn
@@ -237,14 +243,17 @@ var turnCauseByClass = map[string]cron.TurnCause{
 
 // turnCauseByKind maps apierr's categories; KindUnrecognized is absent.
 var turnCauseByKind = map[apierr.Kind]cron.TurnCause{
-	apierr.KindRateLimit:     cron.TurnCauseBackendRateLimited,
-	apierr.KindOverloaded:    cron.TurnCauseBackendOverloaded,
-	apierr.KindAuth:          cron.TurnCauseBackendAuth,
-	apierr.KindQuota:         cron.TurnCauseQuota,
-	apierr.KindContextLength: cron.TurnCauseContextTooLong,
-	apierr.KindPermission:    cron.TurnCausePermission,
-	apierr.KindTimeout:       cron.TurnCauseBackendUnreachable,
-	apierr.KindNetwork:       cron.TurnCauseBackendUnreachable,
+	apierr.KindRateLimit:         cron.TurnCauseBackendRateLimited,
+	apierr.KindOverloaded:        cron.TurnCauseBackendOverloaded,
+	apierr.KindAuth:              cron.TurnCauseBackendAuth,
+	apierr.KindQuota:             cron.TurnCauseQuota,
+	apierr.KindContextLength:     cron.TurnCauseContextTooLong,
+	apierr.KindPermission:        cron.TurnCausePermission,
+	apierr.KindTimeout:           cron.TurnCauseBackendUnreachable,
+	apierr.KindNetwork:           cron.TurnCauseBackendUnreachable,
+	apierr.KindCredentialExpired: cron.TurnCauseCredentialExpired,
+	apierr.KindRegion:            cron.TurnCauseRegion,
+	apierr.KindRefusal:           cron.TurnCauseRefused,
 }
 
 // BeginCostWindow and EndCostWindow satisfy cron.CostWindow: the run books

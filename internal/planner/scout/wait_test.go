@@ -17,7 +17,7 @@ import (
 
 // errCred is the model call's failure of the 11-16 08:00 and 08:15 runs,
 // woken before the Bedrock credential was back.
-var errCred = errors.New("cron: turn failed (success): API Error: Could not load AWS credentials · Could not load credentials from any providers. Check or refresh your AWS credentials and try again")
+var errCred = errors.New("cron: turn failed: API Error: Could not load AWS credentials · Could not load credentials from any providers. Check or refresh your AWS credentials and try again")
 
 // waitFixture is a scout whose session answers with err or reply, and whose
 // Midway session expires at exp.

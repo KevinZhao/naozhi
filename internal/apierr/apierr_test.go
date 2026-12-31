@@ -54,6 +54,16 @@ func TestLocalize(t *testing.T) {
 			wantPrefix: "🚫 Claude 拒绝了本次请求",
 		},
 		{
+			name:       "the CLI's own timeout sentence",
+			input:      "Request timed out. If the API is slow to answer, or a proxy or gateway holds responses, set API_TIMEOUT_MS above the limit in force (600000 by default).",
+			wantPrefix: "⏱️ 连接 Claude API 超时",
+		},
+		{
+			name:       "expired credential says what to do",
+			input:      "API Error: Could not load AWS credentials · Could not load credentials from any providers. Check or refresh your AWS credentials and try again.",
+			wantPrefix: "🔑 凭证已过期，请运行 mwinit",
+		},
+		{
 			name:        "git tool output with 'forbidden' is NOT mis-localized",
 			input:       "Error: git push: remote rejected — forbidden by branch protection",
 			passThrough: true,
@@ -284,6 +294,29 @@ func TestClassifyError(t *testing.T) {
 		{"API Error: 500 teapot", apierr.KindUnrecognized, true},
 		{"API Error: Request timed out", apierr.KindTimeout, true},
 		{"API Error: connection reset", apierr.KindNetwork, true},
+		// What the Claude CLI words itself.
+		{"API Error: Could not load AWS credentials · Could not load credentials from any providers. Check or refresh your AWS credentials and try again.", apierr.KindCredentialExpired, true},
+		{"API Error: 400 Access to Anthropic models is not allowed from unsupported countries, regions, or territories. Please refer to https://www.anthropic.com/supported-countries for more information.", apierr.KindRegion, true},
+		{"API Error: Opus 5.5's safeguards flagged this session (https://www.anthropic.com/legal/aup). You may be seeing this for the first time.", apierr.KindRefusal, true},
+		{"API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)", apierr.KindNetwork, true},
+		{"API Error: The response stopped arriving. The response above may be incomplete.", apierr.KindNetwork, true},
+		{"API Error: Your computer went to sleep mid-response. The response above may be incomplete.", apierr.KindNetwork, true},
+		{"Request timed out. If the API is slow to answer, or a proxy or gateway holds responses, set API_TIMEOUT_MS above the limit in force (600000 by default).", apierr.KindTimeout, true},
+		// The same words in ordinary text are no API error.
+		{"The log says could not load AWS credentials", apierr.KindUnrecognized, false},
+		{"Anthropic refuses unsupported countries", apierr.KindUnrecognized, false},
+		{"Its safeguards flagged the message", apierr.KindUnrecognized, false},
+		{"npm: getaddrinfo ENOTFOUND registry", apierr.KindUnrecognized, false},
+		{"The packets stopped arriving", apierr.KindUnrecognized, false},
+		{"It printed: Request timed out. If the API is slow to answer, wait", apierr.KindUnrecognized, false},
+		{"git push: forbidden", apierr.KindUnrecognized, false},
+		// An answer may open with the words; the error's own punctuation
+		// follows them.
+		{"API Error (claude-opus-5-5): 400 unsupported countries", apierr.KindRegion, true},
+		{"API Error 529 overloaded", apierr.KindOverloaded, true},
+		{"API Error 的分类已改好：unsupported countries 归地区", apierr.KindUnrecognized, false},
+		{"API Error (ENOTFOUND) 归网络", apierr.KindUnrecognized, false},
+		{"API errors such as ENOTFOUND are retried", apierr.KindUnrecognized, false},
 		{"Bash tool timed out after 120s", apierr.KindUnrecognized, false},
 		{"MCP server connection refused", apierr.KindUnrecognized, false},
 		{"Execution error", apierr.KindUnrecognized, false},
@@ -296,6 +329,23 @@ func TestClassifyError(t *testing.T) {
 		}
 		if _, lok := apierr.LocalizeError(tt.input); lok != ok {
 			t.Errorf("ClassifyError(%q) ok=%v but LocalizeError ok=%v", tt.input, ok, lok)
+		}
+	}
+}
+
+// TestKindClass: a Kind the health ledger names has its name; the others are
+// "other", never empty.
+func TestKindClass(t *testing.T) {
+	t.Parallel()
+	for k, want := range map[apierr.Kind]string{
+		apierr.KindCredentialExpired: "credential_expired",
+		apierr.KindTimeout:           "network",
+		apierr.KindPermission:        "auth",
+		apierr.KindOverloaded:        "other",
+		apierr.KindUnrecognized:      "other",
+	} {
+		if got := k.Class(); got != want {
+			t.Errorf("Kind %d Class() = %q, want %q", k, got, want)
 		}
 	}
 }

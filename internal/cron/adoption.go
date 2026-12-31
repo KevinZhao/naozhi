@@ -95,7 +95,7 @@ func (s *Scheduler) adoptRun(m runstore.InflightMarker, run InFlightRun, infligh
 			out.state = RunStateFailed
 			out.errClass = ErrClassTurnFailed
 			out.turnCause = turnCauseOf(adopted.TurnErr)
-			out.errMsg = "send error: " + sanitiseRunErrMsg(adopted.TurnErr.Error())
+			out.errMsg = runErrMsg(adopted.TurnErr)
 		case err == nil && adopted.Completed:
 			out.state = RunStateSucceeded
 			out.result = adopted.Text

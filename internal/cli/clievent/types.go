@@ -76,6 +76,10 @@ type EventEntry struct {
 	// Status "held") or outcome (expired, refused, ...; Status "dropped"),
 	// a permission_denied's decision reason, a model_refusal's category.
 	Reason string `json:"reason,omitempty"`
+	// ErrorClass marks a "text" entry that is an API error the CLI wrote as
+	// its reply, by category (apierr.Kind.Class); "" for an answer, and for
+	// entries older than the field.
+	ErrorClass string `json:"error_class,omitempty"`
 	// RunID is the run id (ctxutil.RunID) of the Send behind a "user" or
 	// "result" entry, the key that joins the transcript with runhistory and
 	// the cost ledger. A merged turn's result names its head run, which

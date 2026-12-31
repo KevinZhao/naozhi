@@ -209,12 +209,15 @@ const (
 	streakReset
 )
 
-// transientTurnCauses are the host-wide backend conditions that clear on
-// their own: a turn failing on one says nothing about the job.
+// transientTurnCauses are the host-wide conditions that clear without the job
+// being changed (an expired credential and a blocked region do once the user
+// sees to the host): a turn failing on one says nothing about the job.
 var transientTurnCauses = map[TurnCause]bool{
 	TurnCauseBackendOverloaded:  true,
 	TurnCauseBackendRateLimited: true,
 	TurnCauseBackendUnreachable: true,
+	TurnCauseCredentialExpired:  true,
+	TurnCauseRegion:             true,
 }
 
 // transientAutoPauseWindow is how long transient backend failures must go on

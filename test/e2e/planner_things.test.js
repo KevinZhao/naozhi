@@ -419,16 +419,14 @@ test('a dispatched session\'s question takes a reply on its card, sent to that s
   }
 });
 
-test('no reply box where the page cannot send: a read from another machine, the 会话 sidebar; an older card loses its old hint', async ({ page }) => {
-  const box = { open: [ask(LOOSE, '没挂到事上的会话 要你决定：发不发', { why: '派出的任务在等你决定，请在该会话里回复' })], closed: [], counts: { open: 1, badge: 1 } };
+test('no reply box where the page cannot send: a read from another machine, the 会话 sidebar', async ({ page }) => {
+  const box = { open: [ask(LOOSE, '没挂到事上的会话 要你决定：发不发', { why: '派出的任务在等你决定' })], closed: [], counts: { open: 1, badge: 1 } };
   let mock = await open(page, { inbox: box, fronts: ledger(false), frontSend: {} });
   try {
     const card = page.locator('#pl-wait .pl-card[data-id="in_r1"]');
     // The gateway would refuse this page's message: no box to type it in.
     await expect(card.locator('.pl-card-title')).toHaveText('没挂到事上的会话 要你决定：发不发');
     await expect(card.locator('.pl-reply')).toHaveCount(0);
-    // An item opened before this sent you to the session: the card no
-    // longer says so.
     await expect(card.locator('.pl-card-why')).toHaveText('派出的任务在等你决定');
     // A session of no line: the title opens the session itself.
     await card.locator('button.pl-card-title').click();
