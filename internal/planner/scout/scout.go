@@ -373,7 +373,7 @@ func (s *Scout) run(ctx context.Context, id, trig, retryOf string, started time.
 	defer cancel()
 	digest := wantSlack(started, trig) && slices.Contains(servers, ServerSlack)
 	exp := s.credExpiry()
-	reply, tools, err := s.cfg.Session(sctx, sessionkey.ScoutKeyPrefix+id, opts, prompt(started, servers, cursors, digest))
+	reply, tools, err := s.cfg.Session(sctx, sessionkey.ScoutKeyPrefix+id, opts, prompt(started, servers, cursors.reread(), digest))
 	r.Tools = tools
 	if credential(err, exp) && ctx.Err() == nil {
 		if s.waitedOn(exp) {
@@ -460,7 +460,7 @@ func (s *Scout) run(ctx context.Context, id, trig, retryOf string, started time.
 	if err := s.st.saveSeen(seen); err != nil {
 		return fail(fmt.Errorf("save seen findings: %w", err))
 	}
-	if err := s.st.saveCursors(cursors.merge(out.Cursors), now); err != nil {
+	if err := s.st.saveCursors(cursors.merge(out.Cursors, now), now); err != nil {
 		return fail(fmt.Errorf("save cursors: %w", err))
 	}
 	return r, true

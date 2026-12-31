@@ -265,7 +265,8 @@ type seen struct {
 // fail, and a dispatched session that failed or that the user stopped does
 // not count. A unit that failed in the window is listed as failed while it
 // is not healthy again; once it is, as finished if it finished after the
-// failure, with what custody did for it.
+// failure, with what custody did for it. A unit put away is in no snapshot:
+// it is healthy again if its last turn went through after the failure.
 func (b *Briefer) gather(since, now time.Time) input {
 	in := input{Now: now, Since: since}
 	var snap health.Snapshot
@@ -391,7 +392,9 @@ func (b *Briefer) gather(since, now time.Time) input {
 			continue
 		}
 		r := b.ref(id, kind, cmp.Or(wsNames[ws], ws))
-		recovered := s.failed != nil && live && (u.State == health.Active || u.State == health.Idle)
+		healthy := live && (u.State == health.Active || u.State == health.Idle) ||
+			!live && s.doneAt.After(s.failedAt) && !s.failedTurn.After(s.doneAt)
+		recovered := s.failed != nil && healthy
 		if recovered && s.retries > 0 {
 			in.Custody.Recovered++
 		}

@@ -250,6 +250,7 @@ func TestExtractLastPromptUncached_SkipsSystemInjectedXML(t *testing.T) {
 		"<task-notification>\n<task-id>abc</task-id>\n<status>completed</status>\n</task-notification>",
 		"<system-reminder>ignore me</system-reminder>",
 		"<local-command>/do something</local-command>",
+		"<local-command-stdout>Set model to X</local-command-stdout>",
 		"<command-name>foo</command-name>",
 		"<available-deferred-tools>x,y,z</available-deferred-tools>",
 	}
@@ -282,6 +283,9 @@ func TestIsClaudeSystemInjectedText(t *testing.T) {
 		{"task-notification with newline", "<task-notification\nx></task-notification>", true},
 		{"system-reminder", "<system-reminder>foo</system-reminder>", true},
 		{"local-command", "<local-command>/do</local-command>", true},
+		{"slash command output", "<local-command-stdout>Set model to X</local-command-stdout>", true},
+		{"slash command error", "<local-command-stderr>x</local-command-stderr>", true},
+		{"slash command caveat", "<local-command-caveat>x</local-command-caveat>", true},
 		{"command-name", "<command-name>foo</command-name>", true},
 		{"available-deferred-tools", "<available-deferred-tools>x</available-deferred-tools>", true},
 		{"interrupt marker", "[Request interrupted by user]", true},

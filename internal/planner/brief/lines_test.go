@@ -147,6 +147,22 @@ func TestBriefLines(t *testing.T) {
 			f.health(at(2, 23, 6), s, "ws1", health.Failed, health.Idle, health.KindSession, "")
 			f.snap = snap(health.Idle)
 		}, nil, []string{"失败的", "托管："}, nil},
+		// Put away, a session is in no snapshot: the journal has the word.
+		{"recovered, then put away", func(f *fixture) {
+			f.turn(at(2, 20, 0), "task:a", "ws1", activity.TurnFailed)
+			f.health(at(2, 20, 1), "task:a", "ws1", health.Active, health.Failed, health.KindSession, health.ErrNetwork)
+			f.custody(at(2, 20, 2), "task:a", "sent", custody.ReasonRetry)
+			f.turn(at(2, 21, 0), "task:a", "ws1", activity.TurnDone)
+		}, []string{"\n托管：重试 1 次（恢复 1、停下 0）\n"}, []string{"失败的"}, []string{"\n- task:a · 工作区 ws1 · 派出的 · 最后输出 11-02 21:00\n"}},
+		{"failed after an answer, then put away", func(f *fixture) {
+			f.turn(at(2, 19, 0), "task:a", "ws1", activity.TurnDone)
+			f.health(at(2, 20, 0), "task:a", "ws1", health.Active, health.Failed, health.KindSession, health.ErrNetwork)
+		}, []string{"### 失败的（1）\n"}, nil, nil},
+		{"recovered, failed again, then put away", func(f *fixture) {
+			f.health(at(2, 20, 0), "task:a", "ws1", health.Active, health.Failed, health.KindSession, health.ErrNetwork)
+			f.turn(at(2, 21, 0), "task:a", "ws1", activity.TurnDone)
+			f.turn(at(2, 21, 5), "task:a", "ws1", activity.TurnFailed)
+		}, []string{"### 失败的（1）\n"}, nil, nil},
 		{"custody stopped", func(f *fixture) {
 			f.health(at(2, 23, 0), s, "ws1", health.Active, health.Failed, health.KindSession, health.ErrNetwork)
 			f.custody(at(2, 23, 1), s, "sent", custody.ReasonRetry)

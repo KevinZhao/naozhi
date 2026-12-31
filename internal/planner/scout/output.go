@@ -1,10 +1,9 @@
 package scout
 
 import (
+	"cmp"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"time"
@@ -105,18 +104,51 @@ type Cursors struct {
 	Asana string `json:"asana"`
 }
 
-// merge takes next's non-empty cursors over c's.
-func (c Cursors) merge(next Cursors) Cursors {
-	if next.Email != "" {
-		c.Email = next.Email
+// replyWait is how long a message goes unanswered before it is reported
+// (reply_needed, the prompt's 4 小时).
+const replyWait = 4 * time.Hour
+
+// reread is the cursors a session is given: the mail and Slack ones
+// replyWait back. A message seen before it had waited that long was not
+// reported, and is behind the cursor by the time it has; what was reported
+// already is told by seen.json.
+func (c Cursors) reread() Cursors {
+	for _, s := range []*string{&c.Email, &c.Slack} {
+		if t, err := time.Parse(time.RFC3339, *s); err == nil {
+			*s = t.Add(-replyWait).Format(time.RFC3339)
+		}
 	}
-	if next.Slack != "" {
-		c.Slack = next.Slack
-	}
+	return c
+}
+
+// merge takes next's non-empty cursors over c's, the mail and Slack ones
+// only forward: a session that could not read a source gives back the
+// cursor it was given, which reread had moved back.
+func (c Cursors) merge(next Cursors, now time.Time) Cursors {
+	c.Email = later(c.Email, next.Email, now)
+	c.Slack = later(c.Slack, next.Slack, now)
 	if next.Asana != "" {
 		c.Asana = next.Asana
 	}
 	return c
+}
+
+// later is the later of two cursors. One past now is a mistake of the
+// session's, and kept it would hide everything until then; a cursor kept
+// that is one, or no time at all, gives way to any other.
+func later(old, next string, now time.Time) string {
+	is, err := time.Parse(time.RFC3339, next)
+	if err == nil && is.After(now) {
+		return old
+	}
+	was, werr := time.Parse(time.RFC3339, old)
+	if werr != nil || was.After(now) {
+		return cmp.Or(next, old)
+	}
+	if err == nil && is.After(was) {
+		return next
+	}
+	return old
 }
 
 // Event is a calendar entry of the next 24 hours.
@@ -186,75 +218,14 @@ func (o Output) events() []Event {
 	return *o.Calendar
 }
 
-// errNoOutput is a reply with no JSON object in it.
-var errNoOutput = errors.New("reply holds no JSON object")
-
-// lastValid is the last JSON object of a scout session's reply that parse
-// takes: a session may draft one, notice a mistake and give it again, or add
-// a remark after it, and a brief gets no second try. Only an object with the
-// key counts: with unknown fields dropped, any other (an event out of a
-// broken reply) would pass for a run that found nothing.
+// lastValid is the last JSON object of a scout session's reply that has key
+// and parse takes (textutil.LastJSON); a brief gets no second try.
 func lastValid[T any](reply, key string, parse func([]byte) (T, error)) (T, error) {
-	var none T
 	if len(reply) > maxOutputBytes {
+		var none T
 		return none, fmt.Errorf("reply is %d bytes, over %d", len(reply), maxOutputBytes)
 	}
-	objs, err := objects(reply, key)
-	if err != nil {
-		return none, err
-	}
-	for _, obj := range slices.Backward(objs) {
-		v, perr := parse(obj)
-		if perr == nil {
-			return v, nil
-		}
-		if err == nil {
-			err = perr
-		}
-	}
-	return none, err
-}
-
-// objects is reply's outermost JSON objects that have key, in order; with
-// none, the error is the first object's.
-func objects(reply, key string) ([][]byte, error) {
-	var objs [][]byte
-	err := errNoOutput
-	for rest := reply; ; {
-		i := strings.IndexByte(rest, '{')
-		if i < 0 {
-			break
-		}
-		rest = rest[i:]
-		dec := json.NewDecoder(strings.NewReader(rest))
-		var raw json.RawMessage
-		derr := dec.Decode(&raw)
-		if derr == nil {
-			rest = rest[dec.InputOffset():]
-			var fields map[string]json.RawMessage
-			if derr = json.Unmarshal(raw, &fields); derr == nil {
-				if _, ok := fields[key]; ok {
-					objs = append(objs, raw)
-					continue
-				}
-				derr = fmt.Errorf("the JSON object has no %q", key)
-			}
-		} else {
-			rest = rest[1:]
-		}
-		if errors.Is(err, errNoOutput) {
-			err = derr
-		}
-		if errors.Is(derr, io.ErrUnexpectedEOF) {
-			// Cut off: what is left is inside this object, and a related
-			// item with a why of its own is no brief.
-			break
-		}
-	}
-	if len(objs) > 0 {
-		return objs, nil
-	}
-	return nil, err
+	return textutil.LastJSON(reply, key, parse)
 }
 
 // parseOutput reads a scout session's reply: the last JSON object in it

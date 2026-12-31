@@ -1095,7 +1095,7 @@ function formatSessionMarkdown(meta, events) {
     // Mirror the UI filter in eventHtml: Claude Code system XML injected
     // as user messages is noise in both renders.
     const raw = (e.detail || e.summary || '');
-    if (e.type === 'user' && /^<(task-notification|system-reminder|local-command|command-name|available-deferred-tools)[\s>]/.test(raw)) continue;
+    if (e.type === 'user' && /^<(task-notification|system-reminder|local-command(?:-[a-z]+)?|command-name|available-deferred-tools)[\s>]/.test(raw)) continue;
     // CLI-synthesised interrupt marker (SIGINT-aborted turn): not user intent,
     // mirrors the Go-side isClaudeInterruptMarker filter.
     if (e.type === 'user' && (raw === '[Request interrupted by user]' || raw === '[Request interrupted by user for tool use]')) continue;

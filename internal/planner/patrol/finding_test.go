@@ -60,21 +60,19 @@ func repoDir(t *testing.T) string {
 	return dir
 }
 
-// TestParseFindingsContract: a reply that is not the contract's one JSON
-// object fails the run whole.
+// TestParseFindingsContract: a reply with no findings list in it fails the
+// run whole; what is around one does not, and of several the last counts.
 func TestParseFindingsContract(t *testing.T) {
 	dir := repoDir(t)
 	for name, reply := range map[string]string{
 		"prose":         "没有发现问题。",
-		"fenced":        "```json\n" + findings() + "\n```",
 		"array":         `[{"id":"x"}]`,
-		"unknown field": `{"findings":[],"note":"x"}`,
-		"unknown inner": findings(`{"id":"bug-a-b","title":"t","severity":"high"}`),
-		"trailing":      findings() + "\n以上。",
 		"no findings":   `{}`,
 		"null findings": `{"findings":null}`,
 		"too long":      `{"findings":[` + strings.Repeat(" ", maxOutputBytes) + `]}`,
 		"not json":      `{"findings":[`,
+		// Whole objects inside a reply cut off are not a check that found nothing.
+		"cut off": strings.TrimSuffix(findings(finding("bug-a-b", nil)), "]}"),
 	} {
 		if kept, _, err := ParseFindings(reply, dir); err == nil {
 			t.Errorf("%s: parsed (%d kept), want an error", name, len(kept))
@@ -83,6 +81,23 @@ func TestParseFindingsContract(t *testing.T) {
 	kept, dropped, err := ParseFindings("\n  "+findings()+"\n", dir)
 	if err != nil || len(kept) != 0 || dropped != 0 {
 		t.Errorf("no findings = %v, %d, %v; want none and no error", kept, dropped, err)
+	}
+	one, two := findings(finding("bug-a-b", nil)), findings(finding("bug-a-b", nil), finding("bug-c-d", nil))
+	for name, tc := range map[string]struct {
+		reply         string
+		kept, dropped int
+	}{
+		"fenced":                  {"```json\n" + one + "\n```", 1, 0},
+		"prose before":            {"结果如下：\n" + one, 1, 0},
+		"trailing":                {one + "\n以上。", 1, 0},
+		"unknown field":           {strings.TrimSuffix(one, "}") + `,"note":"x"}`, 1, 0},
+		"unknown inner":           {findings(finding("bug-a-b", nil), `{"id":"bug-c-d","title":"t","severity":"high"}`), 1, 1},
+		"a fuller one after":      {one + "\n\n" + two, 2, 0},
+		"no list in the last one": {two + "\n\n" + `{"findings":null}`, 2, 0},
+	} {
+		if kept, dropped, err := ParseFindings(tc.reply, dir); err != nil || len(kept) != tc.kept || dropped != tc.dropped {
+			t.Errorf("%s: kept %d, dropped %d, err %v; want %d, %d and no error", name, len(kept), dropped, err, tc.kept, tc.dropped)
+		}
 	}
 }
 

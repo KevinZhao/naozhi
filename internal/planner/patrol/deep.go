@@ -25,7 +25,7 @@ import (
 
 // The weekly deep check (§15.23 ②): once a week per workspace in scope, a
 // one-shot read-only session reads the repository and reports what it
-// found as strict JSON. The gateway checks the evidence again, keeps the
+// found as JSON. The gateway checks the evidence again, keeps the
 // findings by (workspace, id) and hands the new ones to the Planner, which
 // sorts the small ones: a task to fix, a question, an open item. The medium
 // and large ones are listed for the user from the start (StateListed): the

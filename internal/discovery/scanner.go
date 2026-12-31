@@ -567,6 +567,9 @@ var claudeSystemInjectedTagNames = [...]string{
 	"task-notification",
 	"system-reminder",
 	"local-command",
+	"local-command-stdout",
+	"local-command-stderr",
+	"local-command-caveat",
 	"command-name",
 	"available-deferred-tools",
 }

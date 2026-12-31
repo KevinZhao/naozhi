@@ -33,6 +33,23 @@ func TestProcStartTime_CurrentProcess(t *testing.T) {
 	}
 }
 
+// TestProcStartTime_AnyLocale: ps writes the date in the locale's own words
+// and order, and a terminal's LANG is the user's language.
+func TestProcStartTime_AnyLocale(t *testing.T) {
+	pid := os.Getpid()
+	t.Setenv("LC_ALL", "C")
+	want, err := ProcStartTime(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, loc := range []string{"zh_CN.UTF-8", "en_GB.UTF-8"} {
+		t.Setenv("LC_ALL", loc)
+		if got, err := ProcStartTime(pid); err != nil || got != want {
+			t.Errorf("under %s = %d, %v; want %d", loc, got, err, want)
+		}
+	}
+}
+
 func TestProcStartTime_NonexistentPID(t *testing.T) {
 	// PID 0 is never a real userspace process; ps returns exit 1.
 	_, err := ProcStartTime(0)
