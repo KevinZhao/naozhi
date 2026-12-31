@@ -1212,6 +1212,9 @@ registerActions({
     if (more) more.open = false;
     paintPanel();
     if (panelOpen) {
+      // Something shown in the left column before would keep it beside the
+      // panel where there is no room for both (views.css).
+      showPlannerLeft(false, true);
       $('pl-tab-' + tab)?.focus({ preventScroll: true });
       readOutputs('all');
       readActivity(true);

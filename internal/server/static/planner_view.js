@@ -511,8 +511,9 @@ function heldFocus(box) {
   const { action, act } = a.dataset;
   return {
     ref: card.dataset.id, at: [...box.querySelectorAll('.pl-card')].indexOf(card),
-    sel: a.matches('.pl-reply input') ? '.pl-reply input'
-      : action ? '[data-action="' + CSS.escape(action) + '"]' + (act ? '[data-act="' + CSS.escape(act) + '"]' : '') : '',
+    // A card has one each of what carries no action: the reply's input and
+    // its 发送, 打开原文, "⋯".
+    sel: a === card ? '' : a.localName + (action ? '[data-action="' + CSS.escape(action) + '"]' : ':not([data-action])') + (act ? '[data-act="' + CSS.escape(act) + '"]' : ''),
   };
 }
 

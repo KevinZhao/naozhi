@@ -258,10 +258,19 @@ test('要你处理 repainted keeps the focus: on the same button, or on the card
     await page.keyboard.press('Enter');
     await expect(card(1)).toBeFocused();
 
+    // 打开原文 and "⋯", which carry no action of the page, as well.
+    push({ ...item(5, 60), link: 'https://example.com/x', decision: { actions: ['重试', '算了'], more: ['别再提'] } });
+    for (const sel of ['a.pl-link', 'summary']) {
+      await card(5).locator(sel).focus();
+      push(item(sel.length + 10, 5));
+      await expect(card(sel.length + 10)).toHaveCount(1);
+      await expect(card(5).locator(sel)).toBeFocused();
+    }
+
     // The focus elsewhere is left where it is.
     await page.locator('#pl-input').focus();
     push(item(4, 20));
-    await expect(cards).toHaveCount(3);
+    await expect(card(4)).toHaveCount(1);
     await expect(page.locator('#pl-input')).toBeFocused();
   } finally {
     await ctx.close();
