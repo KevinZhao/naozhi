@@ -17,7 +17,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -231,11 +230,14 @@ type Transition struct {
 }
 
 // Fault is FaultMin or more units failing with one error class within
-// FaultWindow, reported once until no unit has that class (Resolved).
+// FaultWindow, reported once until one of the units it took in recovered or
+// none has that class (Resolved). Failing are the units it took in that are
+// still failed then: what they share is over, so each is its own again.
 type Fault struct {
 	Class    ErrorClass
 	Units    []string
 	Resolved bool
+	Failing  []Unit
 }
 
 // Config wires a Machine. Collect is the only required field; a nil Journal
@@ -268,8 +270,9 @@ type Machine struct {
 	baseline time.Time                // wall time timers restart from (start, last wake)
 	wokeAt   time.Duration            // Mono at the last wake
 	woke     bool
-	faults   map[ErrorClass]bool // classes with an open systemic fault
-	wsCache  map[string]string   // dir → workspace ID, hits only
+	faults   map[ErrorClass]*fault    // the open systemic faults
+	resolved map[ErrorClass]time.Time // when each class's last fault resolved
+	wsCache  map[string]string        // dir → workspace ID, hits only
 	lastIdx  []byte
 
 	mu   sync.Mutex
@@ -278,14 +281,26 @@ type Machine struct {
 	next int
 }
 
+// fault is an open systemic fault.
+type fault struct {
+	// units are the units that failed with its class, those that did since
+	// it opened too, and when each was last found failed.
+	units map[string]time.Time
+	// recovered is the unit the last reconcile saw recovered: the next one
+	// resolves the fault unless it failed again.
+	recovered string
+}
+
 type unit struct {
 	Unit
 	// first holds until the unit leaves the Unknown it starts in.
 	first        bool
 	pending      State
 	pendingN     int
+	pendingAt    time.Time // when pending was first judged
 	pendingClass ErrorClass
 	failedAt     time.Time // when ErrClass was confirmed, for fault merging
+	failedFrom   time.Time // when it was first judged, for telling a resolved fault's failures
 	node         string
 	// dir and index are a remote unit's last listed directory and
 	// index.json row, kept for when its node is down and lists it no more.
@@ -325,7 +340,8 @@ func New(cfg Config) *Machine {
 		last:     map[string]journaled{},
 		nodeDown: map[string]time.Duration{},
 		baseline: now,
-		faults:   map[ErrorClass]bool{},
+		faults:   map[ErrorClass]*fault{},
+		resolved: map[ErrorClass]time.Time{},
 		wsCache:  map[string]string{},
 		subs:     map[int]func(Event){},
 	}
@@ -360,13 +376,22 @@ func (m *Machine) seed(now time.Time) {
 			continue
 		}
 		switch {
+		case d.Systemic && d.ErrClass != "" && d.Resolved:
+			delete(m.faults, d.ErrClass)
+			m.resolved[d.ErrClass] = e.TS
 		case d.Systemic && d.ErrClass != "":
-			m.faults[d.ErrClass] = !d.Resolved
+			f := &fault{units: map[string]time.Time{}}
+			for _, id := range d.Units {
+				f.units[id] = e.TS
+			}
+			m.faults[d.ErrClass] = f
 		case !d.Systemic && d.To != "":
 			m.last[e.Unit] = journaled{State: d.To, At: e.TS, Evidence: d.Evidence, ErrClass: d.ErrClass}
+			if f := m.faults[d.ErrClass]; f != nil && d.To == Failed {
+				f.units[e.Unit] = e.TS
+			}
 		}
 	}
-	maps.DeleteFunc(m.faults, func(_ ErrorClass, open bool) bool { return !open })
 }
 
 // Run reconciles every Interval until ctx ends, beating the "health" loop,
@@ -536,10 +561,7 @@ func (m *Machine) Reconcile() {
 			continue
 		}
 		m.record(ev)
-		// A snapshot-only unit with no workspace (a remote node's or a
-		// terminal's session) is only journaled; an unowned cron job,
-		// daemon or the Planner still fails loudly (RFC §15.1).
-		if t := ev.Transition; t != nil && t.Unit.Workspace == "" && (t.Unit.Kind == KindRemote || t.Unit.Kind == KindExternal) {
+		if t := ev.Transition; t != nil && journalOnly(t.Unit) {
 			continue
 		}
 		for _, fn := range subs {
@@ -547,6 +569,14 @@ func (m *Machine) Reconcile() {
 		}
 	}
 	m.writeIndex(facts)
+}
+
+// journalOnly reports whether u's transitions are only journaled: a
+// snapshot-only unit with no workspace (a remote node's or a terminal's
+// session). An unowned cron job, daemon or the Planner still fails loudly
+// (RFC §15.1).
+func journalOnly(u Unit) bool {
+	return u.Workspace == "" && (u.Kind == KindRemote || u.Kind == KindExternal)
 }
 
 // gatewayOwned reports whether unit id is naozhi's own: the Planner answers
@@ -627,7 +657,7 @@ func (m *Machine) step(u *unit, state State, evidence string, class ErrorClass, 
 		u.pending, u.pendingN = "", 0
 		u.Evidence = evidence
 		if class != u.ErrClass {
-			u.ErrClass, u.failedAt = class, now
+			u.ErrClass, u.failedAt, u.failedFrom = class, now, now
 		}
 		return Event{}, false
 	}
@@ -636,7 +666,7 @@ func (m *Machine) step(u *unit, state State, evidence string, class ErrorClass, 
 	settled := u.first && m.last[u.ID].State == state
 	if !state.healthy() && state != Lost && !settled {
 		if u.pending != state {
-			u.pending, u.pendingN = state, 0
+			u.pending, u.pendingN, u.pendingAt = state, 0, now
 		}
 		u.pendingN++
 		u.pendingClass = class
@@ -646,7 +676,7 @@ func (m *Machine) step(u *unit, state State, evidence string, class ErrorClass, 
 	}
 	u.pending, u.pendingN = "", 0
 	from, first := u.State, u.first
-	u.failedAt = now
+	u.failedAt, u.failedFrom = now, u.pendingAt
 	var recorded time.Time
 	if first {
 		j := m.last[u.ID]
@@ -654,6 +684,7 @@ func (m *Machine) step(u *unit, state State, evidence string, class ErrorClass, 
 		delete(m.last, u.ID)
 		u.first = false
 		u.failedAt = cmp.Or(u.TurnAt, u.LastActive)
+		u.failedFrom = u.failedAt
 	}
 	u.State, u.Evidence, u.ErrClass, u.Since = state, evidence, class, now
 	if first && from == state && !recorded.IsZero() {
@@ -768,11 +799,14 @@ func (m *Machine) trackNodes(down map[string]bool, mono time.Duration) {
 }
 
 // faultEvents opens a systemic fault for each error class FaultMin units
-// entered within FaultWindow, and resolves an open one once no unit has or
-// is about to confirm its class. ErrOther never merges: two unrelated
-// failures share it. Nor does ErrRefusal, which is about what each session
-// said, not something they have in common. recent are the units per class
-// that failed within FaultWindow.
+// entered within FaultWindow, and resolves an open one once a unit it took
+// in recovered (its cause is over, whatever keeps the others failed: a daily
+// job's next run is a day away) or no unit has or is about to confirm its
+// class. ErrOther never merges: two unrelated failures share it. Nor does
+// ErrRefusal, which is about what each session said, not something they have
+// in common. recent are the units per class that failed within FaultWindow,
+// leaving out the failures of a fault since resolved: still within the
+// window, they would open it again.
 func (m *Machine) faultEvents(now time.Time) (out []Event, recent map[ErrorClass][]string) {
 	recent = map[ErrorClass][]string{}
 	current := map[ErrorClass]bool{}
@@ -787,25 +821,63 @@ func (m *Machine) faultEvents(now time.Time) (out []Event, recent map[ErrorClass
 			continue
 		}
 		current[u.ErrClass] = true
-		if !u.failedAt.IsZero() && now.Sub(u.failedAt) <= FaultWindow {
+		if f := m.faults[u.ErrClass]; f != nil {
+			f.units[u.ID] = u.Since
+		}
+		if !u.failedAt.IsZero() && now.Sub(u.failedAt) <= FaultWindow && u.failedFrom.After(m.resolved[u.ErrClass]) {
 			recent[u.ErrClass] = append(recent[u.ErrClass], u.ID)
 		}
 	}
 	for c, ids := range recent {
-		if len(ids) >= FaultMin && !m.faults[c] {
-			m.faults[c] = true
+		if len(ids) >= FaultMin && m.faults[c] == nil {
+			f := &fault{units: map[string]time.Time{}}
+			for _, id := range ids {
+				f.units[id] = m.units[id].Since
+			}
+			m.faults[c] = f
 			slices.Sort(ids)
 			out = append(out, Event{At: now, Fault: &Fault{Class: c, Units: ids}})
 		}
 	}
-	for c := range m.faults {
-		if !current[c] {
-			delete(m.faults, c)
-			out = append(out, Event{At: now, Fault: &Fault{Class: c, Resolved: true}})
+	for c, f := range m.faults {
+		if current[c] && !m.faultOver(f) {
+			continue
 		}
+		delete(m.faults, c)
+		m.resolved[c] = now
+		var failing []Unit
+		for id := range f.units {
+			if u := m.units[id]; u != nil && u.State == Failed && !journalOnly(u.Unit) {
+				failing = append(failing, u.Unit)
+			}
+		}
+		slices.SortFunc(failing, func(a, b Unit) int { return cmp.Compare(a.ID, b.ID) })
+		out = append(out, Event{At: now, Fault: &Fault{Class: c, Resolved: true, Failing: failing}})
 	}
 	slices.SortFunc(out, func(a, b Event) int { return cmp.Compare(a.Fault.Class, b.Fault.Class) })
 	return out, recent
+}
+
+// faultOver reports whether a unit f took in recovered: a turn or run of it
+// ended normally since it was last found failed (one only reading idle, as a
+// daemon does after a restart or a paused job, says nothing of the cause),
+// and the reconcile after that does not find it failed again. By then the
+// other units custody resumed on the same sign run too, and are not listed
+// as still failing.
+func (m *Machine) faultOver(f *fault) bool {
+	if f.recovered != "" {
+		if u := m.units[f.recovered]; u == nil || u.State != Failed && u.pending != Failed {
+			return true
+		}
+		f.recovered = ""
+	}
+	for id, at := range f.units {
+		if u := m.units[id]; u != nil && u.State == Idle && u.pending != Failed && cmp.Or(u.TurnAt, u.LastActive).After(at) {
+			f.recovered = id
+			break
+		}
+	}
+	return false
 }
 
 // record writes ev to the journal.

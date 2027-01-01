@@ -775,6 +775,52 @@ func TestHandleHealthCustody(t *testing.T) {
 	}
 }
 
+// A systemic fault resolved leaves each unit still failed an item of its
+// own, once: not one that has had its item (closed by the user since, or
+// left by custody giving up), nor one custody still takes.
+func TestFaultResolvedListsStillFailing(t *testing.T) {
+	n, clock, b := newTest(t, local(10, 0), datadir.Layout{})
+	n.SetCustody(func(u health.Unit) bool { return u.ID == "task:held" })
+	failed := func(id string) health.Unit {
+		return health.Unit{ID: id, Workspace: "ws_1", State: health.Failed, ErrClass: health.ErrAuth, Since: clock.Now()}
+	}
+	old, _ := n.Add(Item{Kind: KindError, Source: failedPrefix + "cron:b", Title: "昨天的失败"})
+	if err := n.Dismiss(old.ID); err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(time.Minute)
+	a := failed("cron:a")
+	n.HandleHealth(health.Event{Transition: &health.Transition{Unit: a}})
+	open, _ := n.List(0)
+	if err := n.Dismiss(open[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(time.Minute)
+	failing := []health.Unit{a, failed("cron:b"), failed("cron:c"), failed("task:held"), failed("task:stopped")}
+	for _, u := range failing[1:] {
+		n.HandleHealth(health.Event{Transition: &health.Transition{Unit: u, InFault: true}})
+	}
+	n.HandleHealth(health.Event{Fault: &health.Fault{Class: health.ErrAuth, Units: []string{"cron:a", "cron:b"}}})
+	n.Add(Item{Kind: KindError, Source: failedPrefix + "task:stopped", Title: "托管已停"})
+	b.pushes = nil
+	clock.advance(time.Minute)
+	for range 2 {
+		n.HandleHealth(health.Event{Fault: &health.Fault{Class: health.ErrAuth, Resolved: true, Failing: failing}})
+	}
+	open, _ = n.List(0)
+	var got []string
+	for _, it := range open {
+		got = append(got, it.Source)
+	}
+	slices.Sort(got)
+	if want := []string{"failed:cron:b", "failed:cron:c", "failed:task:stopped"}; !slices.Equal(got, want) {
+		t.Errorf("open = %q, want %q", got, want)
+	}
+	if got := b.titles(); !slices.Equal(got, []string{"cron:b 失败", "cron:c 失败"}) {
+		t.Errorf("pushed %q, want the two units new to the inbox, once", got)
+	}
+}
+
 // CloseSource closes as told, the gateway's own close recorded as auto;
 // Retitle renames the open item of a source in place, pushing nothing.
 func TestCloseSourceAndRetitle(t *testing.T) {

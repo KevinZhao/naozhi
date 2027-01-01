@@ -235,6 +235,21 @@ func TestCredentialRefresh(t *testing.T) {
 		if len(r.inbox.items) != 0 {
 			t.Errorf("inbox = %+v, want the fault's item only", r.inbox.items)
 		}
+		// Resolved with the credential not refreshed: the inbox leaves the
+		// failure to custody, which says so, once, and waits on.
+		over := health.Event{Fault: &health.Fault{Class: health.ErrCredentialExpired, Resolved: true, Failing: r.units}}
+		for range 2 {
+			r.e.HandleHealth(over)
+			r.e.Tick()
+		}
+		if it := r.inbox.items; !r.e.Covers(u) || len(it) != 1 || it[0].Source != "failed:"+dash || it[0].Why != "凭证过期；"+credWhy {
+			t.Errorf("fault resolved: inbox = %+v, want the wait for the refresh, once", it)
+		}
+		r.cred = r.now.Add(20 * time.Hour) // mwinit
+		r.e.Tick()
+		if len(r.sent) != 1 {
+			t.Errorf("after the refresh: sent %q", r.sent)
+		}
 	})
 	t.Run("nothing to watch", func(t *testing.T) {
 		r := newRig(t)
