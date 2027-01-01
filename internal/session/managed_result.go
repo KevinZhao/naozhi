@@ -102,6 +102,7 @@ func (r *Router) resultFor(s *ManagedSession) func(clievent.SendResult) {
 		s.touchLastActive()
 		r.ss.Update(markChanged)
 		outcome := turnOutcome(res)
+		s.lastTurnAborted.Store(outcome == activity.TurnAborted)
 		if outcome == activity.TurnFailed {
 			msg := textutil.TruncateRunes(res.Text, maxTurnErrRunes)
 			s.lastTurnErr.Store(&msg)

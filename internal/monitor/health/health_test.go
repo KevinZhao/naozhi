@@ -318,6 +318,16 @@ func TestSystemicFaultOneRecovered(t *testing.T) {
 	ok := func(id string, n int) Fact {
 		return owned(dir, Fact{ID: id, TurnAt: start.Add(time.Duration(n) * time.Minute)})
 	}
+	stopped := func(id string, n int) Fact {
+		f := ok(id, n)
+		f.Inconclusive = true
+		return f
+	}
+	network := func(id string) Fact {
+		f := auth(id)
+		f.ErrClass = ErrNetwork
+		return f
+	}
 	busy := func(id string) Fact { return owned(dir, Fact{ID: id, Running: true}) }
 	tests := []struct {
 		name  string
@@ -363,6 +373,25 @@ func TestSystemicFaultOneRecovered(t *testing.T) {
 			{ok("a", 0), auth("b")},
 			{ok("a", 0), auth("b")},
 		}, []string{"3:+a,b"}, []int{3, 4}},
+		{"nor is a turn stopped or a run with nothing to do", [][]Fact{
+			{ok("a", 0), ok("b", 0)},
+			{auth("a"), auth("b")},
+			{auth("a"), auth("b")},
+			{stopped("a", 4), auth("b")},
+			{stopped("a", 4), auth("b")},
+			{ok("a", 6), auth("b")},
+			{ok("a", 6), auth("b")},
+		}, []string{"3:+a,b", "7:-b"}, []int{3, 4, 5}},
+		{"one in another class's fault by then is left to it", [][]Fact{
+			{ok("a", 0), ok("b", 0), ok("c", 0)},
+			{auth("a"), auth("b"), network("c")},
+			{auth("a"), auth("b"), network("c")},
+			{auth("a"), network("b"), network("c")},
+			{ok("a", 5), network("b"), network("c")},
+			{ok("a", 5), network("b"), network("c")},
+			{ok("a", 5), network("b"), ok("c", 7)},
+			{ok("a", 5), network("b"), ok("c", 7)},
+		}, []string{"3:+a,b", "4:+b,c", "5:-", "8:-b"}, nil},
 		{"one that failed after it opened recovers", [][]Fact{
 			{ok("a", 0), ok("b", 0), ok("c", 0)},
 			{auth("a"), auth("b"), ok("c", 0)},

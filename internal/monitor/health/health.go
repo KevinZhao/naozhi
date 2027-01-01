@@ -130,6 +130,11 @@ type Fact struct {
 	Failed   string
 	ErrText  string
 	ErrClass ErrorClass
+	// Inconclusive is set when the unit's last turn or run neither failed
+	// nor ended normally (stopped, skipped, cut short, or with nothing to
+	// do): no failure, but no sign that what failed others is over. Of
+	// merged facts the first one's stands.
+	Inconclusive bool
 	// Missed is when a cron job's last scheduled run should have happened
 	// and did not; a miss before the last wake or start is the machine's
 	// sleep, not the job's failure, and a job still running has not missed.
@@ -301,6 +306,7 @@ type unit struct {
 	pendingClass ErrorClass
 	failedAt     time.Time // when ErrClass was confirmed, for fault merging
 	failedFrom   time.Time // when it was first judged, for telling a resolved fault's failures
+	inconclusive bool      // Fact.Inconclusive
 	node         string
 	// dir and index are a remote unit's last listed directory and
 	// index.json row, kept for when its node is down and lists it no more.
@@ -508,7 +514,7 @@ func (m *Machine) Reconcile() {
 			u.dir, u.index = f.Dir, f.Index
 		}
 		u.Workspace = m.workspaceFor(f)
-		u.LastActive, u.TurnAt = f.LastActive, f.TurnAt
+		u.LastActive, u.TurnAt, u.inconclusive = f.LastActive, f.TurnAt, f.Inconclusive
 		state, evidence, class := m.judge(f, now, mono)
 		state, evidence, class = u.hold(f, state, evidence, class)
 		if ev, ok := m.step(u, state, evidence, class, now); ok {
@@ -847,9 +853,16 @@ func (m *Machine) faultEvents(now time.Time) (out []Event, recent map[ErrorClass
 		m.resolved[c] = now
 		var failing []Unit
 		for id := range f.units {
-			if u := m.units[id]; u != nil && u.State == Failed && !journalOnly(u.Unit) {
-				failing = append(failing, u.Unit)
+			u := m.units[id]
+			if u == nil || u.State != Failed || journalOnly(u.Unit) {
+				continue
 			}
+			// Failing with another class by now, it may be part of that
+			// class's fault, which reports it.
+			if u.ErrClass != c && m.faults[u.ErrClass] != nil {
+				continue
+			}
+			failing = append(failing, u.Unit)
 		}
 		slices.SortFunc(failing, func(a, b Unit) int { return cmp.Compare(a.ID, b.ID) })
 		out = append(out, Event{At: now, Fault: &Fault{Class: c, Resolved: true, Failing: failing}})
@@ -860,10 +873,10 @@ func (m *Machine) faultEvents(now time.Time) (out []Event, recent map[ErrorClass
 
 // faultOver reports whether a unit f took in recovered: a turn or run of it
 // ended normally since it was last found failed (one only reading idle, as a
-// daemon does after a restart or a paused job, says nothing of the cause),
-// and the reconcile after that does not find it failed again. By then the
-// other units custody resumed on the same sign run too, and are not listed
-// as still failing.
+// daemon does after a restart or a paused job, or whose turn was stopped,
+// says nothing of the cause), and the reconcile after that does not find it
+// failed again. By then the other units custody resumed on the same sign run
+// too, and are not listed as still failing.
 func (m *Machine) faultOver(f *fault) bool {
 	if f.recovered != "" {
 		if u := m.units[f.recovered]; u == nil || u.State != Failed && u.pending != Failed {
@@ -872,7 +885,7 @@ func (m *Machine) faultOver(f *fault) bool {
 		f.recovered = ""
 	}
 	for id, at := range f.units {
-		if u := m.units[id]; u != nil && u.State == Idle && u.pending != Failed && cmp.Or(u.TurnAt, u.LastActive).After(at) {
+		if u := m.units[id]; u != nil && u.State == Idle && u.pending != Failed && !u.inconclusive && cmp.Or(u.TurnAt, u.LastActive).After(at) {
 			f.recovered = id
 			break
 		}

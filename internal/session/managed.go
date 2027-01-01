@@ -299,6 +299,8 @@ type ManagedSession struct {
 	// prefix to recognise it by, and a failed turn may write no assistant
 	// text, so lastResponse can still be an older reply.
 	lastTurnErr atomic.Pointer[string]
+	// lastTurnAborted is whether the last turn's result was an abort.
+	lastTurnAborted atomic.Bool
 
 	// Cached key parts, parsed once via keyOnce. Key is immutable.
 	keyOnce     sync.Once

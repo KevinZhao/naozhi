@@ -64,7 +64,10 @@ type SessionSnapshot struct {
 	// turn writing no assistant text leaves at an older reply.
 	LastTurnFailed bool   `json:"-"`
 	LastTurnError  string `json:"-"`
-	UserLabel      string `json:"user_label,omitempty"` // operator-set override for sidebar/header title
+	// LastTurnAborted is whether the last turn was stopped instead: no
+	// failure, nor a turn that ended normally.
+	LastTurnAborted bool   `json:"-"`
+	UserLabel       string `json:"user_label,omitempty"` // operator-set override for sidebar/header title
 	// LabelOrigin records who set UserLabel: "" / "user" (human) or "auto"
 	// (sysession daemon); drives the bot icon and "restore auto naming"
 	// action (docs/rfc/system-session.md §7.3 / §9.3).

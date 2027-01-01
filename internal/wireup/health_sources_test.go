@@ -11,6 +11,7 @@ import (
 	"github.com/naozhi/naozhi/internal/monitor/health"
 	"github.com/naozhi/naozhi/internal/session"
 	"github.com/naozhi/naozhi/internal/session/sessionview"
+	"github.com/naozhi/naozhi/internal/sysession"
 )
 
 func TestSessionFactFailure(t *testing.T) {
@@ -66,6 +67,41 @@ func TestSessionFactTurnAtMillis(t *testing.T) {
 	}
 	if f := sessionFact(session.SessionSnapshot{Key: "task:y"}, nil, ""); !f.TurnAt.IsZero() {
 		t.Errorf("no turn: TurnAt = %v, want zero", f.TurnAt)
+	}
+}
+
+// TestFactInconclusive: only a turn or a run that ended normally, having done
+// something, is a sign that what failed it before is over.
+func TestFactInconclusive(t *testing.T) {
+	daemon := func(run *sysession.DaemonRun) health.Fact {
+		return daemonFact(sysession.DaemonStatus{Name: "d", Enabled: true, LastRun: run})
+	}
+	job := func(j cron.Job) health.Fact {
+		j.ID, j.Schedule = "j", "0 * * * *"
+		return cronFact(j, false, time.Time{}, time.Time{}, time.Time{})
+	}
+	sess := func(s session.SessionSnapshot) health.Fact {
+		s.Key, s.State = "task:x", "ready"
+		return sessionFact(s, nil, "")
+	}
+	for name, tt := range map[string]struct {
+		fact health.Fact
+		want bool
+	}{
+		"turn done":                       {sess(session.SessionSnapshot{}), false},
+		"turn stopped":                    {sess(session.SessionSnapshot{LastTurnAborted: true}), true},
+		"session stopped":                 {sess(session.SessionSnapshot{DeathReason: session.DeathReasonStopped}), true},
+		"session reclaimed":               {sess(session.SessionSnapshot{DeathReason: session.DeathReasonIdleTimeout}), false},
+		"job done":                        {job(cron.Job{}), false},
+		"job held back by the budget":     {job(cron.Job{LastError: "budget", LastErrorClass: cron.ErrClassBudgetExceeded}), true},
+		"daemon did something":            {daemon(&sysession.DaemonRun{Stats: map[string]int64{"acted": 1}}), false},
+		"daemon had nothing to do":        {daemon(&sysession.DaemonRun{Stats: map[string]int64{"examined": 3}}), true},
+		"daemon failed below the breaker": {daemon(&sysession.DaemonRun{ErrorClass: sysession.DaemonErrorClassUpstream}), true},
+		"daemon not run since the start":  {daemon(nil), true},
+	} {
+		if tt.fact.Failed != "" || tt.fact.Inconclusive != tt.want {
+			t.Errorf("%s: failed = %q, inconclusive = %v, want %v", name, tt.fact.Failed, tt.fact.Inconclusive, tt.want)
+		}
 	}
 }
 
