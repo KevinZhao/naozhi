@@ -191,7 +191,7 @@ func TestPatrolSectionCaps(t *testing.T) {
 	}
 	p.New = []ProjectFinding{{Title: "一", Kind: "bug"}, {Title: "二", Kind: "bug"}, {Title: "三", Kind: "bug"}}
 	var b strings.Builder
-	patrolSection(&b, p)
+	patrolSection(&b, p, 0)
 	got := b.String()
 	if strings.Count(got, "- 已备好的 PR：") != maxItems || !strings.Contains(got, "- …另有 2 个 PR\n") ||
 		strings.Count(got, "- 新发现：") != 3 || strings.Contains(got, "另有 0 条") || !strings.HasPrefix(got, "\n### 巡查（15）\n") {

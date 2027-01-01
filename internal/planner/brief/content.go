@@ -170,8 +170,10 @@ type input struct {
 	Midway time.Time
 	// Fronts are the lines of work in progress, the latest updated first.
 	Fronts []front.Front
-	// Projects is the project patrol's part.
-	Projects ProjectPatrol
+	// Projects is the project patrol's part; WaitingPRs counts its pull
+	// requests fold took out of it.
+	Projects   ProjectPatrol
+	WaitingPRs int
 	// Done are the sessions handed out (the Planner's dispatches, another
 	// node's) that finished in the window; Yours the ones the user opened
 	// that got somewhere. They are what the morning tidy reads; the brief
@@ -194,10 +196,32 @@ type input struct {
 	// Notices are the open notices the brief carries (§15.1, D5), closed
 	// once it is sent.
 	Notices []inboxItem
-	Tasks   []taskItem
-	Held    []heldItem
+	// StalePromises counts the promises fold took out of Tasks.
+	Tasks         []taskItem
+	StalePromises int
+	Held          []heldItem
 	// Parked is the 搁置区, set in the week's first brief only.
 	Parked []parked.Entry
+}
+
+// fold leaves of what every brief repeats only a count, for a brief that is
+// not the week's first: the pull requests an earlier brief listed, but for
+// the ones whose checks fail, and the promises past due over staleDays.
+func (in *input) fold() {
+	var prs []ProjectPR
+	for _, pr := range in.Projects.PRs {
+		if pr.Fresh || pr.CI == ciFailed {
+			prs = append(prs, pr)
+		}
+	}
+	in.WaitingPRs, in.Projects.PRs = len(in.Projects.PRs)-len(prs), prs
+	var tasks []taskItem
+	for _, t := range in.Tasks {
+		if t.Kind != task.KindPromise || overdueDays(t.Due.In(in.Now.Location()), in.Now) <= staleDays {
+			tasks = append(tasks, t)
+		}
+	}
+	in.StalePromises, in.Tasks = len(in.Tasks)-len(tasks), tasks
 }
 
 func (in input) counts() Counts {
@@ -847,7 +871,7 @@ func render(in input) string {
 		}
 		return line + wsPart(it.WS) + " · " + it.Created.In(loc).Format(stamp)
 	})
-	patrolSection(&b, in.Projects)
+	patrolSection(&b, in.Projects, in.WaitingPRs)
 	section(&b, "未完成的任务", in.Tasks, func(t taskItem) string {
 		line := link(textutil.TruncateRunes(t.Name, titleRunes), t.Link) + " · " + taskKinds[t.Kind] + " · " + taskStates[t.State]
 		if !t.Due.IsZero() {
@@ -855,6 +879,11 @@ func render(in input) string {
 		}
 		return line + " · 已 " + ago(in.Now.Sub(t.Since))
 	})
+	if n := in.StalePromises; n > 0 && len(in.Tasks) > 0 {
+		fmt.Fprintf(&b, "- 另有 %d 条承诺过期超过 %d 天\n", n, staleDays)
+	} else if n > 0 {
+		fmt.Fprintf(&b, "\n未完成的任务：%d 条承诺过期超过 %d 天\n", n, staleDays)
+	}
 	section(&b, "Planner 记下的", in.Held, func(h heldItem) string {
 		line := link(textutil.TruncateRunes(h.Title, titleRunes), escapeHref(h.Link))
 		if h.Why != "" {
@@ -903,10 +932,14 @@ func slackLine(cv scout.SlackConversation) string {
 // smaller parts: the pull requests it had made that wait on the user, each
 // with its link and checks; the new findings, the first few (the small
 // ones: a medium or large one is in listedSection's weekly sum); and, once,
-// a kind it stopped reporting. Nothing at all with none of them.
-func patrolSection(b *strings.Builder, p ProjectPatrol) {
+// a kind it stopped reporting. waiting more pull requests are only counted
+// (input.fold). Nothing at all with none of them.
+func patrolSection(b *strings.Builder, p ProjectPatrol, waiting int) {
 	n := len(p.PRs) + len(p.New) + len(p.Stopped)
 	if n == 0 {
+		if waiting > 0 {
+			fmt.Fprintf(b, "\n巡查：%d 个已备好的 PR 还没合并\n", waiting)
+		}
 		return
 	}
 	fmt.Fprintf(b, "\n### 巡查（%d）\n", n)
@@ -930,6 +963,9 @@ func patrolSection(b *strings.Builder, p ProjectPatrol) {
 	}
 	for _, s := range p.Stopped {
 		fmt.Fprintf(b, "- %s 类你处置过的最近 %d 条只采纳了 %d 条，已停报；要恢复，从 planner/patrol/declined.json 的 kinds 里删掉它\n", plain(s.Kind), s.Of, s.Adopted)
+	}
+	if waiting > 0 {
+		fmt.Fprintf(b, "- 另有 %d 个已备好的 PR 还没合并\n", waiting)
 	}
 }
 

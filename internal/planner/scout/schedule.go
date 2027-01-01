@@ -2,10 +2,10 @@ package scout
 
 import "time"
 
-// slots are a weekday's scheduled runs, local time: every two hours from
-// 08:00 to 20:00, and 08:15, before the 08:30 morning brief (§15.6 频率).
+// slots are a weekday's scheduled runs, local time: 08:15, before the 08:30
+// morning brief, then every two hours from 10:00 to 20:00 (§15.6 频率).
 // Constants, not config.
-var slots = [][2]int{{8, 0}, {8, 15}, {10, 0}, {12, 0}, {14, 0}, {16, 0}, {18, 0}, {20, 0}}
+var slots = [][2]int{{8, 15}, {10, 0}, {12, 0}, {14, 0}, {16, 0}, {18, 0}, {20, 0}}
 
 // due reports the slot a run is due for at now, given the last run's
 // start: the latest of today's slots at or before now, when last started
@@ -31,8 +31,8 @@ func due(now, last time.Time) (time.Time, bool) {
 }
 
 // digestBefore is the local hour before which a scheduled run is asked for
-// the Slack unread digest: the morning's runs, the 08:15 one before the
-// brief, or the first after a wake that late. A manual run always is.
+// the Slack unread digest: the 08:15 one before the brief, its retry, or
+// the first after a wake that late. A manual run always is.
 const digestBefore = 10
 
 // wantSlack reports whether a run started at started by trig is asked for

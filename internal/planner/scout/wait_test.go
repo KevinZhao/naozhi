@@ -71,7 +71,7 @@ func (f *waitFixture) count() int { f.mu.Lock(); defer f.mu.Unlock(); return f.c
 // goes through ends the wait. A restart keeps waiting.
 func TestCredentialWaitRetries(t *testing.T) {
 	f := newWaitFixture(t, false)
-	mon := time.Date(2026, 11, 16, 8, 0, 29, 0, time.Local) // a Monday
+	mon := time.Date(2026, 11, 16, 8, 15, 29, 0, time.Local) // a Monday
 	f.set(func() { f.now, f.exp, f.err = mon, mon.Add(-time.Hour), errCred })
 	id, err := f.s.start(TriggerSchedule)
 	if err != nil {
@@ -114,9 +114,47 @@ func TestCredentialWaitRetries(t *testing.T) {
 	if n := f.count(); n != 2 {
 		t.Errorf("sessions after the retry went through = %d, want 2", n)
 	}
-	// The 08:15 slot is due as usual.
-	if _, ok := due(mon.Add(15*time.Minute), f.s.started); !ok {
-		t.Error("08:15 not due after the retry")
+	// The 10:00 slot is due as usual.
+	if _, ok := due(mon.Add(105*time.Minute), f.s.started); !ok {
+		t.Error("10:00 not due after the retry")
+	}
+}
+
+// A morning with the credential expired: the 08:15 run waits, nothing tries
+// again before Midway is renewed, and the renewal at 09:00 is met at once,
+// not at 10:00. So it is when the evening's last run was left waiting too.
+func TestCredentialWaitMorning(t *testing.T) {
+	t.Run("expired overnight", func(t *testing.T) { credentialMorning(t, 2) })
+	t.Run("expired the evening before", func(t *testing.T) { credentialMorning(t, -5) })
+}
+
+// credentialMorning goes from Monday 20:00 to Tuesday 09:05, the credential
+// expiring at the hour expired, counted from Tuesday 00:00.
+func credentialMorning(t *testing.T, expired int) {
+	t.Helper()
+	f := newWaitFixture(t, false)
+	at := func(h, m int) time.Time { return time.Date(2026, 11, 17, h, m, 0, 0, time.Local) } // a Tuesday
+	f.set(func() { f.exp = at(expired, 0) })
+	for now := at(-4, 0); now.Before(at(9, 5)); now = now.Add(tick) {
+		f.set(func() {
+			f.now, f.err = now, nil
+			if now.Equal(at(9, 0)) {
+				f.exp = at(23, 0)
+			}
+			if now.After(f.exp) {
+				f.err = errCred
+			}
+		})
+		// As Run does at each tick.
+		if _, ok := due(now, f.s.started); ok {
+			f.s.start(TriggerSchedule)
+			f.s.runs.Wait()
+		}
+		f.s.checkRetry(now)
+		f.s.runs.Wait()
+	}
+	if r := f.s.Status().Last; f.count() != 3 || r == nil || r.Trigger != TriggerRetry || r.State != StateOK || !r.Started.Equal(at(9, 0)) {
+		t.Fatalf("sessions %d, last %+v; want the 20:00 run, the 08:15 run and its retry at 09:00", f.count(), r)
 	}
 }
 
@@ -132,7 +170,7 @@ func TestCredentialWaitEndsAtNextSlot(t *testing.T) {
 	f.s.mu.Lock()
 	until := f.s.wait.until
 	f.s.mu.Unlock()
-	if want := time.Date(2026, 11, 16, 8, 0, 0, 0, time.Local); !until.Equal(want) {
+	if want := time.Date(2026, 11, 16, 8, 15, 0, 0, time.Local); !until.Equal(want) {
 		t.Fatalf("wait until %s, want the next slot %s", until, want)
 	}
 	f.set(func() { f.exp, f.err = until.Add(time.Hour), nil })
@@ -153,7 +191,7 @@ func TestCredentialWaitEndsAtNextSlot(t *testing.T) {
 // table and the inbox see; one after a renewal waits again.
 func TestCredentialWaitNotRenewedFails(t *testing.T) {
 	f := newWaitFixture(t, false)
-	mon := time.Date(2026, 11, 16, 8, 0, 29, 0, time.Local)
+	mon := time.Date(2026, 11, 16, 8, 15, 29, 0, time.Local)
 	valid := mon.Add(10 * time.Hour) // the cookie is fine; the credential is not
 	f.set(func() { f.now, f.exp, f.err = mon, valid, errCred })
 	run := func(at time.Time, trig string) *Run {
@@ -168,8 +206,8 @@ func TestCredentialWaitNotRenewedFails(t *testing.T) {
 	if r := run(mon, TriggerSchedule); r == nil || r.State != StateWaiting {
 		t.Fatalf("first run = %+v, want waiting", r)
 	}
-	f.s.checkRetry(mon.Add(15 * time.Minute)) // the wait ends at the next slot
-	r := run(mon.Add(15*time.Minute), TriggerSchedule)
+	f.s.checkRetry(mon.Add(105 * time.Minute)) // the wait ends at the next slot
+	r := run(mon.Add(105*time.Minute), TriggerSchedule)
 	if r == nil || r.State != StateFailed || !strings.Contains(r.Error, errCredStill) {
 		t.Fatalf("second run, Midway not renewed = %+v, want failed", r)
 	}
@@ -185,12 +223,12 @@ func TestCredentialWaitNotRenewedFails(t *testing.T) {
 
 	// A failed run then a renewal: the next failure waits again.
 	f.set(func() { f.exp = valid.Add(time.Hour) })
-	if r := run(mon.Add(2*time.Hour), TriggerSchedule); r == nil || r.State != StateWaiting {
+	if r := run(mon.Add(4*time.Hour), TriggerSchedule); r == nil || r.State != StateWaiting {
 		t.Fatalf("after a failed run = %+v, want waiting", r)
 	}
 	// Renewed during the wait, the retry failing so waits again too.
 	f.set(func() { f.exp = valid.Add(2 * time.Hour) })
-	f.s.checkRetry(mon.Add(2*time.Hour + time.Minute))
+	f.s.checkRetry(mon.Add(4*time.Hour + time.Minute))
 	f.s.runs.Wait()
 	if r := f.s.Status().Last; f.count() != 4 || r == nil || r.Trigger != TriggerRetry || r.State != StateWaiting {
 		t.Fatalf("retry after a renewal: sessions %d, last %+v; want a waiting retry", f.count(), r)
@@ -202,7 +240,7 @@ func TestCredentialWaitNotRenewedFails(t *testing.T) {
 // a run and for a pre-meeting brief.
 func TestCredentialRenewedMidSession(t *testing.T) {
 	f := newWaitFixture(t, false)
-	mon := time.Date(2026, 11, 16, 8, 0, 0, 0, time.Local)
+	mon := time.Date(2026, 11, 16, 8, 15, 0, 0, time.Local)
 	f.set(func() { f.now, f.exp = mon, mon.Add(-time.Hour) })
 	session := f.s.cfg.Session
 	failing := true
@@ -267,7 +305,7 @@ func TestCredentialWaitNeedsMidway(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := newWaitFixture(t, c.noCred)
-			now := time.Date(2026, 11, 16, 8, 0, 0, 0, time.Local)
+			now := time.Date(2026, 11, 16, 8, 15, 0, 0, time.Local)
 			f.set(func() {
 				f.now, f.err = now, c.err
 				if c.exp != 0 {
@@ -406,12 +444,11 @@ func TestBriefCredentialWait(t *testing.T) {
 func TestNextSlot(t *testing.T) {
 	at := func(day, h, m int) time.Time { return time.Date(2026, 11, day, h, m, 0, 0, time.Local) } // 11-16 is a Monday
 	for _, c := range []struct{ t, want time.Time }{
-		{at(16, 8, 0), at(16, 8, 15)},
+		{at(16, 7, 0), at(16, 8, 15)},
 		{at(16, 8, 15), at(16, 10, 0)},
-		{at(16, 7, 0), at(16, 8, 0)},
-		{at(16, 20, 0), at(17, 8, 0)},
-		{at(20, 20, 30), at(23, 8, 0)}, // Friday night: Monday
-		{at(21, 9, 0), at(23, 8, 0)},
+		{at(16, 20, 0), at(17, 8, 15)},
+		{at(20, 20, 30), at(23, 8, 15)}, // Friday night: Monday
+		{at(21, 9, 0), at(23, 8, 15)},
 	} {
 		if got := nextSlot(c.t); !got.Equal(c.want) {
 			t.Errorf("nextSlot(%s) = %s, want %s", c.t, got, c.want)

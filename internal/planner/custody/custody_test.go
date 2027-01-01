@@ -37,6 +37,12 @@ func (f *fakeInbox) CloseSource(source string, by notify.Closer) {
 	f.closed = append(f.closed, source+"/"+string(by))
 }
 
+func (f *fakeInbox) FailureListed(unit string, _ time.Time) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.ContainsFunc(f.items, func(it notify.Item) bool { return it.Source == "failed:"+unit })
+}
+
 // rig is an Engine over a sidecar directory and fakes for every source.
 type rig struct {
 	t        *testing.T

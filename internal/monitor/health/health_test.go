@@ -305,6 +305,150 @@ func TestSystemicFault(t *testing.T) {
 	}
 }
 
+// A unit that recovered ends the fault a reconcile later, the ones still
+// failed named; their failures, in the window still, do not open it again,
+// nor does one first seen failing by then, while new ones do.
+func TestSystemicFaultOneRecovered(t *testing.T) {
+	dir := t.TempDir()
+	start := time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)
+	auth := func(id string) Fact {
+		return owned(dir, Fact{ID: id, Failed: "api error", ErrText: "API Error: 403 permission_error", TurnAt: start.Add(2 * time.Minute)})
+	}
+	// ok is id idle, its last turn ended at minute n.
+	ok := func(id string, n int) Fact {
+		return owned(dir, Fact{ID: id, TurnAt: start.Add(time.Duration(n) * time.Minute)})
+	}
+	stopped := func(id string, n int) Fact {
+		f := ok(id, n)
+		f.Inconclusive = true
+		return f
+	}
+	network := func(id string) Fact {
+		f := auth(id)
+		f.ErrClass = ErrNetwork
+		return f
+	}
+	busy := func(id string) Fact { return owned(dir, Fact{ID: id, Running: true}) }
+	tests := []struct {
+		name  string
+		facts [][]Fact // one reconcile a minute, from minute 1
+		want  []string // each fault event as minute:units opened with or still failed
+		// restarts are the minutes after which naozhi restarting changes none
+		// of them.
+		restarts []int
+	}{
+		{"one recovers, one fails late", [][]Fact{
+			{ok("a", 0), ok("b", 0), ok("c", 0), ok("d", 0)},
+			{auth("a"), auth("b"), auth("c"), ok("d", 0)},
+			{auth("a"), auth("b"), auth("c"), ok("d", 0)},
+			{ok("a", 4), auth("b"), auth("c"), auth("d")},
+			{busy("a"), auth("b"), auth("c"), auth("d")},
+			{busy("a"), auth("b"), auth("c"), auth("d")},
+			{busy("a"), auth("b"), auth("c"), auth("d")},
+		}, []string{"3:+a,b,c", "5:-b,c,d"}, []int{3, 5, 6}},
+		{"failures pending when it ends stay out", [][]Fact{
+			{ok("a", 0), ok("b", 0), ok("c", 0), ok("d", 0)},
+			{auth("a"), auth("b"), ok("c", 0), ok("d", 0)},
+			{auth("a"), auth("b"), ok("c", 0), ok("d", 0)},
+			{ok("a", 4), auth("b"), ok("c", 0), ok("d", 0)},
+			{ok("a", 4), auth("b"), auth("c"), auth("d")},
+			{ok("a", 4), auth("b"), auth("c"), auth("d")},
+			{ok("a", 4), auth("b"), auth("c"), auth("d")},
+		}, []string{"3:+a,b", "5:-b"}, []int{3, 5, 6}},
+		{"the one recovered fails again at once", [][]Fact{
+			{ok("a", 0), ok("b", 0)},
+			{auth("a"), auth("b")},
+			{auth("a"), auth("b")},
+			{ok("a", 4), auth("b")},
+			{auth("a"), auth("b")},
+			{auth("a"), auth("b")},
+			{busy("a"), auth("b")},
+			{ok("a", 8), auth("b")},
+			{ok("a", 8), auth("b")},
+		}, []string{"3:+a,b", "9:-b"}, []int{3, 4, 5, 6, 7}},
+		{"idle with no turn since is no recovery", [][]Fact{
+			{ok("a", 0), ok("b", 0)},
+			{auth("a"), auth("b")},
+			{auth("a"), auth("b")},
+			{ok("a", 0), auth("b")},
+			{ok("a", 0), auth("b")},
+		}, []string{"3:+a,b"}, []int{3, 4}},
+		{"nor is a turn stopped or a run with nothing to do", [][]Fact{
+			{ok("a", 0), ok("b", 0)},
+			{auth("a"), auth("b")},
+			{auth("a"), auth("b")},
+			{stopped("a", 4), auth("b")},
+			{stopped("a", 4), auth("b")},
+			{ok("a", 6), auth("b")},
+			{ok("a", 6), auth("b")},
+		}, []string{"3:+a,b", "7:-b"}, []int{3, 4, 5}},
+		{"one in another class's fault by then is left to it", [][]Fact{
+			{ok("a", 0), ok("b", 0), ok("c", 0)},
+			{auth("a"), auth("b"), network("c")},
+			{auth("a"), auth("b"), network("c")},
+			{auth("a"), network("b"), network("c")},
+			{ok("a", 5), network("b"), network("c")},
+			{ok("a", 5), network("b"), network("c")},
+			{ok("a", 5), network("b"), ok("c", 7)},
+			{ok("a", 5), network("b"), ok("c", 7)},
+		}, []string{"3:+a,b", "4:+b,c", "5:-", "8:-b"}, nil},
+		{"one that failed after it opened recovers", [][]Fact{
+			{ok("a", 0), ok("b", 0), ok("c", 0)},
+			{auth("a"), auth("b"), ok("c", 0)},
+			{auth("a"), auth("b"), auth("c")},
+			{auth("a"), auth("b"), auth("c")},
+			{auth("a"), auth("b"), ok("c", 5)},
+			{auth("a"), auth("b"), ok("c", 5)},
+		}, []string{"3:+a,b", "6:-a,b"}, []int{4}},
+		{"new failures open it anew", [][]Fact{
+			{ok("a", 0), ok("b", 0), ok("c", 0)},
+			{auth("a"), auth("b"), ok("c", 0)},
+			{auth("a"), auth("b"), ok("c", 0)},
+			{ok("a", 4), auth("b"), ok("c", 0)},
+			{ok("a", 4), auth("b"), ok("c", 0)},
+			{auth("a"), auth("b"), auth("c")},
+			{auth("a"), auth("b"), auth("c")},
+		}, []string{"3:+a,b", "5:-b", "7:+a,c"}, []int{3}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, restart := range append([]int{0}, tt.restarts...) {
+				j, err := journal.Open(filepath.Join(t.TempDir(), "log"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfg := Config{Journal: j, Workspaces: workspace.Load("", "node")}
+				r := newRig(t, cfg, start)
+				var got []string
+				for i, facts := range tt.facts {
+					if i == restart {
+						r = newRig(t, cfg, r.clock.wall)
+					}
+					seen := len(r.events)
+					r.run([]step{{tick: Interval, facts: facts}})
+					for _, ev := range r.events[seen:] {
+						f := ev.Fault
+						if f == nil {
+							continue
+						}
+						sign, units := "+", f.Units
+						if f.Resolved {
+							sign, units = "-", nil
+							for _, u := range f.Failing {
+								units = append(units, u.ID)
+							}
+						}
+						got = append(got, fmt.Sprintf("%d:%s%s", i+1, sign, strings.Join(units, ",")))
+					}
+				}
+				if !slices.Equal(got, tt.want) {
+					t.Errorf("restarted after minute %d: faults = %q, want %q", restart, got, tt.want)
+				}
+			}
+		})
+	}
+}
+
 func TestJournal(t *testing.T) {
 	dir := t.TempDir()
 	j, err := journal.Open(filepath.Join(dir, "log"))

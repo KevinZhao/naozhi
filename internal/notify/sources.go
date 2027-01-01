@@ -337,12 +337,19 @@ func underAny(source string, prefixes []string) bool {
 // error, and a systemic fault an urgent one; both close themselves once it
 // recovered (the fault resolved, the unit idle again after a turn:
 // settledLocked). A failure that is part of a systemic fault gets no item of
-// its own, so the fault is pushed once. A background task done is a notice
-// (taskDone).
+// its own, so the fault is pushed once; once the fault resolved, each unit
+// still failed is an item of its own unless it has been one already (its
+// failure came before the fault, or custody gave up on it). A background
+// task done is a notice (taskDone).
 func (n *Notifier) HandleHealth(ev health.Event) {
 	switch {
 	case ev.Fault != nil && ev.Fault.Resolved:
 		n.closeSource(systemicPrefix + string(ev.Fault.Class))
+		for _, u := range ev.Fault.Failing {
+			if !n.FailureListed(u.ID, u.Since) {
+				n.unitFailed(u)
+			}
+		}
 	case ev.Fault != nil:
 		f := ev.Fault
 		names := make([]string, 0, len(f.Units))
@@ -353,27 +360,43 @@ func (n *Notifier) HandleHealth(ev health.Event) {
 			Title: "系统性故障：" + ClassLabel(f.Class),
 			Why:   fmt.Sprintf("%d 个单元出现同一类错误：%s", len(f.Units), strings.Join(names, "、")) + faultHint(f.Class)})
 	case ev.Transition != nil && ev.Transition.Unit.State == health.Failed:
-		u := ev.Transition.Unit
-		if ev.Transition.InFault || n.covers != nil && n.covers(u) {
-			return
+		if !ev.Transition.InFault {
+			n.unitFailed(ev.Transition.Unit)
 		}
-		why := failedWhy(u.ErrClass)
-		if h := FailHint(u.ErrClass); h != "" && u.Kind == health.KindSession {
-			why += "；" + h
-		} else if why != "" && u.Kind == health.KindCron {
-			if n.cfg.CatchUp != nil && n.cfg.CatchUp(u.ID) {
-				// The second half holds for what the catch-up leaves undone:
-				// it failed too, or a restart forgot it.
-				why += "；恢复后会自动补跑一次，没补上再在自动化里点「运行」"
-			} else {
-				why += "；处理好后在自动化里点「运行」补跑"
-			}
-		}
-		n.Add(Item{Kind: KindError, Level: LevelTimely, Unit: u.ID, WS: u.Workspace, Source: failedPrefix + u.ID, AutoClose: true,
-			Title: n.name(u.ID) + " 失败", Why: why})
 	case ev.TaskDone != nil:
 		n.taskDone(*ev.TaskDone)
 	}
+}
+
+// unitFailed opens the item of u's failure, unless custody takes it.
+func (n *Notifier) unitFailed(u health.Unit) {
+	if n.covers != nil && n.covers(u) {
+		return
+	}
+	why := failedWhy(u.ErrClass)
+	if h := FailHint(u.ErrClass); h != "" && u.Kind == health.KindSession {
+		why += "；" + h
+	} else if why != "" && u.Kind == health.KindCron {
+		if n.cfg.CatchUp != nil && n.cfg.CatchUp(u.ID) {
+			// The second half holds for what the catch-up leaves undone:
+			// it failed too, or a restart forgot it.
+			why += "；恢复后会自动补跑一次，没补上再在自动化里点「运行」"
+		} else {
+			why += "；处理好后在自动化里点「运行」补跑"
+		}
+	}
+	n.Add(Item{Kind: KindError, Level: LevelTimely, Unit: u.ID, WS: u.Workspace, Source: failedPrefix + u.ID, AutoClose: true,
+		Title: n.name(u.ID) + " 失败", Why: why})
+}
+
+// FailureListed reports whether unit's failure at since has had its item,
+// open still or closed.
+func (n *Notifier) FailureListed(unit string, since time.Time) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.ContainsFunc(n.items, func(it Item) bool {
+		return it.Source == failedPrefix+unit && (it.State == StateOpen || !it.Created.Before(since))
+	})
 }
 
 // FailHint is what the user does about a session's failure of class c that
