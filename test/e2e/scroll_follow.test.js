@@ -210,8 +210,12 @@ test('the Planner conversation follows the same way', async ({ page }) => {
     await expect.poll(plGap).toBeLessThanOrEqual(2);
 
     // The bottom moved away with no scroll of the reader's: still followed.
-    await page.locator('#pl-stream .event.text').last().evaluate((el) => { el.style.minHeight = '900px'; });
-    expect(await plGap()).toBeGreaterThan(100);
+    // Measured in the same step: a repaint may bring the end back at once.
+    expect(await page.locator('#pl-stream .event.text').last().evaluate((el) => {
+      el.style.minHeight = '900px';
+      const p = document.getElementById('pl-events');
+      return p.scrollHeight - p.scrollTop - p.clientHeight;
+    })).toBeGreaterThan(100);
     say(conn, 'iso Planner 跟随中的回复', 'pl-live-1');
     await expect(page.locator('#pl-stream').getByText('iso Planner 跟随中的回复')).toBeVisible();
     await expect.poll(plGap).toBeLessThanOrEqual(2);
