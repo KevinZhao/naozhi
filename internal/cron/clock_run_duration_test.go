@@ -37,7 +37,7 @@ func TestRunDurationDeterministicUnderClock(t *testing.T) {
 	j := &Job{ID: "job-clock-run", Schedule: "@every 5m", Prompt: "ping"}
 	s.putJobForTest(j)
 
-	s.executeOpt(j.ID, true /* viaTriggerNow: skip jitter for determinism */)
+	s.executeOpt(j.ID, TriggerManual)
 
 	if rec.endedCount() != 1 {
 		t.Fatalf("want 1 ended event, got %d", rec.endedCount())

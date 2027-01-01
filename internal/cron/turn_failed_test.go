@@ -158,7 +158,7 @@ func runFreshFailure(t *testing.T, router *failingReapRouter) (*Scheduler, *reco
 	s.putJobForTest(j)
 	router.s, router.jobID = s, j.ID
 
-	s.executeOpt(j.ID, true)
+	s.executeOpt(j.ID, TriggerManual)
 	s.triggerWG.Wait()
 
 	resets, regs := router.snapshot()

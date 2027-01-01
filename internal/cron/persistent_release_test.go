@@ -42,7 +42,7 @@ func runReleaseCase(t *testing.T, sess Session, fresh bool) (*releaseRouter, *or
 	s := NewScheduler(SchedulerConfig{MaxJobs: 5}, SchedulerDeps{Router: router, Telemetry: rec})
 	j := &Job{ID: "job-release", Schedule: "@every 5m", Prompt: "ping", FreshContext: fresh}
 	s.putJobForTest(j)
-	s.executeOpt(j.ID, true /* viaTriggerNow: skip jitter */)
+	s.executeOpt(j.ID, TriggerManual)
 	if rec.endedCount() != 1 {
 		t.Fatalf("want 1 ended event, got %d", rec.endedCount())
 	}

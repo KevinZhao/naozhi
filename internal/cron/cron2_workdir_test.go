@@ -67,7 +67,7 @@ func TestCRON2_FreshExecuteSkipsWhenWorkDirMissing(t *testing.T) {
 	baselineGetCreate := len(fake.getCreateKeys)
 	fake.mu.Unlock()
 
-	s.executeOpt(job.ID, false)
+	s.executeOpt(job.ID, TriggerScheduled)
 
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
@@ -129,7 +129,7 @@ func TestCRON2_FreshExecuteProceeds(t *testing.T) {
 			// panics after Reset; the Reset is what this test is after.
 			func() {
 				defer func() { _ = recover() }()
-				s.executeOpt(job.ID, false)
+				s.executeOpt(job.ID, TriggerScheduled)
 			}()
 			fake.mu.Lock()
 			defer fake.mu.Unlock()

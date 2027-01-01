@@ -29,7 +29,7 @@ import {
   fetchCronJobs,
   noteCronRunCleared,
 } from './cron_state.js';
-import { firstNonEmptyLine, formatAgoColloquial, formatRunningElapsed, formatWhenColloquial } from './cron_format.js';
+import { cronTriggerLabel, firstNonEmptyLine, formatAgoColloquial, formatRunningElapsed, formatWhenColloquial } from './cron_format.js';
 import { registerShell } from './shell.js';
 import {
   closeCronDetail,
@@ -1125,7 +1125,7 @@ function cronStatsBadgeHtml(j) {
         const st = (r && r.state) || '';
         const tip = formatAbsTime((r && r.started_at) || 0) +
           (st ? ' · ' + cronStateLabel(st) : '') +
-          (r && r.trigger ? ' · ' + r.trigger : '');
+          (r && r.trigger ? ' · ' + cronTriggerLabel(r.trigger) : '');
         return '<span class="cj-stats-dot ' + cronStateDotClass(st) + '" title="' + escAttr(tip) + '"></span>';
       }).join('')
     : '<span class="cj-stats-dot empty"></span>';

@@ -377,7 +377,13 @@ func (n *Notifier) unitFailed(u health.Unit) {
 	if h := FailHint(u.ErrClass); h != "" && u.Kind == health.KindSession {
 		why += "；" + h
 	} else if why != "" && u.Kind == health.KindCron {
-		why += "；处理好后在自动化里点「运行」补跑"
+		if n.cfg.CatchUp != nil && n.cfg.CatchUp(u.ID) {
+			// The second half holds for what the catch-up leaves undone:
+			// it failed too, or a restart forgot it.
+			why += "；恢复后会自动补跑一次，没补上再在自动化里点「运行」"
+		} else {
+			why += "；处理好后在自动化里点「运行」补跑"
+		}
 	}
 	n.Add(Item{Kind: KindError, Level: LevelTimely, Unit: u.ID, WS: u.Workspace, Source: failedPrefix + u.ID, AutoClose: true,
 		Title: n.name(u.ID) + " 失败", Why: why})

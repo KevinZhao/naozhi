@@ -129,7 +129,7 @@ func TestApplyJitter_UnparsableSchedule_UsesMaxCap(t *testing.T) {
 }
 
 // TestExecuteOpt_TriggerNowSkipsJitter 是对 executeOpt 的行为测试：
-// viaTriggerNow=true 时必须跳过 jitter，不管 jitterMax 多大。用一个
+// TriggerManual 时必须跳过 jitter，不管 jitterMax 多大。用一个
 // 非常大的 jitterMax（模拟坏配置）+ 极短的测试超时 — 如果 jitter 被
 // 应用了，测试会超时。
 func TestExecuteOpt_TriggerNowSkipsJitter(t *testing.T) {
@@ -165,7 +165,7 @@ func TestExecuteOpt_TriggerNowSkipsJitter(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.executeOpt(j.ID, true) // viaTriggerNow=true
+		s.executeOpt(j.ID, TriggerManual)
 	}()
 
 	select {
@@ -176,12 +176,12 @@ func TestExecuteOpt_TriggerNowSkipsJitter(t *testing.T) {
 			t.Fatal("router.GetOrCreate never called — execute path exited too early")
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("executeOpt blocked for >2s with viaTriggerNow=true; jitter was not skipped")
+		t.Fatal("executeOpt blocked for >2s with TriggerManual; jitter was not skipped")
 	}
 }
 
 // TestExecuteOpt_ScheduledTickAppliesJitter_WhenEnabled 反向验证：
-// viaTriggerNow=false + jitterMax>0 + schedule 能算出合理 period 时，
+// TriggerScheduled + jitterMax>0 + schedule 能算出合理 period 时，
 // applyJitter 会真的 sleep 一段时间（不等于 0）。用 stopCtx cancel 触发
 // 快速返回，然后断言 elapsed > 0（选了一个非零的随机延迟）。
 //

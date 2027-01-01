@@ -124,7 +124,7 @@ func TestEnsureStub_RegistersFromTheJobCopy(t *testing.T) {
 func TestExecSnapshotAndEmit_DeletedJobAborts(t *testing.T) {
 	rec := &recordingBroadcaster{}
 	s := NewScheduler(SchedulerConfig{MaxJobs: 5, AllowNilRouter: true}, SchedulerDeps{Telemetry: rec})
-	_, _, _, abort := s.execSnapshotAndEmit("gone", true, "run-1", time.Now(), TriggerManual, &runInflight{})
+	_, _, _, abort := s.execSnapshotAndEmit("gone", "run-1", time.Now(), TriggerManual, &runInflight{})
 	if !abort {
 		t.Fatal("a deleted job was not aborted")
 	}

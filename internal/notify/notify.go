@@ -247,6 +247,9 @@ type Config struct {
 	// Midway is when this machine's Midway session expires (midway.Expiry),
 	// zero for none; nil skips the check.
 	Midway func() time.Time
+	// CatchUp reports whether a cron unit's failed run will be run again
+	// once the cause is over (cron.Scheduler.CatchUpOwed); nil for none.
+	CatchUp func(unit string) bool
 }
 
 // Notifier owns the inbox and the push pipeline. Safe for concurrent use;

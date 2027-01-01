@@ -131,6 +131,16 @@ export function cronErrorClassLabel(cls) {
   return Object.hasOwn(CRON_ERROR_CLASS_LABELS, cls) ? CRON_ERROR_CLASS_LABELS[cls] : (cls || '');
 }
 
+// cronTriggerLabel —— run 触发来源的中文名；未知值原样返回。
+export function cronTriggerLabel(trigger) {
+  switch (trigger) {
+    case 'scheduled': return '按计划';
+    case 'manual':    return '手动触发';
+    case 'catchup':   return '自动补跑';
+    default:          return trigger || '';
+  }
+}
+
 // cronJobLedgerCostHtml renders the job's 30-day ledger figure (runs + session
 // spend outside a run window) or '' before the fetch lands / nothing was spent.
 export function cronJobLedgerCostHtml(jobId) {

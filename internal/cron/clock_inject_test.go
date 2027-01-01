@@ -74,7 +74,7 @@ func TestSyntheticSkippedUsesInjectedClock(t *testing.T) {
 
 	j := &Job{ID: "job-skip-clock", Schedule: "@every 5m", Prompt: "ping"}
 
-	sched.emitOverlapSkipped(j.ID, false)
+	sched.emitOverlapSkipped(j.ID, TriggerScheduled)
 
 	bc.mu.Lock()
 	defer bc.mu.Unlock()

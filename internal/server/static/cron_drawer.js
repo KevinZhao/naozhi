@@ -13,7 +13,7 @@ import { formatAbsTime } from './utilities.js';
 import { shell } from './shell.js';
 import { cronTimezoneSuffix, humanizeCron } from './cron_schedule.js';
 import { cronDrawerState, cronRefetchFullJob, cronStore, cronTriggerButtonState, fetchCronJobs } from './cron_state.js';
-import { firstNonEmptyLine, formatAgoColloquial, formatRunningElapsed, formatWhenColloquial } from './cron_format.js';
+import { cronTriggerLabel, firstNonEmptyLine, formatAgoColloquial, formatRunningElapsed, formatWhenColloquial } from './cron_format.js';
 import { cronExpandedRunId, cronJobCostRefresh, renderCronTimelineForJob } from './cron_timeline.js';
 import { cronLive, ensureCronLiveSubscription, repaintCronLive, unsubscribeCronLive } from './cron_live.js';
 
@@ -363,18 +363,6 @@ function cronPhaseLabel(phase) {
       return '等待中';
     default:
       return '执行中…';
-  }
-}
-
-// cronTriggerLabel maps trigger source enum to operator-friendly Chinese.
-// Used both in the drawer's current-execution row and (later) the timeline
-// row trigger column. RFC UI §7.3.
-function cronTriggerLabel(trigger) {
-  switch (trigger) {
-    case 'scheduled': return '按计划';
-    case 'manual':    return '手动触发';
-    case 'catchup':   return '错过补跑';
-    default:          return '';
   }
 }
 

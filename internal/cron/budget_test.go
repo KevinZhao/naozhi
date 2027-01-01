@@ -75,7 +75,7 @@ func TestBudget_BlockedRunSkipsWithoutSpawning(t *testing.T) {
 
 	f.spend(f.jobID, 1)
 	runN(f.s, f.jobID, 3)
-	f.s.executeOpt(f.jobID, false)
+	f.s.executeOpt(f.jobID, TriggerScheduled)
 	if got := f.r.spawns.Load(); got != 1 {
 		t.Fatalf("spawns at the cap = %d, want still 1", got)
 	}

@@ -92,7 +92,7 @@ func TestMidwayHeldOverNight(t *testing.T) {
 // A session's failure that is not retried for the user says what they do
 // about it; a cron job's says to run it again by hand, 「继续」 meaning
 // nothing to it, and nothing at all for a class that says nothing (never
-// "失败 · 其他").
+// "失败 · 其他"). A cron run to be caught up says that first.
 func TestFailHint(t *testing.T) {
 	for _, c := range []struct {
 		kind  health.Kind
@@ -107,8 +107,10 @@ func TestFailHint(t *testing.T) {
 		{health.KindCron, health.ErrRateLimit, "限流；处理好后在自动化里点「运行」补跑"},
 		{health.KindCron, health.ErrNone, ""},
 		{health.KindCron, health.ErrOther, ""},
+		{health.KindCron, health.ErrCredentialExpired, "凭证过期；恢复后会自动补跑一次，没补上再在自动化里点「运行」"},
 	} {
-		n := New(Config{System: func(string, string) error { return nil }})
+		n := New(Config{System: func(string, string) error { return nil },
+			CatchUp: func(string) bool { return c.class == health.ErrCredentialExpired }})
 		n.HandleHealth(health.Event{Transition: &health.Transition{From: health.Idle,
 			Unit: health.Unit{ID: "u", Kind: c.kind, State: health.Failed, ErrClass: c.class}}})
 		if open, _ := n.List(0); len(open) != 1 || open[0].Why != c.want {

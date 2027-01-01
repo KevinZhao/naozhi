@@ -343,7 +343,10 @@ func (s *Scheduler) NextRun(j *Job) time.Time {
 
 // TriggerNow manually executes a job by ID in a new goroutine (for debugging/dashboard).
 // Returns an error if the job is not found, paused, or has no prompt.
-func (s *Scheduler) TriggerNow(id string) error {
+func (s *Scheduler) TriggerNow(id string) error { return s.startRun(id, TriggerManual) }
+
+// startRun runs job id outside its schedule, in a new goroutine, as trigger.
+func (s *Scheduler) startRun(id string, trigger TriggerKind) error {
 	// Gate triggerWG.Add behind the stopped flag: stopWithCtx sets s.stopped
 	// before draining triggerWG, and an in-flight HandleTrigger could otherwise
 	// Add(1) from zero concurrently with Wait, violating the WaitGroup contract
@@ -360,11 +363,11 @@ func (s *Scheduler) TriggerNow(id string) error {
 	s.triggerWG.Add(1)
 	// A delete or pause landing after the lookup is caught by
 	// executeIfNotDeletedOrPaused, which re-checks under the table lock.
-	// TriggerNow 跳过 cron chain 直接 executeOpt（"run now" 不要 jitter）；重叠由
+	// startRun 跳过 cron chain 直接 executeOpt（"run now" 不要 jitter）；重叠由
 	// jobRunningGuard CAS 覆盖，panic 由 recordTriggerNowPanic recover 覆盖。
 	go func() {
 		defer s.triggerWG.Done()
-		s.executeIfNotDeletedOrPaused(id)
+		s.executeIfNotDeletedOrPaused(id, trigger)
 	}()
 	return nil
 }
@@ -377,10 +380,10 @@ func (s *Scheduler) TriggerNow(id string) error {
 //     s.tbl.jobs[jobID] under RLock so an UpdateJob remove+re-add resolves fresh;
 //  2. delegates to executeJobIDIfLive, never executeOpt, so the deleted/paused
 //     gate stays shared with TriggerNow;
-//  3. viaTriggerNow=false / logSubject="cron" are pinned here; other fan-outs
+//  3. trigger=TriggerScheduled is pinned here; other fan-outs
 //     must mint their own factory.
 func (s *Scheduler) newCronTickCallback(jobID string) func() {
 	return func() {
-		s.executeJobIDIfLive(jobID, false /* viaTriggerNow */, "cron")
+		s.executeJobIDIfLive(jobID, TriggerScheduled)
 	}
 }

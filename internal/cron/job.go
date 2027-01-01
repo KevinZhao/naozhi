@@ -228,8 +228,11 @@ const transientAutoPauseWindow = 6 * time.Hour
 
 // streakEffect is how the run moves the failure streak. A success resets it.
 // Failures the job did not cause leave it alone: a transient backend failure.
-// So do skipped and canceled runs.
+// So do a catch-up that failed, and skipped and canceled runs.
 func (o runOutcome) streakEffect() streakEffect {
+	if o.catchUp && o.state != RunStateSucceeded {
+		return streakKeep
+	}
 	switch o.state {
 	case RunStateSucceeded:
 		return streakReset
@@ -247,7 +250,7 @@ func (o runOutcome) streakEffect() streakEffect {
 // transientBackendFailure reports a turn failed by a transient backend cause,
 // which Job.TransientFailures counts instead of ConsecutiveFailures.
 func (o runOutcome) transientBackendFailure() bool {
-	return transientTurnFailure(o.state, o.errClass, o.turnCause)
+	return !o.catchUp && transientTurnFailure(o.state, o.errClass, o.turnCause)
 }
 
 // transientTurnFailure is transientBackendFailure from the fields a failure
@@ -329,13 +332,14 @@ const (
 )
 
 // TriggerKind 标识 run 的触发来源。manual = TriggerNow，scheduled = robfig
-// tick，catchup 给未来 missed-schedule 重跑保留位。runtelemetry.TriggerKind
+// tick，catchup = 失败后的自动补跑（catchup.go）。runtelemetry.TriggerKind
 // 的 type alias；新 trigger value 加在 runtelemetry 单一来源处 (#1317)。
 type TriggerKind = runtelemetry.TriggerKind
 
 const (
 	TriggerScheduled = runtelemetry.TriggerScheduled
 	TriggerManual    = runtelemetry.TriggerManual
+	TriggerCatchup   = runtelemetry.TriggerCatchup
 )
 
 // ErrorClass 是 cron run 错误的机器可读分类。executeOpt 各失败分支映射到

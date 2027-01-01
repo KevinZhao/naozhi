@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/naozhi/naozhi/internal/apierr"
 	"github.com/naozhi/naozhi/internal/cli"
@@ -132,21 +133,26 @@ func toSessionAgentOpts(o cron.AgentOpts) session.AgentOpts {
 }
 
 // cronSessionAdapter wraps *session.ManagedSession behind the narrow
-// cron.Session contract; cron uses no attachments or per-turn callbacks.
+// cron.Session contract; cron uses no attachments.
 type cronSessionAdapter struct{ s *session.ManagedSession }
 
 func (c cronSessionAdapter) Send(ctx context.Context, text string) (cron.SendResult, error) {
-	r, err := c.s.Send(ctx, text, nil, nil)
+	usedTools := false
+	r, err := c.s.Send(ctx, text, nil, func(ev clievent.Event) {
+		if ev.Message != nil && slices.ContainsFunc(ev.Message.Content, func(b clievent.ContentBlock) bool { return b.Type == "tool_use" }) {
+			usedTools = true
+		}
+	})
 	if err != nil {
 		err = exitFailure(err)
 	}
 	if r == nil {
-		return cron.SendResult{}, err
+		return cron.SendResult{UsedTools: usedTools}, err
 	}
 	if err == nil {
 		err = turnFailure(r)
 	}
-	return cron.SendResult{Text: r.Text, SessionID: r.SessionID}, err
+	return cron.SendResult{Text: r.Text, SessionID: r.SessionID, UsedTools: usedTools}, err
 }
 
 // exitFailure wraps a cron.TurnFailedError around a CLI exit whose stderr

@@ -8,7 +8,7 @@
 
 import { NZ_CONTRACT } from './contract.js';
 import { cronDrawerState, cronJobCostCache, cronStore, fetchCronJobs } from './cron_state.js';
-import { cronErrorClassLabel, cronJobLedgerCostHtml } from './cron_format.js';
+import { cronErrorClassLabel, cronJobLedgerCostHtml, cronTriggerLabel } from './cron_format.js';
 import { renderMd, runPendingAsync } from './render_md.js';
 import { costBudgetChipHtml, fetchCostBudget, fetchCostSummary, formatAbsTime, showAPIError, showAuthModal, showNetworkError } from './utilities.js';
 import {
@@ -208,7 +208,7 @@ function cronTimelineRowHtml(jobId, r, st) {
   // 副行：trigger / error_class。session_id 不上行（对最终用户无意义），
   // 完整值在展开详情底部（cronRunSessionRowHtml）。
   const subParts = [];
-  if (r.trigger) subParts.push('<span class="ctr-trigger">' + esc(r.trigger) + '</span>');
+  if (r.trigger) subParts.push('<span class="ctr-trigger">' + esc(cronTriggerLabel(r.trigger)) + '</span>');
   if (errCls) {
     subParts.push('<span class="ctr-errcls">' + esc(cronErrorClassLabel(errCls)) + '</span>');
   }

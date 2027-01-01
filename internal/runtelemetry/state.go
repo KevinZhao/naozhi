@@ -88,9 +88,9 @@ const (
 	ErrClassSysessionValidation ErrorClass = "validation"
 )
 
-// TriggerKind names how a run was initiated. TriggerCatchup is reserved for
-// a future missed-schedule replay path; consumers must treat unknown
-// trigger strings as forward-compatible.
+// TriggerKind names how a run was initiated. TriggerCatchup is
+// cron's one automatic re-run of a failed scheduled run. Consumers must treat
+// unknown trigger strings as forward-compatible.
 type TriggerKind string
 
 const (

@@ -28,7 +28,7 @@ func TestLocalRunPanic_ClosesTheRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s.executeIfNotDeletedOrPaused(job.ID)
+	s.executeIfNotDeletedOrPaused(job.ID, TriggerManual)
 
 	if rec.startedCount() != 1 || rec.endedCount() != 1 {
 		t.Fatalf("started=%d ended=%d, want one of each", rec.startedCount(), rec.endedCount())
@@ -83,7 +83,7 @@ func TestLocalRunPanicInsideFinish_EndsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s.executeIfNotDeletedOrPaused(job.ID)
+	s.executeIfNotDeletedOrPaused(job.ID, TriggerManual)
 
 	if rec.endedCount() != 1 {
 		t.Fatalf("ended = %d, want exactly one", rec.endedCount())

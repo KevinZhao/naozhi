@@ -8,23 +8,23 @@ import (
 	"runtime/debug"
 )
 
-// executeIfNotDeletedOrPaused is the TriggerNow dispatch entry: snapshot the
+// executeIfNotDeletedOrPaused is the startRun dispatch entry: snapshot the
 // freshest *Job under s.tbl.mu.RLock, then — only if still present and not
-// paused — call executeOpt(jobID, true). Deleted or paused
+// paused — call executeOpt(jobID, trigger). Deleted or paused
 // jobs surface as a Debug-log skip with no run record.
 //
 // LOCK: caller MUST NOT hold s.tbl.mu; the snapshot → release → executeOpt split
-// keeps executeOpt's long-running send/notify pipeline off s.tbl.mu. TriggerNow's
+// keeps executeOpt's long-running send/notify pipeline off s.tbl.mu. startRun's
 // goroutine bypasses robfig/cron's Recover wrapper, so recover here (#801);
 // the scheduled tick routes through executeJobIDIfLive directly to avoid
 // double-recovering.
-func (s *Scheduler) executeIfNotDeletedOrPaused(jobID string) {
+func (s *Scheduler) executeIfNotDeletedOrPaused(jobID string, trigger TriggerKind) {
 	defer func() {
 		if r := recover(); r != nil {
 			recordTriggerNowPanic(jobID, r)
 		}
 	}()
-	s.executeJobIDIfLive(jobID, true /* viaTriggerNow */, "TriggerNow")
+	s.executeJobIDIfLive(jobID, trigger)
 }
 
 // recordTriggerNowPanic logs a panic recovered from a run's goroutine; split
@@ -37,11 +37,11 @@ func recordTriggerNowPanic(jobID string, r any) {
 		"stack", string(debug.Stack()))
 }
 
-// executeJobIDIfLive is the shared lookup-and-dispatch primitive for TriggerNow
+// executeJobIDIfLive is the shared lookup-and-dispatch primitive for startRun
 // (executeIfNotDeletedOrPaused) and the registered tick closure; only the
-// viaTriggerNow flag and the skip-log subject ("TriggerNow:" vs "cron:") differ.
-func (s *Scheduler) executeJobIDIfLive(jobID string, viaTriggerNow bool, logSubject string) {
-	if s.manualOnly && !viaTriggerNow {
+// trigger differs.
+func (s *Scheduler) executeJobIDIfLive(jobID string, trigger TriggerKind) {
+	if s.manualOnly && trigger != TriggerManual {
 		slog.Debug("cron: scheduled run skipped on an isolated instance", "job_id", jobID)
 		return
 	}
@@ -49,7 +49,7 @@ func (s *Scheduler) executeJobIDIfLive(jobID string, viaTriggerNow bool, logSubj
 	// slog.With is built lazily (skip path only) to avoid ~500 wasted
 	// allocs/sec on the hot live-job path.
 	if !ok || paused {
-		lg := slog.With("subject", logSubject, "job_id", jobID)
+		lg := slog.With("trigger", trigger, "job_id", jobID)
 		if !ok {
 			lg.Debug("job deleted before execute, skipping")
 		} else {
@@ -57,7 +57,7 @@ func (s *Scheduler) executeJobIDIfLive(jobID string, viaTriggerNow bool, logSubj
 		}
 		return
 	}
-	s.executeOpt(jobID, viaTriggerNow)
+	s.executeOpt(jobID, trigger)
 }
 
 // rangeRunningSessionIDs invokes fn for the Claude session ID of every

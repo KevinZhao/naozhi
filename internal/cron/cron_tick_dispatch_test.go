@@ -11,16 +11,16 @@ import (
 // TestRegisterJob_UsesNewCronTickCallbackFactory pinned three things by text:
 // that a newCronTickCallback factory exists with a given signature, that
 // registerJob calls it at the registration site instead of an inline closure, and that
-// the factory passes executeJobIDIfLive(jobID, false, "cron").
+// the factory passes executeJobIDIfLive(jobID, TriggerScheduled).
 //
 // The first two are code organisation: an inline closure doing the same three
 // things would be equivalent at runtime, so a test asserting "named factory" is a
-// style preference, not an invariant. The third IS an invariant — viaTriggerNow
+// style preference, not an invariant. The third IS an invariant — the trigger
 // decides whether the run reports itself as scheduled or manual — and it is
 // observable: pull the entry robfig/cron registered and run it.
 //
 // The existing tests that mention executeJobIDIfLive call it THEMSELVES with
-// (jobID, false, "cron"); none of them checks that the registered callback does.
+// (jobID, TriggerScheduled); none of them checks that the registered callback does.
 //
 // reapRouter rather than fakeRouter: the latter returns (nil, SessionExisting, nil)
 // — a nil Session with no error — so it only exercises failure paths and panics in
@@ -48,7 +48,7 @@ func TestRegisterJob_TickReportsScheduledTrigger(t *testing.T) {
 	}
 	got := rec.endedAtCron(0)
 	if got.Trigger != TriggerScheduled {
-		t.Errorf("trigger = %q, want %q — the cron tick callback must pass viaTriggerNow=false, or every scheduled run is labelled manual in history and the dashboard (R246-ARCH-9 / #785)",
+		t.Errorf("trigger = %q, want %q — the cron tick callback must pass TriggerScheduled, or every scheduled run is labelled manual in history and the dashboard (R246-ARCH-9 / #785)",
 			got.Trigger, TriggerScheduled)
 	}
 }
@@ -69,7 +69,7 @@ func TestRegisterJob_ManualOnlySkipsTicks(t *testing.T) {
 	if n := rec.endedCount(); n != 0 {
 		t.Fatalf("a ManualOnly scheduler ran a scheduled tick (%d ended events)", n)
 	}
-	s.executeIfNotDeletedOrPaused(jobID)
+	s.executeIfNotDeletedOrPaused(jobID, TriggerManual)
 	if n := rec.endedCount(); n != 1 {
 		t.Fatalf("a manual run on a ManualOnly scheduler produced %d ended events, want 1", n)
 	}
