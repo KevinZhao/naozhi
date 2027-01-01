@@ -155,6 +155,12 @@ func (s *Scheduler) finishRun(rc runCtx, out runOutcome) (pausedAfter int) {
 		s.runMarkers().Remove(rc.runID)
 	}
 
+	// Before the failure is on the job: health reads it there, and the item it
+	// opens then is worded by whether a catch-up is owed (CatchUpOwed).
+	if s.owesCatchUp(rc, out, endedAt) {
+		s.catchUps.add(rc.jobID, rc.backend, endedAt)
+	}
+
 	persistedResult := out.result
 	persistedErrMsg := out.errMsg
 	errMsgSettled := false // persistedErrMsg is the sanitised copy
@@ -163,10 +169,8 @@ func (s *Scheduler) finishRun(rc runCtx, out runOutcome) (pausedAfter int) {
 	// then finds the run already claimed (runTerm) instead of closing it again.
 	defer func() {
 		msg := endedErrMsg(errMsgSettled, persistedErrMsg, out.errMsg)
-		// Before the slot is free and the end is known: the next run must find
-		// it to drop, and whoever words the failure to say it is coming.
-		if pausedAfter == 0 && s.owesCatchUp(rc, out, endedAt) {
-			s.catchUps.add(rc.jobID, rc.backend, endedAt)
+		if pausedAfter > 0 {
+			s.catchUps.drop(rc.jobID)
 		}
 		// Finalize before the broadcast (#689) so a dashboard list arriving
 		// concurrently with cron_run_ended observes CurrentRun(jobID) == ok:false.

@@ -105,33 +105,42 @@ func TestCatchUp(t *testing.T) {
 // TestCatchUp_FailedIsTheLast: a catch-up that fails too is not followed by
 // another, moves no failure count, and the notices say what comes next.
 func TestCatchUp_FailedIsTheLast(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s, r, ns, ids := catchUpScheduler(t, "@every 24h", 1)
-		id := ids[0]
-		r.set(nil, &TurnFailedError{Cause: TurnCauseCredentialExpired})
-		s.executeOpt(id, TriggerScheduled)
-		if !s.CatchUpOwed(id) {
-			t.Fatal("no catch-up owed after the failure")
-		}
-		// The job's own failure this time: one more would pause it.
-		s.editJobForTest(t, id, func(j *Job) { j.ConsecutiveFailures = 1 })
-		r.set(nil, &TurnFailedError{Cause: TurnCauseMaxTurns})
-		for range 3 {
-			s.ModelAnswered("")
-			time.Sleep(10 * time.Minute)
-		}
-		if got := catchUpStarts(s, id); len(got) != 1 {
-			t.Errorf("caught up %d times, want 1", len(got))
-		}
-		if j := s.jobForTest(t, id); j.Paused || j.ConsecutiveFailures != 1 || j.TransientFailures != 1 {
-			t.Errorf("paused %v, consecutive %d, transient %d; want the failed catch-up to count for nothing", j.Paused, j.ConsecutiveFailures, j.TransientFailures)
-		}
-		ns.mu.Lock()
-		defer ns.mu.Unlock()
-		if len(ns.texts) != 2 || !strings.Contains(ns.texts[0], "恢复后会自动补跑一次") || !strings.Contains(ns.texts[1], "不会再自动重试") {
-			t.Errorf("notices = %q, want the first to promise a catch-up and the second to say it was it", ns.texts)
-		}
-	})
+	// The job's own failure this time, and the same as before.
+	for _, cause := range []TurnCause{TurnCauseMaxTurns, TurnCauseCredentialExpired} {
+		synctest.Test(t, func(t *testing.T) {
+			s, r, ns, ids := catchUpScheduler(t, "@every 24h", 1)
+			id := ids[0]
+			r.set(nil, &TurnFailedError{Cause: TurnCauseCredentialExpired})
+			// Health reads the failure off the job as soon as it is there.
+			var onRecord, owed bool
+			s.finishRunPreAppendHook = func(id string) {
+				onRecord, owed = s.jobForTest(t, id).LastError != "", s.CatchUpOwed(id)
+			}
+			s.executeOpt(id, TriggerScheduled)
+			s.finishRunPreAppendHook = nil
+			if !onRecord || !owed {
+				t.Fatalf("failure on record %v, catch-up owed %v; want both", onRecord, owed)
+			}
+			// One more failure of the job's own would pause it.
+			s.editJobForTest(t, id, func(j *Job) { j.ConsecutiveFailures = 1 })
+			r.set(nil, &TurnFailedError{Cause: cause})
+			for range 3 {
+				s.ModelAnswered("")
+				time.Sleep(10 * time.Minute)
+			}
+			if got := catchUpStarts(s, id); len(got) != 1 {
+				t.Errorf("caught up %d times, want 1", len(got))
+			}
+			if j := s.jobForTest(t, id); j.Paused || j.ConsecutiveFailures != 1 || j.TransientFailures != 1 {
+				t.Errorf("paused %v, consecutive %d, transient %d; want the failed catch-up to count for nothing", j.Paused, j.ConsecutiveFailures, j.TransientFailures)
+			}
+			ns.mu.Lock()
+			defer ns.mu.Unlock()
+			if len(ns.texts) != 2 || !strings.Contains(ns.texts[0], "恢复后会自动补跑一次") || !strings.Contains(ns.texts[1], "不会再自动重试") {
+				t.Errorf("notices = %q, want the first to promise a catch-up and the second to say it was it", ns.texts)
+			}
+		})
+	}
 }
 
 // TestCatchUp_Staggered: jobs that failed together start one by one, in the
@@ -158,6 +167,27 @@ func TestCatchUp_Staggered(t *testing.T) {
 		}
 		if want := []time.Duration{catchUpGap, 2 * catchUpGap, 3 * catchUpGap}; !slices.Equal(got, want) {
 			t.Errorf("catch-ups started after %v, want %v", got, want)
+		}
+	})
+}
+
+// TestCatchUp_AutoPaused: a failure that pauses the job promises no catch-up.
+func TestCatchUp_AutoPaused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, r, ns, ids := catchUpScheduler(t, "@every 24h", 1)
+		s.editJobForTest(t, ids[0], func(j *Job) {
+			j.TransientFailures, j.TransientFailingSince = 1, time.Now().Add(-transientAutoPauseWindow)
+		})
+		r.set(nil, &TurnFailedError{Cause: TurnCauseCredentialExpired})
+		s.executeOpt(ids[0], TriggerScheduled)
+		if !s.jobForTest(t, ids[0]).Paused || s.CatchUpOwed(ids[0]) {
+			t.Errorf("paused %v, catch-up owed %v; want it paused and none owed", s.jobForTest(t, ids[0]).Paused, s.CatchUpOwed(ids[0]))
+		}
+		time.Sleep(time.Second)
+		ns.mu.Lock()
+		defer ns.mu.Unlock()
+		if len(ns.texts) != 1 || strings.Contains(ns.texts[0], "补跑") {
+			t.Errorf("notices = %q, want one that promises no catch-up", ns.texts)
 		}
 	})
 }
