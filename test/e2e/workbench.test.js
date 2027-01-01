@@ -278,6 +278,58 @@ test('the workbench follows the window: a dragged width comes back, a phone\'s f
       const m = await main.boundingBox();
       return m.width >= 420 && m.x + m.width <= (await drawer(page).boundingBox()).x + 1;
     }).toBe(true);
+    await page.click('#fv-btn-close');
+
+    // So is 追问, and the sidebar folds for it as when it opens there.
+    await resize(700);
+    await page.evaluate(() => import('/static/aside_drawer.js').then((m) => m.askAside([...document.querySelectorAll('#events-scroll [data-action="ask-aside"]')].pop())));
+    await expect(page.locator('#aside-drawer')).toHaveClass(/visible/);
+    await resize(900);
+    await expect(sidebar).toBeHidden();
+    await expect.poll(async () => (await main.boundingBox()).width).toBeGreaterThanOrEqual(420);
+    await page.evaluate(() => import('/static/aside_drawer.js').then((m) => m.closeScratchDrawer()));
+    await expect(sidebar).toBeVisible();
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('the conversation stays at its latest as the window narrows and widens beside the workbench', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1300, height: 800 } });
+  const page = await ctx.newPage();
+  const mock = await startMockServer({
+    outputs: [],
+    keyEvents: { [A]: Array.from({ length: 30 }, (_, i) => ({ type: 'text', detail: '这是回答。'.repeat(120), time: now - 50000 + i, uuid: 'wb-s' + i })) },
+  });
+  const sidebar = page.locator('#sidebar');
+  const gap = () => page.evaluate(() => new Promise((done) => {
+    // Two frames: the scroll the resize caused is dispatched, and answered.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const el = document.getElementById('events-scroll');
+      done(Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
+    }));
+  }));
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await page.click(`.session-card[data-key="${A}"]`);
+    await expect(page.locator('#events-scroll .event.text')).toHaveCount(30);
+    await page.locator('.main-header .btn-workbench').click();
+    await expect.poll(gap).toBeLessThanOrEqual(1);
+    await page.setViewportSize({ width: 900, height: 800 });
+    await expect(sidebar).toBeHidden();
+    await expect.poll(gap).toBeLessThanOrEqual(1);
+    await page.setViewportSize({ width: 1300, height: 800 });
+    await expect(sidebar).toBeVisible();
+    await expect.poll(gap).toBeLessThanOrEqual(1);
+
+    // A reader who moved up is left there.
+    await page.locator('#events-scroll').hover();
+    await page.mouse.wheel(0, -3000);
+    await expect.poll(gap).toBeGreaterThan(1000);
+    await page.setViewportSize({ width: 900, height: 800 });
+    await expect(sidebar).toBeHidden();
+    expect(await gap()).toBeGreaterThan(1000);
   } finally {
     await ctx.close();
     mock.server.close();

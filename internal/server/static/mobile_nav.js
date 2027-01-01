@@ -545,8 +545,10 @@ if (window.matchMedia) {
       document.body.classList.remove('sidebar-collapsed');
     } else {
       applySidebarCollapsed(!!lsGet(LS_SIDEBAR_COLLAPSED, 0), false);
-      _sidebarCrowded = false;
-      fitSidebar();
+      // A pane opened full-screen on the phone, or kept open through it, is
+      // docked now: the sidebar folds for it as if it had just opened.
+      _sidebarCrowded = splitDock.crowded();
+      if (splitDock.wantsSidebarAway()) collapseSidebarForDrawer();
     }
   };
   if (typeof mql.addEventListener === 'function') {

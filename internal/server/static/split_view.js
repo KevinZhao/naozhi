@@ -2,6 +2,7 @@
 // Layering: never import dashboard.js back; dashboard's module body runs
 // initSplitWidth().
 import { lsGet, lsRemove, lsSet } from './platform.js';
+import { followPane, paneFollows } from './scroll_follow.js';
 import { isMobile, stickEventsBottom } from './utilities.js';
 
 /* ===== Split-view docking (desktop only) =====
@@ -194,13 +195,14 @@ function refit() {
     if (anyDrawerOpen()) enter();
     return;
   }
+  // A conversation narrowed by the window and given its width back here ends as
+  // wide as it was: no ResizeObserver brings it back to its bottom, and the
+  // browser's own move in between would read as the reader's (scroll_follow.js).
+  const following = [...document.querySelectorAll('#events-scroll, .pl-events')]
+    .filter((el) => el.clientHeight && paneFollows(el));
   document.body.classList.toggle('nz-split-tight', isTight());
-  const cur = currentW() || splitDefaultW();
-  const target = clampW(dock.customW || splitDefaultW());
-  if (target === cur) return;
-  const wasBottom = eventsAtBottom();
-  applyW(target);
-  preserveBottom(wasBottom);
+  applyW(dock.customW || splitDefaultW());
+  following.forEach(followPane);
 }
 
 wireResizer(document.getElementById('split-resizer'));

@@ -822,10 +822,14 @@ test('a window with no room for the workbench too: the left column yields to it 
   const ctx = await browser.newContext({ viewport: { width: 853, height: 800 } });
   const page = await ctx.newPage();
   const box = noInbox();
-  const mock = await open(page, { inbox: box });
+  const mock = await open(page, {
+    inbox: box,
+    plannerEvents: Array.from({ length: 30 }, (_, i) => ({ type: 'text', detail: '早上好。'.repeat(120), time: t(400) + i, uuid: 'pl-w' + i })),
+  });
   const left = page.locator('#pl-left');
   const wb = page.locator('#planner-main .pl-center > .pl-head [data-action="workbench-toggle"]');
   const centerW = async () => (await page.locator('.pl-center').boundingBox()).width;
+  const gap = () => page.locator('#pl-events').evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
   try {
     await wb.click();
     await expect(page.locator('#fv-drawer')).toHaveClass(/fv-open/);
@@ -836,8 +840,11 @@ test('a window with no room for the workbench too: the left column yields to it 
     await page.setViewportSize({ width: 1280, height: 800 });
     await expect(left).toBeVisible();
     await expect.poll(centerW).toBeGreaterThanOrEqual(420);
+    await expect.poll(gap).toBeLessThanOrEqual(1);
     await page.setViewportSize({ width: 853, height: 800 });
     await expect(left).toBeHidden();
+    // Still at its latest: the column ends as wide as it was.
+    await expect.poll(gap).toBeLessThanOrEqual(1);
     await page.click('#fv-btn-close');
     await expect(left).toBeVisible();
     // A card of it brought into view keeps it, until the workbench is opened again.
