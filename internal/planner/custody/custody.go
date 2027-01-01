@@ -226,6 +226,7 @@ type Status struct {
 type Inbox interface {
 	Add(it notify.Item) (notify.Item, bool)
 	CloseSource(source string, by notify.Closer)
+	FailureListed(unit string, since time.Time) bool
 }
 
 // Config wires an Engine. Sessions and Send are required for custody to do
@@ -313,9 +314,12 @@ type Engine struct {
 	asks  map[string]*askWait
 
 	// faultMu guards faulted: the sessions whose failure health merged into
-	// a systemic fault, which the inbox reports once for all of them.
-	faultMu sync.Mutex
-	faulted map[string]bool
+	// a systemic fault, which the inbox reports once for all of them, and
+	// faultOver: those still failed when theirs resolved, whose failure the
+	// user may see nowhere now.
+	faultMu   sync.Mutex
+	faulted   map[string]bool
+	faultOver map[string]bool
 }
 
 // New returns an Engine.
@@ -327,7 +331,7 @@ func New(cfg Config) *Engine {
 		cfg.PausedUntil = func() time.Time { return time.Time{} }
 	}
 	e := &Engine{cfg: cfg, poke: make(chan struct{}, 1), ends: make(chan turnEnd, endsQueued), viewing: map[string]map[string]time.Time{}, deferred: map[string]bool{},
-		asks: map[string]*askWait{}, faulted: map[string]bool{}}
+		asks: map[string]*askWait{}, faulted: map[string]bool{}, faultOver: map[string]bool{}}
 	return e
 }
 
@@ -343,10 +347,19 @@ func (e *Engine) Poke() {
 
 // HandleHealth is a health.Machine subscriber: a transition may be a failure
 // to answer, and one that merged into a systemic fault is not reported on
-// its own.
+// its own until the fault resolved.
 func (e *Engine) HandleHealth(ev health.Event) {
+	if f := ev.Fault; f != nil && f.Resolved {
+		e.faultMu.Lock()
+		for _, u := range f.Failing {
+			delete(e.faulted, u.ID)
+			e.faultOver[u.ID] = true
+		}
+		e.faultMu.Unlock()
+	}
 	if t := ev.Transition; t != nil {
 		e.faultMu.Lock()
+		delete(e.faultOver, t.Unit.ID)
 		if t.Unit.State == health.Failed && t.InFault {
 			e.faulted[t.Unit.ID] = true
 		} else {
@@ -361,6 +374,16 @@ func (e *Engine) inFault(key string) bool {
 	e.faultMu.Lock()
 	defer e.faultMu.Unlock()
 	return e.faulted[key]
+}
+
+// takeFaultOver reports, once, whether key's failure outlived its systemic
+// fault.
+func (e *Engine) takeFaultOver(key string) bool {
+	e.faultMu.Lock()
+	defer e.faultMu.Unlock()
+	over := e.faultOver[key]
+	delete(e.faultOver, key)
+	return over
 }
 
 // Run ticks until ctx ends.
@@ -1340,11 +1363,15 @@ func (e *Engine) due(r sidecar.Retry) bool {
 // (no tick may have run at its end: the machine slept, naozhi stopped), as
 // one custody first sees that old is: no one waits on its "继续" now. One
 // waiting for a credential waits on, as the item it opened says, its
-// "继续" due once custody may send again.
+// "继续" due once custody may send again; one whose systemic fault stood for
+// that item gets it once the fault resolved.
 func (e *Engine) retryDue(key string, r sidecar.Retry) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	err := e.stoppedLocked(key)
+	if !r.Cred.IsZero() && err == nil && !e.due(r) && e.cfg.Inbox != nil && e.takeFaultOver(key) && !e.cfg.Inbox.FailureListed(key, r.Failed) {
+		e.leaveLocked(key, r.Class, credWhy)
+	}
 	switch stale := e.staleSince(r.Failed); {
 	case err != nil:
 	case e.paused():

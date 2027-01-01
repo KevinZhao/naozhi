@@ -123,6 +123,9 @@ func TestResultForRecordsEveryTurnEnd(t *testing.T) {
 			if got := s.Snapshot().LastTurnFailed; got != (tc.want == activity.TurnFailed) {
 				t.Errorf("LastTurnFailed = %v, want %v", got, tc.want == activity.TurnFailed)
 			}
+			if got := s.Snapshot().LastTurnAborted; got != (tc.want == activity.TurnAborted) {
+				t.Errorf("LastTurnAborted = %v, want %v", got, tc.want == activity.TurnAborted)
+			}
 			// Its text is the result's own: a failed turn may write no
 			// assistant text, leaving LastResponse at an older reply.
 			if got, want := s.Snapshot().LastTurnError, map[bool]string{true: tc.res.Text}[tc.want == activity.TurnFailed]; got != want {

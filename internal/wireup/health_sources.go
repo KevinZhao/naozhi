@@ -153,6 +153,8 @@ func sessionFact(snap session.SessionSnapshot, s *session.ManagedSession, logDir
 		// and compares it with the ID in the sidecar, which may be one
 		// LastActive gave.
 		TurnAt: unixMilli(snap.TurnAt),
+		// A stop of the session closes the process with no result to say so.
+		Inconclusive: snap.LastTurnAborted || snap.DeathReason == session.DeathReasonStopped,
 	}
 	if b := snap.Backend; b != "" && b != "claude" {
 		f.Coverage = health.CoverageGateway
@@ -233,6 +235,9 @@ func cronFact(j cron.Job, running bool, now, started, since time.Time) health.Fa
 		Register:   true,
 		Running:    running,
 		LastActive: j.LastRunAt,
+		// With an error that is not a failure below, it was skipped or cut
+		// short.
+		Inconclusive: j.LastError != "",
 	}
 	switch {
 	case j.Paused && cron.IsAutoPausedReason(j.PausedReason):
@@ -278,6 +283,9 @@ func daemonFact(d sysession.DaemonStatus) health.Fact {
 		Kind:     health.KindSysession,
 		Source:   "sysession",
 		Coverage: health.CoverageGateway,
+		// It fails at the breaker only, which a restart resets: the runs
+		// failing short of it, or finding nothing to do, show nothing.
+		Inconclusive: d.LastRun == nil || d.LastRun.ErrorClass != sysession.DaemonErrorClassNone || d.LastRun.Stats["acted"] == 0,
 	}
 	if d.LastRun != nil {
 		f.LastActive = cmp.Or(d.LastRun.EndedAt, d.LastRun.StartedAt)
