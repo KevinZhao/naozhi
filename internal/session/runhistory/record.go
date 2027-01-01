@@ -1,7 +1,6 @@
 // Package runhistory persists per-run wall-clock timing for ordinary
 // (non-cron) sessions and serves the dashboard's run-history timeline and
 // stats: one JSON file per run + an in-memory recent ring, no index.json.
-// See docs/rfc/session-run-metrics.md.
 package runhistory
 
 import (

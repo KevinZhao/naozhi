@@ -87,7 +87,7 @@ func TestLogConfigValidationDiagnostics_RoutesByLevel(t *testing.T) {
 // no such flag. Removing it compiles and changes no argv (BuildArgs ignores the
 // field for those protocols), so without this test the gate could be deleted
 // unnoticed — and the router's "filtered single source of truth" comment would
-// quietly become false. docs/rfc/kiro-effort-control.md §4.3
+// quietly become false.
 //
 // claude moved to the accept side when CLI 2.1.226 was confirmed to take
 // `--effort`; codex is the remaining backend the gate has to drop, since its

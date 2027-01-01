@@ -26,7 +26,7 @@ import (
 
 // TestToSessionAgentOpts: every field crosses the cron -> session hop;
 // dropping one makes a cron job spawn unlike any other session of its agent,
-// silently: SystemPrompt (#2493), Effort (docs/rfc/kiro-effort-control.md),
+// silently: SystemPrompt (#2493), Effort,
 // AccessProfile (#3106, else the default account). The config -> cron half is
 // asserted in cmd/naozhi's TestBuildAgentOpts. ExtraArgs is cloned (the router
 // treats AgentOpts.ExtraArgs as exclusively owned) and stays nil when empty.

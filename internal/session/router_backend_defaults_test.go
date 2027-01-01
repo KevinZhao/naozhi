@@ -70,7 +70,6 @@ func TestBackendDefaultsFor_PrecedenceAndFallback(t *testing.T) {
 	// Effort has no router-level base (the composition root already folded
 	// cli.effort into the per-backend map and dropped it for backends whose
 	// protocol ignores it), so the only question is per-backend lookup.
-	// docs/rfc/kiro-effort-control.md §4.2
 	t.Run("effort comes from the per-backend map only", func(t *testing.T) {
 		r := &Router{ss: newSessionTable()}
 		r.setBackendEffortsForTest(map[string]string{"kiro": "xhigh"})

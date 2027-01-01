@@ -3,9 +3,8 @@
 // Seventeen handler pointers used to live on Server for the whole process
 // lifetime while being touched in exactly two places: the constructor and the
 // route registration a few lines later. That is the "god struct + N views"
-// shape server-split-phase4-design.md §六 rejected, and its prescribed terminal
-// state is explicit: a registration-only handler becomes a routes.go local, not
-// a permanent field.
+// shape to stay out of: a registration-only handler is a routes.go local, not a
+// permanent field.
 //
 // handlerSet is that local. buildServer creates one, registers the routes from
 // it, and lets it fall out of scope. Server keeps a pointer only to the three

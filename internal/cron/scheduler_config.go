@@ -197,7 +197,7 @@ type SchedulerConfig struct {
 	// JitterMax is the upper bound of the randomized delay applied before
 	// each scheduled tick; 0 disables jitter. The per-job window is clamped
 	// to min(JitterMax, period/4) so short schedules are not swallowed.
-	// TriggerNow bypasses jitter. See docs/rfc/cron-v2-polish.md §3.2.
+	// TriggerNow bypasses jitter.
 	JitterMax time.Duration
 	// AutoPauseAfterFailures pauses a job after this many consecutive failed
 	// or timed-out runs, so a broken job stops notifying every tick; a
@@ -236,7 +236,7 @@ func chatKeyFor(plat, chatID string) chatJobKey {
 
 // maxJobsHardCap caps user-configurable MaxJobs: 500 jobs ≈ 500 tick timers,
 // well within robfig/cron's scale, but higher values tend to indicate a
-// config mistake. See docs/rfc/cron-v2-polish.md for sizing rationale.
+// config mistake.
 const maxJobsHardCap = 500
 
 // defaultMaxJobs is the fallback for SchedulerConfig.MaxJobs when the operator
@@ -251,7 +251,6 @@ const defaultExecTimeout = 5 * time.Minute
 // DefaultMaxJobsPerChat bounds how many cron jobs a single chat (platform +
 // chat_id) may own so one loud group cannot consume the global MaxJobs quota
 // nor, when its runs overlap, the session.maxCronExempt sub-quota.
-// See docs/rfc/cron-v2-polish.md for sizing rationale.
 const DefaultMaxJobsPerChat = 10
 
 // defaultAutoPauseAfterFailures is the failure streak that auto-pauses a job

@@ -238,7 +238,7 @@
   .cron-timeline-panel .ctr-main{font-size:var(--nz-fs-sm);gap:8px}
   .cron-timeline-panel .ctr-dur{font-size:var(--nz-fs-xs)}
 }
-/* Session run-history panel (docs/rfc/session-run-metrics.md §8). Visual
+/* Session run-history panel. Visual
    language mirrors .cron-timeline-panel: status dot + state + time + right-
    aligned duration. Implemented as a native <details> disclosure so the
    collapse-to-summary behaviour needs zero JS and stays accessible. */

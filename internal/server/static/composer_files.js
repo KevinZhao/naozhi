@@ -201,8 +201,7 @@ async function uploadEntry(entry) {
   renderFilePreviews(tray);
   try {
     // PDFs skip normalizeImage: they travel to the server as-is and end up
-    // persisted to the session workspace (see
-    // docs/rfc/pdf-attachment.md). Only images go through the downscale
+    // persisted to the session workspace. Only images go through the downscale
     // step. Track the transmitted byte size on `normalizedSize` for the
     // sendMessage batch-cap check below — for PDFs this equals raw size
     // but is NOT counted against the 9 MB image batch cap (PDFs travel

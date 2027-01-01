@@ -469,7 +469,7 @@ func (l claudeTranscriptLoader) LoadHistoryChainTail(ctx context.Context, claude
 // Every field is read at NewRouter construction time; treat the struct as
 // immutable afterwards. Changing any of these at runtime requires a naozhi
 // restart, except `~/.claude/settings.json`, which cc re-reads on every spawn
-// via `--setting-sources user` (docs/rfc/direct-user-settings.md).
+// via `--setting-sources user`.
 type RouterConfig struct {
 	// Wrapper is the router's fallback wrapper. With no BackendRuntimes it is
 	// also the one backend row, under its BackendID ("claude" when empty).

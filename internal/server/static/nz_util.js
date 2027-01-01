@@ -618,7 +618,7 @@ new MutationObserver((records) => {
 }).observe(document.documentElement, { childList: true, subtree: true });
 document.addEventListener('DOMContentLoaded', () => applyDataBg(document));
 
-// data-action delegation (#1980, docs/rfc/csp-data-action.md): one registry,
+// data-action delegation (#1980): one registry,
 // one document-level dispatcher per event type, so generated HTML carries
 // `data-action="key"` attributes instead of inline on*="…" handlers (the
 // blocker for dropping CSP script-src 'unsafe-inline').

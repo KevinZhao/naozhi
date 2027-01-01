@@ -108,8 +108,7 @@ type SessionSnapshot struct {
 	// Effort is the backend's thinking-effort tier for the latest turn
 	// (low/medium/high/xhigh/max on kiro). Empty for backends that report
 	// none, evicted sessions, and before the first metadata frame; the
-	// dashboard hides the tag. Not persisted, so it resets across restarts
-	// (docs/rfc/kiro-effort-visibility.md).
+	// dashboard hides the tag. Not persisted, so it resets across restarts.
 	Effort string `json:"effort,omitempty"`
 	// CodeChanges is the PRs the session published or touched, newest last
 	// (system/code_change_published, persisted). The CLI scrapes them from

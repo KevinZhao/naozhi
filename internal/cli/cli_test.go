@@ -374,7 +374,7 @@ func TestACPProtocol_WriteInterrupt_NoSession(t *testing.T) {
 // TestACPProtocol_WriteInterrupt_SendsCancelNotification covers the post-
 // handshake happy path: a session/cancel notification (no id) is written to
 // stdin with the bound sessionId. See V1 in
-// docs/rfc/multi-backend-validation.md.
+// docs/rfc/multi-backend.md §5.1.
 func TestACPProtocol_WriteInterrupt_SendsCancelNotification(t *testing.T) {
 	t.Parallel()
 	p := &ACPProtocol{}
@@ -499,7 +499,7 @@ func TestACPProtocol_BuildArgs(t *testing.T) {
 // empty value emits no flag at all: `--model ""` / `--effort ""` make the CLI
 // reject the argv, and empty is the documented "leave the backend default
 // alone". A launch-time --effort is also what makes cli.backends[].effort win
-// over settings.json / kiro's chat.modelDefaults (docs/rfc/kiro-effort-control.md).
+// over settings.json / kiro's chat.modelDefaults.
 func TestBuildArgs_ModelEffortFlags(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -675,7 +675,7 @@ func TestACPProtocol_ReadEvent_ToolCall_TruncatesLargePayload(t *testing.T) {
 
 // TestACPProtocol_ReadEvent_PermissionRequest covers both id shapes: kiro
 // 2.3.0 sends a UUID string, which broke a *int decoder in the original
-// RPCMessage struct (V8 in docs/rfc/multi-backend-validation.md).
+// RPCMessage struct (V8 in docs/rfc/multi-backend.md).
 func TestACPProtocol_ReadEvent_PermissionRequest(t *testing.T) {
 	t.Parallel()
 	for _, id := range []string{`7`, `"82017692-c404-42d1-9334-ae28dfda0cee"`} {
@@ -759,7 +759,7 @@ func TestACPProtocol_HandleEvent_NonPermission(t *testing.T) {
 // --- RPC types tests ---
 
 // TestRPCMessage_Classify covers the dual-shape id decoder (V8 in
-// docs/rfc/multi-backend-validation.md): kiro sends UUID string ids, which once
+// docs/rfc/multi-backend.md): kiro sends UUID string ids, which once
 // failed to unmarshal ("cannot unmarshal string into Go struct field
 // RPCMessage.id of type int"). An explicit JSON null id counts as absent.
 func TestRPCMessage_Classify(t *testing.T) {
@@ -869,7 +869,6 @@ func TestACPProtocol_ReadEvent_KiroMetadata_MissingFields(t *testing.T) {
 // the two frames kiro 2.16.0 actually emits per turn (captured live
 // 2026-08-01): an early frame with context+effort, then a final frame that
 // adds metering+duration. Both carry effort.
-// docs/rfc/kiro-effort-visibility.md §1
 func TestACPProtocol_ReadEvent_KiroMetadata_Effort(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

@@ -1,16 +1,15 @@
 package cron
 
-// run_gate.go — the per-job execution gate: at most one run of a job at a time
-// (docs/rfc/cron-jobtable-extraction.md §3.3).
+// run_gate.go — the per-job execution gate: at most one run of a job at a time.
 //
 // This is deliberately NOT part of jobTable, and not entryMu either. The three
 // locks answer different questions — jobTable.mu: "what jobs exist and how are
 // they indexed"; entryMu: "who may swap a job's robfig entry"; runGate: "is a
-// run of this job in flight right now" — and the reviews that shaped the RFC
-// found the gate and the table are never held together today, with nothing but
-// convention keeping that true. Making the gate its own type with its own
-// state is half of the guarantee; TestGateNeverUnderTableLock is the other
-// half, the machine check that a future caller does not nest them.
+// run of this job in flight right now" — and the gate and the table are never
+// held together, which nothing but convention would keep true. Making the gate
+// its own type with its own state is half of the guarantee;
+// TestGateNeverUnderTableLock is the other half, the machine check that a
+// future caller does not nest them.
 //
 // Two pieces of state move in lockstep:
 //

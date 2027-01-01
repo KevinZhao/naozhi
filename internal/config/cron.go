@@ -18,7 +18,7 @@ type CronConfig struct {
 	NotifyDefault CronNotifyTarget `yaml:"notify_default,omitempty"`
 	// JitterMax caps the random delay before each tick to flatten on-the-hour
 	// bursts. Default 2m; "0" disables. Effective jitter is min(JitterMax,
-	// period/4); TriggerNow bypasses it (docs/rfc/cron-v2-polish.md §3.2).
+	// period/4); TriggerNow bypasses it.
 	JitterMax string `yaml:"jitter_max,omitempty"`
 	// AutoPauseAfterFailures pauses a job after this many consecutive failed
 	// or timed-out runs; a transient backend failure does not count, though

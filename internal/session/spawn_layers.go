@@ -22,7 +22,7 @@ type argvLayers struct {
 // Router access; a fresh Args slice is returned so no caller aliases bd.Args.
 //
 //	model:  bd.Model ← profileDefaultModel ← ov.Model ← tuningModel  (low → high)
-//	effort: bd.Effort ← ov.Effort ← tuningEffort  (no profile tier: docs/rfc/kiro-effort-control.md §4.2)
+//	effort: bd.Effort ← ov.Effort ← tuningEffort  (no profile tier: see resolveSpawnParams)
 //	args:   bd.Args ++ ov.ExtraArgs  (append, never replace)
 func mergeArgvLayers(bd BackendDefaults, profileDefaultModel string, ov shim.SpawnOverlay, tuningModel, tuningEffort string) argvLayers {
 	model := bd.Model

@@ -27,7 +27,7 @@ type CronRun struct {
 
 	// SessionID 在 fresh=true 路径下每条 run 独有，用来定位 ~/.claude/
 	// projects/<cwd>/<session_id>.jsonl；fresh=false 路径下多条 run 共享
-	// 同一 SessionID（详见 docs/rfc/cron-run-history.md §2）。
+	// 同一 SessionID，都追加在同一个 JSONL 里。
 	SessionID string `json:"session_id,omitempty"`
 
 	Prompt  string `json:"prompt,omitempty"`

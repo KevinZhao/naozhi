@@ -32,7 +32,6 @@ type Runtime struct {
 	ExtraArgs []string
 	// Effort has no router-wide base on purpose: the composition root already
 	// folded cli.effort in and dropped tier-less backends.
-	// docs/rfc/kiro-effort-control.md
 	Effort string
 
 	// ConfiguredModels is the operator-declared manifest (cli.backends[].models).

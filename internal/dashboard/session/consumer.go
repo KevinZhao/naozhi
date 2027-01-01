@@ -16,8 +16,7 @@
 // per-consumer shapes: dashproject and dashcron use different subsets of the
 // same Router, and a shared interface would be the union, i.e. back to a wide
 // type. contracts is for shapes several sub-packages genuinely share
-// (IPLimiter). This follows docs/rfc/consumer-interfaces.md §3.1, "accept
-// interfaces where they are used".
+// (IPLimiter).
 package session
 
 import (

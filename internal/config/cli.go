@@ -68,7 +68,7 @@ type CLIConfig struct {
 	PermissionMode string `yaml:"permission_mode,omitempty"`
 	// Effort is the default thinking-effort tier for backends that accept one
 	// (kiro: low/medium/high/xhigh/max). Empty passes no flag so the backend
-	// keeps its own default (docs/rfc/kiro-effort-control.md).
+	// keeps its own default.
 	Effort string `yaml:"effort,omitempty"`
 }
 

@@ -518,8 +518,7 @@ button.header-access-profile{font-family:inherit;line-height:inherit}
    .model-label / .detail-turn-timer family — bare inline text, no border or
    fill — because the .detail row already carries two bordered chips
    (.sc-origin, .git-chip) and a third would outweigh the primary cli/model
-   label. Empty for backends without tiers, so the wrapper collapses.
-   docs/rfc/kiro-effort-visibility.md §5.1 */
+   label. Empty for backends without tiers, so the wrapper collapses. */
 /* max-width + nowrap: the tier string comes from the kiro process, so a
    pathological value must not wrap and grow the header height (measured: an
    unbounded 400-char tier took .main-header from 64px to 135px, pushing the

@@ -19,7 +19,7 @@ import (
 func TestDashboardHTML_ScriptsDeferred(t *testing.T) {
 	t.Parallel()
 	html := string(rawDashboardHTML(t))
-	// Every view file is an ES module (D3, docs/rfc/dashboard-es-modules.md)
+	// Every view file is an ES module
 	// — modules are deferred by definition and share the same in-tag-order
 	// execution queue. contract.js is a module too, reached by import rather
 	// than a tag of its own, so it can own no global (#2948).

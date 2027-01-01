@@ -493,7 +493,6 @@ func TestValidateModelString(t *testing.T) {
 // Unlike model (a regex allowlist over an open vocabulary), effort is a fixed
 // enum, so anything outside it is a config error rather than a value we
 // forward and let kiro reject on the first turn.
-// docs/rfc/kiro-effort-control.md §4.3
 func TestValidateEffortString(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

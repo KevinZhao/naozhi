@@ -293,7 +293,6 @@ function renderCronModalBody(opts) {
   // Title 字段跨两列独立一行，放在最上方——符合"先起名，再写提示词"的
   // 直觉顺序，与 Claude Scheduled Tasks UI 的 Name → Description → Prompt
   // 结构对齐。留空允许，UI 自动回退显示 Prompt 首行（JobTitleOrFallback）。
-  // 关联：docs/rfc/cron-v2-polish.md §3.1 Increment A。
   const titleField =
     '<div class="cron-field cron-f-title">' +
       '<div class="cf-label">名称 <span class="nz-hint-faint">（可选）</span></div>' +
@@ -1880,7 +1879,7 @@ document.addEventListener('keydown', function(e) {
 fetchCronJobs();
 
 
-// ─── data-action registry (docs/rfc/csp-data-action.md) ────────────────────
+// ─── data-action registry ────────────────────
 // Every handler the cron view's generated HTML wires via data-action(-<type>)
 // attributes. Parameters ride sibling data-* attributes (escAttr, always
 // double-quoted); keys are code literals by contract. The dispatcher's

@@ -31,7 +31,6 @@ import (
 // no shared type forcing them to agree. Verified by deleting the field — a
 // hand-rolled parity test that builds its own two SpawnOptions values passes
 // happily, because it never reads the production literal.
-// docs/rfc/kiro-effort-control.md §4.5
 func TestEffortDriftCheck_MirrorsSpawn(t *testing.T) {
 	t.Parallel()
 
@@ -90,7 +89,6 @@ func TestEffortDriftCheck_MirrorsSpawn(t *testing.T) {
 // test built its own SpawnOptions or called backendDefaultsFor directly, so
 // nothing asserted the resolver's output. The elaborate AST guard sat on the
 // drift mirror while the load-bearing path had none.
-// docs/rfc/kiro-effort-control.md §4.2
 func TestResolveSpawnParams_EffortPrecedence(t *testing.T) {
 	mkRouter := func(t *testing.T, backendEfforts map[string]string) *Router {
 		t.Helper()

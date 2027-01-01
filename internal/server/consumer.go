@@ -1,8 +1,7 @@
 // consumer.go: per-consumer interface subsets of *session.Router (HubRouter /
 // sendEngineRouter / serverRouter / healthRouter) and *wsBroadcaster (sendNotifier). Declared here (not in
 // session) so tests can inject fakes; the concrete types satisfy them
-// structurally; the wiring-site assignments check that at compile time. See
-// docs/rfc/consumer-interfaces.md §3.2.2.
+// structurally; the wiring-site assignments check that at compile time.
 
 package server
 
@@ -17,7 +16,7 @@ import (
 // HubRouter is the subset of *session.Router that *Hub consumes on the
 // WebSocket subscribe / send / interrupt paths, plus the h.hub.router.*
 // transits *ScratchHandler / *SendHandler borrow. Rethink the shape if it
-// grows past 15 methods (docs/rfc/consumer-interfaces.md §7.2).
+// grows past 15 methods.
 // *session.Router satisfies it structurally.
 type HubRouter interface {
 	GetOrCreate(ctx context.Context, key string, opts session.AgentOpts) (*session.ManagedSession, session.SessionStatus, error)
@@ -41,7 +40,7 @@ type HubRouter interface {
 // plus GetOrCreate for a relayed send's preflight (relay_origin.go). Turns
 // reach sessions through turnSender (turnRouter), the one turn.Sender every
 // entry's turns go through. Deliberately not HubRouter — that
-// one is at 14 methods (near the consumer-interfaces.md §7.2 rethink threshold) and
+// one is at 14 methods (near its rethink threshold) and
 // its godoc admits it carries the transits *SendHandler borrows, so handing it
 // to the engine would just move the borrowing debt to a new holder.
 // *session.Router satisfies it structurally. It is also the ONLY router handle on the HTTP send path (#2632).

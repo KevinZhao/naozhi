@@ -58,7 +58,8 @@ func TestMergeBackendDefaults_RouterLevelIsTheBase(t *testing.T) {
 			wantModel: "sonnet", wantArgs: []string{"--bar"},
 		},
 		{
-			// Effort has no router-level tier (docs/rfc/kiro-effort-control.md §4.2).
+			// Effort has no router-level tier: cli.effort reaches each backend
+			// through the composition root.
 			name:          "effort_has_no_base",
 			backendEffort: "high",
 			wantEffort:    "high",

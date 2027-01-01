@@ -336,7 +336,8 @@ func (r *Router) resolveSpawnParams(tx sessTx, key, resumeID string, opts AgentO
 	// cannot diverge. Chain: backend defaults < access-profile default_model <
 	// opts < session tuning (operator's dashboard pick for THIS session,
 	// tuningspec-validated at write and at store load). Effort deliberately has
-	// NO access-profile tier (docs/rfc/kiro-effort-control.md §4.2).
+	// NO access-profile tier: a profile's default_model keeps its identity to
+	// the models it may use, while effort only trades cost for quality.
 	// A key with no session yet may carry a pre-spawn pick
 	// (picks.tuning); completeSpawn consumes it onto the fresh entry.
 	var tuningModel, tuningEffort string

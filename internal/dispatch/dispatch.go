@@ -61,7 +61,7 @@ type Dispatcher struct {
 	// nil when projects.root is unconfigured; handlers gate on nil (#457).
 	projectMgr ProjectStore
 	// resolver centralises (key, opts) derivation; NewDispatcher guarantees
-	// non-nil. See docs/rfc/key-resolver.md.
+	// non-nil.
 	resolver KeyResolver
 	// turns runs every IM turn (Submit) and reset (Reset); non-nil after
 	// NewDispatcher.
@@ -445,7 +445,7 @@ func (d *Dispatcher) prepareInbound(ctx context.Context, msg platform.IncomingMe
 	msg = d.openThread(msg)
 
 	// KeyResolver is the single source of truth for project-binding
-	// precedence and ExtraArgs merge (docs/rfc/key-resolver.md §3.1).
+	// precedence and ExtraArgs merge.
 	key, opts := d.resolver.ResolveForChat(msg.Platform, msg.ChatType, d.sessionChatID(msg), agentID)
 
 	var images []clievent.Attachment

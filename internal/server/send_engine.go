@@ -2,12 +2,7 @@
 // validated sends to turn.Orchestrator and keeps the accounting that lets
 // Shutdown wait for the turn goroutines it starts. Hub (WS entry) and
 // SendHandler (HTTP entry) each hold one *sendEngine and no longer know about
-// each other.
-//
-// sessionSend stays in send.go: two contract tests read "send.go" by filename
-// (one of them the R175-SEC-P1 log-injection redaction gate, which would go
-// silently green against a file that no longer holds sessionSend). See
-// docs/rfc/send-engine-extraction.md §2.2.
+// each other. sessionSend is in send.go.
 package server
 
 import (
@@ -157,7 +152,7 @@ func (e *sendEngine) TrackSend() (release func(), shuttingDown bool) {
 
 // drain cancels the engine's ctx, closes TrackSend's admission window and
 // waits for every goroutine it admitted; idempotent. IM turns run untracked.
-// Three hard preconditions, invisible to -race (send-engine-extraction.md §3):
+// Three hard preconditions, invisible to -race:
 // the caller's own ctx is cancelled (h.cancel() for the WS remote proxies),
 // else wg.Wait sits out a remote RPC's timeout; the broadcaster is closed,
 // else a waited BroadcastSessionsUpdate arms a debounce callback past

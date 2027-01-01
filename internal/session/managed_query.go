@@ -273,7 +273,7 @@ func (s *ManagedSession) snapshot(mirrorModel bool) SessionSnapshot {
 		snap.MeteringUsage, meteringCredits = s.meteringView(proc)
 		// Effort is a runtime observation, never persisted to sessions.json,
 		// so unlike Model there is nothing to seed for an evicted session and
-		// the dashboard tag hides (docs/rfc/kiro-effort-visibility.md §9).
+		// the dashboard tag hides.
 		// EffortTier backends pre-seed it from the spawn argv and settings
 		// (cli.Process.seedEffort); kiro's metadata report overwrites.
 		snap.Effort = proc.Effort()

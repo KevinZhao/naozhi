@@ -4,7 +4,7 @@
 // Phase 3: click-to-drill-in + WS agent_subscribe + tool_result folding +
 //          auto-collapse + breadcrumb + HTTP poll fallback.
 //
-// ES module (RFC docs/rfc/dashboard-es-modules.md, D3 PR-B). Loaded AFTER
+// ES module. Loaded AFTER
 // dashboard.js via tag ordering (dashboard.html — order frozen). Utilities
 // come in via import; shared state comes in via the state.js objects, read
 // at the call site. Never snapshot a state field at top level — the owners

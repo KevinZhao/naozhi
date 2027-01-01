@@ -111,7 +111,7 @@ func (p *ClaudeProtocol) BuildArgs(opts SpawnOptions) []string {
 		"--replay-user-messages",
 	}
 	// Settings source: default `--setting-sources user` loads the operator's
-	// ~/.claude/settings.json (docs/rfc/direct-user-settings.md); a naozhi-owned
+	// ~/.claude/settings.json; a naozhi-owned
 	// SettingsFile instead gets `--setting-sources "" --settings <file>`. The
 	// path must be absolute with no leading '-' (argv-injection guard); a bad
 	// value falls back to `user` rather than spawning with no settings.

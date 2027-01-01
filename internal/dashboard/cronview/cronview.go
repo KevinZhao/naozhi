@@ -7,8 +7,7 @@
 package cronview
 
 // CronView is the narrow consumer interface over *cron.Scheduler shared by the
-// server and dashboard/session packages (#754). See
-// docs/design/server-consumer-contracts.md.
+// server and dashboard/session packages (#754).
 //
 // EnsureStub returns false when (a) the key isn't a `cron:` key (legitimate
 // no-op), (b) the cron job ID is unknown to the scheduler (callers fall through

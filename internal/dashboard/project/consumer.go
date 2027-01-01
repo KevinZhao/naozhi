@@ -11,7 +11,6 @@
 // per-consumer shapes: dashsession uses 18 Router methods, this package uses 2,
 // and a shared interface would be the union, i.e. a wide type again. contracts
 // is for shapes several sub-packages genuinely share (NodeAccessor).
-// docs/rfc/consumer-interfaces.md §3.1.
 //
 // CAUTION for the next conversion of this kind: these fields are nil-guarded
 // downstream (projectMgr, router) because each is optional.
