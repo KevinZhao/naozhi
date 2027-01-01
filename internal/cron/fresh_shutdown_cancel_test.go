@@ -33,7 +33,7 @@ func TestFreshSendCancelledByShutdownKeepsSession(t *testing.T) {
 	j := &Job{ID: "job-shutdown", Schedule: "@every 5m", Prompt: "ping", FreshContext: true}
 	s.putJobForTest(j)
 
-	s.executeOpt(j.ID, true /* viaTriggerNow: skip jitter */)
+	s.executeOpt(j.ID, TriggerManual)
 
 	resets, _ := router.snapshot()
 	n := 0

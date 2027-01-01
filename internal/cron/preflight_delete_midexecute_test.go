@@ -31,7 +31,7 @@ func TestPreflightDeleteMidExecute_RefreshesStubBeforeGateRelease(t *testing.T) 
 	router.jobID = j.ID
 	s.putJobForTest(j)
 
-	s.executeOpt(j.ID, true /* viaTriggerNow: skip jitter */)
+	s.executeOpt(j.ID, TriggerManual)
 
 	if rec.endedCount() != 1 {
 		t.Fatalf("want 1 ended event, got %d; sequence=%v", rec.endedCount(), ord.events())

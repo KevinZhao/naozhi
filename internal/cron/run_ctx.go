@@ -100,6 +100,12 @@ type runOutcome struct {
 	// run's CLI exited at startup: it names the notice cause and, for a
 	// turn_failed run, decides whether the failure counts toward the streak.
 	turnCause TurnCause
+	// noTools: the failed turn is known to have called no tool, so a re-run
+	// repeats no side effect (owesCatchUp).
+	noTools bool
+	// catchUp marks a catch-up run, set by finishRun from the trigger; its
+	// failure moves no failure count: the run it re-did was counted.
+	catchUp bool
 	// sessionID is the CLI session_id this run's result frame named; empty
 	// when no result arrived (spawn/preflight failure, transport error, or a
 	// deadline/cancel before the result).

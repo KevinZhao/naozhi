@@ -67,7 +67,7 @@ func TestSpawnCtxCancelsWhenStopCtxCancels(t *testing.T) {
 	s.putJobForTest(j)
 
 	done := make(chan struct{})
-	go func() { s.executeOpt(j.ID, true); close(done) }()
+	go func() { s.executeOpt(j.ID, TriggerManual); close(done) }()
 
 	select {
 	case <-router.entered:
@@ -102,7 +102,7 @@ func TestSpawnCtxCancelledBeforeSend(t *testing.T) {
 	j := &Job{ID: "job-spawncancel-eager", Schedule: "@every 5m", Prompt: "ping"}
 	s.putJobForTest(j)
 
-	s.executeOpt(j.ID, true)
+	s.executeOpt(j.ID, TriggerManual)
 
 	select {
 	case doneAtSend := <-router.spawnDoneAtSend:

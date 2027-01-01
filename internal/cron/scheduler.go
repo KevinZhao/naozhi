@@ -171,6 +171,8 @@ type Scheduler struct {
 	ledger CostLedger
 	// budget is checked before each run spawns; nil runs every job.
 	budget BudgetGate
+	// catchUps holds the failed runs owed a re-run (catchup.go).
+	catchUps catchUps
 	// beats receives the tick heartbeat Start schedules; nil schedules none.
 	beats *beat.Registry
 

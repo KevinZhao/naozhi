@@ -53,7 +53,7 @@ func startBlockedRun(t *testing.T, s *Scheduler, sess Session, gate *gatedSendSe
 	s.putJobForTest(j)
 
 	done := make(chan struct{})
-	go func() { s.executeOpt(j.ID, true /* viaTriggerNow: skip jitter */); close(done) }()
+	go func() { s.executeOpt(j.ID, TriggerManual); close(done) }()
 	t.Cleanup(func() {
 		close(gate.release)
 		select {

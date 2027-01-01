@@ -245,11 +245,23 @@ func autoPauseNoticeSuffix(snap jobSnapshot, to NotifyTarget, pausedAfter int, t
 
 // deliverFailureNotice sends the IM notice for a run of rc that did not
 // succeed: failureNoticeBody plus, when pausedAfter > 0, the auto-pause
-// sentence.
+// sentence, or what is said about a catch-up.
 func (s *Scheduler) deliverFailureNotice(rc runCtx, errClass ErrorClass, turnCause TurnCause, state RunState, timeout time.Duration, pausedAfter int) {
 	transient := transientTurnFailure(state, errClass, turnCause)
 	s.deliverNotice(rc.notifyTo, formatCronNotice(rc.snap.labelOrID(),
-		failureNoticeBody(rc.snap, rc.notifyTo, errClass, turnCause, state, rc.runID, timeout)+autoPauseNoticeSuffix(rc.snap, rc.notifyTo, pausedAfter, transient)))
+		failureNoticeBody(rc.snap, rc.notifyTo, errClass, turnCause, state, rc.runID, timeout)+autoPauseNoticeSuffix(rc.snap, rc.notifyTo, pausedAfter, transient)+s.catchUpNoticeSuffix(rc)))
+}
+
+// catchUpNoticeSuffix says that rc's failed run will be caught up, or that it
+// was the catch-up and no other follows.
+func (s *Scheduler) catchUpNoticeSuffix(rc runCtx) string {
+	switch {
+	case rc.trigger == TriggerCatchup:
+		return "；这次是自动补跑，不会再自动重试"
+	case s.catchUps.has(rc.jobID):
+		return "；恢复后会自动补跑一次"
+	}
+	return ""
 }
 
 // deliverPauseNotice announces that the failure of a run with no per-run

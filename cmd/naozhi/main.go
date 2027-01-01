@@ -522,6 +522,7 @@ func main() {
 		Link:    wireup.DashboardLink(cfg.Server.Addr),
 		Start:   notify.Start{Version: version, Shims: shimSessions, Reattached: reattached},
 		Midway:  wireup.MidwayExpiry,
+		CatchUp: wireup.CronCatchUp(scheduler),
 
 		Isolated: isolated,
 	})
@@ -557,6 +558,7 @@ func main() {
 	}
 	var digests *digest.Writer
 	var observed func(key string) bool
+	var turnSink session.ActivitySink = activities
 	if cfg.Planner.Enabled {
 		digests = digest.New(digest.Config{
 			Dir:     sessionLayout.PlannerDigestRoot(),
@@ -568,9 +570,10 @@ func main() {
 			Retired: wireup.DigestRetired(sidecars),
 		})
 		observed = digestSrc.Observed
-		router.SetActivitySink(wireup.DigestSink{Recorder: activities, Digests: digests,
-			Taint: &wireup.Taint{Router: router, Sidecars: sidecars}})
+		turnSink = wireup.DigestSink{Recorder: activities, Digests: digests,
+			Taint: &wireup.Taint{Router: router, Sidecars: sidecars}}
 	}
+	router.SetActivitySink(wireup.CatchUpSink{ActivitySink: turnSink, Router: router, Sched: scheduler})
 	// Puts a done task's session away (§5.2, D95); built below, once custody
 	// (whose "你在旁边" it waits on) exists.
 	var reaper *reap.Reaper

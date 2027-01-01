@@ -133,6 +133,7 @@ func (s *Scheduler) finishRun(rc runCtx, out runOutcome) (pausedAfter int) {
 	if endedAt.IsZero() {
 		endedAt = s.now()
 	}
+	out.catchUp = rc.trigger == TriggerCatchup
 	durationMS := endedAt.Sub(rc.startedAt).Milliseconds()
 	if durationMS < 0 {
 		durationMS = 0 // monotonic clock skew safety
@@ -162,6 +163,11 @@ func (s *Scheduler) finishRun(rc runCtx, out runOutcome) (pausedAfter int) {
 	// then finds the run already claimed (runTerm) instead of closing it again.
 	defer func() {
 		msg := endedErrMsg(errMsgSettled, persistedErrMsg, out.errMsg)
+		// Before the slot is free and the end is known: the next run must find
+		// it to drop, and whoever words the failure to say it is coming.
+		if pausedAfter == 0 && s.owesCatchUp(rc, out, endedAt) {
+			s.catchUps.add(rc.jobID, rc.backend, endedAt)
+		}
 		// Finalize before the broadcast (#689) so a dashboard list arriving
 		// concurrently with cron_run_ended observes CurrentRun(jobID) == ok:false.
 		// The finalizer is per-run stack-local: the executeOpt defer fires second as
@@ -295,8 +301,8 @@ func sanitiseRunErrMsg(s string) string {
 // or ended-only variant is not acceptable (#521). finishRun's skipPersist
 // keeps the synthetic run off disk. Kept as a named helper (#747) so future
 // CAS-style guards reuse the same lifecycle contract.
-func (s *Scheduler) emitOverlapSkipped(jobID string, viaTriggerNow bool) {
-	s.emitSyntheticSkipped(jobID, viaTriggerNow, ErrClassOverlapSkipped, "previous run still in flight", "overlap-skipped")
+func (s *Scheduler) emitOverlapSkipped(jobID string, trigger TriggerKind) {
+	s.emitSyntheticSkipped(jobID, trigger, ErrClassOverlapSkipped, "previous run still in flight", "overlap-skipped")
 }
 
 // emitSyntheticSkipped synthesises a started→ended pair for a CAS-bypassing
@@ -305,21 +311,17 @@ func (s *Scheduler) emitOverlapSkipped(jobID string, viaTriggerNow bool) {
 // dashboards see the same lifecycle frames as a real run, with errClass
 // distinguishing why the run never reached spawn. logTag distinguishes the
 // slog message on the rare RunID-mint failure path.
-func (s *Scheduler) emitSyntheticSkipped(jobID string, viaTriggerNow bool, errClass ErrorClass, errMsg, logTag string) {
+func (s *Scheduler) emitSyntheticSkipped(jobID string, trigger TriggerKind, errClass ErrorClass, errMsg, logTag string) {
 	runID, err := generateRunID()
 	if err != nil {
 		// rand failure: suppressing the WS frame beats panicking from the cron
 		// tick goroutine (#706); the underlying guard's slog.Error still shows.
 		slog.Error("cron: failed to generate run ID for synthetic skipped event; suppressing",
-			"job_id", jobID, "trigger_now", viaTriggerNow, "err_class", string(errClass), "tag", logTag, "err", err)
+			"job_id", jobID, "trigger", trigger, "err_class", string(errClass), "tag", logTag, "err", err)
 		return
 	}
 	// Injected clock so a fake clock drives deterministic startedAt/endedAt.
 	startedAt := s.now()
-	trigger := TriggerScheduled
-	if viaTriggerNow {
-		trigger = TriggerManual
-	}
 	s.emitRunStarted(runtelemetry.RunStartedEvent{
 		OwnerID:   jobID,
 		RunID:     runID,

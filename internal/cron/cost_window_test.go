@@ -136,7 +136,7 @@ func TestLocalRun_DeadlineClosesTheWindowBeforeReset(t *testing.T) {
 	j := &Job{ID: "0123456789abcdef", Schedule: "@every 5m", Prompt: "ping", FreshContext: true}
 	s.putJobForTest(j)
 
-	s.executeOpt(j.ID, true)
+	s.executeOpt(j.ID, TriggerManual)
 
 	log := *sess.log
 	b := slices.Index(log, "begin")
@@ -163,7 +163,7 @@ func TestLocalRun_PartialInsideTheWindowIsNotTheRuns(t *testing.T) {
 	j := &Job{ID: "0123456789abcdef", Schedule: "@every 5m", Prompt: "ping"}
 	s.putJobForTest(j)
 
-	s.executeOpt(j.ID, true)
+	s.executeOpt(j.ID, TriggerManual)
 
 	if got := cronAmounts(t, ledger); !slices.Equal(got, []float64{0.4}) {
 		t.Fatalf("cron rows = %v, want [0.4] (0.65 counts the partial twice)", got)
@@ -193,8 +193,8 @@ func TestLocalRun_PersistentCancelLateResultIsTheSessions(t *testing.T) {
 	j := &Job{ID: "0123456789abcdef", Schedule: "@every 5m", Prompt: "ping"}
 	s.putJobForTest(j)
 
-	s.executeOpt(j.ID, true)
-	s.executeOpt(j.ID, true)
+	s.executeOpt(j.ID, TriggerManual)
+	s.executeOpt(j.ID, TriggerManual)
 
 	if got := cronAmounts(t, ledger); len(got) != 2 || !near(got[0], 0.1) || !near(got[1], 0.3) {
 		t.Fatalf("cron rows = %v, want [0.1 0.3]", got)
@@ -214,7 +214,7 @@ func TestLocalRun_SendPanicClosesTheWindow(t *testing.T) {
 
 	func() {
 		defer func() { _ = recover() }()
-		s.executeOpt(j.ID, true)
+		s.executeOpt(j.ID, TriggerManual)
 	}()
 
 	sess.mu.Lock()

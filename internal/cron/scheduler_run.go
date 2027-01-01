@@ -155,13 +155,13 @@ func (s *Scheduler) freshContextPreflightP0(args preflightArgs) (stubRefresh stu
 }
 
 // applyJitterAndRecheck performs the post-CAS jitter sleep and the post-jitter
-// delete/pause recheck for a scheduled (non-TriggerNow) run with jitter enabled.
+// delete/pause recheck for a scheduled run with jitter enabled.
 //
 // When the recheck passes, snap is the snapshot taken with it and snapTaken
 // is true so the caller skips the redundant snapshotJob. abort=true means a
 // DeleteJob / PauseJobByID landed during the jitter window; the caller MUST
 // return immediately (the deferred finalizer releases the inflight CAS + gauge).
-// Only invoked when !viaTriggerNow && s.jitterMax > 0, after inflight metadata
+// Only invoked when trigger == TriggerScheduled && s.jitterMax > 0, after inflight metadata
 // is populated (so setPhase(PhaseJittering) is the correct transition).
 func (s *Scheduler) applyJitterAndRecheck(jobID string, runID string, inflight *runInflight) (snap jobSnapshot, snapTaken bool, abort bool) {
 	inflight.setPhase(PhaseJittering)
@@ -259,7 +259,7 @@ func (s *Scheduler) resolveCronWorkspace(rc runCtx) (workDirForCLI string, abort
 // Phase badge switch points (dashboard reads runInflight.Phase): PhaseQueued in
 // execPopulateInflight, PhaseJittering in applyJitterAndRecheck, PhaseSpawning
 // in executeGetSession, PhaseSending in execSend. inflight_phase_test.go pins it.
-func (s *Scheduler) executeOpt(jobID string, viaTriggerNow bool) {
+func (s *Scheduler) executeOpt(jobID string, trigger TriggerKind) {
 	// Nil-router self-defence: the inflight CAS has not been taken yet, so an
 	// early return is safe; without it Reset/GetOrCreate would NPE deep in the
 	// run loop with CAS gates held.
@@ -268,14 +268,14 @@ func (s *Scheduler) executeOpt(jobID string, viaTriggerNow bool) {
 		// Synthetic started→ended pair keeps dashboard counters consistent;
 		// errClass=router_missing distinguishes it from a real overlap (#1323).
 		if s != nil && jobID != "" {
-			s.emitSyntheticSkipped(jobID, viaTriggerNow, ErrClassRouterMissing, "router unavailable", "router-missing")
+			s.emitSyntheticSkipped(jobID, trigger, ErrClassRouterMissing, "router unavailable", "router-missing")
 		}
 		return
 	}
 	// The finalizer defer (runScaffold.run wrapping the WHOLE executeAcquired
 	// body) and the spawn-ctx defer (executeAcquired's frame) both fire at run
 	// end — moving either into a phase helper would fire it at helper return.
-	inflight, ok := s.execAcquireSlot(jobID, viaTriggerNow)
+	inflight, ok := s.execAcquireSlot(jobID, trigger)
 	if !ok {
 		// CAS lost: execAcquireSlot already emitted the overlap-skip pair.
 		// No finalizer exists yet and the gauge was never incremented, so a
@@ -299,7 +299,7 @@ func (s *Scheduler) executeOpt(jobID string, viaTriggerNow bool) {
 			s.deliverFailureNotice(*started.rc, ErrClassPanic, TurnCauseUnknown, RunStateFailed, s.execTimeout, paused)
 		}
 	}}.run(func() {
-		s.executeAcquired(jobID, viaTriggerNow, inflight, finalizer, started)
+		s.executeAcquired(jobID, trigger, inflight, finalizer, started)
 	})
 }
 
@@ -308,13 +308,16 @@ func (s *Scheduler) executeOpt(jobID string, viaTriggerNow bool) {
 // + inflight gauge) is armed. Every early `return` here lands in the scaffold's
 // defer, which releases the slot. Kept directly below executeOpt so the
 // source-anchor tests' whole-file ordering assumptions hold.
-func (s *Scheduler) executeAcquired(jobID string, viaTriggerNow bool, inflight *runInflight, finalizer *runFinalizer, started *runStarted) {
-	runID, startedAt, trigger, ok := s.execPopulateInflight(jobID, viaTriggerNow, inflight)
+func (s *Scheduler) executeAcquired(jobID string, trigger TriggerKind, inflight *runInflight, finalizer *runFinalizer, started *runStarted) {
+	runID, startedAt, ok := s.execPopulateInflight(jobID, trigger, inflight)
 	if !ok {
 		return
 	}
 
-	snap, notifyTo, lg, abortSnap := s.execSnapshotAndEmit(jobID, viaTriggerNow, runID, startedAt, trigger, inflight)
+	// Whatever started it, this run takes the place of a catch-up still owed.
+	s.catchUps.drop(jobID)
+
+	snap, notifyTo, lg, abortSnap := s.execSnapshotAndEmit(jobID, runID, startedAt, trigger, inflight)
 	if abortSnap {
 		return
 	}
@@ -401,7 +404,7 @@ func (s *Scheduler) executeAcquired(jobID string, viaTriggerNow bool, inflight *
 // after the CAS; the heavy run body does not need it.
 //
 // ok=false → the overlap skip pair was emitted; caller returns without cleanup.
-func (s *Scheduler) execAcquireSlot(jobID string, viaTriggerNow bool) (inflight *runInflight, ok bool) {
+func (s *Scheduler) execAcquireSlot(jobID string, trigger TriggerKind) (inflight *runInflight, ok bool) {
 	// TriggerNow bypasses the cron chain's SkipIfStillRunning, so the runGate
 	// CAS is the uniform overlap guard for both paths.
 	inflight, won := s.gate.acquire(jobID)
@@ -409,7 +412,7 @@ func (s *Scheduler) execAcquireSlot(jobID string, viaTriggerNow bool) (inflight 
 		slog.Info("cron: job already running, skipping overlap", "job_id", jobID)
 		// Overlap is a skipped state (no LastRunAt update). Counters /
 		// broadcast still fire so dashboards can surface the skip.
-		s.emitOverlapSkipped(jobID, viaTriggerNow)
+		s.emitOverlapSkipped(jobID, trigger)
 		return nil, false
 	}
 	return inflight, true
@@ -421,7 +424,7 @@ func (s *Scheduler) execAcquireSlot(jobID string, viaTriggerNow bool) (inflight 
 // ok=false → a synthetic skip pair was emitted (or generateRunID failed with a
 // plain log) and the caller must return; the caller's finalizer defer handles
 // the CAS release + gauge decrement, so no cleanup happens here.
-func (s *Scheduler) execPopulateInflight(jobID string, viaTriggerNow bool, inflight *runInflight) (runID string, startedAt time.Time, trigger TriggerKind, ok bool) {
+func (s *Scheduler) execPopulateInflight(jobID string, trigger TriggerKind, inflight *runInflight) (runID string, startedAt time.Time, ok bool) {
 	// Post-CAS paused/deleted recheck (#1322): the dispatch callers check under
 	// s.tbl.mu.RLock and release it BEFORE executeOpt, leaving a µs window where
 	// Pause/Delete can land; the jitter-window recheck does not cover TriggerNow
@@ -429,18 +432,18 @@ func (s *Scheduler) execPopulateInflight(jobID string, viaTriggerNow bool, infli
 	// finalizer defer releases the CAS on this early return.
 	stillRegisteredCAS, pausedCAS := s.tbl.liveness(jobID)
 	if !stillRegisteredCAS || pausedCAS {
-		casLg := slog.With("job_id", jobID, "trigger_now", viaTriggerNow)
+		casLg := slog.With("job_id", jobID, "trigger", trigger)
 		if !stillRegisteredCAS {
 			casLg.Debug("cron: job deleted between dispatch lookup and CAS, aborting run")
 			// Synthetic started→ended pair so subscribers see a complete
 			// lifecycle frame instead of a gap (#1410).
-			s.emitSyntheticSkipped(jobID, viaTriggerNow, ErrClassDeletedConcurrent, "job deleted between dispatch and CAS", "deleted-during-dispatch")
+			s.emitSyntheticSkipped(jobID, trigger, ErrClassDeletedConcurrent, "job deleted between dispatch and CAS", "deleted-during-dispatch")
 		} else {
 			casLg.Debug("cron: job paused between dispatch lookup and CAS, aborting run")
 			// Pause in the cross-lock window also gets a synthetic pair (#1410).
-			s.emitSyntheticSkipped(jobID, viaTriggerNow, ErrClassPausedConcurrent, "job paused between dispatch and CAS", "paused-during-dispatch")
+			s.emitSyntheticSkipped(jobID, trigger, ErrClassPausedConcurrent, "job paused between dispatch and CAS", "paused-during-dispatch")
 		}
-		return "", time.Time{}, "", false
+		return "", time.Time{}, false
 	}
 
 	// Populate the inflight metadata under the CAS-true window. RunID is
@@ -451,16 +454,12 @@ func (s *Scheduler) execPopulateInflight(jobID string, viaTriggerNow bool, infli
 		// crypto/rand 不可用时不能 panic：log + skip 该次 tick，下一周期自然恢复
 		// （getrandom 失效是瞬时的内核事件）。caller 的 defer 已覆盖 inflight 释放。
 		slog.Error("cron: failed to generate run ID; skipping tick",
-			"job_id", jobID, "trigger_now", viaTriggerNow, "err", err)
-		return "", time.Time{}, "", false
+			"job_id", jobID, "trigger", trigger, "err", err)
+		return "", time.Time{}, false
 	}
 	// Read via the injected clock so a fake clock can pin a deterministic run
 	// duration end-to-end (endedAt in finishRun also flows through s.now()).
 	startedAt = s.now()
-	trigger = TriggerScheduled
-	if viaTriggerNow {
-		trigger = TriggerManual
-	}
 	inflight.populate(runInflightView{
 		RunID:     runID,
 		StartedAt: startedAt,
@@ -468,7 +467,7 @@ func (s *Scheduler) execPopulateInflight(jobID string, viaTriggerNow bool, infli
 		Trigger:   trigger,
 	})
 	// CronRunStartedTotal bumps inside emitRunStarted.
-	return runID, startedAt, trigger, true
+	return runID, startedAt, true
 }
 
 // execSnapshotAndEmit applies jitter, snapshots the job, resolves the notify
@@ -477,7 +476,7 @@ func (s *Scheduler) execPopulateInflight(jobID string, viaTriggerNow bool, infli
 // abort=true → the jitter-window recheck observed a delete/pause and already
 // drove its own finish path inside applyJitterAndRecheck; the caller returns
 // and its finalizer defer releases the slot.
-func (s *Scheduler) execSnapshotAndEmit(jobID string, viaTriggerNow bool, runID string, startedAt time.Time, trigger TriggerKind, inflight *runInflight) (snap jobSnapshot, notifyTo NotifyTarget, lg *slog.Logger, abort bool) {
+func (s *Scheduler) execSnapshotAndEmit(jobID string, runID string, startedAt time.Time, trigger TriggerKind, inflight *runInflight) (snap jobSnapshot, notifyTo NotifyTarget, lg *slog.Logger, abort bool) {
 	// snapTaken tracks whether the jitter block already took the snapshot under
 	// the recheck's RLock; snapshotting twice could read a fresher UpdateJob than
 	// the recheck observed, breaking the "snapshot reflects the verified instant"
@@ -486,8 +485,8 @@ func (s *Scheduler) execSnapshotAndEmit(jobID string, viaTriggerNow bool, runID 
 
 	// Jitter after CAS (so overlap triggers are rejected immediately) and before
 	// snapshot (so an UpdateJob during the window still takes effect this run).
-	// TriggerNow skips jitter to preserve "run now = run now".
-	if !viaTriggerNow && s.jitterMax > 0 {
+	// Only a tick jitters: "run now = run now".
+	if trigger == TriggerScheduled && s.jitterMax > 0 {
 		var abortJitter bool
 		snap, snapTaken, abortJitter = s.applyJitterAndRecheck(jobID, runID, inflight)
 		if abortJitter {
@@ -642,7 +641,7 @@ func (s *Scheduler) execSend(a execSendArgs) (result SendResult, costInc costled
 		a.inflight.setSessionID(result.SessionID)
 	}
 	if err != nil {
-		s.execSendError(a, abort, err, costInc, result.SessionID)
+		s.execSendError(a, abort, err, costInc, result)
 		return SendResult{}, costledger.Increment{}, false
 	}
 	return result, costInc, true
@@ -676,13 +675,13 @@ func (w *runCostWindow) close() costledger.Increment {
 
 // execSendError terminates a run whose Send failed: classify, log, reap the
 // fresh session while the CAS gate is held, finishRun, notify, and refresh
-// the sidebar stub. sid is the session the failed turn's result frame named,
-// "" when no result arrived; when known it is recorded on the run and the
-// fresh stub chains to it instead of the previous run's session.
-func (s *Scheduler) execSendError(a execSendArgs, abort abortResult, err error, costInc costledger.Increment, sid string) {
+// the sidebar stub. result.SessionID is the session the failed turn's result
+// frame named, "" when no result arrived; when known it is recorded on the run
+// and the fresh stub chains to it instead of the previous run's session.
+func (s *Scheduler) execSendError(a execSendArgs, abort abortResult, err error, costInc costledger.Increment, result SendResult) {
 	// Only what this function still reads directly; the identity fields it used to
 	// unpack are now spelled once, as finishRun(a.runCtx, ...).
-	snap, key := a.snap, a.key
+	snap, key, sid := a.snap, a.key, result.SessionID
 	lg, stubRefresh := a.lg, a.stubRefresh
 	if sid != "" {
 		stubRefresh.lastSessionID = sid
@@ -772,7 +771,7 @@ func (s *Scheduler) execSendError(a execSendArgs, abort abortResult, err error, 
 	paused := s.finishRun(a.runCtx, runOutcome{
 		state: state, errClass: errClass, turnCause: cause,
 		errMsg:    runErrMsg(err),
-		sessionID: sid, costInc: costInc,
+		sessionID: sid, costInc: costInc, noTools: !result.UsedTools,
 	})
 	s.deliverFailureNotice(a.runCtx, errClass, cause, state, a.jobTimeout, paused)
 }

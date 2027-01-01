@@ -90,7 +90,7 @@ func newAutoPauseScheduler(t *testing.T, threshold int, platform string) (*Sched
 // next run keeps the recorded notices in run order.
 func runN(s *Scheduler, id string, n int) {
 	for range n {
-		s.executeOpt(id, true)
+		s.executeOpt(id, TriggerManual)
 		s.triggerWG.Wait()
 	}
 }
@@ -513,7 +513,7 @@ func TestAutoPause_ConcurrentWithEntryWriters(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for range 20 {
-			s.executeOpt(id, true)
+			s.executeOpt(id, TriggerManual)
 		}
 	}()
 	go func() {
@@ -661,7 +661,7 @@ func TestAutoPause_BelowThresholdSkipsEntryMu(t *testing.T) {
 	defer s.entryMu.Unlock()
 	done := make(chan struct{})
 	go func() {
-		s.executeOpt(id, true)
+		s.executeOpt(id, TriggerManual)
 		close(done)
 	}()
 	select {

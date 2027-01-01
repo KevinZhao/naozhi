@@ -31,7 +31,7 @@ function fiveRuns() {
       started_at: now - i * 60 * 60 * 1000,
       ended_at: now - i * 60 * 60 * 1000 + 10000,
       duration_ms: 10000,
-      trigger: 'cron',
+      trigger: i === 2 ? 'catchup' : 'scheduled',
       session_id: 'sess-five' + i,
     });
   }
@@ -90,6 +90,8 @@ test.describe('cron 面板展示回归', () => {
 
     const rows = await page.$$('#cron-timeline-panel .ctr');
     expect(rows.length).toBe(5);
+    // 运行记录里看得出哪次是失败后的自动补跑。
+    await expect(page.locator('#cron-timeline-panel .ctr-trigger')).toHaveText(['按计划', '自动补跑', '按计划', '按计划', '按计划']);
     const more = page.locator('#cron-timeline-panel .ct-more-btn');
     await expect(more).toHaveCount(1);
     await expect(more).not.toHaveText('已到结尾');

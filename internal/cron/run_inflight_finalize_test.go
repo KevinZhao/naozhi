@@ -94,7 +94,7 @@ func TestOverlapSkippedDoesNotReleaseOwnerGate(t *testing.T) {
 
 	// emitOverlapSkipped goes through finishRun with finalizer=nil, so
 	// finalize() short-circuits and the owner's metadata stays intact.
-	s.emitOverlapSkipped(j.ID, true)
+	s.emitOverlapSkipped(j.ID, TriggerManual)
 
 	v, ok := inflight.snapshot()
 	if !ok {

@@ -61,7 +61,7 @@ func TestSendCtxCancelsWhenStopCtxCancels(t *testing.T) {
 	s.putJobForTest(j)
 
 	done := make(chan struct{})
-	go func() { s.executeOpt(j.ID, true /* viaTriggerNow: skip jitter */); close(done) }()
+	go func() { s.executeOpt(j.ID, TriggerManual); close(done) }()
 
 	// Wait for Send to actually be in flight before cancelling, so the assertion's
 	// premise (a Send is blocked on its ctx) is guaranteed rather than timed.

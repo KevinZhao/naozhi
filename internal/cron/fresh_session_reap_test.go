@@ -156,7 +156,7 @@ func TestFreshReap_ResetBeforeFinishRun(t *testing.T) {
 			j := &Job{ID: "job-reap", Schedule: "@every 5m", Prompt: "ping", FreshContext: tc.fresh}
 			s.putJobForTest(j)
 
-			s.executeOpt(j.ID, true /* viaTriggerNow: skip jitter */)
+			s.executeOpt(j.ID, TriggerManual)
 
 			if rec.endedCount() != 1 {
 				t.Fatalf("want 1 ended event, got %d", rec.endedCount())
@@ -248,7 +248,7 @@ func TestFreshReapSkipsStubReregisterWhenJobDeleted(t *testing.T) {
 	router.jobID = j.ID
 	s.putJobForTest(j)
 
-	s.executeOpt(j.ID, true)
+	s.executeOpt(j.ID, TriggerManual)
 
 	wantKey := sessionkey.CronKey(j.ID)
 	_, regs := router.snapshot()
@@ -284,7 +284,7 @@ func TestFreshReapEmptySessionIDRegistersChainlessStub(t *testing.T) {
 	j := &Job{ID: "job-empty-sid", Schedule: "@every 5m", Prompt: "ping", FreshContext: true}
 	s.putJobForTest(j)
 
-	s.executeOpt(j.ID, true /* viaTriggerNow: skip jitter */)
+	s.executeOpt(j.ID, TriggerManual)
 
 	if rec.endedCount() != 1 {
 		t.Fatalf("want 1 ended event, got %d", rec.endedCount())

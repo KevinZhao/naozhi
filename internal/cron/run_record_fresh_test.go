@@ -23,7 +23,7 @@ func TestLocalRun_RecordsFreshSnapshotThroughFinishRun(t *testing.T) {
 			j := &Job{ID: tc.id, Schedule: "@every 5m", Prompt: "ping", WorkDir: "/home/u/proj", FreshContext: tc.fresh}
 			s.putJobForTest(j)
 
-			s.executeOpt(j.ID, true)
+			s.executeOpt(j.ID, TriggerManual)
 
 			runs := s.RecentRuns(j.ID, 5)
 			if len(runs) != 1 {

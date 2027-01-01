@@ -34,7 +34,7 @@ func TestOverlapSkip_EmitsPairedStartedEnded(t *testing.T) {
 		t.Fatal("precondition: initial CAS on a fresh inflight gate must succeed")
 	}
 
-	s.executeOpt(j.ID, true /* viaTriggerNow */)
+	s.executeOpt(j.ID, TriggerManual)
 
 	// The gate must STILL be held (overlap path must not release the
 	// concurrent run's gate — R246-GO-3 / #689: emitOverlapSkipped passes a
@@ -65,7 +65,7 @@ func TestOverlapSkip_EmitsPairedStartedEnded(t *testing.T) {
 		t.Errorf("ended.ErrorClass = %v, want ErrClassOverlapSkipped", ended.ErrorClass)
 	}
 	if ended.Trigger != TriggerManual {
-		t.Errorf("ended.Trigger = %v, want TriggerManual (viaTriggerNow=true)", ended.Trigger)
+		t.Errorf("ended.Trigger = %v, want TriggerManual", ended.Trigger)
 	}
 
 	// Match the started/ended frame's RunID so the dashboard can correlate

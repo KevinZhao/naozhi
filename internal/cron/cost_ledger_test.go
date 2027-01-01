@@ -73,8 +73,8 @@ func TestLocalRun_CostIsPerRunDeltaNotCumulative(t *testing.T) {
 	j := &Job{ID: "0123456789abcdef", Schedule: "@every 5m", Prompt: "ping", WorkDir: "/home/u/proj"}
 	s.putJobForTest(j)
 
-	s.executeOpt(j.ID, true)
-	s.executeOpt(j.ID, true)
+	s.executeOpt(j.ID, TriggerManual)
+	s.executeOpt(j.ID, TriggerManual)
 
 	runs := s.RecentRuns(j.ID, 5)
 	if len(runs) != 2 {
@@ -122,7 +122,7 @@ func TestLocalRun_SendErrorStillBooksSpend(t *testing.T) {
 	s, ledger := newCostScheduler(t, &reapRouter{sess: &failingCostSession{}})
 	j := &Job{ID: "00000000deadbeef", Schedule: "@every 5m", Prompt: "ping"}
 	s.putJobForTest(j)
-	s.executeOpt(j.ID, true)
+	s.executeOpt(j.ID, TriggerManual)
 	runs := s.RecentRuns(j.ID, 1)
 	if len(runs) != 1 || runs[0].State != RunStateFailed || !near(runs[0].CostUSD, 0.7) {
 		t.Fatalf("runs = %+v", runs)
@@ -156,7 +156,7 @@ func TestLocalRun_SessionWithoutCostWindowRecordsZero(t *testing.T) {
 			s, ledger := newCostScheduler(t, router)
 			j := &Job{ID: "fedcba9876543210", Schedule: "@every 5m", Prompt: "ping"}
 			s.putJobForTest(j)
-			s.executeOpt(j.ID, true)
+			s.executeOpt(j.ID, TriggerManual)
 			if runs := s.RecentRuns(j.ID, 1); len(runs) != 1 || runs[0].CostUSD != 0 {
 				t.Fatalf("runs = %+v", runs)
 			}
@@ -236,7 +236,7 @@ func runLedgerBackends(t *testing.T, sess Session, agents map[string]AgentOpts, 
 		SchedulerDeps{Router: &reapRouter{sess: sess}, Ledger: ledger, Agents: agents})
 	j := &Job{ID: "0123456789abcdef", Schedule: "@every 5m", Prompt: "ping", Backend: jobBackend}
 	s.putJobForTest(j)
-	s.executeOpt(j.ID, true)
+	s.executeOpt(j.ID, TriggerManual)
 
 	ents := ledgerEntries(t, ledger)
 	units := map[costledger.Unit]bool{}

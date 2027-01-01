@@ -42,7 +42,7 @@ func TestExecuteOpt_PostCASPausedRecheck_EmitsSyntheticSkipped(t *testing.T) {
 	// Cross-lock race: by the time executeOpt runs, the job is paused.
 	s.editJobForTest(t, jobID, func(j *Job) { j.Paused = true })
 
-	s.executeOpt(j.ID, true /* viaTriggerNow */)
+	s.executeOpt(j.ID, TriggerManual)
 
 	if got := rec.endedCount(); got != 1 {
 		t.Fatalf("want 1 ended event from paused-recheck synthetic, got %d", got)
@@ -97,7 +97,7 @@ func TestExecuteOpt_PostCASDeletedRecheck_EmitsSyntheticSkipped(t *testing.T) {
 	// entry directly.
 	s.dropJobForTest(j.ID)
 
-	s.executeOpt(j.ID, true /* viaTriggerNow */)
+	s.executeOpt(j.ID, TriggerManual)
 
 	if got := rec.endedCount(); got != 1 {
 		t.Fatalf("want 1 ended event from deleted-recheck synthetic, got %d", got)

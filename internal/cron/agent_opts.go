@@ -64,9 +64,12 @@ type Session interface {
 // run history) and SessionID (stub chain refresh). Cost is NOT carried here:
 // the CLI figure is a process-cumulative total, so cron takes the run's spend
 // from the session's CostWindow instead (docs/rfc/cost-ledger.md §5.0).
+//
+// UsedTools reports that the turn called a tool; it is set for a failed turn too.
 type SendResult struct {
 	Text      string
 	SessionID string
+	UsedTools bool
 }
 
 // CostWindow is the Session capability cron attributes a run's spend through

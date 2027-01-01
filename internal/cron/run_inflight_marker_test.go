@@ -235,7 +235,7 @@ func TestExecuteWritesTheInflightMarker(t *testing.T) {
 	s.putJobForTest(j)
 
 	done := make(chan struct{})
-	go func() { s.executeOpt(j.ID, true /* viaTriggerNow: skip jitter */); close(done) }()
+	go func() { s.executeOpt(j.ID, TriggerManual); close(done) }()
 
 	select {
 	case <-sess.entered:
