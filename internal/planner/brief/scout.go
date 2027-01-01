@@ -27,8 +27,9 @@ type replyItem struct {
 	At          time.Time
 }
 
-// staleDays is how many days overdue an Asana task may be to be listed; the
-// older ones are only counted (D90).
+// staleDays is how many days overdue an Asana task may be to be listed, and
+// a promise, but for the week's first brief; the older ones are only counted
+// (D90).
 const staleDays = 7
 
 type deadlineItem struct {

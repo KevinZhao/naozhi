@@ -12,7 +12,9 @@
 // what custody did about it; the cron jobs whose result changed; the
 // notices (D5: the brief is where a notice is read, and it closes the ones
 // it carried); the project patrol's pull requests and small findings; the
-// 任务 not done (§15.4); what the Planner held for it (notify blocks of
+// 任务 not done (§15.4) — of the pull requests an earlier brief listed and
+// the promises long past due, all in the week's first brief and a count in
+// the others; what the Planner held for it (notify blocks of
 // level brief); a Midway credential that runs out before 09:00; and, in the
 // week's first brief, the patrol's findings that wait on the user (§15.24,
 // D151) and the 搁置区 (§15.14 ⑤). It is short Chinese Markdown, journaled
@@ -106,8 +108,9 @@ type Counts struct {
 	Fronts int `json:"fronts,omitempty"`
 	Yours  int `json:"yours,omitempty"`
 	// Patrol is what the project patrol's section lists (§15.23 ⑤): the
-	// pull requests ready, the new findings and the kinds it stopped
-	// reporting. PatrolNews are those of them new since the last brief.
+	// pull requests ready, but for the ones a weekday only counts
+	// (input.fold), the new findings and the kinds it stopped reporting.
+	// PatrolNews are those of them new since the last brief.
 	Patrol     int `json:"patrol,omitempty"`
 	PatrolNews int `json:"patrol_news,omitempty"`
 	// Results are the lines of 新结果: a line of work with a result not
@@ -154,6 +157,9 @@ type ProjectPR struct {
 	Fresh                     bool
 	Finding                   string
 }
+
+// ciFailed is a ProjectPR's CI with a check failed.
+const ciFailed = "失败"
 
 // ProjectFinding is a new finding: its title, kind and workspace's name.
 type ProjectFinding struct {
@@ -436,6 +442,9 @@ func (b *Briefer) Check() {
 	now := b.cfg.Now()
 	b.mu.Lock()
 	last := b.last
+	// full: the week has had no brief yet. A judgment that sent nothing is
+	// none, or what it left out would go unsaid until the next week.
+	full := len(b.recent) == 0 || !sameWeek(b.recent[len(b.recent)-1].Day, now)
 	b.mu.Unlock()
 	if !due(now, last.Day) {
 		return
@@ -466,6 +475,9 @@ func (b *Briefer) Check() {
 		in.Projects.Listed = nil
 	} else if b.cfg.Parked != nil {
 		in.Parked = b.cfg.Parked()
+	}
+	if !full {
+		in.fold()
 	}
 	br := Brief{Day: now.Format(time.DateOnly), At: now, Since: in.Since, Counts: in.counts()}
 	if br.Counts.total() > 0 {

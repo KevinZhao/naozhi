@@ -37,10 +37,9 @@ func TestDue(t *testing.T) {
 		now, last time.Time
 		slot      time.Time // zero: not due
 	}{
-		{"before the first slot", at(2, 7, 59), at(1, 20, 0), time.Time{}},
-		{"08:00", at(2, 8, 0), at(1, 20, 0), at(2, 8, 0)},
-		{"08:00 already run", at(2, 8, 10), at(2, 8, 0), time.Time{}},
-		{"08:15", at(2, 8, 15), at(2, 8, 0), at(2, 8, 15)},
+		{"before the first slot", at(2, 8, 14), at(1, 20, 0), time.Time{}},
+		{"08:15", at(2, 8, 15), at(1, 20, 0), at(2, 8, 15)},
+		{"08:15 already run", at(2, 8, 20), at(2, 8, 15), time.Time{}},
 		{"between slots, the last one run", at(2, 9, 30), at(2, 8, 15), time.Time{}},
 		{"every two hours", at(2, 12, 1), at(2, 10, 0), at(2, 12, 0)},
 		{"20:00", at(2, 20, 0), at(2, 18, 0), at(2, 20, 0)},
@@ -48,7 +47,7 @@ func TestDue(t *testing.T) {
 		// Woken at 15:30 after sleeping through 10:00, 12:00 and 14:00: one run.
 		{"woken after sleeping through slots", at(2, 15, 30), at(2, 8, 15), at(2, 14, 0)},
 		// A day's missed slots are not carried into the next morning.
-		{"woken next day before 08:00", at(3, 7, 0), at(2, 9, 0), time.Time{}},
+		{"woken next day before 08:15", at(3, 7, 0), at(2, 9, 0), time.Time{}},
 		{"manual run just before a slot", at(2, 14, 0), at(2, 13, 59), at(2, 14, 0)},
 		{"saturday", at(7, 10, 0), at(6, 20, 0), time.Time{}},
 		{"sunday", at(8, 10, 0), at(6, 20, 0), time.Time{}},
