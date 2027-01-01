@@ -57,14 +57,18 @@ func (s *Scout) renewed(cred, now time.Time) bool {
 	return exp.After(cred) && exp.After(now)
 }
 
-// waitedOn reports whether the last run already waited for the credential
-// with the Midway session expiring at exp, not renewed since. A second run
-// failing so is failed: waiting again would hide, run after run, a
-// credential that renewing Midway does not fix.
-func (s *Scout) waitedOn(exp time.Time) bool {
+// waitedOn reports whether the last run, the same day as now, already
+// waited for the credential with the Midway session expiring at exp, not
+// renewed since. A second run failing so is failed: waiting again would
+// hide, run after run, a credential that renewing Midway does not fix. One
+// left waiting the evening before does not count: the morning's run is
+// before Midway is renewed for the day, and failed it would go unread until
+// the next slot.
+func (s *Scout) waitedOn(exp, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.last != nil && s.last.State == StateWaiting && !exp.After(s.last.Cred)
+	return s.last != nil && s.last.State == StateWaiting && !exp.After(s.last.Cred) &&
+		s.last.Started.In(now.Location()).Format(time.DateOnly) == now.Format(time.DateOnly)
 }
 
 // waitLocked records r, a run just ended, as the one to go again or, any

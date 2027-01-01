@@ -376,7 +376,7 @@ func (s *Scout) run(ctx context.Context, id, trig, retryOf string, started time.
 	reply, tools, err := s.cfg.Session(sctx, sessionkey.ScoutKeyPrefix+id, opts, prompt(started, servers, cursors.reread(), digest))
 	r.Tools = tools
 	if credential(err, exp) && ctx.Err() == nil {
-		if s.waitedOn(exp) {
+		if s.waitedOn(exp, started) {
 			return fail(fmt.Errorf("%s: %w", errCredStill, err))
 		}
 		// Not the scout's failure: the next model call works once the
