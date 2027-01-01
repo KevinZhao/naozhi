@@ -386,7 +386,9 @@ async function onBodyClick(e) {
       return reloadMeeting(t.dataset.delaudio);
     }
     if (t.dataset.relang) {
-      await fetchJSON(meetingPath(t.dataset.id, '/retranscribe'), { method: 'POST', body: JSON.stringify({ language: t.dataset.relang }) });
+      // Answered only once the audio is decoded, which a busy machine can take past the default
+      // 10s over, and giving up cancels the decoding. The server ends a request at 60s.
+      await fetchJSON(meetingPath(t.dataset.id, '/retranscribe'), { method: 'POST', body: JSON.stringify({ language: t.dataset.relang }), timeoutMs: 50000 });
       showToast('正在重新识别，好了会推送', 'info');
       return reloadMeeting(t.dataset.id);
     }

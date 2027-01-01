@@ -102,6 +102,11 @@ func (f *fakeExec) run(_ context.Context, dir, name string, args ...string) (str
 				return dir + "\n" + filepath.Join(filepath.Dir(dir), "main", ".git", "worktrees", "x") + "\n" + filepath.Join(filepath.Dir(dir), "main", ".git") + "\n", nil
 			}
 			return dir + "\n" + gitDir + "\n.git\n", nil
+		case "cat-file":
+			// Everything in the directory counts as committed.
+			_, rel, _ := strings.Cut(args[2], ":")
+			data, err := os.ReadFile(filepath.Join(dir, rel))
+			return string(data), err
 		case "branch":
 			return r.branch + "\n", nil
 		case "log":

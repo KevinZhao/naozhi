@@ -376,6 +376,33 @@ test.describe('late answers in the meetings panel', () => {
     }
   });
 
+  // The server decodes the audio before it answers, and giving up cancels the decoding.
+  test('重新识别 waits out a slow decode, and says so in Chinese when it gives up', async ({ page }) => {
+    await page.clock.install();
+    const { mock, panel, row, title } = await setup(page);
+    try {
+      const op = await hold(page, `/api/meetings/${ID}/retranscribe`);
+      await row(ID).click();
+      await expect(title).toHaveText('客户 A 周会');
+      const toast = page.locator('#toast');
+      const again = panel.locator('[data-relang="Chinese"]');
+      await again.click();
+      await expect.poll(() => op.seen).toBe(1);
+      await page.clock.fastForward(40000);
+      await op.release();
+      await expect(toast).toHaveText('正在重新识别，好了会推送');
+
+      const late = await hold(page, `/api/meetings/${ID}/retranscribe`);
+      await expect(title).toHaveText('客户 A 周会');
+      await again.click();
+      await expect.poll(() => late.seen).toBe(1);
+      await page.clock.fastForward(55000);
+      await expect(toast).toHaveText('请求超时（50 秒没有回应）');
+    } finally {
+      await stop(page, mock);
+    }
+  });
+
   for (const [name, button, rest] of [
     ['重新识别', '[data-relang="Chinese"]', '/retranscribe'],
     ['重试', '[data-retry]', '/retry'],

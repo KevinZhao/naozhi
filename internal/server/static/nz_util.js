@@ -45,7 +45,9 @@ const tagged = new Map(); // url → { tag, text }
 export async function fetchJSON(url, opts = {}) {
   const { timeoutMs = 10000, signal: parentSignal, onResponse, cond, ...rest } = opts;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(new Error('timeout')), timeoutMs);
+  // Callers show the message as it is.
+  const late = new Error('请求超时（' + timeoutMs / 1000 + ' 秒没有回应）');
+  const timer = setTimeout(() => ctrl.abort(late), timeoutMs);
   // Chain caller-provided signal so e.g. component-unmount can abort too.
   if (parentSignal) {
     if (parentSignal.aborted) { clearTimeout(timer); ctrl.abort(parentSignal.reason); }
@@ -70,7 +72,7 @@ export async function fetchJSON(url, opts = {}) {
     return text ? JSON.parse(text) : null;
   } catch (e) {
     clearTimeout(timer);
-    if (e.name === 'AbortError') throw new Error('fetch timed out after ' + timeoutMs + 'ms: ' + url);
+    if (e.name === 'AbortError') throw late;
     throw e;
   }
 }
