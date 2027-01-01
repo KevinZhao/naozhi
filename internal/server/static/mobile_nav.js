@@ -453,6 +453,8 @@ function applySidebarCollapsed(collapsed, moveFocus) {
     btn.setAttribute('aria-label', collapsed ? '展开侧边栏' : '收起侧边栏');
     btn.setAttribute('title', collapsed ? '展开侧边栏 (按 [)' : '收起侧边栏 (按 [)');
   }
+  // A docked pane is sized beside what the sidebar leaves.
+  splitDock.refit();
   if (moveFocus && btn && typeof btn.focus === 'function') {
     try { btn.focus({preventScroll: true}); } catch (_) { btn.focus(); }
   }
@@ -493,18 +495,30 @@ function collapseSidebarForDrawer() {
 
 // restoreSidebarAfterDrawer re-expands the sidebar when a right-side drawer
 // closes, undoing a collapse that collapseSidebarForDrawer applied. Preview
-// and 追问 can be docked at once, so bail while either is still open — only
-// the LAST close restores (same splitDock.anyDrawerOpen guard splitDock.exit uses; the
-// close paths strip their open class before calling here). Like the collapse,
+// and 追问 can be docked at once, so bail while one still open wants it away
+// (the close paths strip their open class before calling here). Like the collapse,
 // intentionally no localStorage write: the user's persisted preference was
 // never touched, the screen just returns to it.
 function restoreSidebarAfterDrawer() {
   if (isMobile()) return;
   if (!_sidebarAutoCollapsed) return;
-  if (splitDock.anyDrawerOpen()) return;
+  if (splitDock.wantsSidebarAway()) return;
   _sidebarAutoCollapsed = false;
   applySidebarCollapsed(false, false);
 }
+
+// fitSidebar folds the sidebar away while the workbench is open in a window
+// with no room for both beside the conversation, and brings it back once there
+// is (the workbench otherwise leaves it alone, D91 S6). It folds only as the
+// room runs out: a sidebar the user opened since is left open.
+let _sidebarCrowded = false;
+function fitSidebar() {
+  const was = _sidebarCrowded;
+  _sidebarCrowded = splitDock.crowded();
+  if (_sidebarCrowded && !was) collapseSidebarForDrawer();
+  else if (!_sidebarCrowded) restoreSidebarAfterDrawer();
+}
+window.addEventListener('resize', fitSidebar);
 
 // initSidebarCollapsed honors the persisted preference on cold-load. Skip on
 // mobile so a previously collapsed PC session doesn't black-box the drawer
@@ -531,6 +545,10 @@ if (window.matchMedia) {
       document.body.classList.remove('sidebar-collapsed');
     } else {
       applySidebarCollapsed(!!lsGet(LS_SIDEBAR_COLLAPSED, 0), false);
+      // A pane opened full-screen on the phone, or kept open through it, is
+      // docked now: the sidebar folds for it as if it had just opened.
+      _sidebarCrowded = splitDock.crowded();
+      if (splitDock.wantsSidebarAway()) collapseSidebarForDrawer();
     }
   };
   if (typeof mql.addEventListener === 'function') {
@@ -559,6 +577,7 @@ document.addEventListener('keydown', function(e) {
 
 export {
   collapseSidebarForDrawer,
+  fitSidebar,
   initMobile,
   initSidebarCollapsed,
   initSwipeBack,

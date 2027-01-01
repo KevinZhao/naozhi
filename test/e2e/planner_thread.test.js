@@ -818,6 +818,50 @@ test('a window with no room for three columns: the left one yields to the panel 
   }
 });
 
+test('a window with no room for the workbench too: the left column yields to it and is back once it closes', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 853, height: 800 } });
+  const page = await ctx.newPage();
+  const box = noInbox();
+  const mock = await open(page, {
+    inbox: box,
+    plannerEvents: Array.from({ length: 30 }, (_, i) => ({ type: 'text', detail: '早上好。'.repeat(120), time: t(400) + i, uuid: 'pl-w' + i })),
+  });
+  const left = page.locator('#pl-left');
+  const wb = page.locator('#planner-main .pl-center > .pl-head [data-action="workbench-toggle"]');
+  const centerW = async () => (await page.locator('.pl-center').boundingBox()).width;
+  const gap = () => page.locator('#pl-events').evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
+  try {
+    await wb.click();
+    await expect(page.locator('#fv-drawer')).toHaveClass(/fv-open/);
+    await expect(left).toBeHidden();
+    await expect(page.locator('#pl-resizer')).toBeHidden();
+    expect(await centerW()).toBeGreaterThanOrEqual(420);
+    await page.locator('#pl-send').click({ trial: true });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(left).toBeVisible();
+    await expect.poll(centerW).toBeGreaterThanOrEqual(420);
+    await expect.poll(gap).toBeLessThanOrEqual(1);
+    await page.setViewportSize({ width: 853, height: 800 });
+    await expect(left).toBeHidden();
+    // Still at its latest: the column ends as wide as it was.
+    await expect.poll(gap).toBeLessThanOrEqual(1);
+    await page.click('#fv-btn-close');
+    await expect(left).toBeVisible();
+    // A card of it brought into view keeps it, until the workbench is opened again.
+    box.open.push({ id: 'in_n', kind: 'error', level: 'timely', unit: 'cron:c1', title: '备份失败', created: iso(t(1)), state: 'open', source: 'health:cron:c1' });
+    box.counts = { open: 1, badge: 1 };
+    for (const c of mock.wsConnections) c.send({ type: 'inbox_count', ...box.counts });
+    await page.evaluate(() => { location.hash = 'planner&item=in_n'; });
+    await expect(page.locator('#pl-wait .pl-card[data-id="in_n"]')).toHaveClass(/inbox-lit/);
+    await wb.click();
+    await expect(left).toBeHidden();
+    await expect.poll(centerW).toBeGreaterThanOrEqual(420);
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
 test('停止 in the header stops the session that runs; 结束 in "⋯" ends the line and goes back to the Planner', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();

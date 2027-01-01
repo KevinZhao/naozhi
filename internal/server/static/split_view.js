@@ -2,6 +2,7 @@
 // Layering: never import dashboard.js back; dashboard's module body runs
 // initSplitWidth().
 import { lsGet, lsRemove, lsSet } from './platform.js';
+import { followPane, paneFollows } from './scroll_follow.js';
 import { isMobile, stickEventsBottom } from './utilities.js';
 
 /* ===== Split-view docking (desktop only) =====
@@ -28,10 +29,11 @@ const MIN_LEFT = 420;
 // MIN_MAIN is the narrowest the transcript beside the pane may get: its
 // composer (attach, mic, input, 交给 Planner, send) still leaves room to type.
 const MIN_MAIN = 420;
-// dock.hasCustomW: the user has dragged the seam, so we stop auto-tracking the
-// half-width on resize and honour their saved value instead. Seeded by
-// initSplitWidth(), which dashboard's module body runs.
-const dock = { hasCustomW: false };
+// dock.customW: the width the user dragged the seam to, which takes the place
+// of the half-width; 0 for none. It is kept as dragged while a narrow window
+// shows less of it. Seeded by initSplitWidth(), which dashboard's module body
+// runs.
+const dock = { customW: 0 };
 
 // The pane defaults to HALF the dashboard width on PC. clampW still caps it
 // so the transcript keeps MIN_MAIN beside what sits left of it — on a narrow
@@ -41,13 +43,22 @@ function splitDefaultW() {
 }
 // chromeW is what stays left of the transcript while a pane is docked: the
 // activity bar and the session sidebar, or the Planner page's left column,
-// which the workbench no longer collapses (D91 S6).
+// where they are not away (isTight).
 function chromeW() {
   for (const el of document.querySelectorAll('#main, #planner-main .pl-center')) {
     const r = el.getBoundingClientRect();
     if (r.width > 0) return Math.max(0, r.left);
   }
   return 0;
+}
+// isTight is whether a docked pane, at its narrowest, leaves the conversation
+// less than MIN_MAIN with the column left of it in place. A column that is
+// away counts as if it were back, so the answer does not turn on itself.
+function isTight() {
+  if (isMobile()) return false;
+  const col = document.getElementById(document.body.classList.contains('nz-view-planner') ? 'pl-left' : 'sidebar');
+  const away = col && !col.getBoundingClientRect().width ? parseFloat(getComputedStyle(col).width) || 0 : 0;
+  return window.innerWidth - chromeW() - away - MIN_MAIN < MIN_W;
 }
 function clampW(w) {
   const max = Math.max(MIN_W, window.innerWidth - Math.max(MIN_LEFT, chromeW() + MIN_MAIN));
@@ -62,16 +73,22 @@ function currentW() {
 // Cold-load: a persisted custom width wins; otherwise default to half.
 export function initSplitWidth() {
   const savedW = parseFloat(lsGet(LS_SPLIT_W, 0));
-  dock.hasCustomW = savedW >= MIN_W;
-  applyW(savedW >= MIN_W ? savedW : splitDefaultW());
+  dock.customW = savedW >= MIN_W ? savedW : 0;
+  applyW(dock.customW || splitDefaultW());
 }
 
-function anyDrawerOpen() {
-  const fv = document.getElementById('fv-drawer');
-  const ad = document.getElementById('aside-drawer');
-  return (fv && fv.classList.contains('fv-open')) ||
-         (ad && ad.classList.contains('visible'));
+function workbenchOpen() {
+  return !!document.getElementById('fv-drawer')?.classList.contains('fv-open');
 }
+function asideOpen() {
+  return !!document.getElementById('aside-drawer')?.classList.contains('visible');
+}
+function anyDrawerOpen() { return workbenchOpen() || asideOpen(); }
+// crowded is whether the open workbench has no room for the sidebar.
+function crowded() { return workbenchOpen() && isTight(); }
+// wantsSidebarAway is whether an open pane still has the sidebar fold away:
+// 追问 always does, the workbench where it is crowded.
+function wantsSidebarAway() { return asideOpen() || crowded(); }
 // Was the transcript scrolled to (or near) the bottom? 40px slack mirrors
 // the main-window wasBottom checks elsewhere.
 function eventsAtBottom() {
@@ -92,10 +109,12 @@ function enter() {
   if (isMobile()) return;  // phone keeps the full-width overlay
   if (document.body.classList.contains('nz-split-open')) return;
   const wasBottom = eventsAtBottom();
-  // Refresh to half-width on open unless the user set a custom width — the
-  // window may have been resized, or the sidebar opened, while the split was
-  // closed, so a custom width is re-clamped.
-  applyW(dock.hasCustomW ? currentW() : splitDefaultW());
+  // The Planner page's left column yields by this class (views.css), before
+  // the pane is sized beside it.
+  document.body.classList.toggle('nz-split-tight', isTight());
+  // The window may have been resized, or the sidebar opened, while the split
+  // was closed.
+  applyW(dock.customW || splitDefaultW());
   document.body.classList.add('nz-split-open');
   preserveBottom(wasBottom);
 }
@@ -104,7 +123,7 @@ function exit() {
   if (anyDrawerOpen()) return;
   if (!document.body.classList.contains('nz-split-open')) return;
   const wasBottom = eventsAtBottom();
-  document.body.classList.remove('nz-split-open');
+  document.body.classList.remove('nz-split-open', 'nz-split-tight');
   preserveBottom(wasBottom);
 }
 // Preview and 追问 can be open at once and share the right strip. Whichever
@@ -145,7 +164,7 @@ function wireResizer(resizer) {
     const cur = currentW();
     // A manual drag opts out of half-width auto-tracking and persists the
     // chosen width.
-    if (cur >= MIN_W) { lsSet(LS_SPLIT_W, Math.round(cur)); dock.hasCustomW = true; }
+    if (cur >= MIN_W) { lsSet(LS_SPLIT_W, Math.round(cur)); dock.customW = cur; }
   }
   resizer.addEventListener('mousedown', function(e) {
     e.preventDefault();
@@ -162,35 +181,36 @@ function wireResizer(resizer) {
     const wasBottom = eventsAtBottom();
     applyW(splitDefaultW());
     lsRemove(LS_SPLIT_W);
-    dock.hasCustomW = false;
+    dock.customW = 0;
     preserveBottom(wasBottom);
   });
 }
 
-// Keep the pane at half-width (or a re-clamped custom width) as the viewport
-// changes. Without a custom width the strip TRACKS half the window so the
-// "half the dashboard" contract holds across resizes; with a custom width we
-// only re-clamp so narrowing can't push padding-right past the viewport and
-// crush the transcript. Only runs while the split is open (else we'd clobber
-// a value before it's shown). No-op on mobile (split never open there).
-function onViewportResize() {
-  if (!document.body.classList.contains('nz-split-open')) return;
-  const cur = currentW() || splitDefaultW();
-  const target = dock.hasCustomW ? clampW(cur) : clampW(splitDefaultW());
-  if (target === cur) return;
-  const wasBottom = eventsAtBottom();
-  applyW(target);
-  preserveBottom(wasBottom);
+// refit keeps the pane at half the window, or at the user's own width, within
+// what the conversation leaves as the window or the column left of it changes.
+// Only while a pane is open: else it would clobber a value before it is shown.
+function refit() {
+  if (!document.body.classList.contains('nz-split-open')) {
+    // Opened full-screen on a phone that has since been turned or widened.
+    if (anyDrawerOpen()) enter();
+    return;
+  }
+  // A conversation narrowed by the window and given its width back here ends as
+  // wide as it was: no ResizeObserver brings it back to its bottom, and the
+  // browser's own move in between would read as the reader's (scroll_follow.js).
+  const following = [...document.querySelectorAll('#events-scroll, .pl-events')]
+    .filter((el) => el.clientHeight && paneFollows(el));
+  document.body.classList.toggle('nz-split-tight', isTight());
+  applyW(dock.customW || splitDefaultW());
+  following.forEach(followPane);
 }
 
 wireResizer(document.getElementById('split-resizer'));
-window.addEventListener('resize', onViewportResize);
+window.addEventListener('resize', refit);
 
-// splitDock is the dock's API for the drawer modules. anyDrawerOpen is shared
-// with restoreSidebarAfterDrawer — keeps the "which drawers exist" knowledge in
-// one place so adding a third drawer can't drift between the split-exit guard
-// and the sidebar-restore guard.
-const splitDock = { anyDrawerOpen, bringToFront, enter, exit };
+// splitDock is the dock's API for the drawer modules and the sidebar; which
+// drawers exist is known here alone.
+const splitDock = { bringToFront, crowded, enter, exit, refit, wantsSidebarAway };
 
 
 export {

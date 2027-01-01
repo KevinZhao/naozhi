@@ -54,6 +54,7 @@ import { shell } from './shell.js';
 import { unwatchSend, watchSend } from './late_failure.js';
 import { asLogged, logged } from './unacked_sends.js';
 import { followPane, notePane, settlePane } from './scroll_follow.js';
+import { splitDock } from './split_view.js';
 import { dropView, getMsgValue, isMobile, pushView, replaceView, setMsgValue } from './utilities.js';
 import { MAYBE_SENT, noteMaybe, registerDrafts, saveDrafts, takeMaybe } from './draft_store.js';
 import { awaitPendingOrients, clearFiles, createFileTray, dropSentFiles, filesBlockSend, handleFiles, renderFilePreviews } from './composer_files.js';
@@ -766,6 +767,8 @@ export function showPlannerLeft(open, keepEntry) {
   if (!main || main.classList.contains('pl-left-open') === open) return;
   main.classList.toggle('pl-left-open', open);
   $('pl-left-toggle')?.setAttribute('aria-expanded', open ? 'true' : 'false');
+  // A docked pane is sized beside what the column leaves.
+  splitDock.refit();
   if (keepEntry) return;
   if (open) pushEntry(ENTRY_LEFT);
   else popEntry(ENTRY_LEFT);

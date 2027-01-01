@@ -1197,7 +1197,12 @@ nzBus.addEventListener('planner:shown', (e) => {
 });
 document.addEventListener('visibilitychange', () => { if (inView()) poll(); });
 // The workbench opened or closed: the panel yields to it or comes back.
-nzBus.addEventListener('workbench:open', () => { if (th.id) paintPanel(); });
+nzBus.addEventListener('workbench:open', () => {
+  if (th.id) paintPanel();
+  // As for the panel below: something shown in the left column before would
+  // keep it beside the workbench where there is no room (views.css).
+  if (!isMobile()) showPlannerLeft(false, true);
+});
 nzBus.addEventListener('workbench:close', () => { if (th.id) paintPanel(); });
 
 // A phone's back closes the panel over the line, not the line with it.

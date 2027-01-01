@@ -768,6 +768,8 @@ button.pl-card-title{display:block;max-width:100%;text-align:left;font-weight:60
 @media (min-width:769px) and (max-width:1000px) and (min-height:500.02px),(min-width:769px) and (max-width:1000px) and (pointer:fine){
   body:not(.nz-split-open) .planner-main:not(.pl-left-open):has(>.pl-panel:not([hidden]))>:is(.pl-left,.pl-resizer){display:none}
 }
+/* So it does to a docked pane (split_view.js isTight), until that closes. */
+body.nz-split-tight .planner-main:not(.pl-left-open)>:is(.pl-left,.pl-resizer){display:none}
 .pl-panel-head{flex-shrink:0;height:48px;display:flex;align-items:center;gap:6px;padding:0 8px 0 12px;border-bottom:1px solid var(--nz-border)}
 .pl-panel-tabs{flex:1;min-width:0;display:flex;gap:2px}
 .pl-panel-tab{padding:4px 8px;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--nz-text-mute);font-family:inherit;font-size:var(--nz-fs-sm2);white-space:nowrap;cursor:pointer}
