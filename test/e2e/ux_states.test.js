@@ -186,6 +186,10 @@ test('the history popover works by keyboard alone', async ({ browser }) => {
   try {
     await page.goto(mock.url + '/dashboard');
     await page.waitForSelector('.session-card');
+    // The popover lists what has been read when it opens.
+    await page.waitForFunction(async () => (await import('/static/state.js')).sessionList.historySessionsData.length > 0);
+    // The page takes the focus once as it starts.
+    await expect(page.locator('#quick-ask-input')).toBeFocused();
     await page.locator('#btn-history').focus();
     await page.keyboard.press('Enter');
     const search = page.locator('#hp-search');
