@@ -525,7 +525,7 @@ async function openFilePreview(wrapEl, follow) {
 // response, not from the dashboard page, whose script-src has no
 // 'unsafe-inline'. A document built client-side (a blob: URL or an inline
 // document) inherits the parent policy in current engines
-// (docs/rfc/csp-data-action.md §4), so workspace HTML that uses MathJax /
+// (measured in Chromium), so workspace HTML that uses MathJax /
 // KaTeX / Mermaid would not run in one.
 //
 // Defense layers:

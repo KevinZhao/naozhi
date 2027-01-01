@@ -16,7 +16,7 @@ import (
 	"github.com/naozhi/naozhi/internal/runtelemetry"
 )
 
-// store_test.go covers internal/cron/runstore (RFC: docs/rfc/cron-run-history.md).
+// store_test.go covers internal/cron/runstore.
 // All tests use t.TempDir() + storePath = <tmp>/cron_jobs.json so the Store
 // roots itself at <tmp>/runs/. Tests use mustGenerateID()/mustGenerateRunID() to mint
 // 16-hex IDs the runIDPattern accepts.

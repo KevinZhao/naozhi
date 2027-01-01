@@ -41,4 +41,4 @@ package cron
 // dashboard edits and are sparse, so there is nothing to contend for. It is
 // deliberately NOT the per-job jobGates array, which guards run EXECUTION —
 // binding the two would make "the table and the gate are never held together"
-// (docs/rfc/cron-jobtable-extraction.md §3.3) false by construction.
+// (run_gate.go) false by construction.

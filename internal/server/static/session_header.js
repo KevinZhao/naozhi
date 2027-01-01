@@ -1,6 +1,6 @@
-// session_header.js — the chat header's run-history panel
-// (docs/rfc/session-run-metrics.md §8) and its git / effort / overlay-drift /
-// spawn-diag chips. Layering: never import dashboard.js back.
+// session_header.js — the chat header's run-history panel and its git /
+// effort / overlay-drift / spawn-diag chips. Layering: never import
+// dashboard.js back.
 import { NZ_CONTRACT } from './contract.js';
 import { perSession, selection, sessionList } from './state.js';
 import { esc, escAttr, formatCostUSD, formatDurationShort, formatRunDuration, nzBus, runStateDot, runStateLabel, sessionDot } from './nz_util.js';
@@ -9,7 +9,7 @@ import { featureForBackend, pendingBackendID } from './features.js';
 import { isDiscoveredKey, sid } from './session_ident.js';
 import { costBudgetChipHtml, fetchCostBudget, formatAbsTime } from './utilities.js';
 
-// ---- Session run-history timeline (docs/rfc/session-run-metrics.md §8) ----
+// ---- Session run-history timeline ----
 //
 // Best-effort: a fetch failure or empty history just leaves the panel hidden;
 // the conversation surface is never blocked on it.
@@ -333,7 +333,6 @@ function effortTagHtml(effort, canPick) {
 //     stale, so the next fetch must bring a body rather than a 304;
 //   - fetchSessions, BEFORE its version short-circuit (a tier change does not
 //     advance stats.version), with the fresh response rows.
-// docs/rfc/kiro-effort-visibility.md §5.1
 function setHeaderEffortChip(sessions) {
   if (!sessions) sessionList.lastETag = null;
   const el = document.getElementById('header-effort');

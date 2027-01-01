@@ -7,14 +7,13 @@ import (
 	"github.com/naozhi/naozhi/internal/session"
 )
 
-// TestUrgent_AppendsPlannerPromptWhenProjectBound is the S3 regression
-// guard for docs/rfc/key-resolver.md Phase 3.
+// TestUrgent_AppendsPlannerPromptWhenProjectBound is a regression guard.
 //
-// Pre-Phase-3, handleUrgentCommand manually built `opts` with only
+// handleUrgentCommand once built `opts` by hand with only
 // Exempt+Workspace copied from a project binding — silently dropping the
 // planner model/prompt overrides that the main IM path honours. Users
 // sending /urgent in a project-bound chat never got their planner
-// --append-system-prompt flag. Phase 3 routes /urgent through
+// --append-system-prompt flag. /urgent now goes through
 // KeyResolver.ResolveForChat, which returns the same opts as the main
 // IM path.
 //

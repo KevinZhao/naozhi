@@ -6,7 +6,7 @@ import (
 )
 
 // export_test.go — test-only clamp ports into the un-embedded registry and
-// gate (docs/rfc/cron-jobtable-extraction.md §8.2).
+// gate.
 //
 // These are NOT an API. Production code never sees them (the compiler
 // excludes _test.go), which is the entire point: jobTable's contract is that

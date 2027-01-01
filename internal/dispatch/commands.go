@@ -199,7 +199,7 @@ func (d *Dispatcher) interruptChat(platform, chatType, chatID string) sessionvie
 // yields an empty text.
 func (d *Dispatcher) handleUrgentCommand(ctx context.Context, msg platform.IncomingMessage, text string, log *slog.Logger) {
 	// Resolve via KeyResolver so /urgent gets the same project-bound opts as
-	// the main IM path (docs/rfc/key-resolver.md §2.1 #3).
+	// the main IM path.
 	agentID := "general"
 	key, opts := d.resolver.ResolveForChat(msg.Platform, msg.ChatType, d.sessionChatID(msg), agentID)
 	o := d.newIMOrigin(msg, log, key, agentID, opts, imUrgent, len(text), 0)

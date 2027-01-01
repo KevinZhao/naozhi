@@ -819,8 +819,7 @@ test.describe('Cron panel', () => {
     await ctx.close();
   });
 
-  // cron-v2-polish (docs/rfc/cron-v2-polish.md; cron_view.js
-  // buildFreqPickerHtml): the 4-tab picker (间隔/每天/每周/每月) + advanced raw
+  // cron-v2-polish (cron_view.js buildFreqPickerHtml): the 4-tab picker (间隔/每天/每周/每月) + advanced raw
   // cron disclosure were replaced by a single Frequency <select> with
   // Hourly / Daily / Weekdays / Weekly / Monthly and per-mode auxiliary
   // controls. `.freq-tabs` was already gone at the history-squash commit

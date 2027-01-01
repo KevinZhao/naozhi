@@ -1913,7 +1913,7 @@ initMemPopover();
 
 export { setActivityView };
 
-// ─── data-action registry (docs/rfc/csp-data-action.md) ────────────────────
+// ─── data-action registry ────────────────────
 // Every handler the dashboard's generated HTML wires via data-action(-<type>)
 // attributes, plus the absorbed project-header / tuning-chip / modal-close
 // dispatch maps. Parameters ride data-* attributes; keys are code literals.

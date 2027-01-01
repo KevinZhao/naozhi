@@ -11,7 +11,7 @@ func TestProtocolCaps(t *testing.T) {
 		// EffortTier: the Claude CLI takes --effort as of 2.1.226; BuildArgs
 		// forwards SpawnOptions.Effort there.
 		{&ClaudeProtocol{}, Caps{Replay: true, EffortTier: true}},
-		// EffortTier: kiro-cli acp takes --effort; see kiro-effort-control.md.
+		// EffortTier: kiro-cli acp takes --effort.
 		{&ACPProtocol{}, Caps{EffortTier: true}},
 		// A protocol without Capabilities() derives Replay from SupportsReplay.
 		{writeMessageFailingProtocol{}, Caps{}},

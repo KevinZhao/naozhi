@@ -179,7 +179,7 @@ type EventMetadata struct {
 	// (kiro: _kiro.dev/metadata.effort, low/medium/high/xhigh/max; claude and
 	// codex leave it empty). Kept as the backend's raw string, not an enum, so
 	// a new kiro tier reaches the dashboard instead of being dropped by a
-	// stale allowlist. See docs/rfc/kiro-effort-visibility.md.
+	// stale allowlist.
 	Effort string `json:"effort,omitempty"`
 }
 
@@ -424,8 +424,7 @@ func firstJSONByte(raw []byte) byte {
 //   - KindImageInline: raw bytes forwarded as an Anthropic image content block.
 //   - KindFileRef:     a file already written to the session workspace; CLI is
 //     asked to read it via its native Read tool. Used for PDFs whose base64
-//     encoding would exceed the 12 MB stdin line cap — see
-//     docs/rfc/pdf-attachment.md §2.1.
+//     encoding would exceed the 12 MB stdin line cap.
 const (
 	KindImageInline = "image_inline"
 	KindFileRef     = "file_ref"

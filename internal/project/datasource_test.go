@@ -3,8 +3,7 @@ package project
 import "testing"
 
 // TestNewDataSource_NilManagerReturnsNilInterface asserts the defense
-// against typed-nil interface values documented in
-// docs/rfc/key-resolver.md §3.4. Returning `&dataSource{m: nil}` would
+// against typed-nil interface values. Returning `&dataSource{m: nil}` would
 // make `data != nil` pass (typed-nil interface) but crash on first
 // method call; `return nil` returns untyped nil instead.
 func TestNewDataSource_NilManagerReturnsNilInterface(t *testing.T) {

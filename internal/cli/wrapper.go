@@ -32,7 +32,7 @@ type SpawnOptions struct {
 	// xhigh/max); empty passes no flag. Only protocols advertising Caps.EffortTier
 	// consume it. The tier binds to the PROCESS, not the session: a kiro resume
 	// spawned without the flag silently reverts to the global default (verified
-	// on 2.16.0), so every spawn path must keep passing it. docs/rfc/kiro-effort-control.md
+	// on 2.16.0), so every spawn path must keep passing it.
 	Effort          string
 	ResumeID        string   // session ID to resume (empty = new session)
 	ExtraArgs       []string // additional CLI args

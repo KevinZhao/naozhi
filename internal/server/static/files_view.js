@@ -7,7 +7,7 @@
 // POST /api/projects/files/upload. The 成品库 chip lists every session's
 // outputs (GET /api/sessions/outputs, docs/rfc/planner.md §10.2) by time.
 //
-// ES module (RFC docs/rfc/dashboard-es-modules.md): utilities and the
+// ES module: utilities and the
 // file-ref helpers (fileApiUrl, renderSandboxedBlob) come in via explicit
 // import. The view registers { show, hide } on nzViews.files, which the
 // activity bar in dashboard.js calls.

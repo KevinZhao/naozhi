@@ -1,7 +1,7 @@
 package cron
 
 // jobtable.go — the job registry and its derived indices, with the lock that
-// keeps them from drifting apart (docs/rfc/cron-jobtable-extraction.md §3).
+// keeps them from drifting apart.
 //
 // The four fields are four views of one invariant: jobs is the source of truth,
 // chatJobCount is its per-chat cardinality, jobsByChat its per-chat index, and

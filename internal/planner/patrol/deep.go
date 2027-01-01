@@ -339,15 +339,20 @@ func (p *Patrol) runDeep(ctx context.Context, t target, id, trig string, started
 	sctx, cancel := context.WithTimeout(ctx, runTimeout)
 	reply, err := p.cfg.Session(sctx, sessionkey.PatrolKeyPrefix+id, opts, prompt(started, t.Name, rc, checks, issues, st.Findings, declined, t.ID))
 	cancel()
-	if ctx.Err() != nil {
-		slog.Info("planner patrol: deep check cut short by shutdown; it runs again after the next start", "run", id, "workspace", t.ID)
-		return
-	}
 	var kept []Finding
 	if err != nil {
 		err = fmt.Errorf("深查会话：%w", err)
 	} else if kept, run.Dropped, err = ParseFindings(reply, dir); err != nil {
 		err = fmt.Errorf("深查输出：%w", err)
+	} else if head != "" {
+		n := len(kept)
+		kept = p.committed(ctx, dir, head, kept)
+		run.Dropped += n - len(kept)
+	}
+	// After the git calls too: one cut short reads as evidence not there.
+	if ctx.Err() != nil {
+		slog.Info("planner patrol: deep check cut short by shutdown; it runs again after the next start", "run", id, "workspace", t.ID)
+		return
 	}
 	now := p.cfg.Now()
 	run.Ended = now

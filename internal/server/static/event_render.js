@@ -484,7 +484,7 @@ export function eventHtml(e, opts) {
 
   const timeAttr = e.time ? ' data-time="' + e.time + '" title="' + escAttr(formatTimeFull(e.time)) + '"' : '';
   // data-uuid: the backend's entry identity, the dedup key for a restart's
-  // history replay (docs/rfc/dashboard-event-uuid-idempotent-render.md).
+  // history replay.
   const uuidAttr = e.uuid ? ' data-uuid="' + escAttr(e.uuid) + '"' : '';
   return '<div class="event ' + escAttr(e.type || '') + custodyEventClass(e) + '"' + timeAttr + uuidAttr + '>' +
     '<span class="event-icon">' + icon + '</span>' +
@@ -499,7 +499,7 @@ export function eventHtml(e, opts) {
 // uuid never matches (returns false) so uuid-less events are never swallowed.
 // CSS.escape guards the attribute selector even though uuids are hex — keeps
 // the "all selector inputs are escaped" invariant if the uuid source ever
-// changes shape. See docs/rfc/dashboard-event-uuid-idempotent-render.md.
+// changes shape.
 export function eventAlreadyRendered(scrollEl, uuid) {
   if (!scrollEl || !uuid) return false;
   const sel = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(uuid) : uuid;

@@ -1,7 +1,7 @@
-// Parent-process env injection from ~/.claude/settings.json
-// (docs/rfc/direct-user-settings.md §7.1). cc reads settings.json itself via
-// `--setting-sources user`; this path only feeds naozhi (transcribe → Bedrock)
-// and the sysession Runner.
+// Parent-process env injection from ~/.claude/settings.json. cc reads
+// settings.json itself via `--setting-sources user`; this path only feeds
+// naozhi (transcribe → Bedrock) and the sysession Runner, whose credentials
+// have no other source when they are kept in settings.json.
 package main
 
 import (

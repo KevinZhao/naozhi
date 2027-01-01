@@ -2,9 +2,9 @@
 //
 // KeyResolver centralises the (session key, AgentOpts) derivation used across
 // dispatch / server / upstream. Aliasing-safe handling of AgentOpts.ExtraArgs
-// is an internal invariant (docs/rfc/key-resolver.md §2.2). PlannerDataSource /
-// ProjectBinding are aliased from the neutral leaf internal/projectapi (#1373)
-// so session never imports project.
+// is an internal invariant. PlannerDataSource / ProjectBinding are aliased
+// from the neutral leaf internal/projectapi (#1373) so session never imports
+// project.
 package session
 
 import (
@@ -54,10 +54,10 @@ func (r *KeyResolver) WithCronAccessProfile(fn func(jobID string) string) *KeyRe
 }
 
 // ResolveForChat is the "chat-view" path: given IM chat coordinates and
-// agentID, return the routed key and merged opts (docs/rfc/key-resolver.md
-// §3.3): unbound chat → defaults[agentID] + IM key; bound + non-general →
-// overlay Workspace only, Exempt explicitly false; bound + "general" → planner
-// key with plannerOpts, the project's values only (no defaults["general"]).
+// agentID, return the routed key and merged opts: unbound chat →
+// defaults[agentID] + IM key; bound + non-general → overlay Workspace only,
+// Exempt explicitly false; bound + "general" → planner key with plannerOpts,
+// the project's values only (no defaults["general"]).
 //
 // The planner prompt goes into AgentOpts.SystemPrompt — NOT ExtraArgs, where
 // cli.deniedExtraFlags would strip it (#2493). Every return path clones
@@ -103,7 +103,7 @@ func (r *KeyResolver) ResolveForChat(platform, chatType, chatID, agentID string)
 // ResolveForPlannerKey is the "planner-view" path behind ResolveForKey's
 // planner branch: from a project name, return the planner key and opts.
 // Like ResolveForChat's planner branch it returns plannerOpts, which layers
-// only project configuration (docs/rfc/key-resolver.md §2.2).
+// only project configuration.
 // Returns ok=false when the project cannot be found; callers must NOT fall back
 // to chat-view behaviour.
 func (r *KeyResolver) ResolveForPlannerKey(projectName string) (key string, opts AgentOpts, ok bool) {

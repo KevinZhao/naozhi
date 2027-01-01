@@ -7,8 +7,7 @@ import (
 	"github.com/naozhi/naozhi/internal/dashboard/cronview"
 )
 
-// CronView is the consolidated narrow consumer interface — see
-// docs/design/server-consumer-contracts.md. Aliased to the canonical
+// CronView is the consolidated narrow consumer interface, aliased to the canonical
 // definition so server and dashboard/session share one shape.
 // *cron.Scheduler satisfies it implicitly.
 type CronView = cronview.CronView

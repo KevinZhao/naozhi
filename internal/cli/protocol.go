@@ -111,7 +111,7 @@ type Caps struct {
 	// EffortTier is true if BuildArgs honours SpawnOptions.Effort (kiro's
 	// `acp --effort`, Claude CLI `--effort` ≥ 2.1.226). The composition root
 	// rejects `cli.backends[].effort` on a backend that would silently ignore
-	// it. docs/rfc/kiro-effort-control.md §4.3
+	// it.
 	EffortTier bool
 }
 

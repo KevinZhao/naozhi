@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/naozhi/naozhi/internal/planner/front"
+	"github.com/naozhi/naozhi/internal/planner/github"
 	"github.com/naozhi/naozhi/internal/session/sessionview"
 )
 
@@ -497,6 +498,54 @@ func TestDeepNeedsDeny(t *testing.T) {
 	}
 	if len(d.open()) != 1 || d.read(wsA+".md") == "" {
 		t.Errorf("the hourly checks did not run: items %q", d.open())
+	}
+}
+
+// TestDeepEvidenceCommitted: evidence counts only as far as the commit read
+// has it. The links go to that commit, so a file never committed, an ignored
+// worktree's copy or a line only the working tree has would open nothing.
+func TestDeepEvidenceCommitted(t *testing.T) {
+	realGit(t)
+	d := newDeep(t)
+	// A workspace below the repository's top.
+	dir := d.workspace(wsA, filepath.Join("gateway", "api"))
+	top := filepath.Dir(dir)
+	d.fe.gh["owner/gateway"] = &fakeGH{def: "main"}
+	d.cfg.Exec = func(ctx context.Context, dir, name string, args ...string) (string, error) {
+		if name == "git" {
+			return github.Exec(ctx, dir, name, args...)
+		}
+		return d.fe.run(ctx, dir, name, args...)
+	}
+	d.restart()
+	write(t, dir, "a.go", "package a\n\nfunc A() {}\n", now)
+	write(t, top, ".gitignore", "worktrees/\n", now)
+	git(t, top, now, "init", "-q", "-b", "main")
+	git(t, top, now, "add", ".")
+	git(t, top, now, "commit", "-q", "-m", "first")
+	git(t, top, now, "remote", "add", "origin", "https://github.com/owner/gateway.git")
+	write(t, dir, "a.go", "package a\n\nfunc A() {}\n\nfunc B() {}\n", now)
+	write(t, dir, "new.go", "package a\n", now)
+	if err := os.MkdirAll(filepath.Join(dir, "worktrees"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "worktrees"), "a.go", "package a\n", now)
+	d.at(wsA, 0)
+	d.set(func() {
+		d.reply = findings(
+			finding("bug-mixed", map[string]string{"evidence": `["new.go:1","a.go:5","a.go:3"]`}),
+			finding("bug-untracked", map[string]string{"evidence": `["new.go:1"]`}),
+			finding("bug-ignored", map[string]string{"evidence": `["worktrees/a.go:1"]`}),
+			finding("bug-local-line", map[string]string{"evidence": `["a.go:3-5"]`}))
+	})
+	d.tick()
+	st := d.state(wsA)
+	if got := states(st); got != "bug-mixed=told" || st.Last.Findings != 1 || st.Last.Dropped != 3 {
+		t.Fatalf("findings on record: %s, last run %+v; want bug-mixed alone and 3 dropped", got, st.Last)
+	}
+	f := st.Findings[0]
+	if want := []string{"https://github.com/owner/gateway/blob/" + st.Head + "/api/a.go#L3"}; !slices.Equal(f.Evidence, []string{"a.go:3"}) || !slices.Equal(f.Links, want) {
+		t.Errorf("evidence %q, links %q; want a.go:3 and %q", f.Evidence, f.Links, want)
 	}
 }
 

@@ -24,7 +24,7 @@ type AgentOpts struct {
 	Workspace string
 	ExtraArgs []string
 	// Effort mirrors session.AgentOpts.Effort so a cron job inherits its
-	// agent's thinking-effort tier. docs/rfc/kiro-effort-control.md
+	// agent's thinking-effort tier.
 	Effort string
 	// SystemPrompt mirrors session.AgentOpts.SystemPrompt so a cron job
 	// inherits agents[<id>].system_prompt (#2493). Cron adds no layer of its own.

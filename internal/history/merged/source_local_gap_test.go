@@ -28,8 +28,7 @@ import (
 // four review rounds.
 //
 // The 40 existing tests cover pairing cardinality, skew direction and order
-// independence; none constructs a positional gap. See
-// docs/rfc/history-merge-watermark.md.
+// independence; none constructs a positional gap.
 
 // TestMerged_LocalInteriorGap_FallbackOnlyTurnSurvives is the guard: local has
 // turns at t=1000 and t=3000 but dropped the one at t=2000, which fallback still

@@ -2,6 +2,7 @@ package patrol
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -194,11 +195,31 @@ func evidenceOK(root, e string) bool {
 	if err != nil {
 		return false
 	}
-	lines := bytes.Count(data, []byte{'\n'})
+	return to <= lineCount(data)
+}
+
+func lineCount(data []byte) int {
+	n := bytes.Count(data, []byte{'\n'})
 	if len(data) > 0 && data[len(data)-1] != '\n' {
-		lines++
+		n++
 	}
-	return to <= lines
+	return n
+}
+
+// committed is found with only the evidence commit sha has: the links go to
+// that commit and a fix starts from one, so a file never committed, or a
+// line past the committed file's end, opens for neither. A finding left
+// with no evidence is dropped.
+func (p *Patrol) committed(ctx context.Context, dir, sha string, found []Finding) []Finding {
+	for i := range found {
+		found[i].Evidence = slices.DeleteFunc(found[i].Evidence, func(e string) bool {
+			rel, _, to, _ := fileLine(e)
+			// "./": relative to dir, which may be below the repository's top.
+			out, err := p.call(ctx, dir, "git", "cat-file", "blob", sha+":./"+filepath.ToSlash(rel))
+			return err != nil || to > lineCount([]byte(out))
+		})
+	}
+	return slices.DeleteFunc(found, func(f Finding) bool { return len(f.Evidence) == 0 })
 }
 
 // fileLine splits evidence "path:line" or "path:from-to" into a path

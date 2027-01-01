@@ -202,7 +202,7 @@ func (p *ACPProtocol) BuildArgs(opts SpawnOptions) []string {
 	// `--effort <tier>` overrides kiro's configured default so naozhi owns the
 	// tier. Verified on 2.16.0 for BOTH session/new and session/load — a resume
 	// spawned without the flag silently reverts to kiro's default. Closed set
-	// validated at config load; empty means no flag. docs/rfc/kiro-effort-control.md
+	// validated at config load; empty means no flag.
 	if opts.Effort != "" {
 		args = append(args, "--effort", opts.Effort)
 	}
@@ -412,7 +412,7 @@ func (p *ACPProtocol) WriteMessage(w io.Writer, text string, images []clievent.A
 
 // WriteInterrupt sends a session/cancel notification (no id) to abort the
 // in-flight session/prompt (verified against kiro 2.3.0,
-// docs/rfc/multi-backend-validation.md V1): it must be a NOTIFICATION — as a
+// docs/rfc/multi-backend.md §5.1): it must be a NOTIFICATION — as a
 // request kiro answers "Method not found"; the prompt RPC then completes with
 // stopReason "cancelled" within ms, which readLoop treats as a normal
 // turn-end; a few in-flight chunks may still arrive harmlessly. Returns

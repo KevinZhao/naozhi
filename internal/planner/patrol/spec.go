@@ -262,7 +262,7 @@ func prompt(now time.Time, name string, rc repoContext, checks, issues string, k
 只输出一个 JSON 对象，不要任何其他文字，不要代码块：
 {"findings":[{"id":"…","title":"…","kind":"bug | risk | debt | doc | stale","evidence":["相对路径:行号"],"impact":"…","fix":"…","size":"S | M | L","reversible":true,"confidence":"high | medium | low"}]}
 id：这件事的稳定短名，小写字母、数字和 -，3–60 个字符，形如 <kind>-<模块>-<要点>；下次再看到同一件事要写得出同一个 id。
-title 不超过 %d 字。evidence 1–%d 条，每条是"相对路径:行号"（可以是"路径:起-止"，路径相对这个目录），只能是这个目录里的文件，不要写链接：给用户看的链接由网关按提交号和行号拼。网关会再打开一遍，打不开的证据连同只靠它的发现一起丢弃。
+title 不超过 %d 字。evidence 1–%d 条，每条是"相对路径:行号"（可以是"路径:起-止"，路径相对这个目录），只能是这个目录里的文件，不要写链接：给用户看的链接由网关按提交号和行号拼。网关会再打开一遍（有提交的 git 仓库还要在 HEAD 里有这一行，没提交的文件不算），打不开的证据连同只靠它的发现一起丢弃。
 impact 说不改会怎样（不超过 %d 字）；fix 说建议怎么改（不超过 %d 字）。
 size：S 是一个小 PR（几十行内、一两个文件）；M 是一个像样的 PR；L 要拆。reversible：改了能用一次 revert 撤回、不动数据与对外接口为 true。
 confidence：你复核过、能复现或能从代码直接看出为 high；有合理依据但没验证为 medium；推测为 low。`,

@@ -5,8 +5,8 @@
 // evolve without cascading breakage across consumer packages and Dispatcher
 // tests can inject a fake without a full router graph. *session.Router
 // satisfies it implicitly; internal/server/dispatch_router_adapter.go pins
-// the contract at compile time. One interface per consumer by design — see
-// docs/rfc/consumer-interfaces.md §3.4.
+// the contract at compile time. One interface per consumer by design: split by
+// role it would only give the Dispatcher more fields and each fake more parts.
 package dispatch
 
 import (

@@ -5,8 +5,8 @@ import (
 )
 
 // TestHubSharesServerNodesState codifies the Server↔Hub shared-state contract
-// flagged in R260528-ARCH-22 / #1381 in its post-G2 form (RFC
-// docs/rfc/godstruct-extraction.md §2.2 / #2192): the Hub is not a fully
+// flagged in R260528-ARCH-22 / #1381 in its post-G2 form
+// (#2192): the Hub is not a fully
 // self-contained sub-component — it deliberately shares Server's node
 // registry so multi-node connection bookkeeping done on either side (reverse
 // OnRegister/OnDeregister on the Server side, lookupNode / unregister fan-out
