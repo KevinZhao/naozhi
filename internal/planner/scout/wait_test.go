@@ -122,16 +122,27 @@ func TestCredentialWaitRetries(t *testing.T) {
 
 // A morning with the credential expired: the 08:15 run waits, nothing tries
 // again before Midway is renewed, and the renewal at 09:00 is met at once,
-// not at 10:00.
+// not at 10:00. So it is when the evening's last run was left waiting too.
 func TestCredentialWaitMorning(t *testing.T) {
+	t.Run("expired overnight", func(t *testing.T) { credentialMorning(t, 2) })
+	t.Run("expired the evening before", func(t *testing.T) { credentialMorning(t, -5) })
+}
+
+// credentialMorning goes from Monday 20:00 to Tuesday 09:05, the credential
+// expiring at the hour expired, counted from Tuesday 00:00.
+func credentialMorning(t *testing.T, expired int) {
+	t.Helper()
 	f := newWaitFixture(t, false)
-	at := func(h, m int) time.Time { return time.Date(2026, 11, 16, h, m, 0, 0, time.Local) } // a Monday
-	f.set(func() { f.exp, f.err = at(2, 0), errCred })
-	for now := at(7, 55); now.Before(at(9, 5)); now = now.Add(tick) {
+	at := func(h, m int) time.Time { return time.Date(2026, 11, 17, h, m, 0, 0, time.Local) } // a Tuesday
+	f.set(func() { f.exp = at(expired, 0) })
+	for now := at(-4, 0); now.Before(at(9, 5)); now = now.Add(tick) {
 		f.set(func() {
-			f.now = now
+			f.now, f.err = now, nil
 			if now.Equal(at(9, 0)) {
-				f.exp, f.err = at(23, 0), nil
+				f.exp = at(23, 0)
+			}
+			if now.After(f.exp) {
+				f.err = errCred
 			}
 		})
 		// As Run does at each tick.
@@ -142,8 +153,8 @@ func TestCredentialWaitMorning(t *testing.T) {
 		f.s.checkRetry(now)
 		f.s.runs.Wait()
 	}
-	if r := f.s.Status().Last; f.count() != 2 || r == nil || r.Trigger != TriggerRetry || r.State != StateOK || !r.Started.Equal(at(9, 0)) {
-		t.Fatalf("sessions %d, last %+v; want the 08:15 run and its retry at 09:00", f.count(), r)
+	if r := f.s.Status().Last; f.count() != 3 || r == nil || r.Trigger != TriggerRetry || r.State != StateOK || !r.Started.Equal(at(9, 0)) {
+		t.Fatalf("sessions %d, last %+v; want the 20:00 run, the 08:15 run and its retry at 09:00", f.count(), r)
 	}
 }
 
