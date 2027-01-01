@@ -167,7 +167,7 @@ Each phase emits a `phase=` timing log line. A new subsystem MUST be inserted at
 
 `config.yaml` supports `${ENV_VAR}` expansion; `config.example.yaml` is the commented reference. Key sections:
 
-- **server.addr**: Listen address (default `:8080`); `server.dashboard_token` guards the dashboard
+- **server.addr**: Listen address (default `127.0.0.1:8080`); `server.dashboard_token` guards the dashboard
 - **cli**: `backend` (`claude`|`kiro`|`codex`), `path`, `model`, `args`, `effort`, `mcp_config` (→ `--mcp-config`; needed for MCP servers when `naozhi_settings.enabled` is on, see `docs/rfc/cli-mcp-config.md`), `permission_mode` (Claude only: `bypass` (default) or `auto`), `backends` for multi-backend. Effort precedence: `cli.effort < cli.backends[].effort < agents[].effort`
 - **session**: `max_procs`, `ttl`, `cwd`, `store_path`, `watchdog.no_output_timeout`, `watchdog.total_timeout`
 - **agents**: Map of agent_id -> {model, args, backend, access_profile, effort, system_prompt}. `system_prompt` is passed as `--append-system-prompt` (Claude only); the flag itself is denylisted in `args`

@@ -375,7 +375,7 @@ func (p *Process) Kill()
   - Agent 支持：`feishu:direct:alice:code-reviewer`、`feishu:direct:alice:researcher`
 - 每个 session key 绑定一个持久 claude 进程
 - 空闲超时清理进程（默认 30min），回收后保留 session_id，下次 `--resume` 恢复 (~2s 冷启动)
-- 并发控制：信号量限制最大活跃进程数，超出排队
+- 并发控制：`max_procs` 限制活跃进程数；满了先淘汰最久空闲的会话，全忙则拒绝并提示稍后重试
 - 同一 session 的消息串行处理（排队，通过 sendMu 保护）
 - 持久化到 JSON 文件 (`~/.naozhi/sessions.json`)，启动时恢复
 - **Event log 持久化**（`~/.naozhi/events/<keyhash>.log` + `.idx`，见 `docs/rfc/event-log-persistence.md`）:每条 `cli.EventEntry` 由 per-session 专用 writer goroutine 按 length-prefix framing 落盘，写入经 bufio 缓冲 + 100ms flush tick 触发的 batched fsync 控制 IO 频率，保留 Images / ImagePaths / AskQuestion 等 Claude JSONL 无法还原的字段。切 session / 刷新 dashboard / 重启服务后,图片等富字段仍可见
@@ -416,7 +416,8 @@ func (p *Process) Kill()
 t4g.small (2GB):  max_procs=3, 进程占 ~1050MB, 剩余 ~950MB
 t4g.medium (4GB): max_procs=8, 更从容
 
-超出 max_procs 时新消息排队等待，不会拒绝。
+满 max_procs 时先淘汰最久空闲的会话（保留 session_id，下次 --resume）；
+全忙则拒绝，回复"当前处理已满，请稍后重试。"，消息不排队。
 ```
 
 典型场景:
@@ -424,10 +425,9 @@ t4g.medium (4GB): max_procs=8, 更从容
 alice 发消息    -> spawn 进程 A           [1/3]
 bob 发消息      -> spawn 进程 B           [2/3]
 群聊 xxx        -> spawn 进程 C           [3/3]
-charlie 发消息  -> 排队等待               [queue]
-alice 空闲 30min -> 进程 A 回收 (保留 session_id) [2/3]
-charlie 出队    -> spawn 进程 D           [3/3]
-alice 再来      -> --resume 恢复 (~2s)    [3/3 或排队]
+charlie 发消息  -> A 最久空闲，淘汰 A (保留 session_id)，spawn 进程 D [3/3]
+alice 再来      -> B、C、D 都在忙：拒绝，提示稍后重试 [3/3]
+bob 的回合结束后 alice 重发 -> 淘汰 B，--resume 恢复 A (~2s) [3/3]
 ```
 
 **并发安全性**：
@@ -574,7 +574,7 @@ HTTP 入口层。webhook 路由由各 Platform 的 `RegisterRoutes` 注册，Ser
 
 ```go
 // 路由由 Platform.RegisterRoutes 注册:
-//   slack  -> POST /webhook/slack
+//   现有平台都走长连接或长轮询，不注册路由
 // Server 自身只注册:
 //   GET /health -> {"status":"ok","sessions":3,"uptime":"2h"}
 
@@ -665,9 +665,9 @@ internal/
 │   └── health.go                   /health 端点
 ├── platform/                       Channel Adapter
 │   ├── feishu/                     WebSocket 长连接
-│   ├── slack/                      Events API + Web API
+│   ├── slack/                      Socket Mode + Web API
 │   ├── discord/                    discordgo session
-│   └── weixin/                     企业微信 webhook
+│   └── weixin/                     iLink Bot 长轮询
 ├── dispatch/                       消息出口协调（去重 + replyText + queue）
 ├── cron/                           Cron Scheduler（CAS gate + watchdog + persist）
 ├── sysession/                      系统后台会话（sys: 命名空间 + AutoTitler）
@@ -727,8 +727,7 @@ cli:
   backend: "claude"              # 默认 backend；"claude" | "kiro" | 未来扩展
   path: "~/.local/bin/claude"    # 默认 CLI 二进制路径（与 backend 字段配套）
   model: "sonnet"                # 默认模型
-  args:                          # 额外 CLI 参数
-    - "--dangerously-skip-permissions"
+  args: []                       # 额外 CLI 参数；naozhi 自己管的参数（权限、模型等）写在这里会被丢弃
 
   # Multi-backend 并存（见 docs/rfc/multi-backend.md）
   # 配置 backends 数组后，dashboard / IM / cron / reverse-node 都能 per-session
@@ -772,17 +771,17 @@ upstream:
   node_id: "remote-1"
   token: "shared-secret"
 
-# Agent 定义: agent_id -> model + args
+# Agent 定义: agent_id -> model + system_prompt + args
 agents:
   general:
     model: "sonnet"
     args: []
   code-reviewer:
     model: "sonnet"
-    args: ["--append-system-prompt", "You are a code review expert..."]
+    system_prompt: "You are a code review expert..."
   researcher:
     model: "opus"
-    args: ["--append-system-prompt", "You are a research expert..."]
+    system_prompt: "You are a research expert..."
 
 # 命令 -> agent 映射
 agent_commands:
@@ -816,7 +815,8 @@ log:
 **Agent 配置说明**：
 - `agents`: 定义可用的 agent 及其运行时配置
   - `model`: 使用的 AI 模型（支持覆盖 cli.model）
-  - `args`: 额外的 claude CLI 参数（通常用 `--append-system-prompt` 给 system prompt）
+  - `system_prompt`: agent 的提示词，启动时以 `--append-system-prompt` 传入（仅 Claude）
+  - `args`: 额外的 CLI 参数；这里写 `--append-system-prompt` 会被丢弃并告警
 - `agent_commands`: 将用户指令映射到 agent
   - 启动时校验：所有 agent_commands 中的 agentId 必须在 agents 中定义
 
@@ -944,11 +944,11 @@ agents:
 
   code-reviewer:
     model: "sonnet"
-    args: ["--append-system-prompt", "You are a code review expert..."]
+    system_prompt: "You are a code review expert..."
 
   researcher:
     model: "opus"
-    args: ["--append-system-prompt", "You are a research expert..."]
+    system_prompt: "You are a research expert..."
 
 # 指令 -> agent 映射
 agent_commands:
@@ -970,7 +970,7 @@ Session Pool (之前: 1 用户 = 1 进程)
 ```
 
 同一用户的不同 agent 是独立进程、独立上下文、可以用不同模型。
-并发限制按总进程数（不按用户），超出排队。
+并发限制按总进程数（不按用户），满了先淘汰最久空闲的会话，全忙则拒绝。
 
 **Phase 2+ 扩展**：
 - 新增 agent 只需在 config.yaml 中配置 agents + agent_commands，无需改代码
@@ -1027,7 +1027,7 @@ Gateway 收到 SIGTERM/SIGINT 时：
 ## 风险
 
 - **stream-json 协议变化** — CLI 官方格式，输出端有文档，但输入格式和完整事件 schema 无文档。Agent SDK 内部使用同一协议，协议稳定性与 SDK 一致
-- **并发限制** — 每个 claude 进程 ~350MB RSS (已验证)。t4g.small (2GB) 建议限制 2-3 并发，超出排队
+- **并发限制** — 每个 claude 进程 ~350MB RSS (已验证)。t4g.small (2GB) 建议限制 2-3 并发，全忙时新会话会被拒绝
 - **CLI 版本锁定** — 建议固定 CLI 版本，测试通过后再升级
 - **hooks 隔离** — 已通过 `--setting-sources ""` 解决。插件 Stop hooks 不加载，skills 正常。**但 MCP 不正常**（2026-08-20 实测纠正）：`--setting-sources ""` 会连带屏蔽 `~/.claude.json` 的 `mcpServers` 段，`system/init` 的 `mcp_servers` 为空数组；settings 文件里写 `mcpServers` 键、工作目录放 `.mcp.json` 均无效。唯一入口是 `--mcp-config`，见 `docs/rfc/cli-mcp-config.md`（配置项 `cli.mcp_config`）。注意默认部署走的是 `--setting-sources user`，不受此影响；仅在开启 `naozhi_settings.enabled` 时命中
 - **进程僵尸** — 需定期健康检查，清理无响应进程
@@ -1038,10 +1038,10 @@ Gateway 收到 SIGTERM/SIGINT 时：
 
 ### 核心概念
 
-**Project (项目) = 文件系统目录**。`projects_root` 下每个子目录自动成为一个项目，目录名即项目名。项目是 session 的组织单位，也是 IM 消息的默认路由目标。
+**Project (项目) = 文件系统目录**。`projects.root` 下每个子目录自动成为一个项目，目录名即项目名。项目是 session 的组织单位，也是 IM 消息的默认路由目标。
 
 ```
-projects_root: /home/ec2-user/workspace/
+projects.root: /home/ec2-user/workspace/
 ├── naozhi/                   <- Project "naozhi"
 │   └── .naozhi/
 │       └── project.yaml      <- 项目配置
@@ -1056,7 +1056,7 @@ projects_root: /home/ec2-user/workspace/
 **核心约束**：
 - 一个 session 只属于一个 project（由 workspace 路径决定），不允许跨 project
 - Session 内的 claude CLI / kiro 进程可以自由访问任意目录，project 只影响归属展示和 planner 路由
-- `projects_root` 全局唯一，在 `config.yaml` 中配置
+- `projects.root` 全局唯一，在 `config.yaml` 中配置
 
 ---
 

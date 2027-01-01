@@ -90,7 +90,7 @@ graph LR
 
 - **Watchdog 双超时**: 无输出超时 (默认 15min，工具运行时 Claude CLI 的 heartbeat 算作输出) + 总耗时超时 (默认 2h)，防止进程挂起
 - **容量管理**: 可配置最大并发进程数 (默认 3)，满载时自动驱逐最久空闲会话
-- **中断恢复**: 用户发送新消息时自动中断正在运行的 turn（软中断 control_request，ACP 回退 SIGINT）
+- **中断恢复**: `/stop`、`/urgent` 中断正在运行的 turn（软中断，后端不支持时回退 SIGINT）；普通新消息只在队列模式 `interrupt` 下才会中断
 - **会话自动串联**: 同一项目的会话通过**项目级稳定 session key** 精确接续，Dashboard "load earlier" 可跨 session 边界回溯，见 [`docs/rfc/project-stable-session-key.md`](docs/rfc/project-stable-session-key.md)
 
 ### 消息队列与抢占
@@ -99,9 +99,9 @@ graph LR
 
 | 模式 | 行为 |
 |------|------|
-| `collect`（默认） | 排队等待当前 turn 完成，settle 延迟后合并为一条后续 prompt |
+| `collect` | 排队等待当前 turn 完成，settle 延迟后合并为一条后续 prompt |
 | `interrupt` | 每条新消息都自动打断当前 turn，最小化响应延迟（更费 token） |
-| `passthrough` | 每条消息直接转发给 CLI，各自得到独立结果。需 stream-json 后端，ACP 自动回退到 collect |
+| `passthrough`（默认） | 每条消息直接转发给 CLI，各自得到独立结果。需 stream-json 后端，ACP 与 codex 自动回退到 collect |
 
 - **`/stop`**: 软中断当前回复，保留后续排队消息
 - **`/urgent <消息>`**: 中断当前 turn 并优先处理该消息（passthrough 模式下的 `priority:"now"` 抢占）。正在运行的工具不会被立即打断：CLI 要等工具返回才结束当前 turn（如 `sleep 20` 会让中断推迟到命令跑完）
@@ -169,7 +169,7 @@ cli:
 /project off             → 解绑
 ```
 
-- 自动发现 `projects_root` 下的子目录（跳过隐藏目录，无需 marker 文件）
+- 自动发现 `projects.root` 下的子目录（跳过隐藏目录，无需 marker 文件）
 - planner session 免驱逐、免 TTL，保持长期对话上下文
 - 每个项目可配置独立的模型和 system prompt
 
