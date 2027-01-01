@@ -23,8 +23,8 @@
 // opens by itself over either (planner_chat.js, which also owns the one
 // input box). Right: the workbench, on planner:main or the opened session
 // (workbench_panes.js); it opens only from its button and leaves the left
-// column as it is (D91). On a phone the left column is a block above the
-// stream that, unfolded, takes the stream's place.
+// column as it is (D91) where the window has room for it. On a phone the left
+// column is a block above the stream that, unfolded, takes the stream's place.
 //
 // The stream follows a WS subscription to planner:main; GET
 // /api/sessions/events loads the first page, the older ones as the stream is

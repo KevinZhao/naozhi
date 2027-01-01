@@ -11,7 +11,7 @@
 // including on open.
 import { nzBus, typingOutside } from './nz_util.js';
 import { splitDock } from './split_view.js';
-import { mobileLayer, restoreSidebarAfterDrawer } from './mobile_nav.js';
+import { fitSidebar, mobileLayer } from './mobile_nav.js';
 
 const TABS = ['preview', 'outputs', 'files', 'details'];
 
@@ -50,7 +50,9 @@ function open(name) {
   splitDock.enter();
   // Opened last → stack on top of the 追问 pane if both are docked.
   splitDock.bringToFront('preview');
-  // The session sidebar stays where it is (D91 S6).
+  // The session sidebar stays where it is (D91 S6), unless the window has no
+  // room for it.
+  fitSidebar();
   if (!was) nzBus.dispatchEvent(new CustomEvent('workbench:open'));
   showTab(name || tab());
   layer.opened();
@@ -64,10 +66,9 @@ function close() {
   syncMaxBtn();
   // Undock the split (no-op if the 追问 drawer is still open).
   splitDock.exit();
-  // The 追问 drawer collapses the sidebar and restores it only once no
-  // drawer is docked, so the last one to close here re-expands it (no-op if
-  // the 追问 drawer is still open or the user collapsed it themselves).
-  restoreSidebarAfterDrawer();
+  // A sidebar that folded away for it is back (no-op if the 追问 drawer is
+  // still open or the user collapsed it themselves).
+  fitSidebar();
   nzBus.dispatchEvent(new CustomEvent('workbench:close'));
   layer.closed();
 }

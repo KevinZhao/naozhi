@@ -1,5 +1,6 @@
 // E2E: the workbench (workbench.js / workbench_panes.js) — it never opens by
-// itself nor collapses the session sidebar (D91): a session's new output
+// itself nor collapses the session sidebar where the window has room for both
+// (D91): a session's new output
 // raises the "产出 N" on its 工作台 button; its 产出 · 文件 · 详情 tabs; and
 // the files view's 成品库.
 const { test, expect, devices } = require('@playwright/test');
@@ -169,6 +170,117 @@ test('tabs: 产出 previews and links PRs, 文件 browses the session tree, 详�
     await expect(page.locator('#wb-outputs')).toContainText('这个会话还没有产出');
   } finally {
     await new Promise((r) => mock.server.close(r));
+  }
+});
+
+test('a window with no room for the sidebar: it folds away while the workbench is open, and comes back with the room', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 820, height: 800 } });
+  const page = await ctx.newPage();
+  const mock = await startMockServer({ outputs: [] });
+  const sidebar = page.locator('#sidebar');
+  const toggle = page.locator('.main-header .btn-workbench');
+  const mainW = async () => (await page.locator('#main').boundingBox()).width;
+  const resize = (width) => page.setViewportSize({ width, height: 800 });
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await page.click(`.session-card[data-key="${A}"]`);
+    await toggle.click();
+    await expect(drawer(page)).toHaveClass(/fv-open/);
+    await expect(sidebar).toBeHidden();
+    expect(await mainW()).toBeGreaterThanOrEqual(400);
+    expect((await page.locator('#msg-input').boundingBox()).width).toBeGreaterThanOrEqual(120);
+    const send = await page.locator('#btn-send').boundingBox();
+    expect(send.x + send.width).toBeLessThanOrEqual((await drawer(page).boundingBox()).x);
+    await page.click('#fv-btn-close');
+    await expect(sidebar).toBeVisible();
+
+    // Open as the window narrows and widens: away, and back.
+    await resize(1280);
+    await toggle.click();
+    await expect(sidebar).toBeVisible();
+    await resize(900);
+    await expect(sidebar).toBeHidden();
+    await expect.poll(mainW).toBeGreaterThanOrEqual(420);
+    await resize(1280);
+    await expect(sidebar).toBeVisible();
+    await expect.poll(mainW).toBeGreaterThanOrEqual(420);
+
+    // Brought back by the user while there is no room, it stays.
+    await resize(900);
+    await expect(sidebar).toBeHidden();
+    await page.locator('#btn-sidebar-toggle').click();
+    await expect(sidebar).toBeVisible();
+    await resize(880);
+    await expect.poll(() => page.evaluate(() => document.getElementById('fv-drawer').getBoundingClientRect().right)).toBe(880);
+    await expect(sidebar).toBeVisible();
+    await page.click('#fv-btn-close');
+    await expect(sidebar).toBeVisible();
+
+    // Folded by the user, it stays folded.
+    await page.locator('#resizer').hover();
+    await page.locator('#btn-sidebar-toggle').click();
+    await expect(sidebar).toBeHidden();
+    await toggle.click();
+    await resize(1280);
+    await expect.poll(mainW).toBeGreaterThanOrEqual(420);
+    await page.click('#fv-btn-close');
+    await expect(sidebar).toBeHidden();
+  } finally {
+    await ctx.close();
+    mock.server.close();
+  }
+});
+
+test('the workbench follows the window: a dragged width comes back, a phone\'s full screen docks, and a closed 追问 gives the sidebar back', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 800 } });
+  const page = await ctx.newPage();
+  const mock = await startMockServer({
+    outputs: [],
+    keyEvents: { [A]: [{ type: 'text', detail: '这是回答。'.repeat(120), time: now - 50000, uuid: 'wb-t1' }] },
+  });
+  const sidebar = page.locator('#sidebar');
+  const main = page.locator('#main');
+  const toggle = page.locator('.main-header .btn-workbench');
+  const wbW = async () => Math.round((await drawer(page).boundingBox()).width);
+  const resize = (width) => page.setViewportSize({ width, height: 800 });
+  try {
+    await page.goto(mock.url + '/dashboard');
+    await page.click(`.session-card[data-key="${A}"]`);
+    await toggle.click();
+    const seam = await page.locator('#split-resizer').boundingBox();
+    await page.mouse.move(seam.x + 3, 300);
+    await page.mouse.down();
+    await page.mouse.move(seam.x + 103, 300);
+    await page.mouse.up();
+    const dragged = await wbW();
+    await resize(900);
+    await expect.poll(wbW).toBeLessThan(dragged);
+    await resize(1600);
+    await expect.poll(wbW).toBe(dragged);
+
+    // 追问 folds the sidebar; the workbench left open has room for it.
+    const reply = page.locator('#events-scroll .event.text').last();
+    await reply.hover();
+    await reply.locator('[data-action="ask-aside"]').click();
+    await expect(sidebar).toBeHidden();
+    await page.evaluate(() => import('/static/aside_drawer.js').then((m) => m.closeScratchDrawer()));
+    await expect(sidebar).toBeVisible();
+    await expect(drawer(page)).toHaveClass(/fv-open/);
+    await page.click('#fv-btn-close');
+
+    // Opened full screen on a phone, then turned or widened.
+    await resize(700);
+    await toggle.click();
+    await expect.poll(wbW).toBe(700);
+    await resize(900);
+    await expect(sidebar).toBeHidden();
+    await expect.poll(async () => {
+      const m = await main.boundingBox();
+      return m.width >= 420 && m.x + m.width <= (await drawer(page).boundingBox()).x + 1;
+    }).toBe(true);
+  } finally {
+    await ctx.close();
+    mock.server.close();
   }
 });
 
